@@ -14,7 +14,7 @@ mod personal;
 mod settings;
 
 pub use diff::{personal_changes, settings_changes};
-pub use personal::{Look, look_of, render_personal, render_personal_text};
+pub use personal::{Look, look_of, render_personal_text};
 pub use settings::{render_settings, render_settings_text};
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use serde_json::Value;
 
 /// How a command shows what the kernel answered.
 #[derive(Clone, Copy)]
-pub enum Show {
+pub(crate) enum Show {
     /// A page of things, one line each, with these fields.
     List(&'static [&'static str]),
     /// Every field that has a value, one line each.
@@ -171,13 +171,13 @@ fn reorders(c: char) -> bool {
 
 /// Text from a request, an agent or a worker, without the characters that would steer the
 /// terminal or make a line read as something it is not. New lines and tabs stay.
-pub fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.chars()
         .filter(|c| (!c.is_control() || matches!(c, '\n' | '\t')) && !reorders(*c))
         .collect()
 }
 
-pub fn render(show: Show, value: &Value, wanted: Option<&str>) -> Vec<String> {
+pub(crate) fn render(show: Show, value: &Value, wanted: Option<&str>) -> Vec<String> {
     lines(show, value, wanted)
         .iter()
         .map(|l| clean(l))

@@ -27,7 +27,6 @@ mod vault;
 mod views;
 
 pub use auth::TokenRole;
-pub use doctor::{Entry as CheckEntry, Facts, REGISTRY, repair as repair_check, run as run_checks};
 pub use error::ApiError;
 pub use handlers::system::parity_rows;
 pub use openapi::document as openapi_document;

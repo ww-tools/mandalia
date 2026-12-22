@@ -1109,6 +1109,16 @@
       "ErrorBody": {
         "additionalProperties": false,
         "properties": {
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "code": {
             "type": "string"
           },
@@ -1122,6 +1132,26 @@
                   "$ref": "#/components/schemas/Problem"
                 },
                 "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
               },
               {
                 "type": "null"
@@ -1337,13 +1367,13 @@
         "properties": {
           "cancel": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/WorkIds"
             },
             "type": "array"
           },
           "unwanted": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/WorkIds"
             },
             "type": "array"
           }
@@ -1530,6 +1560,16 @@
               "$ref": "#/components/schemas/ReplayStep"
             },
             "type": "array"
+          },
+          "ticket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3404,12 +3444,34 @@
       "Stored": {
         "additionalProperties": false,
         "properties": {
+          "attempt": {
+            "type": "string"
+          },
           "hash": {
             "type": "string"
+          },
+          "run": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string"
+          },
+          "ticket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
-          "hash"
+          "hash",
+          "attempt",
+          "step",
+          "run"
         ],
         "type": "object"
       },
@@ -3909,6 +3971,48 @@
           "label",
           "used_percent",
           "hold_at_percent"
+        ],
+        "type": "object"
+      },
+      "WorkIds": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "type": "string"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ticket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "attempt"
         ],
         "type": "object"
       },
@@ -7042,7 +7146,16 @@
     },
     "/runner/v1/blob": {
       "put": {
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/octet-stream": {}
@@ -7082,6 +7195,14 @@
             "in": "path",
             "name": "hash",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "attempt",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -7154,6 +7275,129 @@
           }
         },
         "summary": "A worker asks for work, and waits for some.",
+        "x-automation-only": "The workers' own protocol; no person uses it.",
+        "x-role": "runner"
+      }
+    },
+    "/runner/v1/git/{repository}/git-receive-pack": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repository",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {}
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-git-receive-pack-result": {}
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "A worker sends the branch of a request it works on.",
+        "x-automation-only": "The workers' own protocol; no person uses it.",
+        "x-role": "runner"
+      }
+    },
+    "/runner/v1/git/{repository}/git-upload-pack": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repository",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {}
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-git-upload-pack-result": {}
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "A worker fetches the saved code of a project it has work in.",
+        "x-automation-only": "The workers' own protocol; no person uses it.",
+        "x-role": "runner"
+      }
+    },
+    "/runner/v1/git/{repository}/info/refs": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repository",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "service",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-git-advertisement": {}
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "A worker asks what the saved code of a project holds.",
         "x-automation-only": "The workers' own protocol; no person uses it.",
         "x-role": "runner"
       }

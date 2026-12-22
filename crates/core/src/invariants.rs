@@ -47,14 +47,14 @@ pub fn check(state: &State) -> Vec<Violation> {
 
 /// The number the L3 liveness check reports under: it is not one of the spec's ten, which
 /// are all properties of one thing, but the property the spec's stall invariant exists for.
-pub const LIVENESS: u8 = 11;
+pub(crate) const LIVENESS: u8 = 11;
 
 /// L3, beyond the spec's ten: nothing that is running can be stuck without a recorded,
 /// bounded way out. An active ticket has a run that is not over; a run that is not over has a
 /// step that can still move (or its ticket waits on others, or sits in a merge queue); a
 /// `leased` or `running` step has its live attempt, and a running approval its wait; and no
 /// run outlives the ticket it works for.
-pub fn l03_nothing_running_is_stuck(state: &State) -> Vec<Violation> {
+pub(crate) fn l03_nothing_running_is_stuck(state: &State) -> Vec<Violation> {
     let mut out = Vec::new();
     for t in state.tickets().values().filter(|t| {
         t.state == TicketState::Active
@@ -155,7 +155,7 @@ fn waits_on_others(state: &State, ticket: &Ticket) -> bool {
 }
 
 /// Invariant 1: A step has at most one live lease.
-pub fn inv1_one_live_attempt_per_step(state: &State) -> Vec<Violation> {
+pub(crate) fn inv1_one_live_attempt_per_step(state: &State) -> Vec<Violation> {
     let mut live: BTreeMap<_, u32> = BTreeMap::new();
     for a in state.attempts().values().filter(|a| a.is_live()) {
         *live.entry(a.step).or_insert(0) += 1;
@@ -167,7 +167,7 @@ pub fn inv1_one_live_attempt_per_step(state: &State) -> Vec<Violation> {
 }
 
 /// Invariant 2: Assigned weight on a runner never exceeds its capacity.
-pub fn inv2_weight_within_capacity(state: &State) -> Vec<Violation> {
+pub(crate) fn inv2_weight_within_capacity(state: &State) -> Vec<Violation> {
     state
         .runners()
         .values()
@@ -189,7 +189,7 @@ pub fn inv2_weight_within_capacity(state: &State) -> Vec<Violation> {
 /// Invariant 3: `work_failures` changes only on a `work` outcome. Every change is in the ledger: it
 /// must be one more, caused by a work outcome, or a reset to zero; and a ticket's count is
 /// where its last change left it.
-pub fn inv3_work_failures_change_only_on_work(state: &State) -> Vec<Violation> {
+pub(crate) fn inv3_work_failures_change_only_on_work(state: &State) -> Vec<Violation> {
     let mut out = Vec::new();
     let mut last: BTreeMap<&TicketId, u32> = BTreeMap::new();
     for change in state.ledger() {
@@ -246,7 +246,7 @@ const WAIT_HORIZON: Span = crate::policy::MAX_WAIT;
 /// Invariant 4: Every wait has a deadline and a timeout action. The type makes both impossible to omit;
 /// the check is that the deadline is a real, near-enough time and the wait is about
 /// something that exists.
-pub fn inv4_every_wait_ends(state: &State) -> Vec<Violation> {
+pub(crate) fn inv4_every_wait_ends(state: &State) -> Vec<Violation> {
     use crate::model::wait::WaitSubject as S;
     let mut out = Vec::new();
     for w in state.waits().values() {
@@ -275,7 +275,7 @@ pub fn inv4_every_wait_ends(state: &State) -> Vec<Violation> {
 }
 
 /// Invariant 5: No ticket is `done` without a merged commit (change) or a published artifact (task).
-pub fn inv5_done_has_its_result(state: &State) -> Vec<Violation> {
+pub(crate) fn inv5_done_has_its_result(state: &State) -> Vec<Violation> {
     state
         .tickets()
         .values()
@@ -320,7 +320,7 @@ pub fn inv5_done_has_its_result(state: &State) -> Vec<Violation> {
 /// patch id. A merge effect can only be built from a permit (a type); this checks the state
 /// agrees: for every merge effect, each gate of the project's merge stage passed on that
 /// tree and a passing verdict covers the patch.
-pub fn inv6_merges_have_a_permit(state: &State) -> Vec<Violation> {
+pub(crate) fn inv6_merges_have_a_permit(state: &State) -> Vec<Violation> {
     let mut out = Vec::new();
     for effect in state.effects().values() {
         let EffectKind::ForgeMerge(request) = &effect.kind else {
@@ -369,7 +369,7 @@ pub fn inv6_merges_have_a_permit(state: &State) -> Vec<Violation> {
 
 /// Invariant 9: A cancelled ticket has no running attempt and no open change request after the grace
 /// ticks (the change request is closed by a queued effect).
-pub fn inv9_cancelled_tickets_hold_nothing(state: &State) -> Vec<Violation> {
+pub(crate) fn inv9_cancelled_tickets_hold_nothing(state: &State) -> Vec<Violation> {
     let grace = u64::from(state.policy().cancel_grace_ticks);
     let mut out = Vec::new();
     for (ticket, at) in &state.meta().cancelled_at {
@@ -404,7 +404,7 @@ pub fn inv9_cancelled_tickets_hold_nothing(state: &State) -> Vec<Violation> {
 /// Invariant 10: Agent spend on the kernel project never exceeds the configured share by more than one
 /// in-flight attempt: the spend of attempts that were not p0 and not in a sprint, less the
 /// largest single attempt, is within the cap.
-pub fn inv10_self_work_stays_in_its_share(state: &State) -> Vec<Violation> {
+pub(crate) fn inv10_self_work_stays_in_its_share(state: &State) -> Vec<Violation> {
     let b = &state.policy().budget;
     let now = state.clock();
     if b.self_work_sprint_until.is_some_and(|t| t > now) {

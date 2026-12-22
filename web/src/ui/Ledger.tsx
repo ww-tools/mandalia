@@ -11,9 +11,9 @@ export function RuledList({ label, children, quiet = false }: { label: string; c
   );
 }
 
-export type EntryState = 'needs_you' | 'stuck' | null;
+type EntryState = 'needs_you' | 'stuck' | null;
 
-export interface EntryProps {
+interface EntryProps {
   /** Line 1: the request, or the sentence. */
   title: ReactNode;
   /** Line 2: project, who, how long. */

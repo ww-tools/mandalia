@@ -539,6 +539,51 @@ fn settings_check(checks: &[setup::model::Check]) -> &setup::model::Check {
 }
 
 #[test]
+fn r28_a_name_answered_differently_is_written_and_one_left_out_is_not() {
+    for (name, place) in places() {
+        let machine = FakeMachine::new(place);
+        let answers = chosen();
+        finished(&machine, &answers);
+        let original = file(&machine, PERSONAL_PATH);
+        let mut other = answers.clone();
+        other.look.name = "Aster Canary".to_string();
+        finished(&machine, &other);
+        let renamed = file(&machine, PERSONAL_PATH);
+        assert_eq!(
+            renamed,
+            original.replace("Zinnia Canary", "Aster Canary"),
+            "{name}"
+        );
+        // The window does not keep the name from run to run: none given changes none.
+        other.look.name = String::new();
+        finished(&machine, &other);
+        assert_eq!(file(&machine, PERSONAL_PATH), renamed, "{name}: none given");
+        // With no record of the last run (stopped before it was noted), the file is the last run.
+        let record = machine.host().state_dir().join("applied.json");
+        machine.put_file(&record, br#"{"schema":1,"instances":{}}"#);
+        finished(&machine, &answers);
+        assert_eq!(file(&machine, PERSONAL_PATH), original, "{name}: no record");
+    }
+}
+
+#[test]
+fn doctor_says_when_the_settings_name_a_key_that_is_not_stored() {
+    let machine = FakeMachine::new(Place::linux());
+    let answers = chosen();
+    finished(&machine, &answers);
+    let path = PERSONAL_PATH.replace("personal.toml", "config.toml");
+    let config = file(&machine, &path)
+        + "\n[[forge]]\nid = \"hub\"\nkind = \"github\"\ntoken = \"secret:forge.hub.token\"\n";
+    put(&machine, &path, &config);
+    let (checks, _) = doctor_checks(&machine, &answers, false);
+    let missing = checks
+        .iter()
+        .find(|c| c.id == "credential-forge.hub.token")
+        .unwrap();
+    assert_eq!(missing.verdict, setup::model::Verdict::Fail);
+}
+
+#[test]
 fn doctor_names_the_fingerprint_and_every_key_that_differs() {
     let machine = FakeMachine::new(Place::linux());
     let answers = chosen();

@@ -64,6 +64,8 @@ pub enum Act {
     /// The agent hits its usage limit; the limit resets at the given time, when known.
     UsageLimit(Option<Time>),
     /// The provider refuses the account's credential.
+    // No scenario picks it yet; the runner already plays it.
+    #[allow(dead_code)]
     Credential,
     /// The runner itself sees a failure (`image_error` and the like).
     Infra(EnvDetail),

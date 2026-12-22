@@ -39,17 +39,17 @@ function oneRequest(order: number, text: string, effort: Effort): DraftRequest {
   };
 }
 
-export function isVague(text: string): boolean {
+function isVague(text: string): boolean {
   const w = text.trim().split(/\s+/);
   return w.length < 4 || (/\b(better|nicer|improve|good|fix it|sort out)\b/i.test(text) && w.length < 9);
 }
 
-export function isOversized(text: string): boolean {
+function isOversized(text: string): boolean {
   return text.length > 140 || /\b(everything|whole|entire|rewrite all)\b/i.test(text) || (text.match(/,| and then | and /gi)?.length ?? 0) >= 2;
 }
 
 /** The open request this one repeats, if any: most of its meaningful words are shared. */
-export function findDuplicate(state: MockState, project: string, text: string): { ticket: string; title: string } | null {
+function findDuplicate(state: MockState, project: string, text: string): { ticket: string; title: string } | null {
   const mine = new Set(words(text));
   if (mine.size === 0) return null;
   for (const t of state.tickets) {

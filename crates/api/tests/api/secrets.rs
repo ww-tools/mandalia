@@ -169,7 +169,7 @@ fn worker_sends(kit: &Kit, answers: &mut Vec<u8>) -> String {
     .ok();
     let blob = send(
         "PUT",
-        "/runner/v1/blob",
+        &format!("/runner/v1/blob?attempt={attempt}"),
         format!("out: {CANARY}").as_bytes(),
     )
     .ok()["hash"]

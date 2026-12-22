@@ -21,7 +21,7 @@ function RequestStand(): React.JSX.Element {
 }
 
 /** The Home route plus plain stand-ins for the pages its buttons go to. */
-export const routes: readonly RouteDef[] = [
+const routes: readonly RouteDef[] = [
   ...homeRoutes,
   {
     path: '/projects/add',

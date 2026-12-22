@@ -60,7 +60,7 @@ impl Default for Record {
 }
 
 /// Names the wording of a set of terms, so that changed wording is a new version.
-pub fn terms_version(text: &str) -> String {
+pub(crate) fn terms_version(text: &str) -> String {
     sha256_hex(text.as_bytes()).chars().take(12).collect()
 }
 
@@ -110,7 +110,7 @@ impl Record {
     /// Notes what a credential's test found. The date it was first set is
     /// kept, and so is the date of a result that has not changed: a second run
     /// that finds the same thing writes nothing (spec 10 section 11.1, Again).
-    pub fn note_probe(&mut self, name: &str, outcome: ProbeOutcome, at: u64) {
+    pub(crate) fn note_probe(&mut self, name: &str, outcome: ProbeOutcome, at: u64) {
         let (set_at, since) = match self.credentials.get(name) {
             Some(seen) if seen.last_probe == outcome => (seen.set_at, seen.last_probe_at),
             Some(seen) => (seen.set_at, at),

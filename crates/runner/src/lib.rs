@@ -6,7 +6,9 @@
 //! the kernel process with a token the kernel made; there is no other way in.
 //!
 //! The runner works on the data root it is given: the project repositories and the ticket
-//! workspaces are files there, and the step containers mount folders of it.
+//! workspaces are files there, and the step containers mount folders of it. The built-in
+//! runner is given the kernel's own; a runner elsewhere keeps a copy of the code in a folder
+//! of its own and moves it over git (ADR 0014).
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod agent;
@@ -19,9 +21,10 @@ mod task;
 mod verify;
 
 pub use adapters::containers::{DataRoot, ImageId};
-pub use adapters::runtime_scripted::{Ending, Rule, Script, ScriptedRuntime};
+pub use adapters::runtime_scripted::ScriptedRuntime;
 
 use adapters::containers::ContainerEngine;
+use adapters::remote::Remote;
 use adapters::repos::Repos;
 use adapters::workspace::Workspaces;
 use domain::command::Assignment;
@@ -46,6 +49,9 @@ pub struct Config {
     pub capacity: u32,
     /// The data root as this process sees it.
     pub data_root: PathBuf,
+    /// True when the data root is this runner's own: the code is then moved over git from and
+    /// to the kernel. False when it is the kernel's data root.
+    pub own_code: bool,
     /// The data root as the container engine knows it.
     pub engine_data: DataRoot,
     /// Where the container engine listens.
@@ -70,6 +76,26 @@ pub struct Config {
     pub retry_most: Duration,
     /// The longest one run of git may take.
     pub git_limit: Duration,
+}
+
+/// Where the kernel at `target` serves git to its workers.
+fn git_address(target: &wire::Target) -> Option<String> {
+    let at = |scheme: &str, host: &str, port: u16| {
+        let host = if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host.to_string()
+        };
+        Some(format!("{scheme}://{host}:{port}/runner/v1/git"))
+    };
+    match target {
+        wire::Target::Http { host, port } => at("http", host, *port),
+        wire::Target::Https { host, port } => at("https", host, *port),
+        #[cfg(unix)]
+        wire::Target::Unix(_) => None,
+        #[cfg(windows)]
+        wire::Target::Pipe(_) => None,
+    }
 }
 
 /// Why the runner could not be set up. The text is for a person.
@@ -109,7 +135,7 @@ impl Backoff {
         }
     }
 
-    pub fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.next = self.first;
     }
 
@@ -137,6 +163,8 @@ pub(crate) struct Shared {
     pub config: Config,
     pub kernel: Kernel,
     pub workspaces: Workspaces,
+    /// The kernel's saved code, for a runner with a data root of its own.
+    pub remote: Option<Remote>,
     pub runtime: ScriptedRuntime,
     pub roles: Vec<agents::Role>,
     engine: OnceLock<ContainerEngine>,
@@ -173,11 +201,11 @@ impl Shared {
         Ok(self.engine.get_or_init(|| found))
     }
 
-    pub fn backoff(&self) -> Backoff {
+    pub(crate) fn backoff(&self) -> Backoff {
         Backoff::new(self.config.retry_first, self.config.retry_most)
     }
 
-    pub fn finished(&self, attempt: AttemptId) {
+    pub(crate) fn finished(&self, attempt: AttemptId) {
         lock(&self.done).insert(attempt);
         lock(&self.tasks).remove(&attempt);
     }
@@ -194,10 +222,18 @@ impl Runner {
             .map_err(StartError)?;
         let roles = agents::roles().map_err(StartError)?;
         let repos = Repos::new(&config.data_root, config.git_limit);
+        let remote = if config.own_code {
+            let base = git_address(&config.kernel)
+                .ok_or_else(|| StartError("code cannot be fetched over that address".into()))?;
+            Some(Remote::new(repos.clone(), &base, &config.token))
+        } else {
+            None
+        };
         Ok(Runner {
             shared: Arc::new(Shared {
                 kernel,
                 workspaces: Workspaces::new(repos),
+                remote,
                 runtime,
                 roles,
                 engine: OnceLock::new(),
@@ -338,7 +374,8 @@ fn take(shared: &Arc<Shared>, assignment: Assignment) -> Option<JoinHandle<()>> 
         if tasks.contains_key(&attempt) {
             return None;
         }
-        let task = Arc::new(Task::new(&shared.config.data_root, attempt));
+        let about = task::about(&assignment);
+        let task = Arc::new(Task::new(&shared.config.data_root, attempt, about));
         tasks.insert(attempt, Arc::clone(&task));
         task
     };
@@ -428,7 +465,7 @@ fn collect(shared: &Shared) -> bool {
         if (stop.cancel.contains(&attempt) || stop.unwanted.contains(&attempt))
             && let Err(why) = engine.remove(&id)
         {
-            note(&why.to_string());
+            note(&format!("{why} attempt={attempt}"));
         }
     }
     true
@@ -444,6 +481,13 @@ mod t_kernel;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_address_of_git_is_on_the_workers_listener() {
+        let at = |host: &str| git_address(&wire::Target::http(host, 7701)).unwrap();
+        assert_eq!(at("kernel"), "http://kernel:7701/runner/v1/git");
+        assert_eq!(at("::1"), "http://[::1]:7701/runner/v1/git");
+    }
 
     #[test]
     fn the_wait_grows_to_a_limit_and_starts_again() {

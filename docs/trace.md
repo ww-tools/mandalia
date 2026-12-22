@@ -13,7 +13,7 @@ enforces it, or the reason it rests on prose. Do not edit by hand.
 | L6 | crates/core/src/model/attempt.rs, crates/core/src/model/ticket.rs, crates/core/src/scenarios.rs |
 | L7 | tests/e2e/tests/scenarios/main.rs |
 | L8 | crates/runner/src/checks.rs, crates/runner/src/t_flow.rs, tests/e2e/tests/scenarios/main.rs |
-| L9 | not yet built: agents hold no forge credentials: the runner and the local forge are built, but no test asserts that a step's environment holds no forge credential, and the GitHub forge is M7 |
+| L9 | partly (a worker of its own keeps its key out of the step container, the worker's files and the logs, against the practice forge; the GitHub forge and its credentials are M7): tests/e2e/tests/scenarios/main.rs |
 | L10 | crates/core/src/scenarios.rs |
 | L11 | rules/names.toml |
 | L12 | crates/core/src/model/event.rs |
@@ -61,10 +61,10 @@ enforces it, or the reason it rests on prose. Do not edit by hand.
 | R22 | partly (checked on the fake host; the container test of the spec is not built): crates/setup/tests/fake.rs |
 | R23 | crates/setup/tests/fake.rs |
 | R24 | crates/core/src/pipeline_scenarios.rs |
-| R25 | crates/setup/tests/fake.rs, crates/setup/tests/review.rs, crates/setup/tests/same.rs |
+| R25 | crates/setup/tests/fake.rs, crates/setup/tests/props.rs, crates/setup/tests/review.rs, crates/setup/tests/same.rs |
 | R26 | partly (setup installs and proves the engine on the fake host; the smoke run merged needs the kernel, not built): crates/setup/tests/fake.rs |
-| R27 | crates/setup/tests/fake.rs |
-| R28 | crates/config/tests/settings.rs, crates/setup/src/render/mod.rs, crates/setup/tests/pure.rs, crates/setup/tests/review.rs, crates/setup/tests/same.rs, rules/structure/setup-render-is-pure.toml |
+| R27 | crates/setup/src/host.rs, crates/setup/tests/fake.rs, crates/setup/tests/props.rs |
+| R28 | crates/config/tests/settings.rs, crates/setup/src/render/mod.rs, crates/setup/tests/props.rs, crates/setup/tests/pure.rs, crates/setup/tests/review.rs, crates/setup/tests/same.rs, rules/structure/setup-render-is-pure.toml |
 | R29 | crates/setup/tests/same.rs |
 | R30 | not yet built: two installations running different kernels: needs the release pipeline and the supervisor (M10) |
 | INV1 | crates/core/src/invariants.rs, crates/core/src/properties.rs, models/attempt.rs |

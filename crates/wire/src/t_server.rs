@@ -4,7 +4,10 @@
 #[cfg(test)]
 mod tests {
     use crate::testutil::*;
-    use crate::{Limits, Method, Outgoing, Request, Response, Target, WireError, serve};
+    use crate::{
+        Admission, Handler, Limits, Method, Outgoing, Request, Response, Server, Target, WireError,
+        serve,
+    };
     use std::io::Write;
     use std::net::TcpStream;
     use std::sync::Arc;
@@ -195,6 +198,29 @@ mod tests {
         );
         let (got, _) = raw(addr(&server), ok.as_bytes(), false, Duration::from_secs(2));
         assert_eq!(status_of(&got), Some(200));
+        server.stop().unwrap();
+    }
+
+    /// A sender that writes all of a refused body before it reads the answer still gets the
+    /// answer: the connection is not reset under it.
+    #[test]
+    fn a_refused_large_body_is_taken_in_so_that_the_answer_arrives() {
+        use std::io::{Read, Write};
+        let server = start(quick(), echo);
+        for round in 0..20 {
+            let mut s = std::net::TcpStream::connect(addr(&server)).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let body = vec![b'z'; 1 << 20];
+            let head = format!(
+                "POST / HTTP/1.1\r\nhost: x\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            );
+            s.write_all(head.as_bytes()).unwrap();
+            s.write_all(&body).unwrap();
+            let mut got = Vec::new();
+            s.read_to_end(&mut got).unwrap();
+            assert_eq!(status_of(&got), Some(413), "round {round}");
+        }
         server.stop().unwrap();
     }
 
@@ -577,5 +603,120 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Refuses every request without the header, and takes at most `x-limit` bytes of the others.
+    struct Door;
+
+    impl Handler for Door {
+        fn admit(&self, head: &Request) -> Admission {
+            assert!(head.body.is_empty());
+            if head.headers.get("x-key").is_none() {
+                return Admission::Refuse(Response::bytes(401, "text/plain", "who are you"));
+            }
+            let limit = head.headers.get("x-limit").and_then(|v| v.parse().ok());
+            Admission::Read {
+                body_limit: limit.unwrap_or(64),
+                then: Box::new(|request| {
+                    Response::bytes(200, "text/plain", request.body.len().to_string())
+                }),
+            }
+        }
+
+        fn handle(&self, _: Request) -> Response {
+            Response::bytes(500, "text/plain", "never asked")
+        }
+    }
+
+    const BIG: usize = 32 * 1024 * 1024;
+
+    fn door() -> Server {
+        let limits = Limits {
+            body_bytes: 64 * 1024 * 1024,
+            ..quick()
+        };
+        start(limits, Door)
+    }
+
+    #[test]
+    fn a_refused_request_has_none_of_its_body_read() {
+        let server = door();
+        let head = format!("PUT /blob HTTP/1.1\r\nhost: x\r\ncontent-length: {BIG}\r\n\r\n");
+        let mut s = TcpStream::connect(addr(&server)).expect("connect");
+        s.write_all(head.as_bytes()).unwrap();
+        let (answer, closed) = drain(&mut s, Duration::from_secs(5));
+        assert_eq!(status_of(&answer), Some(401));
+        assert!(closed);
+        assert!(String::from_utf8_lossy(&answer).contains("connection: close"));
+        // Exactly the head was read, and what is sent now is read by nobody.
+        let _ = s.write_all(&vec![b'a'; 1 << 20]);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(server.bytes_received(), head.len() as u64);
+    }
+
+    #[test]
+    fn a_caller_who_sends_a_big_body_at_once_is_refused_and_it_is_not_read() {
+        for head in [
+            format!("PUT /blob HTTP/1.1\r\nhost: x\r\ncontent-length: {BIG}\r\n\r\n"),
+            "PUT /blob HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n2000000\r\n".into(),
+        ] {
+            let server = door();
+            let mut s = TcpStream::connect(addr(&server)).expect("connect");
+            let mut writer = s.try_clone().unwrap();
+            let sending = std::thread::spawn(move || {
+                let _ = writer.write_all(head.as_bytes());
+                let piece = vec![b'a'; 64 * 1024];
+                let mut sent = 0;
+                while sent < BIG && writer.write_all(&piece).is_ok() {
+                    sent += piece.len();
+                }
+                sent
+            });
+            let (_, closed) = drain(&mut s, Duration::from_secs(5));
+            let sent = sending.join().unwrap();
+            assert!(closed && sent < BIG, "{sent}");
+            // At most what one look at the socket holds, of 32 MiB offered.
+            let read = server.bytes_received();
+            assert!(read <= 64 * 1024, "{read}");
+        }
+    }
+
+    #[test]
+    fn an_admitted_request_is_held_to_its_own_limit() {
+        let server = door();
+        let send = |length: usize, chunked: bool| {
+            let framing = if chunked {
+                format!("transfer-encoding: chunked\r\n\r\n{length:x}\r\n")
+            } else {
+                format!("content-length: {length}\r\n\r\n")
+            };
+            let mut text = format!(
+                "POST / HTTP/1.1\r\nhost: x\r\nx-key: k\r\nx-limit: 10\r\nconnection: close\r\n{framing}{}",
+                "a".repeat(length)
+            );
+            if chunked {
+                text.push_str("\r\n0\r\n\r\n");
+            }
+            raw(
+                addr(&server),
+                text.as_bytes(),
+                false,
+                Duration::from_secs(5),
+            )
+            .0
+        };
+        for chunked in [false, true] {
+            assert_eq!(status_of(&send(10, chunked)), Some(200), "{chunked}");
+            assert_eq!(status_of(&send(11, chunked)), Some(413), "{chunked}");
+        }
+    }
+
+    #[test]
+    fn a_refused_request_without_a_body_keeps_its_connection() {
+        let server = door();
+        let two = "GET / HTTP/1.1\r\nhost: x\r\n\r\nGET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n";
+        let (answer, _) = raw(addr(&server), two.as_bytes(), false, Duration::from_secs(5));
+        let text = String::from_utf8_lossy(&answer);
+        assert_eq!(text.matches("HTTP/1.1 401").count(), 2, "{text}");
     }
 }

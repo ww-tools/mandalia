@@ -1,6 +1,6 @@
 // Reading and grouping what Home shows. Pure functions where possible, so the tests can feed them.
 import type { ApiClient } from '../../api/client.ts';
-import type { ActivityLine, Actor, BoardColumn, Id, NeedsYouItem, Page, TicketSummary } from '../../api/types.ts';
+import type { ActivityLine, BoardColumn, Id, NeedsYouItem, Page, TicketSummary } from '../../api/types.ts';
 
 export const COLUMNS: readonly BoardColumn[] = ['asked', 'building', 'checking', 'ready_for_you', 'done_today'];
 
@@ -8,7 +8,7 @@ const PAGE = 200;
 const MAX_PAGES = 10;
 
 /** Reads every page of a list (a heavy board has more than one). Stops at a sensible limit. */
-export async function readAll<T>(page: (after: string | undefined) => Promise<Page<T>>): Promise<T[]> {
+async function readAll<T>(page: (after: string | undefined) => Promise<Page<T>>): Promise<T[]> {
   const out: T[] = [];
   let after: string | undefined;
   for (let i = 0; i < MAX_PAGES; i++) {
@@ -28,7 +28,7 @@ export function readNeeds(client: ApiClient, project: Id | null, signal: AbortSi
   return readAll((after) => client.call('GET /needs-you', { query: { ...(project === null ? {} : { project }), limit: PAGE, after }, signal }));
 }
 
-export interface ActivityPage {
+interface ActivityPage {
   lines: ActivityLine[];
   next: string | null;
 }
@@ -58,18 +58,6 @@ export function groupByColumn(tickets: readonly TicketSummary[]): Grouped {
     else out[c].sort((a, b) => rank(a) - rank(b) || a.since.localeCompare(b.since));
   }
   return out;
-}
-
-export function actorName(actor: Actor | null): string | null {
-  if (actor === null) return null;
-  switch (actor.kind) {
-    case 'role':
-      return actor.name;
-    case 'you':
-      return null;
-    case 'mandalia':
-      return null;
-  }
 }
 
 export function lowerFirst(text: string): string {

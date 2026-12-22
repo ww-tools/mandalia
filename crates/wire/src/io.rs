@@ -5,7 +5,7 @@ use std::future::{Future, poll_fn};
 use std::io;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -62,6 +62,7 @@ impl Counter {
         self.used.load(Ordering::Acquire)
     }
 
+    #[cfg(test)]
     pub(crate) fn panics(&self) -> usize {
         self.panics.load(Ordering::Acquire)
     }
@@ -90,6 +91,8 @@ pub(crate) struct ConnState {
     pub(crate) inflight: AtomicUsize,
     /// True once bytes of a request arrived and its head is not complete yet.
     pub(crate) mid_request: AtomicBool,
+    /// Bytes read from the peers of the whole server.
+    pub(crate) received: Arc<AtomicU64>,
 }
 
 /// Wraps a stream: a read that waits too long, and a write that stalls too long, fail with
@@ -142,6 +145,9 @@ impl<T: AsyncRead + Unpin> AsyncRead for Guarded<T> {
         match Pin::new(&mut me.inner).poll_read(cx, buf) {
             Poll::Ready(r) => {
                 me.read_timer = None;
+                me.state
+                    .received
+                    .fetch_add((buf.filled().len() - before) as u64, Ordering::AcqRel);
                 let got = matches!(r, Ok(()))
                     && buf.filled().len() > before
                     && me.state.inflight.load(Ordering::Acquire) == 0;

@@ -91,7 +91,7 @@ impl Tracker {
 
 /// A change of a ticket's `work_failures`, kept so invariant 3 can be checked on a state.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorkFailureChange {
+pub(crate) struct WorkFailureChange {
     pub ticket: TicketId,
     pub from: u32,
     pub to: u32,
@@ -132,7 +132,7 @@ pub struct Hold {
 
 impl Hold {
     /// A hold is bounded when it names an end in the future, or is the person's own pause.
-    pub fn is_bounded(&self, now: Time) -> bool {
+    pub(crate) fn is_bounded(&self, now: Time) -> bool {
         match (&self.reason, self.until) {
             (HoldReason::Paused, _) => true,
             (HoldReason::Injected, _) => false,
@@ -466,7 +466,7 @@ impl State {
     pub fn flakes(&self) -> &[Flake] {
         &self.flakes
     }
-    pub fn finding_classes(&self) -> &[FindingClass] {
+    pub(crate) fn finding_classes(&self) -> &[FindingClass] {
         &self.finding_classes
     }
     pub fn eval_cases(&self) -> &[EvalCase] {
@@ -475,16 +475,16 @@ impl State {
     pub fn spend(&self) -> &[SpendRow] {
         &self.spend
     }
-    pub fn ledger(&self) -> &[WorkFailureChange] {
+    pub(crate) fn ledger(&self) -> &[WorkFailureChange] {
         &self.ledger.0
     }
     /// True when a ticket with no ledger entry is known never to have had a work failure.
-    pub fn ledger_complete(&self) -> bool {
+    pub(crate) fn ledger_complete(&self) -> bool {
         self.ledger_complete.0
     }
 
     /// Stores a gate result, replacing one with the same key (L17).
-    pub fn put_gate_result(&mut self, result: GateResult) {
+    pub(crate) fn put_gate_result(&mut self, result: GateResult) {
         self.tracker
             .0
             .touch(EntityRef::GateResult(result.key.clone()));
@@ -495,7 +495,7 @@ impl State {
     }
 
     /// Stores a verdict, replacing one for the same tree and patch id.
-    pub fn put_verdict(&mut self, verdict: Verdict) {
+    pub(crate) fn put_verdict(&mut self, verdict: Verdict) {
         self.tracker.0.touch(EntityRef::Verdict(
             verdict.tree.clone(),
             verdict.patch_id.clone(),
@@ -508,7 +508,7 @@ impl State {
     }
 
     /// The flake entry for a test, made when absent.
-    pub fn flake_entry(&mut self, project: &ProjectId, test: &TestName) -> &mut Flake {
+    pub(crate) fn flake_entry(&mut self, project: &ProjectId, test: &TestName) -> &mut Flake {
         self.tracker
             .0
             .touch(EntityRef::Flake(project.clone(), test.clone()));
@@ -526,7 +526,7 @@ impl State {
         &mut self.flakes[index]
     }
 
-    pub fn put_finding_class(&mut self, class: FindingClass) {
+    pub(crate) fn put_finding_class(&mut self, class: FindingClass) {
         self.tracker.0.touch(EntityRef::FindingClass(
             class.project.clone(),
             class.class.clone(),
@@ -538,7 +538,7 @@ impl State {
         }
     }
 
-    pub fn push_eval_case(&mut self, case: EvalCase) {
+    pub(crate) fn push_eval_case(&mut self, case: EvalCase) {
         self.tracker
             .0
             .touch(EntityRef::EvalCase(case.ticket.clone(), case.at));
@@ -643,7 +643,7 @@ impl State {
         }
     }
 
-    pub fn wait_for(&self, subject: &WaitSubject) -> Option<&Wait> {
+    pub(crate) fn wait_for(&self, subject: &WaitSubject) -> Option<&Wait> {
         self.waits.values().find(|w| w.subject() == subject)
     }
 
@@ -747,7 +747,7 @@ impl State {
     // -------------------------------------------------------- derived views
 
     /// Derived, never stored: a dependency is not done (a missing one counts as not done).
-    pub fn is_blocked(&self, ticket: &Ticket) -> bool {
+    pub(crate) fn is_blocked(&self, ticket: &Ticket) -> bool {
         ticket
             .deps
             .iter()
@@ -769,12 +769,12 @@ impl State {
 
     /// The live attempt of a step, if any (there is at most one: invariant 1).
     /// The ticket a run works for, when it works for one.
-    pub fn run_ticket(&self, run: &RunId) -> Option<TicketId> {
+    pub(crate) fn run_ticket(&self, run: &RunId) -> Option<TicketId> {
         self.run(run).and_then(|r| r.ticket.clone())
     }
 
     /// The artifact a run's step produced under `name` (the latest one if it was made again).
-    pub fn run_artifact(&self, run: &RunId, name: &str) -> Option<&Artifact> {
+    pub(crate) fn run_artifact(&self, run: &RunId, name: &str) -> Option<&Artifact> {
         self.artifacts
             .values()
             .filter(|a| a.run.as_ref() == Some(run) && a.name == name)
@@ -782,7 +782,7 @@ impl State {
     }
 
     /// The artifacts of a run, one per name.
-    pub fn run_artifacts(&self, run: &RunId) -> Vec<&Artifact> {
+    pub(crate) fn run_artifacts(&self, run: &RunId) -> Vec<&Artifact> {
         let names: std::collections::BTreeSet<&str> = self
             .artifacts
             .values()
@@ -795,7 +795,7 @@ impl State {
             .collect()
     }
 
-    pub fn live_attempt_of(&self, step: &StepId) -> Option<&Attempt> {
+    pub(crate) fn live_attempt_of(&self, step: &StepId) -> Option<&Attempt> {
         self.attempts
             .values()
             .find(|a| &a.step == step && a.is_live())

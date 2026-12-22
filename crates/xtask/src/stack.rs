@@ -19,7 +19,7 @@ const KINDS: [&str; 6] = ["crate", "npm", "image", "toolchain", "engine", "syste
 const CLASSES: [&str; 4] = ["lts", "stable", "pinned", "rolling"];
 
 #[derive(Default)]
-pub struct Options {
+pub(crate) struct Options {
     /// Days since 1970-01-01 of the day the check is run for. The code reads no clock.
     pub today: Option<i64>,
     pub release: bool,
@@ -28,7 +28,7 @@ pub struct Options {
 }
 
 impl Options {
-    pub fn from_args(args: &[String]) -> Result<Options, Vec<String>> {
+    pub(crate) fn from_args(args: &[String]) -> Result<Options, Vec<String>> {
         let mut options = Options {
             release: args.iter().any(|a| a == "--release"),
             ..Options::default()
@@ -55,7 +55,7 @@ impl Options {
 // ---------------------------------------------------------------- dates
 
 /// `YYYY-MM-DD` as days since 1970-01-01, or `None` for anything else.
-pub fn parse_date(text: &str) -> Option<i64> {
+pub(crate) fn parse_date(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
     let digits = |range: std::ops::Range<usize>| {
         bytes
@@ -96,7 +96,7 @@ pub fn parse_date(text: &str) -> Option<i64> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum DateState {
+pub(crate) enum DateState {
     /// More than 60 days away.
     Far,
     /// This many days left; 0 is the day itself, which has not passed yet.
@@ -105,7 +105,7 @@ pub enum DateState {
     Passed(i64),
 }
 
-pub fn date_state(date: i64, today: i64) -> DateState {
+pub(crate) fn date_state(date: i64, today: i64) -> DateState {
     let left = date - today;
     if left < 0 {
         DateState::Passed(-left)
@@ -419,12 +419,12 @@ fn dates(table: &Table, options: &Options, report: &mut Report) {
 // ---------------------------------------------------------------- the tree
 
 /// The files the check reads, by path from the repository root with `/` separators.
-pub struct Tree {
+pub(crate) struct Tree {
     files: BTreeMap<String, String>,
 }
 
 impl Tree {
-    pub fn load(root: &Path) -> Tree {
+    pub(crate) fn load(root: &Path) -> Tree {
         let mut files = BTreeMap::new();
         let mut add = |relative: String| {
             if let Ok(body) = fs::read_to_string(root.join(&relative)) {
@@ -465,11 +465,11 @@ impl Tree {
         Tree { files }
     }
 
-    pub fn get(&self, path: &str) -> Option<&str> {
+    pub(crate) fn get(&self, path: &str) -> Option<&str> {
         self.files.get(path).map(String::as_str)
     }
 
-    pub fn set(&mut self, path: &str, body: &str) {
+    pub(crate) fn set(&mut self, path: &str, body: &str) {
         self.files.insert(path.to_string(), body.to_string());
     }
 }
@@ -1471,13 +1471,13 @@ fn render_doc(table: &Table) -> String {
 // ---------------------------------------------------------------- entry points
 
 #[derive(Default)]
-pub struct Report {
+pub(crate) struct Report {
     pub problems: Vec<String>,
     pub warnings: Vec<String>,
 }
 
 /// Every condition of ADR 0006 section 5, on a tree already read.
-pub fn examine(tree: &Tree, options: &Options) -> Report {
+pub(crate) fn examine(tree: &Tree, options: &Options) -> Report {
     let mut report = Report::default();
     let Some(source) = tree.get("stack.toml") else {
         report.problems.push("stack.toml is missing".to_string());
@@ -1508,7 +1508,7 @@ pub fn examine(tree: &Tree, options: &Options) -> Report {
     report
 }
 
-pub fn run(root: &Path, options: &Options, write: bool) -> Check {
+pub(crate) fn run(root: &Path, options: &Options, write: bool) -> Check {
     let mut tree = Tree::load(root);
     if write {
         let table = parse_table(tree.get("stack.toml").unwrap_or(""))?;
@@ -1529,7 +1529,7 @@ pub fn run(root: &Path, options: &Options, write: bool) -> Check {
 }
 
 /// The advisory ids `cargo audit` may ignore today: accepted, and not past their date.
-pub fn accepted(root: &Path, today: i64) -> Result<Vec<String>, Vec<String>> {
+pub(crate) fn accepted(root: &Path, today: i64) -> Result<Vec<String>, Vec<String>> {
     let tree = Tree::load(root);
     let table = parse_table(tree.get("stack.toml").unwrap_or(""))?;
     Ok(table

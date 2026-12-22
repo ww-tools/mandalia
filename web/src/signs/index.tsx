@@ -23,7 +23,7 @@ export function StuckSign(): React.JSX.Element {
   );
 }
 
-export function TickSign(): React.JSX.Element {
+function TickSign(): React.JSX.Element {
   return (
     <svg aria-hidden="true" focusable="false" className="sign sign--tick" width="18" height="18" viewBox="0 0 18 18" style={base}>
       <path

@@ -60,12 +60,18 @@ struct Assignments {
     assignments: Vec<Value>,
 }
 
+/// One attempt to stop; the other ids it comes with are for people.
+#[derive(Deserialize)]
+struct Named {
+    attempt: String,
+}
+
 #[derive(Deserialize)]
 struct Heartbeat {
     #[serde(default)]
-    cancel: Vec<String>,
+    cancel: Vec<Named>,
     #[serde(default)]
-    unwanted: Vec<String>,
+    unwanted: Vec<Named>,
 }
 
 #[derive(Deserialize)]
@@ -122,9 +128,9 @@ fn parse_assignments(body: &[u8]) -> Result<Vec<Assignment>, Fail> {
 
 fn parse_stop(body: &[u8]) -> Result<Stop, Fail> {
     let found: Heartbeat = decode(body)?;
-    let ids = |list: Vec<String>| {
+    let ids = |list: Vec<Named>| {
         list.iter()
-            .filter_map(|a| AttemptId::parse(a).ok())
+            .filter_map(|a| AttemptId::parse(&a.attempt).ok())
             .collect()
     };
     Ok(Stop {
@@ -211,12 +217,17 @@ impl Kernel {
         self.call(Method::Post, path, body, "application/json", key)
     }
 
-    pub fn register(&self, labels: &[String], capacity: u32) -> Result<String, Fail> {
+    pub(crate) fn register(&self, labels: &[String], capacity: u32) -> Result<String, Fail> {
         let body = json!({ "labels": labels, "capacity": capacity, "modes": ["container"] });
         parse_registered(&self.post("/runner/v1/register", &body, None)?)
     }
 
-    pub fn claim(&self, runner: &str, wait: Duration, key: &str) -> Result<Vec<Assignment>, Fail> {
+    pub(crate) fn claim(
+        &self,
+        runner: &str,
+        wait: Duration,
+        key: &str,
+    ) -> Result<Vec<Assignment>, Fail> {
         let wait = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
         let body = json!({ "runner": runner, "wait_ms": wait });
         parse_assignments(&self.post("/runner/v1/claim", &body, Some(key))?)
@@ -270,14 +281,15 @@ impl Kernel {
         parse_stored(&self.call(Method::Post, &path, bytes, "application/octet-stream", None)?)
     }
 
-    pub fn put_blob(&self, bytes: Vec<u8>) -> Result<String, Fail> {
+    pub(crate) fn put_blob(&self, attempt: AttemptId, bytes: Vec<u8>) -> Result<String, Fail> {
+        let path = format!("/runner/v1/blob?attempt={attempt}");
         let kind = "application/octet-stream";
-        parse_hash(&self.call(Method::Put, "/runner/v1/blob", bytes, kind, None)?)
+        parse_hash(&self.call(Method::Put, &path, bytes, kind, None)?)
     }
 
     /// A file an earlier step stored.
-    pub fn get_blob(&self, hash: &str) -> Result<Vec<u8>, Fail> {
-        let path = format!("/runner/v1/blob/{hash}");
+    pub(crate) fn get_blob(&self, attempt: AttemptId, hash: &str) -> Result<Vec<u8>, Fail> {
+        let path = format!("/runner/v1/blob/{hash}?attempt={attempt}");
         self.call(Method::Get, &path, Vec::new(), "text/plain", None)
     }
 
@@ -393,7 +405,7 @@ mod tests {
     #[test]
     fn odd_names_and_ids_from_the_kernel_are_not_used() {
         assert!(parse_registered(br#"{"runner":"../x"}"#).is_err());
-        let stop = parse_stop(br#"{"cancel":["a-2","x"],"unwanted":["a-3"]}"#).unwrap();
+        let stop = parse_stop(br#"{"cancel":[{"attempt":"a-2","ticket":"APP-1"},{"attempt":"x"}],"unwanted":[{"attempt":"a-3"}]}"#).unwrap();
         assert_eq!(stop.cancel, [AttemptId::new(2)]);
         assert_eq!(stop.unwanted, [AttemptId::new(3)]);
     }

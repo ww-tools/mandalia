@@ -27,11 +27,11 @@ pub struct Measured {
     pub network: Network,
 }
 
-pub fn port_is_free(host: &Host, listen: &str) -> bool {
+pub(crate) fn port_is_free(host: &Host, listen: &str) -> bool {
     host.machine().port_free(listen)
 }
 
-pub fn measure(host: &Host, answers: &Answers, table: &DependencyTable) -> Measured {
+pub(crate) fn measure(host: &Host, answers: &Answers, table: &DependencyTable) -> Measured {
     let machine = host.machine();
     let listen = &answers.instance.listen;
     let port_free = machine.port_free(listen);
@@ -65,7 +65,7 @@ fn amount(id: &str, title: &str, have: Option<u64>, min: u64, want: u64, what: &
             Verdict::Fail,
             format!("{have} MB {what}; at least {min} MB is needed."),
         )
-        .fix(format!("Free up or add {what} space, then check again.")),
+        .fix("Add more, or free some up, then check again."),
         Some(have) if have < want => Check::new(
             id,
             title,

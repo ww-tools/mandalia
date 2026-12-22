@@ -57,7 +57,7 @@ impl Usage {
     }
 
     /// True when no new agent step may start on this account.
-    pub fn is_held(&self, now: Time) -> bool {
+    pub(crate) fn is_held(&self, now: Time) -> bool {
         !self.credential_ok || self.hold_until.is_some_and(|until| until > now)
     }
 }

@@ -2,9 +2,9 @@
 // Pure: no imports, no DOM. The kernel compiles packs in Rust by the same rules;
 // web/themes/README.md states them and web/themes/expected/ holds golden output.
 
-export type Scheme = 'light' | 'dark';
+type Scheme = 'light' | 'dark';
 
-export const COLOR_KEYS = [
+const COLOR_KEYS = [
   'surface_ground',
   'surface_panel',
   'surface_raised',
@@ -19,9 +19,9 @@ export const COLOR_KEYS = [
   'status_danger',
   'status_info',
 ] as const;
-export type ColorKey = (typeof COLOR_KEYS)[number];
+type ColorKey = (typeof COLOR_KEYS)[number];
 
-export interface ThemePack {
+interface ThemePack {
   id: string;
   name: string;
   scheme: Scheme;
@@ -35,9 +35,9 @@ export interface ThemePack {
   copy: Record<string, string>;
 }
 
-export type ProblemKind = 'missing' | 'invalid' | 'contrast';
+type ProblemKind = 'missing' | 'invalid' | 'contrast';
 
-export interface PackProblem {
+interface PackProblem {
   kind: ProblemKind;
   /** The key path, for example `color.ink` or `extra.need`, or `a on b` for a contrast pair. */
   key: string;
@@ -48,7 +48,7 @@ export interface PackProblem {
   required?: number;
 }
 
-export interface ContrastCheck {
+interface ContrastCheck {
   fg: string;
   bg: string;
   role: 'text' | 'boundary';
@@ -110,7 +110,7 @@ function channel(v: number): number {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
 
-export function luminance(c: Rgba): number {
+function luminance(c: Rgba): number {
   return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b);
 }
 
@@ -125,7 +125,7 @@ export function contrastRatio(fg: Rgba, bg: Rgba, under?: Rgba): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-export function round2(n: number): number {
+function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
@@ -146,7 +146,7 @@ const RAISED = 'color.surface_raised';
 const SURFACES = [GROUND, PANEL, RAISED];
 
 /** The checks of spec 05 section 3, then the checks the chosen look adds for its extra colours. */
-export function checkSpecs(extraKeys: readonly string[]): CheckSpec[] {
+function checkSpecs(extraKeys: readonly string[]): CheckSpec[] {
   const out: CheckSpec[] = [];
   for (const bg of SURFACES) {
     out.push({ fg: 'color.ink', bg, role: 'text', required: 4.5 });
@@ -240,7 +240,7 @@ function colour(value: string, path: string, problems: PackProblem[]): string {
 }
 
 /** Reads a parsed TOML document into a pack. Collects every problem; never throws. */
-export function readPack(rawValue: unknown): { pack: ThemePack | null; problems: PackProblem[] } {
+function readPack(rawValue: unknown): { pack: ThemePack | null; problems: PackProblem[] } {
   const problems: PackProblem[] = [];
   if (!isRecord(rawValue)) {
     return { pack: null, problems: [{ kind: 'invalid', key: '', message: 'The pack is not a table.' }] };
@@ -321,7 +321,7 @@ function colourAt(pack: ThemePack, path: string): Rgba {
 }
 
 /** Measures every check of the pack. */
-export function measure(pack: ThemePack): ContrastCheck[] {
+function measure(pack: ThemePack): ContrastCheck[] {
   return checkSpecs(Object.keys(pack.extra)).map((c) => {
     const under = c.under === undefined ? undefined : colourAt(pack, c.under);
     const ratio = contrastRatio(colourAt(pack, c.fg), colourAt(pack, c.bg), under ?? colourAt(pack, GROUND));
@@ -338,7 +338,7 @@ function fmt(n: number): string {
 }
 
 /** The CSS text the kernel serves at /theme/<id>.css. Deterministic; see themes/README.md. */
-export function toCss(pack: ThemePack): string {
+function toCss(pack: ThemePack): string {
   const lines: string[] = [];
   const set = (name: string, value: string): void => {
     lines.push(`  --ui-${name}: ${value};`);

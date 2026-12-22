@@ -158,7 +158,7 @@ impl InOut {
         })
     }
 
-    pub fn mounts(&self) -> Result<Vec<Mount>, Halt> {
+    pub(crate) fn mounts(&self) -> Result<Vec<Mount>, Halt> {
         Ok(vec![
             mount(&format!("{}/in", self.relative), IN, true)?,
             mount(&format!("{}/out", self.relative), OUT, false)?,
@@ -166,7 +166,7 @@ impl InOut {
     }
 
     /// Puts a file under `/in`. The name is one plain name.
-    pub fn put(&self, name: &str, content: &[u8]) -> Result<(), Halt> {
+    pub(crate) fn put(&self, name: &str, content: &[u8]) -> Result<(), Halt> {
         if !plain_name(name) {
             return Err(Halt::engine("a file for the step is not named properly"));
         }
@@ -174,12 +174,12 @@ impl InOut {
     }
 
     /// The files earlier steps produced.
-    pub fn fetch(&self, job: &Job<'_>, files: &[OutputFile]) -> Result<(), Halt> {
+    pub(crate) fn fetch(&self, job: &Job<'_>, files: &[OutputFile]) -> Result<(), Halt> {
         for file in files {
             let bytes = job
                 .shared
                 .kernel
-                .get_blob(&file.blob.to_string())
+                .get_blob(job.task.attempt, &file.blob.to_string())
                 .map_err(|e| {
                     Halt::engine(format!(
                         "the file {} from an earlier step could not be fetched: {e}",

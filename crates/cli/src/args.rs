@@ -1,24 +1,24 @@
 //! The words after a command. No message repeats a word that was not understood: it may be a
 //! secret typed in the wrong place.
 
-pub struct Args {
+pub(crate) struct Args {
     pub list: Vec<String>,
 }
 
 impl Args {
-    pub fn new(list: Vec<String>) -> Args {
+    pub(crate) fn new(list: Vec<String>) -> Args {
         Args { list }
     }
 
     /// Removes a flag and says whether it was there.
-    pub fn flag(&mut self, name: &str) -> bool {
+    pub(crate) fn flag(&mut self, name: &str) -> bool {
         let before = self.list.len();
         self.list.retain(|arg| arg != name);
         self.list.len() != before
     }
 
     /// Removes an option and its value.
-    pub fn option(&mut self, name: &str) -> Result<Option<String>, String> {
+    pub(crate) fn option(&mut self, name: &str) -> Result<Option<String>, String> {
         match self.list.iter().position(|arg| arg == name) {
             None => Ok(None),
             Some(index) if index + 1 < self.list.len() => {
@@ -30,7 +30,7 @@ impl Args {
         }
     }
 
-    pub fn done(&self) -> Result<(), String> {
+    pub(crate) fn done(&self) -> Result<(), String> {
         if self.list.is_empty() {
             Ok(())
         } else {

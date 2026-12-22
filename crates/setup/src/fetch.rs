@@ -13,7 +13,7 @@ const MAX_REDIRECTS: usize = 5;
 const AGENT: &str = concat!("mandalia-setup/", env!("CARGO_PKG_VERSION"));
 
 /// The client every probe, check and download uses.
-pub fn http_client() -> Result<Client, WireError> {
+pub(crate) fn http_client() -> Result<Client, WireError> {
     Client::new(ClientLimits {
         connect: CONNECT,
         total: READ,
@@ -98,7 +98,7 @@ pub fn get(url: &str, headers: &[(&str, &str)]) -> Result<wire::Reply, String> {
 
 /// One GET whose body is read piece by piece. Redirects are followed, up to
 /// five, and no header setup adds is passed on to another place.
-pub fn open_following(url: &str) -> Result<StreamReply, String> {
+pub(crate) fn open_following(url: &str) -> Result<StreamReply, String> {
     let client = http_client().map_err(|e| plain(&e))?;
     let mut place = parse_url(url)?;
     for _ in 0..=MAX_REDIRECTS {

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_FILE: u64 = 32 * 1024 * 1024;
 
-pub fn content_type(path: &Path) -> &'static str {
+pub(crate) fn content_type(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
         "html" => "text/html; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
@@ -25,7 +25,7 @@ pub fn content_type(path: &Path) -> &'static str {
 }
 
 /// `%41` to `A`; `None` for a broken escape or a result that is not text.
-pub fn percent_decode(text: &str) -> Option<String> {
+pub(crate) fn percent_decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;

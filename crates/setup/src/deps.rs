@@ -63,7 +63,7 @@ impl EngineRow {
 
     /// True when a verified installer can be downloaded: an address and the
     /// SHA-256 to check it against.
-    pub fn can_download(&self) -> bool {
+    pub(crate) fn can_download(&self) -> bool {
         !self.installer_url.is_empty() && !self.installer_sha256.is_empty()
     }
 
@@ -110,7 +110,7 @@ pub struct Facts {
     pub package_manager_ok: bool,
 }
 
-pub fn detect(host: &Host, row: &EngineRow) -> Facts {
+pub(crate) fn detect(host: &Host, row: &EngineRow) -> Facts {
     host.machine().engine_facts(row)
 }
 
@@ -129,7 +129,7 @@ fn numbers(version: &str) -> Vec<u64> {
 
 /// True when `found` is `min` or newer. Compares the numbers of each part, so
 /// 26.0.0 is older than 26.1 and 9 is older than 26.
-pub fn version_at_least(found: &str, min: &str) -> bool {
+pub(crate) fn version_at_least(found: &str, min: &str) -> bool {
     let (mut a, mut b) = (numbers(found), numbers(min));
     let len = a.len().max(b.len());
     a.resize(len, 0);
@@ -256,8 +256,17 @@ fn elevated(host: &Host, command: &[String], log: &Log) -> Result<i32, String> {
     host.machine().elevated(program, args, log)
 }
 
+/// True when carrying the plan out ends in a restart.
+pub(crate) fn restarts(plan: &[Action]) -> bool {
+    plan.iter()
+        .any(|action| matches!(action, Action::Restart { .. }))
+}
+
 /// Carries out one plan. Each change is written to the manifest before it is made.
-pub fn execute(
+///
+/// Where a restart will follow, the start at the next sign-in is registered
+/// first: a run stopped after the change and before the restart still comes back.
+pub(crate) fn execute(
     host: &Host,
     row: &EngineRow,
     plan: &[Action],
@@ -270,12 +279,35 @@ pub fn execute(
                 .to_string(),
         );
     }
+    if !restarts(plan) {
+        return carry_out(host, row, plan, manifest, log);
+    }
+    let entry = Entry::ResumeAtLogin {
+        name: RESUME_NAME.to_string(),
+    };
+    manifest.record(host, entry).map_err(|e| e.to_string())?;
+    host.resume_register().map_err(|e| e.to_string())?;
+    let done = carry_out(host, row, plan, manifest, log);
+    match &done {
+        Ok(Executed::RestartNeeded) => log.changed("Registered one start at your next sign-in"),
+        // No restart is coming after all.
+        Ok(Executed::Done) | Err(_) => host.resume_clear().map_err(|e| e.to_string())?,
+    }
+    done
+}
+
+fn carry_out(
+    host: &Host,
+    row: &EngineRow,
+    plan: &[Action],
+    manifest: &mut Manifest,
+    log: &Log,
+) -> Result<Executed, String> {
     let machine = host.machine();
     let temp = machine.temp_dir();
     let record = |manifest: &mut Manifest, entry: Entry| {
         manifest.record(host, entry).map_err(|e| e.to_string())
     };
-    let mut result = Executed::Done;
     for action in plan {
         log.line(action.describe());
         let step = match action {
@@ -356,19 +388,10 @@ pub fn execute(
             }
         };
         if step == Executed::RestartNeeded {
-            result = Executed::RestartNeeded;
-            break;
+            return Ok(Executed::RestartNeeded);
         }
     }
-    if result == Executed::RestartNeeded {
-        let entry = Entry::ResumeAtLogin {
-            name: RESUME_NAME.to_string(),
-        };
-        record(manifest, entry)?;
-        host.resume_register().map_err(|e| e.to_string())?;
-        log.changed("Registered one start at your next sign-in");
-    }
-    Ok(result)
+    Ok(Executed::Done)
 }
 
 /// What proving the engine came to.

@@ -9,7 +9,7 @@ use crate::repo::green;
 use crate::rng::Rng;
 use crate::runner::{Act, Runner, StepKind, kind_of};
 use crate::universe::{self, Shared, lock};
-use domain::command::{Assignment, Command, NewKind, NewProject, NewTicket, Reply, Report};
+use domain::command::{Assignment, Command, NewProject, NewTicket, Reply, Report};
 use domain::invariants;
 use domain::manifest::{Gate, GateNetwork, Manifest};
 use domain::model::effect::EffectState;
@@ -493,15 +493,6 @@ impl World {
         id
     }
 
-    pub fn task(&mut self, project: &ProjectId, title: &str, artifact: &str) -> TicketId {
-        let mut new = NewTicket::change(project.clone(), title, Vec::new());
-        new.kind = NewKind::Task {
-            review: false,
-            artifact: artifact.to_string(),
-        };
-        self.create(new)
-    }
-
     // ------------------------------------------------------------- the tick and effects
 
     /// One tick, five seconds on.
@@ -737,12 +728,6 @@ impl World {
         self.advance(Span::from_secs(30));
         self.tick_now();
         self.play()
-    }
-
-    pub fn rounds(&mut self, n: u32) {
-        for _ in 0..n {
-            self.round();
-        }
     }
 
     /// Plays rounds until `done` is true; fails with the seed when `limit` rounds are not enough.

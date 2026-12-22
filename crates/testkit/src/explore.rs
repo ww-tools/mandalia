@@ -59,6 +59,7 @@ pub struct Trace<S, L> {
 }
 
 impl<S: Debug, L: Debug> Trace<S, L> {
+    #[cfg(test)]
     /// The labels only, in order.
     pub fn labels(&self) -> Vec<&L> {
         self.steps.iter().map(|(l, _)| l).collect()

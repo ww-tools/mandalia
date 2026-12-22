@@ -3,7 +3,7 @@
 import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-export type Look = {
+type Look = {
   colours?: string;
   light?: 'system' | 'day' | 'lamplight';
   typefaces?: 'averia' | 'alegreya' | 'clear' | 'round' | 'system';
@@ -117,15 +117,8 @@ export async function layoutProblems(page: Page): Promise<LayoutProblems> {
   });
 }
 
-export function nothingWrong(p: LayoutProblems): void {
-  expect(p.small, 'controls under 44 px tall').toEqual([]);
-  expect(p.clipped, 'text cut off inside its box').toEqual([]);
-  expect(p.overlapping, 'controls drawn over each other').toEqual([]);
-  expect(p.overflowX, 'the page scrolls sideways').toBe(false);
-}
-
 /** The views a person can reach, as routes. `{run}` is filled in with a real run id by `mainRoutes`. */
-export const SETTINGS_SECTIONS = ['general', 'folders', 'ai_provider', 'agents', 'code_host', 'spending', 'automation', 'workers', 'look', 'modules', 'backups', 'history', 'advanced', 'about'] as const;
+const SETTINGS_SECTIONS = ['general', 'folders', 'ai_provider', 'agents', 'code_host', 'spending', 'automation', 'workers', 'look', 'modules', 'backups', 'history', 'advanced', 'about'] as const;
 
 export async function mainRoutes(page: Page): Promise<string[]> {
   const runs = (await (await page.request.get('/api/v1/runs?limit=5')).json()) as { items: { id: string }[] };

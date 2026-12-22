@@ -247,7 +247,7 @@ pub static BLOCKS: &[Block] = &[
     },
 ];
 
-pub static LAYOUT: &[Part] = &[
+pub(crate) static LAYOUT: &[Part] = &[
     Part::Table(
         "",
         "The version of this file's layout. A file from a newer version is refused.",

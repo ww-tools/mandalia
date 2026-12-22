@@ -2,7 +2,7 @@
 import type { Money, Personal } from '../api/types.ts';
 import { t } from '../words/index.ts';
 
-export type Formats = Personal['formats'];
+type Formats = Personal['formats'];
 
 export function formatTime(iso: string, formats: Formats): string {
   const d = new Date(iso);

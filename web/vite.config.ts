@@ -18,5 +18,8 @@ export default defineConfig({
     css: false,
     restoreMocks: true,
     testTimeout: 15000,
+    // One worker for each processor core does not fit in the memory of a small machine, or
+    // beside another build: the pages then run into the time limit above.
+    maxWorkers: 6,
   },
 });

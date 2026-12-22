@@ -96,7 +96,7 @@ function Page(): React.JSX.Element {
   );
 }
 
-export interface AppProps {
+interface AppProps {
   client?: ApiClient;
   source?: LocationSource;
   /** Replace the route list, for tests of one view. */

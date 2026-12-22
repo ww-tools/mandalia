@@ -94,7 +94,7 @@ pub fn sentence(kind: &str) -> String {
     text.to_string()
 }
 
-pub fn money(amount: Micros) -> Money {
+pub(crate) fn money(amount: Micros) -> Money {
     Money {
         amount: amount.micros() as f64 / 1_000_000.0,
         currency: "USD".to_string(),
@@ -105,7 +105,7 @@ pub fn time(at: Time) -> String {
     at.to_rfc3339()
 }
 
-pub fn role_title(role: Role) -> String {
+pub(crate) fn role_title(role: Role) -> String {
     static TITLES: OnceLock<Vec<(String, String)>> = OnceLock::new();
     let id = format!("{role:?}").to_lowercase();
     TITLES
@@ -126,7 +126,7 @@ pub fn you() -> Actor {
     }
 }
 
-pub fn product() -> Actor {
+pub(crate) fn product() -> Actor {
     Actor {
         kind: names::PRODUCT.to_string(),
         role: None,
@@ -134,7 +134,7 @@ pub fn product() -> Actor {
     }
 }
 
-pub fn role_actor(role: Role) -> Actor {
+pub(crate) fn role_actor(role: Role) -> Actor {
     Actor {
         kind: "role".to_string(),
         role: Some(format!("{role:?}").to_lowercase()),
@@ -158,7 +158,7 @@ pub fn actor(state: &State, by: &By) -> Actor {
 }
 
 /// The events about any of `streams`, newest first, at most `limit`.
-pub fn events_of(
+pub(crate) fn events_of(
     app: &App,
     streams: Vec<String>,
     limit: usize,
@@ -195,7 +195,7 @@ fn current_step<'a>(state: &'a State, ticket: &Ticket) -> Option<&'a Step> {
 }
 
 /// The approval of the ticket's run that waits for the person.
-pub fn waiting_approval<'a>(state: &'a State, ticket: &Ticket) -> Option<&'a Step> {
+pub(crate) fn waiting_approval<'a>(state: &'a State, ticket: &Ticket) -> Option<&'a Step> {
     let run = state.run(ticket.run.as_ref()?)?;
     run.steps
         .iter()
@@ -233,7 +233,7 @@ pub fn stage(state: &State, ticket: &Ticket) -> &'static str {
     }
 }
 
-pub const STAGES: [&str; 8] = [
+pub(crate) const STAGES: [&str; 8] = [
     "asked",
     "writing",
     "checking",
@@ -313,7 +313,7 @@ pub fn summary(app: &App, state: &State, ticket: &Ticket) -> Result<TicketSummar
     })
 }
 
-pub fn attempt_state(attempt: &Attempt) -> &'static str {
+pub(crate) fn attempt_state(attempt: &Attempt) -> &'static str {
     match attempt.outcome() {
         None => "running",
         Some(Outcome::Ok) => "succeeded",
@@ -400,7 +400,7 @@ fn criteria(ticket: &Ticket) -> Vec<CriterionResult> {
 }
 
 /// The request that takes `ticket` back, when one was filed.
-pub fn revert_of<'a>(state: &'a State, ticket: &Ticket) -> Option<&'a Ticket> {
+pub(crate) fn revert_of<'a>(state: &'a State, ticket: &Ticket) -> Option<&'a Ticket> {
     let title = undo_title(ticket);
     state.tickets().values().find(|t| {
         t.discovered_from.as_ref() == Some(&ticket.id)
@@ -409,7 +409,7 @@ pub fn revert_of<'a>(state: &'a State, ticket: &Ticket) -> Option<&'a Ticket> {
     })
 }
 
-pub fn undo_title(ticket: &Ticket) -> String {
+pub(crate) fn undo_title(ticket: &Ticket) -> String {
     format!("Undo: {}", ticket.title)
         .chars()
         .take(200)
@@ -541,11 +541,11 @@ pub fn detail(app: &App, state: &State, ticket: &Ticket) -> Result<TicketDetail,
     })
 }
 
-pub fn run_state(state: RunState) -> String {
+pub(crate) fn run_state(state: RunState) -> String {
     format!("{state:?}").to_lowercase()
 }
 
-pub fn pipeline_name(pipeline: &PipelineRef) -> String {
+pub(crate) fn pipeline_name(pipeline: &PipelineRef) -> String {
     match pipeline {
         PipelineRef::Change => "change".to_string(),
         PipelineRef::Task => "task".to_string(),
@@ -553,7 +553,7 @@ pub fn pipeline_name(pipeline: &PipelineRef) -> String {
     }
 }
 
-pub fn run_summary(run: &Run) -> RunSummary {
+pub(crate) fn run_summary(run: &Run) -> RunSummary {
     RunSummary {
         id: run.id.to_string(),
         project: run.project.to_string(),
@@ -565,7 +565,7 @@ pub fn run_summary(run: &Run) -> RunSummary {
     }
 }
 
-pub fn step_summary(run: &Run, step: &Step) -> StepSummary {
+pub(crate) fn step_summary(run: &Run, step: &Step) -> StepSummary {
     let executor = match step.executor() {
         Executor::Agent(role) => format!("{role:?}").to_lowercase(),
         other @ (Executor::Command

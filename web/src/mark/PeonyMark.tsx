@@ -49,7 +49,7 @@ function Drawn({ drawing, filterId, wash }: { drawing: MarkDrawing; filterId: st
   );
 }
 
-export interface PeonyMarkProps {
+interface PeonyMarkProps {
   /** Width and height in pixels. */
   size?: number;
   /** Force a drawing; by default A1, and the small fallback below SMALL_BELOW_PX. */

@@ -243,7 +243,7 @@ impl Cron {
 
     /// The first firing strictly after `after`, or `None` if the expression never
     /// fires in the next nine years (for example the 31st of February).
-    pub fn next_after(&self, after: Time, zone: Zone) -> Option<Time> {
+    pub(crate) fn next_after(&self, after: Time, zone: Zone) -> Option<Time> {
         let offset = zone.offset().millis();
         let local_minute = after.millis().saturating_add(offset).div_euclid(60_000) + 1;
         let first_day = local_minute.div_euclid(1_440);

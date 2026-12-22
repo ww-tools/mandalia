@@ -204,7 +204,7 @@ impl VerifyFacts {
     /// A gate that failed only on quarantined tests passes (spec 04 section 4: a flaky test
     /// with a ticket open is quarantined until the ticket closes). A test the change itself
     /// added or changed is never excused: it is the change's own.
-    pub fn excuse(&mut self, quarantined: &[TestName]) {
+    pub(crate) fn excuse(&mut self, quarantined: &[TestName]) {
         let own: Vec<TestName> = self
             .diff
             .as_ref()

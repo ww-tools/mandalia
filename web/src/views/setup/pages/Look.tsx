@@ -53,7 +53,7 @@ function OptionButton({ pressed, onPick, children, wide = false }: { pressed: bo
   );
 }
 
-export function Preview({ look }: { look: Look }): React.JSX.Element {
+function Preview({ look }: { look: Look }): React.JSX.Element {
   const { t } = useWords();
   const small = look.text_size === 'large' || look.text_size === 'largest';
   return (

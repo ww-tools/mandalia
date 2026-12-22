@@ -110,6 +110,22 @@ impl Git {
         })
     }
 
+    /// [`Git::text`] for a command that writes a commit: it is dated `seconds`, so that the
+    /// same parts always give the same commit.
+    pub(crate) fn text_dated(&self, args: &[&str], seconds: u64) -> Result<String, AdapterError> {
+        let mut command = Git::command();
+        let when = format!("@{seconds} +0000");
+        command.env("GIT_AUTHOR_DATE", &when);
+        command.env("GIT_COMMITTER_DATE", &when);
+        command.args(args);
+        let done = proc::run(command, Vec::new(), self.limit, OUTPUT_CAP)
+            .map_err(|_| unavailable("git could not be run"))?;
+        match done.code {
+            Some(0) => Ok(String::from_utf8_lossy(&done.stdout).trim().to_string()),
+            Some(_) | None => Err(failed(&done)),
+        }
+    }
+
     /// Runs git, expecting success, and returns what it printed.
     pub fn bytes(&self, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, AdapterError> {
         let done = self.any(args, input)?;

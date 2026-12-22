@@ -11,7 +11,7 @@ use crate::views::time;
 use config::{Change, Personal};
 use serde_json::{Map, Value};
 
-pub const PERSONAL_FILE: &str = "personal.toml";
+pub(crate) const PERSONAL_FILE: &str = "personal.toml";
 
 fn values(version: u64, effective: &Effective) -> ConfigValues {
     ConfigValues {
@@ -88,7 +88,7 @@ pub fn history(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     page(call, items)
 }
 
-pub fn restore(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn restore(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     let version: u64 = call
         .param("version")
         .parse()
@@ -149,7 +149,7 @@ fn personal_changes(body: PersonalPatchBody) -> Result<Vec<Change>, ApiError> {
     Ok(changes)
 }
 
-pub fn patch_personal(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn patch_personal(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     let changes = personal_changes(call.json()?)?;
     let _held = app.files();
     let mut text = personal_text(app)?;

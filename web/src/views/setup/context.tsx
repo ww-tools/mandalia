@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { createWizardClient } from './client.ts';
 import type { WizardApi } from './client.ts';
 
-export interface WizardEnv {
+interface WizardEnv {
   client: WizardApi;
   /** How long to wait between looks at a running step, in milliseconds. */
   pollMs: number;

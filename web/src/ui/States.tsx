@@ -5,7 +5,7 @@ import { toApiError } from '../api/errors.ts';
 import { useWords } from '../words/index.ts';
 import { Button } from './Button.tsx';
 
-export interface EmptyStateProps {
+interface EmptyStateProps {
   /** One sentence that says what is missing and what to do first. */
   sentence: string;
   /** The one button for it. */
@@ -26,9 +26,9 @@ export function EmptyState({ sentence, action, children }: EmptyStateProps): Rea
   );
 }
 
-export type FixHandlers = Partial<Record<FixAction, () => void>>;
+type FixHandlers = Partial<Record<FixAction, () => void>>;
 
-export interface ErrorStateProps {
+interface ErrorStateProps {
   /** An ApiRequestError, or anything thrown: unknown things are shown as "unexpected". */
   error: unknown;
   /** The fix for `retry` and `reload` when no specific handler is given. */

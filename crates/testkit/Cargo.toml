@@ -9,13 +9,14 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+
+# The simulation is built only for the tests; only `explore` is offered to others (the models).
+[dev-dependencies]
 domain = { workspace = true, features = ["test-hooks"] }
 store = { workspace = true, features = ["test-hooks"] }
 engine = { workspace = true, features = ["test-hooks"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-
-[dev-dependencies]
 proptest = { workspace = true }
 
 [[test]]

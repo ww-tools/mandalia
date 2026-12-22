@@ -24,7 +24,7 @@ const ON_TIME: Span = Span::from_minutes(1);
 const MAX_LOOKED_AT: u32 = 10_000;
 
 /// Phase 5, schedules: every due firing becomes a run, a ticket, or a recorded skip.
-pub fn fire_due(state: &mut State, now: Time) {
+pub(crate) fn fire_due(state: &mut State, now: Time) {
     let ids: Vec<ScheduleId> = state.schedules().keys().cloned().collect();
     for id in ids {
         if let Some(schedule) = state.schedule(&id).cloned()

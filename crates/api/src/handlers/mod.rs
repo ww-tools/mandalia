@@ -1,14 +1,15 @@
 //! The handlers, one file per group of routes.
 
-pub mod care;
+pub(crate) mod care;
 pub mod config;
-pub mod insight;
+pub mod git;
+pub(crate) mod insight;
 pub mod needs;
-pub mod ops;
+pub(crate) mod ops;
 pub mod projects;
 pub mod secrets;
 pub mod setup;
-pub mod system;
+pub(crate) mod system;
 pub mod tickets;
 pub mod work;
 pub mod worker;
@@ -52,6 +53,6 @@ pub fn page<T: Serialize>(call: &Call, mut items: Vec<(String, T)>) -> Result<An
 }
 
 /// A sort key that puts the larger number first.
-pub fn newest_first(number: u64) -> String {
+pub(crate) fn newest_first(number: u64) -> String {
     format!("{:020}", u64::MAX - number)
 }

@@ -27,7 +27,7 @@ pub fn runs(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     page(call, items)
 }
 
-pub fn run_detail(state: &State, run: &Run) -> RunDetail {
+pub(crate) fn run_detail(state: &State, run: &Run) -> RunDetail {
     let s = run_summary(run);
     RunDetail {
         id: s.id,
@@ -59,7 +59,7 @@ pub fn run(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
 }
 
 /// Submits a `StartRun` and shows the run it made.
-pub fn start_run(
+pub(crate) fn start_run(
     app: &App,
     call: &mut Call,
     project: ProjectId,

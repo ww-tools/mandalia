@@ -125,8 +125,9 @@ pub enum Peer {
 }
 
 impl Peer {
+    #[cfg(test)]
     /// True for a loopback address or a local socket.
-    pub fn is_local(&self) -> bool {
+    pub(crate) fn is_local(&self) -> bool {
         match self {
             Self::Tcp(a) => a.ip().to_canonical().is_loopback(),
             Self::Local => true,
@@ -134,7 +135,8 @@ impl Peer {
     }
 }
 
-/// One request, whole. The body is already read and within the limit.
+/// One request, whole. The body is already read and within the limit; for
+/// [`Handler::admit`] it is empty, because nothing of it has been read yet.
 #[derive(Clone, Debug)]
 pub struct Request {
     pub method: Method,
@@ -234,8 +236,28 @@ impl Upstream {
     }
 }
 
+/// What is done with a request whose head has arrived and whose body has not been read.
+pub enum Admission {
+    /// Read the body, within the server's limit, and give the request to [`Handler::handle`].
+    Handle,
+    /// Read a body of at most `body_limit` bytes (never more than the server's limit) and give
+    /// the whole request to `then`, which holds whatever was decided from the head.
+    Read { body_limit: usize, then: Answering },
+    /// Answer now. The body is not read, and a request that has one ends the connection.
+    Refuse(Response),
+}
+
+/// The rest of the answer to an admitted request.
+pub type Answering = Box<dyn FnOnce(Request) -> Response + Send>;
+
 /// Where a handler is called from.
 pub trait Handler: Send + Sync + 'static {
+    /// Looks at the head of a request (method, path, query, headers and peer; the body is empty)
+    /// before anything of its body is read. Runs on a worker thread and may block.
+    fn admit(&self, _head: &Request) -> Admission {
+        Admission::Handle
+    }
+
     /// Answers one request. Runs on a worker thread and may block.
     fn handle(&self, request: Request) -> Response;
 }

@@ -21,7 +21,7 @@ use std::time::Duration;
 use wire::{Client, ClientLimits, Method, Outgoing, Target};
 
 /// The interface version every call is made under, and the oldest engine accepted.
-pub const API_VERSION: (u32, u32) = (1, 45);
+pub(crate) const API_VERSION: (u32, u32) = (1, 45);
 
 /// Why a call to the engine did not work. The text is for a person.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,8 +126,9 @@ pub struct Exit {
     pub error: Option<String>,
 }
 
+#[cfg(all(test, unix))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ImageInfo {
+pub(crate) struct ImageInfo {
     pub id: ImageId,
     pub os: String,
     pub architecture: String,
@@ -183,6 +184,7 @@ struct Waited {
     error: Option<WaitError>,
 }
 
+#[cfg(all(test, unix))]
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Image {
@@ -383,7 +385,8 @@ impl ContainerEngine {
         }
     }
 
-    pub fn inspect_image(&self, image: &ImageId) -> Result<ImageInfo, ContainerError> {
+    #[cfg(all(test, unix))]
+    pub(crate) fn inspect_image(&self, image: &ImageId) -> Result<ImageInfo, ContainerError> {
         let path = format!("/images/{}/json", image.as_str());
         let (_, body) = self.call(Method::Get, &path, None, &[200])?;
         let found: Image = decode(&body, "an image")?;

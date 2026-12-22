@@ -213,16 +213,18 @@ pub fn differences(a: &State, b: &State) -> Vec<String> {
     out
 }
 
+#[cfg(test)]
 /// The result of replaying a log and checking it against the state the engine had.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Comparison {
+pub(crate) struct Comparison {
     pub identical: bool,
     /// The rows that differ, when they do.
     pub differences: Vec<String>,
 }
 
+#[cfg(test)]
 /// Replays `rows` from `start` and compares the result with `expected`, byte for byte.
-pub fn replay_and_compare(
+pub(crate) fn replay_and_compare(
     start: State,
     rows: &[ReplayRow],
     expected: &State,

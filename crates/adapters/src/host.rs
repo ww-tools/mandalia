@@ -5,8 +5,8 @@ use crate::workspace::Workspaces;
 use domain::types::{CommitSha, ProjectId, ServiceId, TicketId};
 use engine::{AdapterError, Host};
 
-pub const SERVICES_NOT_BUILT: &str = "Keeping services running is not built yet.";
-pub const MODULES_NOT_BUILT: &str = "Add-ons are not built yet.";
+pub(crate) const SERVICES_NOT_BUILT: &str = "Keeping services running is not built yet.";
+pub(crate) const MODULES_NOT_BUILT: &str = "Add-ons are not built yet.";
 
 #[derive(Debug)]
 pub struct LocalHost {

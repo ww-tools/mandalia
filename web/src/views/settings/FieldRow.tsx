@@ -24,13 +24,13 @@ function asValue(v: unknown): ConfigValue {
   return null;
 }
 
-export function personalValue(p: Personal, key: string): ConfigValue {
+function personalValue(p: Personal, key: string): ConfigValue {
   const [group, name] = split(key);
   const g = (p as unknown as Record<string, Record<string, unknown> | undefined>)[group];
   return asValue(g?.[name]);
 }
 
-export function personalPatch(key: string, value: ConfigValue): PersonalPatch {
+function personalPatch(key: string, value: ConfigValue): PersonalPatch {
   const [group, name] = split(key);
   return { [group]: { [name]: value } };
 }

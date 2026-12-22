@@ -278,7 +278,7 @@ impl Manifest {
     }
 
     /// The gates a stage runs. A manifest without `merge` gates merges on its `full` gates.
-    pub fn stage_gates(&self, stage: GateStage) -> Vec<&Gate> {
+    pub(crate) fn stage_gates(&self, stage: GateStage) -> Vec<&Gate> {
         let own: Vec<&Gate> = self.gates.iter().filter(|g| g.stage == stage).collect();
         if stage == GateStage::Merge && own.is_empty() {
             return self

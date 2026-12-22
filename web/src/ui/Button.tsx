@@ -1,8 +1,8 @@
 import type { ButtonHTMLAttributes } from 'react';
 
-export type ButtonVariant = 'main' | 'second' | 'text';
+type ButtonVariant = 'main' | 'second' | 'text';
 
-export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'className'> {
+interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'className'> {
   /** main: the fill of the button colour; second: a soft tint of the surface; text: no fill, drawn underline. */
   variant?: ButtonVariant;
   /** A second button on the pink needs-you box has its own tint. */

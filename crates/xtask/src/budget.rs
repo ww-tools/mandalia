@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Measure {
+pub(crate) struct Measure {
     pub lines: i64,
     pub branches: i64,
     pub public: i64,
@@ -28,7 +28,7 @@ const PUBLIC_WORDS: [&str; 8] = [
     "pub static ",
 ];
 
-pub fn measure_text(text: &str) -> Measure {
+pub(crate) fn measure_text(text: &str) -> Measure {
     let mut m = Measure::default();
     let mut depth: i64 = 0;
     let mut open_fn: Option<(i64, i64)> = None;
@@ -79,7 +79,7 @@ fn measure_crate(dir: &Path) -> Result<Measure, Vec<String>> {
     Ok(total)
 }
 
-pub fn measure_all(root: &Path) -> Result<BTreeMap<String, Measure>, Vec<String>> {
+pub(crate) fn measure_all(root: &Path) -> Result<BTreeMap<String, Measure>, Vec<String>> {
     let mut all = BTreeMap::new();
     let crates = root.join("crates");
     let mut dirs: Vec<_> = fs::read_dir(&crates)
@@ -99,7 +99,7 @@ pub fn measure_all(root: &Path) -> Result<BTreeMap<String, Measure>, Vec<String>
     Ok(all)
 }
 
-pub fn run(root: &Path, update: bool) -> Check {
+pub(crate) fn run(root: &Path, update: bool) -> Check {
     let measured = measure_all(root)?;
     let path = root.join("budget.toml");
     let old: toml::Table = fs::read_to_string(&path)

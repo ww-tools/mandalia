@@ -176,7 +176,7 @@ pub enum D {
 }
 
 /// Millionths of a currency unit in one unit.
-pub const MICROS: i64 = 1_000_000;
+pub(crate) const MICROS: i64 = 1_000_000;
 
 impl D {
     /// The default as a stored value; `None` when the key has no default.
@@ -277,7 +277,7 @@ impl Def {
         )
     }
 
-    pub const fn advanced(self) -> Def {
+    pub(crate) const fn advanced(self) -> Def {
         Def {
             level: Level::Advanced,
             ..self
@@ -291,7 +291,7 @@ impl Def {
         }
     }
 
-    pub const fn danger(self, consequence: &'static str) -> Def {
+    pub(crate) const fn danger(self, consequence: &'static str) -> Def {
         Def {
             dangerous: Some(consequence),
             ..self
@@ -312,7 +312,7 @@ impl Def {
         }
     }
 
-    pub const fn required_unless_scripted(self) -> Def {
+    pub(crate) const fn required_unless_scripted(self) -> Def {
         Def {
             need: Need::UnlessScripted,
             ..self
@@ -386,7 +386,7 @@ pub enum Target {
 }
 
 impl Schema {
-    pub fn all_defs(&self) -> impl Iterator<Item = &'static Def> + use<> {
+    pub(crate) fn all_defs(&self) -> impl Iterator<Item = &'static Def> + use<> {
         let defs: &'static [Def] = self.defs;
         let blocks: &'static [Block] = self.blocks;
         defs.iter()

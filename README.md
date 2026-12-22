@@ -152,11 +152,18 @@ closes.
 To remove everything the build left in Docker:
 
 ```powershell
-docker image rm mandalia-build rust:1-bookworm
+docker image rm mandalia-toolchain
 ```
 
 ```powershell
-docker volume rm mandalia-build-target mandalia-build-cargo
+docker volume rm mandalia-build-target mandalia-build-cargo mandalia-advisory-db
+docker volume rm mandalia-web-node-modules mandalia-web-npm-cache
+```
+
+Builders that ran their tests beside each other may also have left these build caches:
+
+```powershell
+docker volume rm mandalia-build-target-run mandalia-build-target-setup
 ```
 
 ## Layout

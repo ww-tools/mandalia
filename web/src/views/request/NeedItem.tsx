@@ -12,7 +12,7 @@ import { useWords } from '../../words/index.ts';
 
 type Mode = 'choices' | 'approval_note' | 'stuck_change' | 'stuck_cancel';
 
-export interface NeedItemProps {
+interface NeedItemProps {
   item: NeedsYouItem;
   /** Called after the kernel accepted the answer, so the page can read its list again. */
   onResolved: () => void;

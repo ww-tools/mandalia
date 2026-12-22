@@ -17,7 +17,7 @@ function valuesOf(k: MockKernel): ConfigPatchResponse {
   return { version: c.version, values: { ...c.values }, locked: { ...c.locked }, fingerprint: `f${c.version.toString(16).padStart(11, '3')}`, restart_needed: [...restartKeys(k)] };
 }
 
-export function mergePersonalPatch(base: Personal, patch: PersonalPatch): Personal {
+function mergePersonalPatch(base: Personal, patch: PersonalPatch): Personal {
   return {
     you: { ...base.you, ...patch.you },
     look: { ...base.look, ...patch.look },

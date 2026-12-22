@@ -27,7 +27,7 @@ fn usage(cmd: &Cmd) -> String {
 }
 
 /// The commands whose name is `words` or starts with it.
-pub fn matching(words: &str) -> Vec<&'static Cmd> {
+pub(crate) fn matching(words: &str) -> Vec<&'static Cmd> {
     let exact: Vec<&Cmd> = COMMANDS.iter().filter(|c| c.name == words).collect();
     if !exact.is_empty() {
         return exact;
@@ -39,7 +39,7 @@ pub fn matching(words: &str) -> Vec<&'static Cmd> {
         .collect()
 }
 
-pub fn overview() -> String {
+pub(crate) fn overview() -> String {
     let width = COMMANDS.iter().map(|c| usage(c).len()).max().unwrap_or(0);
     let mut text = format!("{HEAD}\n\n");
     for cmd in COMMANDS {
@@ -50,7 +50,7 @@ pub fn overview() -> String {
     text
 }
 
-pub fn of(cmd: &Cmd) -> String {
+pub(crate) fn of(cmd: &Cmd) -> String {
     let mut text = format!("{}\n  {}\n", usage(cmd), cmd.about);
     for option in cmd.options {
         let name = format!("{} {}", option.name, option.value);
@@ -70,7 +70,7 @@ fn route_control(method: &str, path: &str) -> (Option<&'static str>, Option<&'st
 }
 
 /// The control of the app that does what a command does, or the reason there is none.
-pub fn control(cmd: &Cmd) -> (Option<&'static str>, Option<&'static str>) {
+pub(crate) fn control(cmd: &Cmd) -> (Option<&'static str>, Option<&'static str>) {
     let reach = match cmd.run {
         Run::Api(method, path, ..) => Reach::Route(method, path),
         Run::Local(_, reach) => reach,
@@ -83,7 +83,7 @@ pub fn control(cmd: &Cmd) -> (Option<&'static str>, Option<&'static str>) {
 }
 
 /// Every action of the interface and every command, with the app control for each.
-pub fn parity() -> Vec<Value> {
+pub(crate) fn parity() -> Vec<Value> {
     let interface = api::parity_rows()
         .into_iter()
         .map(|r| json!(r))

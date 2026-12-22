@@ -1,12 +1,12 @@
 import { useRef } from 'react';
 import type { KeyboardEvent } from 'react';
 
-export interface TabItem {
+interface TabItem {
   id: string;
   label: string;
 }
 
-export interface TabsProps {
+interface TabsProps {
   /** Names the group of buttons for assistive technology. */
   label: string;
   items: readonly TabItem[];

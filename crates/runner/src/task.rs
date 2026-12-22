@@ -3,9 +3,10 @@
 use crate::deliver::{self, Outcome};
 use crate::protocol::Progress;
 use crate::sandbox::Halt;
-use crate::{Shared, agent, checks, lock, note, verify};
+use crate::{Backoff, Shared, agent, checks, lock, note, pause, verify};
 use domain::command::{Assignment, CommandWork, Report, Work, WorkspaceSpec};
 use domain::types::{AttemptId, TicketId};
+use engine::AdapterError;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
@@ -17,6 +18,8 @@ const GIVE_UP: u8 = 2;
 /// What the other threads see of one attempt.
 pub(crate) struct Task {
     pub attempt: AttemptId,
+    /// The ids this attempt goes by in every line about it.
+    pub about: String,
     pub spool: PathBuf,
     stop: AtomicU8,
     /// Bytes of output so far.
@@ -32,9 +35,10 @@ pub(crate) struct Task {
 }
 
 impl Task {
-    pub fn new(data_root: &Path, attempt: AttemptId) -> Task {
+    pub fn new(data_root: &Path, attempt: AttemptId, about: String) -> Task {
         Task {
             attempt,
+            about,
             spool: deliver::folder(data_root, attempt),
             stop: AtomicU8::new(0),
             log_bytes: AtomicU64::new(0),
@@ -45,27 +49,27 @@ impl Task {
         }
     }
 
-    pub fn log_file(&self) -> PathBuf {
+    pub(crate) fn log_file(&self) -> PathBuf {
         self.spool.join("log")
     }
 
     /// The kernel does not want this attempt any more: stop it and say nothing.
-    pub fn unwanted(&self) {
+    pub(crate) fn unwanted(&self) {
         // A step that has ended is only being delivered; the kernel's answer settles it.
         if !self.over.load(Ordering::SeqCst) {
             self.stop.fetch_max(UNWANTED, Ordering::SeqCst);
         }
     }
 
-    pub fn give_up(&self) {
+    pub(crate) fn give_up(&self) {
         self.stop.fetch_max(GIVE_UP, Ordering::SeqCst);
     }
 
-    pub fn stopped(&self) -> bool {
+    pub(crate) fn stopped(&self) -> bool {
         self.stop.load(Ordering::SeqCst) != 0
     }
 
-    pub fn progress(&self) -> Progress {
+    pub(crate) fn progress(&self) -> Progress {
         let changed = self.changed.load(Ordering::SeqCst);
         Progress {
             attempt: self.attempt,
@@ -92,7 +96,7 @@ pub(crate) struct Job<'a> {
 }
 
 impl Job<'_> {
-    pub fn silence(&self) -> Duration {
+    pub(crate) fn silence(&self) -> Duration {
         let millis = self.assignment.no_progress_timeout.millis();
         Duration::from_millis(u64::try_from(millis).unwrap_or(0))
     }
@@ -105,9 +109,21 @@ impl Job<'_> {
     }
 }
 
+/// The ids of an assignment, as they are written in a line about it.
+pub(crate) fn about(one: &Assignment) -> String {
+    let mut text = format!("attempt={} step={} run={}", one.attempt, one.step, one.run);
+    if let Some(ticket) = &one.ticket {
+        text.push_str(&format!(" ticket={ticket}"));
+    }
+    text
+}
+
 pub(crate) fn carry_out(shared: &Arc<Shared>, task: &Arc<Task>, assignment: &Assignment) {
     if let Err(e) = std::fs::create_dir_all(&task.spool) {
-        note(&format!("no room to keep the record of a step: {e}"));
+        note(&format!(
+            "no room to keep the record of a step: {e} {}",
+            task.about
+        ));
         return;
     }
     let shipper = deliver::follow(shared, task);
@@ -140,7 +156,7 @@ pub(crate) fn carry_out(shared: &Arc<Shared>, task: &Arc<Task>, assignment: &Ass
     let _ = shipper.join();
     match kept {
         Some(Ok(())) => deliver::send(shared, task),
-        Some(Err(e)) => note(&format!("the result could not be kept: {e}")),
+        Some(Err(e)) => note(&format!("the result could not be kept: {e} {}", task.about)),
         None => {
             let _ = std::fs::remove_dir_all(&task.spool);
         }
@@ -167,6 +183,12 @@ fn alone_on_ticket(job: &Job<'_>) -> Result<Outcome, Halt> {
         }
     };
     remove_strays(job, ticket)?;
+    // A worker of its own starts each step from what the kernel holds now.
+    if let Some(remote) = &job.shared.remote {
+        asked_of_the_kernel(job, "the code waits", || {
+            remote.sync(&job.assignment.project, ticket)
+        })?;
+    }
     perform(job)
 }
 
@@ -249,12 +271,64 @@ fn command(job: &Job<'_>, work: &CommandWork) -> Result<Outcome, Halt> {
     })
 }
 
-/// The branch goes into the project's repository. Only when no container has the workspace.
+/// The branch goes into the project's repository, and from a worker of its own on to the
+/// kernel's. Only when no container has the workspace.
 pub(crate) fn hand_over(job: &Job<'_>) -> Result<Option<domain::command::Head>, Halt> {
-    job.shared
+    let (project, ticket) = (&job.assignment.project, job.ticket()?);
+    let head = job
+        .shared
         .workspaces
-        .hand_over(&job.assignment.project, job.ticket()?)
-        .map_err(Halt::adapter)
+        .hand_over(project, ticket)
+        .map_err(Halt::adapter)?;
+    if head.is_some() {
+        send_branch(job, ticket)?;
+    }
+    Ok(head)
+}
+
+/// Sends the branch from a worker of its own: the step's work is done and must not be lost
+/// to a restart.
+fn send_branch(job: &Job<'_>, ticket: &TicketId) -> Result<(), Halt> {
+    let Some(remote) = &job.shared.remote else {
+        return Ok(());
+    };
+    asked_of_the_kernel(job, "the branch waits", || {
+        remote.push(&job.assignment.project, ticket)
+    })
+}
+
+fn asked_of_the_kernel(
+    job: &Job<'_>,
+    what: &str,
+    ask: impl FnMut() -> Result<(), AdapterError>,
+) -> Result<(), Halt> {
+    let about = format!("{what} {}", job.task.about);
+    let stopped = || job.task.stopped();
+    until_answered(job.shared.backoff(), job.deadline, &about, &stopped, ask)
+}
+
+/// Asks until there is an answer. A program that does not answer (a restart) is asked again
+/// for as long as the step is wanted and has time, as a report is sent; a no is final.
+fn until_answered(
+    mut wait: Backoff,
+    deadline: Instant,
+    about: &str,
+    stopped: &dyn Fn() -> bool,
+    mut ask: impl FnMut() -> Result<(), AdapterError>,
+) -> Result<(), Halt> {
+    loop {
+        match ask() {
+            Ok(()) => return Ok(()),
+            Err(AdapterError::Unavailable(why)) if Instant::now() < deadline => {
+                note(&format!("{about}: {why}"));
+            }
+            Err(error) => return Err(Halt::adapter(error)),
+        }
+        pause(wait.step(), stopped);
+        if stopped() {
+            return Err(Halt::Stopped);
+        }
+    }
 }
 
 /// A workspace spec that checks out one commit.
@@ -265,5 +339,36 @@ pub(crate) fn at_commit(ticket: &TicketId, base: &domain::types::CommitSha) -> W
         checkout: Some(base.clone()),
         mode: domain::command::WorkspaceMode::ReadOnly,
         merge_base_first: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kernel_that_is_away_is_asked_again_and_a_no_is_not() {
+        let wait = || Backoff::new(Duration::from_millis(1), Duration::from_millis(2));
+        let soon = Instant::now() + Duration::from_secs(30);
+        let away = || AdapterError::Unavailable("away".into());
+        let mut asked = 0;
+        let answered = until_answered(wait(), soon, "x", &|| false, || {
+            asked += 1;
+            if asked < 3 { Err(away()) } else { Ok(()) }
+        });
+        assert!(answered.is_ok());
+        assert_eq!(asked, 3);
+        let mut asked = 0;
+        let refused = until_answered(wait(), soon, "x", &|| false, || {
+            asked += 1;
+            Err(AdapterError::Refused("no".into()))
+        });
+        assert!(matches!(refused, Err(Halt::Infra(..))));
+        assert_eq!(asked, 1);
+        // Not wanted any more, or out of time: it is left.
+        let left = until_answered(wait(), soon, "x", &|| true, || Err(away()));
+        assert!(matches!(left, Err(Halt::Stopped)));
+        let late = until_answered(wait(), Instant::now(), "x", &|| false, || Err(away()));
+        assert!(matches!(late, Err(Halt::Infra(..))));
     }
 }

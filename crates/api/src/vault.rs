@@ -68,7 +68,7 @@ fn parts(name: &str) -> Option<Parts<'_>> {
 }
 
 /// True for a name a key can be stored under.
-pub fn is_key_name(name: &str) -> bool {
+pub(crate) fn is_key_name(name: &str) -> bool {
     parts(name).is_some()
 }
 
@@ -303,7 +303,7 @@ impl Vault {
     }
 
     /// What the last test of each stored value found.
-    pub fn last_tests(&self) -> BTreeMap<String, Tested> {
+    pub(crate) fn last_tests(&self) -> BTreeMap<String, Tested> {
         self.tests()
     }
 }

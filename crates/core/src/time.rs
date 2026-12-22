@@ -93,7 +93,7 @@ impl Time {
     }
 
     /// The moment a civil date and time (in UTC) names; `None` when it does not exist.
-    pub fn from_civil(civil: Civil) -> Option<Time> {
+    pub(crate) fn from_civil(civil: Civil) -> Option<Time> {
         let valid = (1..=12).contains(&civil.month)
             && civil.day >= 1
             && civil.day <= days_in_month(civil.year, civil.month)
@@ -224,11 +224,11 @@ pub struct Civil {
     pub millis: u32,
 }
 
-pub fn is_leap_year(year: i64) -> bool {
+pub(crate) fn is_leap_year(year: i64) -> bool {
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
-pub fn days_in_month(year: i64, month: u32) -> u32 {
+pub(crate) fn days_in_month(year: i64, month: u32) -> u32 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
@@ -264,7 +264,7 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
 }
 
 /// Day of the week of a day count since 1970-01-01: 0 is Sunday.
-pub fn weekday_of_days(days: i64) -> u32 {
+pub(crate) fn weekday_of_days(days: i64) -> u32 {
     (days + 4).rem_euclid(7) as u32
 }
 

@@ -8,7 +8,7 @@ use std::marker::PhantomData;
 
 /// One page of a list.
 #[derive(serde::Serialize, Clone, Debug)]
-pub struct Page<T> {
+pub(crate) struct Page<T> {
     pub items: Vec<T>,
     pub next: Option<String>,
 }
@@ -23,7 +23,7 @@ impl<T: Shape> Shape for Page<T> {
 }
 
 /// Stands for "nothing but `{}`".
-pub struct Empty(PhantomData<()>);
+pub(crate) struct Empty(PhantomData<()>);
 
 impl Shape for Empty {
     fn shape(_: &mut Defs) -> Value {
@@ -32,7 +32,10 @@ impl Shape for Empty {
 }
 
 answer! {
-    struct ErrorBody { code: String, message: String, problems: Option<Vec<Problem>>, ticket: Option<String> }
+    struct ErrorBody {
+        code: String, message: String, problems: Option<Vec<Problem>>, ticket: Option<String>,
+        run: Option<String>, step: Option<String>, attempt: Option<String>
+    }
     struct Problem { key: String, message: String }
 
     struct Health { ok: bool }
@@ -180,7 +183,7 @@ answer! {
         cause: Option<String>, key: Option<String>, status: IncidentStatus, replayable: bool
     }
     struct ReplayStep { at: String, sentence: String, detail: Option<String> }
-    struct IncidentReplay { incident: String, steps: Vec<ReplayStep> }
+    struct IncidentReplay { incident: String, ticket: Option<String>, steps: Vec<ReplayStep> }
     struct Worker {
         id: String, name: String, builtin: bool, labels: Vec<String>, capacity: u32, used: u32,
         state: String, last_seen: String
@@ -206,13 +209,14 @@ answer! {
     // The runner protocol.
     struct Registered { runner: String }
     struct Assignments { assignments: Vec<Value> }
-    struct HeartbeatAnswer { cancel: Vec<String>, unwanted: Vec<String> }
+    struct WorkIds { attempt: String, step: Option<String>, run: Option<String>, ticket: Option<String> }
+    struct HeartbeatAnswer { cancel: Vec<WorkIds>, unwanted: Vec<WorkIds> }
     struct LogStored { stored: u64, attempt: String, step: String, run: String, ticket: Option<String> }
     struct ReportAnswer {
         accepted: bool, code: Option<String>, attempt: String, step: Option<String>,
         run: Option<String>, ticket: Option<String>
     }
-    struct Stored { hash: String }
+    struct Stored { hash: String, attempt: String, step: String, run: String, ticket: Option<String> }
 
     struct SectionInfo { id: String, label: String, help: String, level: String }
     struct Consequence { consequence: String }

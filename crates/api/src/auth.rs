@@ -13,10 +13,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-pub const CODE_LIFE: Span = Span::from_secs(60);
-pub const SESSION_LIFE: Span = Span::from_days(30);
+pub(crate) const CODE_LIFE: Span = Span::from_secs(60);
+pub(crate) const SESSION_LIFE: Span = Span::from_days(30);
 /// How long a new runner token may wait for its worker to register.
-pub const RUNNER_TOKEN_LIFE: Span = Span::from_hours(1);
+pub(crate) const RUNNER_TOKEN_LIFE: Span = Span::from_hours(1);
 const MAX_CODES: usize = 32;
 const MAX_SESSIONS: usize = 16;
 const FILE: &str = "api-auth.json";
@@ -73,7 +73,7 @@ pub struct Auth {
 }
 
 /// 32 random bytes as hexadecimal.
-pub fn random_secret() -> std::io::Result<String> {
+pub(crate) fn random_secret() -> std::io::Result<String> {
     let mut bytes = [0_u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
@@ -192,7 +192,7 @@ impl Auth {
     }
 
     /// Forgets the tokens nobody registered with in time.
-    pub fn prune(&self, now: Time) -> std::io::Result<()> {
+    pub(crate) fn prune(&self, now: Time) -> std::io::Result<()> {
         let mut inner = self.lock();
         let before = inner.saved.tokens.len();
         inner
@@ -206,14 +206,14 @@ impl Auth {
     }
 
     /// The worker a token belongs to now.
-    pub fn runner_of(&self, token_hash: &str) -> Option<RunnerId> {
+    pub(crate) fn runner_of(&self, token_hash: &str) -> Option<RunnerId> {
         let inner = self.lock();
         let found = inner.saved.tokens.iter().find(|t| t.hash == token_hash);
         found.and_then(|t| t.runner.clone())
     }
 
     /// Ties a runner token to the worker that registered with it; it no longer expires.
-    pub fn bind_runner(&self, token_hash: &str, runner: &RunnerId) -> std::io::Result<()> {
+    pub(crate) fn bind_runner(&self, token_hash: &str, runner: &RunnerId) -> std::io::Result<()> {
         let mut inner = self.lock();
         for t in &mut inner.saved.tokens {
             if t.hash == token_hash {
@@ -225,7 +225,7 @@ impl Auth {
     }
 
     /// The runner names that tokens already belong to.
-    pub fn bound_runners(&self) -> Vec<RunnerId> {
+    pub(crate) fn bound_runners(&self) -> Vec<RunnerId> {
         let inner = self.lock();
         inner
             .saved
@@ -235,14 +235,14 @@ impl Auth {
             .collect()
     }
 
-    pub fn is_shell_secret(&self, presented: &str) -> bool {
+    pub(crate) fn is_shell_secret(&self, presented: &str) -> bool {
         self.shell_secret
             .as_ref()
             .is_some_and(|s| same(&hash(s), &hash(presented)))
     }
 
     /// A new single-use code for `/enter`.
-    pub fn new_code(&self, now: Time) -> std::io::Result<String> {
+    pub(crate) fn new_code(&self, now: Time) -> std::io::Result<String> {
         let code = random_secret()?;
         let mut inner = self.lock();
         inner.codes.retain(|_, end| now < *end);
@@ -254,7 +254,7 @@ impl Auth {
     }
 
     /// Uses a code up and gives the session cookie's value; `None` when the code does not work.
-    pub fn enter(&self, code: &str, now: Time) -> std::io::Result<Option<String>> {
+    pub(crate) fn enter(&self, code: &str, now: Time) -> std::io::Result<Option<String>> {
         let session = random_secret()?;
         let mut inner = self.lock();
         match inner.codes.remove(&hash(code)) {
@@ -273,7 +273,7 @@ impl Auth {
         Ok(Some(session))
     }
 
-    pub fn has_session(&self, cookie: &str, now: Time) -> bool {
+    pub(crate) fn has_session(&self, cookie: &str, now: Time) -> bool {
         let digest = hash(cookie);
         let inner = self.lock();
         inner.saved.sessions.iter().fold(false, |found, s| {

@@ -10,7 +10,7 @@ import { mockClient } from '../../test/render.tsx';
 import type { Harness } from '../../test/render.tsx';
 import { routes } from './index.tsx';
 
-export interface AdvancedOptions {
+interface AdvancedOptions {
   scenario?: ScenarioName;
   /** `rich` (the default): the fuller seed of this view (several services, schedules, problems, workers, a run at an approval step). `none` (the default for the empty scenario): all of them empty. `shared`: as the shared seed has them. */
   data?: 'shared' | 'rich' | 'none';

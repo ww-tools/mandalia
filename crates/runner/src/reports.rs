@@ -51,7 +51,7 @@ pub(crate) struct Case {
 }
 
 impl Case {
-    pub fn full(&self) -> String {
+    pub(crate) fn full(&self) -> String {
         if self.class.is_empty() {
             self.name.clone()
         } else {
@@ -60,7 +60,7 @@ impl Case {
     }
 
     /// True when the test lives in that file.
-    pub fn is_in(&self, path: &str) -> bool {
+    pub(crate) fn is_in(&self, path: &str) -> bool {
         if !self.file.is_empty() {
             let file = self.file.trim_start_matches("./");
             return file == path || file.ends_with(&format!("/{path}"));

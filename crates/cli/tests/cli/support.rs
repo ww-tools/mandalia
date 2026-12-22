@@ -214,6 +214,12 @@ impl Kit {
         drop(self.served.as_mut().unwrap().stdin.take());
     }
 
+    /// The process id of `serve`.
+    #[cfg(unix)]
+    pub fn pid(&self) -> u32 {
+        self.served.as_ref().unwrap().id()
+    }
+
     pub fn running(&mut self) -> bool {
         self.served
             .as_mut()

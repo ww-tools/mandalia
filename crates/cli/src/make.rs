@@ -9,20 +9,20 @@ use std::io::Read;
 
 /// The words and options of one command, as its row of the table allows them.
 #[derive(Default)]
-pub struct Parsed {
+pub(crate) struct Parsed {
     pub options: Vec<(&'static str, String)>,
     pub words: VecDeque<String>,
 }
 
 impl Parsed {
-    pub fn get(&self, name: &str) -> Option<&str> {
+    pub(crate) fn get(&self, name: &str) -> Option<&str> {
         self.options
             .iter()
             .find(|(n, _)| *n == name)
             .map(|(_, v)| v.as_str())
     }
 
-    pub fn all(&self, name: &str) -> Vec<String> {
+    pub(crate) fn all(&self, name: &str) -> Vec<String> {
         self.options
             .iter()
             .filter(|(n, _)| *n == name)
@@ -30,7 +30,7 @@ impl Parsed {
             .collect()
     }
 
-    pub fn word(&mut self, what: &str) -> Result<String, Failure> {
+    pub(crate) fn word(&mut self, what: &str) -> Result<String, Failure> {
         self.words
             .pop_front()
             .ok_or_else(|| Failure::from(format!("{what} is needed. See: mandalia help")))
@@ -44,14 +44,14 @@ impl Parsed {
 }
 
 #[derive(Default)]
-pub struct Sent {
+pub(crate) struct Sent {
     pub query: Vec<(&'static str, String)>,
     pub body: Vec<u8>,
     /// The one setting that was asked about.
     pub wanted: Option<String>,
 }
 
-pub type Make = fn(&mut Parsed, &Kernel, &str) -> Result<Sent, Failure>;
+pub(crate) type Make = fn(&mut Parsed, &Kernel, &str) -> Result<Sent, Failure>;
 
 fn body(value: &Value) -> Result<Sent, Failure> {
     Ok(Sent {
@@ -70,12 +70,12 @@ fn given(fields: Vec<(&str, Option<Value>)>) -> Value {
     )
 }
 
-pub fn nothing(_: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+pub(crate) fn nothing(_: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
     Ok(Sent::default())
 }
 
 /// Every option of a list as a query of the same name.
-pub fn query(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+pub(crate) fn query(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
     let mut sent = Sent::default();
     for (name, value) in &parsed.options {
         let (key, value) = match *name {
@@ -94,14 +94,14 @@ pub fn query(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> 
     Ok(sent)
 }
 
-pub fn optional_key(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+pub(crate) fn optional_key(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
     Ok(Sent {
         wanted: parsed.words.pop_front(),
         ..Sent::default()
     })
 }
 
-pub fn add_project(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+pub(crate) fn add_project(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
     let place = parsed.word("A folder or an address")?;
     let source = if place.contains("://") || place.starts_with("git@") {
         json!({ "kind": "address", "url": place })
@@ -122,13 +122,17 @@ fn read_file(path: &str) -> Result<String, Failure> {
 }
 
 /// The save names the version it was made from, so a change made meanwhile is not lost.
-pub fn save_manifest(parsed: &mut Parsed, kernel: &Kernel, path: &str) -> Result<Sent, Failure> {
+pub(crate) fn save_manifest(
+    parsed: &mut Parsed,
+    kernel: &Kernel,
+    path: &str,
+) -> Result<Sent, Failure> {
     let text = read_file(&parsed.required("--file")?)?;
     let version = kernel.read(path)?["version"].clone();
     body(&json!({ "text": text, "version": version }))
 }
 
-pub fn new_ticket(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+pub(crate) fn new_ticket(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
     let list = |values: Vec<Value>| (!values.is_empty()).then_some(Value::Array(values));
     let done = parsed
         .all("--done-when")
@@ -153,22 +157,22 @@ pub fn new_ticket(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Fail
     ]))
 }
 
-pub fn restart(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+pub(crate) fn restart(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
     body(&given(vec![(
         "change",
         parsed.get("--change").map(Value::from),
     )]))
 }
 
-pub fn answer(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+pub(crate) fn answer(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
     body(&json!({ "option": parsed.word("A choice")? }))
 }
 
-pub fn approve(_: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+pub(crate) fn approve(_: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
     body(&json!({ "approved": true }))
 }
 
-pub fn reject(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+pub(crate) fn reject(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
     body(&given(vec![
         ("approved", Some(false.into())),
         ("note", parsed.get("--note").map(Value::from)),
@@ -193,14 +197,18 @@ fn pairs(parsed: &mut Parsed, now: &Value) -> Result<Vec<(String, Value)>, Failu
     }
 }
 
-pub fn set_config(parsed: &mut Parsed, kernel: &Kernel, path: &str) -> Result<Sent, Failure> {
+pub(crate) fn set_config(
+    parsed: &mut Parsed,
+    kernel: &Kernel,
+    path: &str,
+) -> Result<Sent, Failure> {
     let now = kernel.read(path)?;
     let changes: Map<String, Value> = pairs(parsed, &now["values"])?.into_iter().collect();
     body(&json!({ "version": now["version"], "changes": changes }))
 }
 
 /// `look.colours` is the key `colours` of the section `look`.
-pub fn set_personal(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+pub(crate) fn set_personal(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
     let mut sections = Map::new();
     for (key, value) in pairs(parsed, &Value::Null)? {
         let (section, name) = key
@@ -218,7 +226,7 @@ pub fn set_personal(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Fa
 }
 
 /// The value of a key comes from standard input only, never from the words of the command.
-pub fn secret_value(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+pub(crate) fn secret_value(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
     if !parsed.words.is_empty() {
         return Err(Failure::from(
             "the key itself is never typed after the command; send it on standard input"
@@ -242,7 +250,7 @@ pub fn secret_value(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Fa
     })
 }
 
-pub fn setup_step(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+pub(crate) fn setup_step(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
     let action = parsed.word("What to do")?;
     let capacity = parsed
         .get("--capacity")

@@ -54,7 +54,7 @@ function lineText(item: NeedsYouItem): string {
   }
 }
 
-export interface NeedsYouProps {
+interface NeedsYouProps {
   items: readonly NeedsYouItem[];
   onChanged: () => void;
 }

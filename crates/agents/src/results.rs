@@ -48,7 +48,7 @@ pub enum Criterion {
 
 impl Criterion {
     /// True when the factory can decide it without a model.
-    pub fn machine_checked(&self) -> bool {
+    pub(crate) fn machine_checked(&self) -> bool {
         match self {
             Criterion::Command { .. } | Criterion::Test { .. } => true,
             Criterion::Artifact { .. } | Criterion::Judgement { .. } => false,
@@ -138,8 +138,8 @@ pub struct DraftRequest {
     pub after: Vec<usize>,
 }
 
-pub const MAX_DRAFT_REQUESTS: usize = 8;
-pub const MAX_QUESTIONS: usize = 4;
+pub(crate) const MAX_DRAFT_REQUESTS: usize = 8;
+pub(crate) const MAX_QUESTIONS: usize = 4;
 const MAX_TITLE: usize = 80;
 const MAX_PLAIN: usize = 400;
 
@@ -383,7 +383,7 @@ pub struct Finding {
 
 impl Finding {
     /// A blocking finding only blocks if it comes with proof.
-    pub fn blocks(&self) -> bool {
+    pub(crate) fn blocks(&self) -> bool {
         self.blocking && !self.evidence.trim().is_empty()
     }
 }

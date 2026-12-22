@@ -34,7 +34,7 @@ export function problemFromError(error: unknown, retry?: () => void): Problem {
   }
 }
 
-export function jobErrorKind(job: JobView): JobErrorKind {
+function jobErrorKind(job: JobView): JobErrorKind {
   if (job.error_kind !== undefined) return job.error_kind;
   if (/administrator|elevat|permission/i.test(job.error)) return 'elevation_refused';
   if (/restart|sign out/i.test(job.error)) return 'restart_needed';

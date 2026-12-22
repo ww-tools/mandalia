@@ -20,7 +20,7 @@ fn pause_or_resume(app: &App, call: &mut Call, command: Command) -> Result<Answe
     Answer::json(&system::current_status(app)?)
 }
 
-pub fn pause(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn pause(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     pause_or_resume(app, call, Command::Pause)
 }
 
@@ -91,11 +91,11 @@ fn set_service(app: &App, call: &mut Call, enabled: bool) -> Result<Answer, ApiE
     Answer::json(&service_info(app, service))
 }
 
-pub fn service_on(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn service_on(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     set_service(app, call, true)
 }
 
-pub fn service_off(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn service_off(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     set_service(app, call, false)
 }
 
@@ -180,15 +180,15 @@ fn set_schedule(app: &App, call: &mut Call, enabled: bool) -> Result<Answer, Api
     Answer::json(&schedule_info(&state, find_schedule(&state, &id)?))
 }
 
-pub fn schedule_on(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn schedule_on(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     set_schedule(app, call, true)
 }
 
-pub fn schedule_off(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn schedule_off(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     set_schedule(app, call, false)
 }
 
-pub fn schedule_run(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn schedule_run(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     let id = schedule_id(call)?;
     let state = app.state();
     let schedule = find_schedule(&state, &id)?;
@@ -239,7 +239,7 @@ pub fn runners(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
 }
 
 /// Shown once: only its hash is kept, and it stops working if no worker uses it in an hour.
-pub fn runner_token(app: &App, _: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn runner_token(app: &App, _: &mut Call) -> Result<Answer, ApiError> {
     let expires = app.now().plus(RUNNER_TOKEN_LIFE);
     let token = app
         .auth

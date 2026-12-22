@@ -73,7 +73,7 @@ function Sentence({ line }: { line: ActivityLine }): React.JSX.Element {
   );
 }
 
-export interface ActivityPaneProps {
+interface ActivityPaneProps {
   project: Id | null;
   /** The request selected on the board, if any. */
   ticket: Id | null;

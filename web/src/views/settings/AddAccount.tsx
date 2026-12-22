@@ -5,7 +5,6 @@ import type { AuthOption } from '../../api/types.ts';
 import { useAction, useResource } from '../../api/hooks.ts';
 import { Button, Choice, Dialog, ErrorState, Field, Loading } from '../../ui/index.ts';
 import { useWords } from '../../words/index.ts';
-import type { WordKey } from '../../words/index.ts';
 
 export type AccountKind = 'runtime' | 'forge';
 
@@ -152,4 +151,3 @@ export function AddAccount({ kind, onClose, onDone }: { kind: AccountKind; onClo
   );
 }
 
-export type { WordKey };

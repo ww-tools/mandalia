@@ -1,6 +1,6 @@
 import { useWords } from '../words/index.ts';
 
-export interface MeterProps {
+interface MeterProps {
   label: string;
   /** 0 to 100. Null when the provider does not say. */
   percent: number | null;

@@ -41,7 +41,7 @@ pub fn after_work_failure(failures: u32, policy: &Policy) -> NextMove {
 }
 
 /// True when the ticket has spent its profile's ceiling: it parks at any time.
-pub fn over_ceiling(cost: Money, profile: Profile, policy: &Policy) -> bool {
+pub(crate) fn over_ceiling(cost: Money, profile: Profile, policy: &Policy) -> bool {
     cost >= policy.ceiling(profile)
 }
 
@@ -61,7 +61,7 @@ pub fn backoff(in_a_row: u32, rule: &Backoff) -> Span {
 
 /// After this many environment failures in a row the step stops retrying blindly:
 /// one incident, and a wait bounded by a deadline.
-pub fn backoff_exhausted(in_a_row: u32, rule: &Backoff) -> bool {
+pub(crate) fn backoff_exhausted(in_a_row: u32, rule: &Backoff) -> bool {
     in_a_row >= rule.incident_after
 }
 

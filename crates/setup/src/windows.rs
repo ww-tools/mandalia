@@ -11,7 +11,7 @@ use winreg::{RegKey, RegValue};
 const ENVIRONMENT: &str = "Environment";
 const RUN_ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
 
-pub fn user_path_read() -> io::Result<(String, PathKind)> {
+pub(crate) fn user_path_read() -> io::Result<(String, PathKind)> {
     let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(ENVIRONMENT, KEY_READ)?;
     match key.get_raw_value("Path") {
         Ok(value) => {
@@ -41,7 +41,7 @@ pub fn user_path_read() -> io::Result<(String, PathKind)> {
     }
 }
 
-pub fn user_path_write(value: &str, kind: PathKind) -> io::Result<()> {
+pub(crate) fn user_path_write(value: &str, kind: PathKind) -> io::Result<()> {
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(ENVIRONMENT)?;
     let vtype = match kind {
         PathKind::Plain => RegType::REG_SZ,
@@ -58,12 +58,21 @@ pub fn user_path_write(value: &str, kind: PathKind) -> io::Result<()> {
     Ok(())
 }
 
-pub fn run_once_set(name: &str, command: &str) -> io::Result<()> {
+pub(crate) fn run_once_set(name: &str, command: &str) -> io::Result<()> {
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN_ONCE)?;
     key.set_value(name, &command.to_string())
 }
 
-pub fn run_once_clear(name: &str) -> io::Result<()> {
+/// True while the entry is there. Windows takes it out when it runs it at
+/// the next sign-in.
+pub(crate) fn run_once_waiting(name: &str) -> bool {
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey_with_flags(RUN_ONCE, KEY_READ)
+        .and_then(|key| key.get_raw_value(name))
+        .is_ok()
+}
+
+pub(crate) fn run_once_clear(name: &str) -> io::Result<()> {
     let key = match RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(RUN_ONCE, KEY_WRITE) {
         Ok(key) => key,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),

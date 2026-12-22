@@ -17,7 +17,7 @@ pub mod persist;
 pub mod store;
 mod tables;
 
-pub use backup::{BackupInfo, Verified, list_backups, restore, verify_backup};
+pub use backup::{BackupInfo, Verified, restore, verify_backup};
 pub use blobs::{BlobReport, Blobs};
 pub use error::{Result, StoreError};
 pub use history::{EventQuery, Order, Page, SpendGroup, SpendTotal, StoredEvent};

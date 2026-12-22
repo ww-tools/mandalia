@@ -1,6 +1,6 @@
 // The faces bundled with the application. Nothing is fetched at run time (spec 10 section 3.7).
 // Only weights that exist are imported: regular and bold, and the regular italic where the face has one.
-export interface Face {
+interface Face {
   family: string;
   /** The npm package that carries the files and the licence text. */
   pkg: string;

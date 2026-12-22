@@ -153,3 +153,50 @@ fn a_change_goes_from_a_workspace_to_main() {
     // Removing it afterwards finds nothing that is not already kept.
     assert!(spaces.remove(&project(), &ticket, true).unwrap().is_empty());
 }
+
+#[test]
+fn a_change_built_in_a_workers_copy_is_built_again_here_and_merged() {
+    let temp = Temp::new();
+    let repos = imported(&temp);
+    let spaces = Workspaces::new(repos.clone());
+    let ticket = TicketId::parse("APP-1").unwrap();
+    let base = repos.main(&project()).unwrap().commit;
+    let spec = WorkspaceSpec {
+        branch: "t/APP-1".into(),
+        base: base.clone(),
+        checkout: None,
+        mode: WorkspaceMode::ReadWrite,
+        merge_base_first: false,
+    };
+    let ready = spaces.prepare(&project(), &ticket, &spec).unwrap();
+    crate::testutil::commit(&ready.dir, "new.txt", "work");
+    spaces.hand_over(&project(), &ticket).unwrap().unwrap();
+    let other = Repos::new(&temp.path().join("worker"), Duration::from_secs(60));
+    let (from, to) = (repos.bare(&project()), other.bare(&project()));
+    crate::testutil::git()
+        .text(&[
+            "clone",
+            "-q",
+            "--bare",
+            "--no-hardlinks",
+            from.to_str().unwrap(),
+            to.to_str().unwrap(),
+        ])
+        .unwrap();
+    // A commit dated by the clock would differ from here on.
+    std::thread::sleep(Duration::from_millis(1100));
+    let Candidate::Built { commit, .. } = other.candidate(&project(), &ticket, &base).unwrap()
+    else {
+        panic!("no candidate");
+    };
+    assert!(
+        repos
+            .resolve(&project(), commit.as_str())
+            .unwrap()
+            .is_none()
+    );
+    let forge = LocalForge::new(repos.clone());
+    let answer = forge.merge(&merge_request(&commit, &base)).unwrap();
+    assert_eq!(answer, MergeAnswer::Merged);
+    assert_eq!(repos.main(&project()).unwrap().commit, commit);
+}

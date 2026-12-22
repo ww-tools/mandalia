@@ -20,7 +20,7 @@ const COLUMN_WORD: Record<BoardColumn, WordKey> = {
 };
 
 /** "Four are being built, two are being checked and six are waiting. Five were finished today." */
-export function Sentence({ grouped }: { grouped: Grouped }): React.JSX.Element {
+function Sentence({ grouped }: { grouped: Grouped }): React.JSX.Element {
   const { t } = useWords();
   const parts: string[] = [];
   const building = grouped.building.length;
@@ -162,7 +162,7 @@ function Column({ column, tickets, selected, onSelect, limit = null, now }: Colu
   );
 }
 
-export interface BoardProps {
+interface BoardProps {
   tickets: readonly TicketSummary[];
   selected: Id | null;
   onSelect: (id: Id | null) => void;

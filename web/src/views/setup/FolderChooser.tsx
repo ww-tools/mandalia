@@ -9,7 +9,7 @@ import type { WizardApi } from './client.ts';
 import { joinFolder } from './folderCheck.ts';
 import type { Listing, OsName } from './types.ts';
 
-export interface FolderChooserProps {
+interface FolderChooserProps {
   client: WizardApi;
   os: OsName;
   title: string;

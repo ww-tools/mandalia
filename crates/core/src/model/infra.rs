@@ -42,7 +42,7 @@ pub struct Project {
 }
 
 /// How many earlier values of `main` a project remembers.
-pub const MAIN_HISTORY: usize = 64;
+pub(crate) const MAIN_HISTORY: usize = 64;
 
 impl Project {
     pub fn new(id: ProjectId, key: ProjectKey, name: &str, forge: ForgeId) -> Project {
@@ -69,7 +69,7 @@ impl Project {
     }
 
     /// Moves `main`, remembering where it was.
-    pub fn set_main(&mut self, sha: CommitSha, tree: TreeHash) {
+    pub(crate) fn set_main(&mut self, sha: CommitSha, tree: TreeHash) {
         if let Some(old) = self.main.take()
             && old != sha
         {
@@ -85,7 +85,7 @@ impl Project {
     }
 
     /// The next ticket id, `KEY-n`; the counter lives here so a replay makes the same ids.
-    pub fn take_ticket_id(&mut self) -> TicketId {
+    pub(crate) fn take_ticket_id(&mut self) -> TicketId {
         let id = TicketId::new(self.key.clone(), self.next_ticket);
         self.next_ticket = self.next_ticket.saturating_add(1);
         id
@@ -111,7 +111,7 @@ pub struct Runner {
 
 impl Runner {
     /// True when the runner has every label a step asks for.
-    pub fn has_labels(&self, wanted: &[String]) -> bool {
+    pub(crate) fn has_labels(&self, wanted: &[String]) -> bool {
         wanted.iter().all(|label| self.labels.contains(label))
     }
 }
@@ -192,7 +192,7 @@ impl Incident {
         self.state = IncidentState::Open;
     }
 
-    pub fn is_open(&self) -> bool {
+    pub(crate) fn is_open(&self) -> bool {
         self.state == IncidentState::Open
     }
 }

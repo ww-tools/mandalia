@@ -6,9 +6,8 @@ use config::Personal;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-/// The four choices of the Look step that can change from run to run. The name
-/// is not among them: it is written when the file is made and never again by
-/// setup, so there is nothing of it to remember.
+/// The four choices of the Look step that are remembered from run to run. The
+/// name is not among them: only its digest is kept, to see a changed answer.
 pub type Look = BTreeMap<String, String>;
 
 pub fn look_of(answers: &Answers) -> Look {
@@ -22,7 +21,7 @@ pub fn look_of(answers: &Answers) -> Look {
 }
 
 /// The whole file, from the defaults and the answers.
-pub fn render_personal(answers: &Answers) -> Result<Personal, String> {
+pub(crate) fn render_personal(answers: &Answers) -> Result<Personal, String> {
     let mut value = serde_json::to_value(Personal::defaults()).map_err(|e| e.to_string())?;
     let put = |value: &mut Value, group: &str, key: &str, new: Value| {
         if let Some(slot) = value.get_mut(group).and_then(|g| g.get_mut(key)) {

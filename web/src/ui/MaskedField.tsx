@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react';
 import { useWords } from '../words/index.ts';
 import { Button } from './Button.tsx';
 
-export interface MaskedFieldProps {
+interface MaskedFieldProps {
   label: string;
   /** Whether a value is stored. The value itself is never available to the page. */
   isSet: boolean;

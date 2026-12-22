@@ -87,6 +87,11 @@ impl Catalogue {
     }
 }
 
+/// The name an account's credential has in the secret store.
+pub(crate) fn secret_name(kind: OptionKind, account: &str, option: &AuthOption) -> String {
+    format!("{}.{}.{}", kind.as_str(), account, option.secret_name)
+}
+
 /// Tests a credential against its provider. The value goes only to the
 /// address in the catalogue row, and never into the outcome.
 pub fn run_probe(probe: &Probe, value: &SecretValue) -> ProbeOutcome {

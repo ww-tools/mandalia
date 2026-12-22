@@ -58,7 +58,7 @@ pub enum EnvDetail {
 
 impl EnvDetail {
     /// `credential_rejected` skips the backoff: it holds the account at once.
-    pub fn skips_backoff(self) -> bool {
+    pub(crate) fn skips_backoff(self) -> bool {
         match self {
             EnvDetail::CredentialRejected => true,
             EnvDetail::RunnerLost
@@ -106,7 +106,7 @@ pub enum OutcomeClass {
 
 impl Outcome {
     /// True only for `work` (L6, invariant 3).
-    pub fn counts_as_work_failure(&self) -> bool {
+    pub(crate) fn counts_as_work_failure(&self) -> bool {
         match self {
             Outcome::Work(_) => true,
             Outcome::Ok
@@ -289,7 +289,7 @@ impl Attempt {
     }
 
     /// When the attempt counts as stuck: only a running attempt has made progress to measure.
-    pub fn no_progress_deadline(&self) -> Option<Time> {
+    pub(crate) fn no_progress_deadline(&self) -> Option<Time> {
         match self.state {
             AttemptState::Running(r) => Some(r.last_progress.plus(self.no_progress_timeout)),
             AttemptState::Leased(_) | AttemptState::Finished(_) => None,
@@ -297,7 +297,7 @@ impl Attempt {
     }
 
     /// A heartbeat renews the lease. It is not progress (L30).
-    pub fn renew_lease(&mut self, until: Time) -> Result<(), AttemptError> {
+    pub(crate) fn renew_lease(&mut self, until: Time) -> Result<(), AttemptError> {
         match &mut self.state {
             AttemptState::Leased(l) => l.renew(until),
             AttemptState::Running(r) => r.renew(until),
@@ -326,7 +326,7 @@ impl Attempt {
 
     /// New markers from a heartbeat. Returns whether it was progress: only changed
     /// markers move `last_progress`.
-    pub fn observe(&mut self, markers: Markers, now: Time) -> Result<bool, AttemptError> {
+    pub(crate) fn observe(&mut self, markers: Markers, now: Time) -> Result<bool, AttemptError> {
         match &mut self.state {
             AttemptState::Running(r) => {
                 let changed = r.markers != markers;

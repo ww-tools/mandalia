@@ -16,7 +16,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use store::{OutboxCounts, ReplayRow, Store};
+#[cfg(test)]
+use store::OutboxCounts;
+use store::{ReplayRow, Store};
 
 /// A flag threads can sleep on and be woken from.
 pub(crate) struct Signal {
@@ -32,7 +34,7 @@ impl Signal {
         }
     }
 
-    pub fn notify(&self) {
+    pub(crate) fn notify(&self) {
         *self.flag.lock().unwrap_or_else(PoisonError::into_inner) = true;
         self.cv.notify_all();
     }
@@ -81,7 +83,7 @@ impl Shared {
 
     /// A simulated crash at `point`, if one was asked for: the engine goes dead at once.
     #[cfg(any(test, feature = "test-hooks"))]
-    pub fn crash_here(&self, point: CrashPoint) -> bool {
+    pub(crate) fn crash_here(&self, point: CrashPoint) -> bool {
         let mut armed = self.crash_at.lock().unwrap_or_else(PoisonError::into_inner);
         if *armed == Some(point) {
             *armed = None;
@@ -92,7 +94,7 @@ impl Shared {
     }
 
     #[cfg(not(any(test, feature = "test-hooks")))]
-    pub fn crash_here(&self, _point: CrashPoint) -> bool {
+    pub(crate) fn crash_here(&self, _point: CrashPoint) -> bool {
         false
     }
 }
@@ -292,7 +294,8 @@ impl Engine {
         f(&self.shared.lock().store)
     }
 
-    pub fn outbox_counts(&self) -> Result<OutboxCounts> {
+    #[cfg(test)]
+    pub(crate) fn outbox_counts(&self) -> Result<OutboxCounts> {
         self.shared
             .lock()
             .store
@@ -326,8 +329,9 @@ impl Engine {
         }
     }
 
+    #[cfg(test)]
     /// True once `stop` was called or a simulated crash happened.
-    pub fn is_stopped(&self) -> bool {
+    pub(crate) fn is_stopped(&self) -> bool {
         self.shared.stopping()
     }
 
@@ -338,8 +342,8 @@ impl Engine {
     }
 
     /// Makes the next command stop with a panic half way through its change to the state.
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub fn panic_in_next_command(&self) {
+    #[cfg(test)]
+    pub(crate) fn panic_in_next_command(&self) {
         self.shared.lock().panic_in_commit = true;
     }
 
@@ -350,8 +354,22 @@ impl Engine {
     }
 
     /// Makes recording the result of an action fail until turned off (see the store's hook).
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub fn fail_recording_results(&self, fail: bool) {
+    /// Waits for calls that were given up on to come back, which is when the next one
+    /// for the same thing may be made.
+    #[cfg(test)]
+    pub(crate) fn wait_for_calls(&self) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while self.shared.in_flight.load(Ordering::SeqCst) > 0 {
+            assert!(
+                std::time::Instant::now() < until,
+                "a call did not come back"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_recording_results(&self, fail: bool) {
         self.shared.lock().store.fail_recording_results(fail);
     }
 

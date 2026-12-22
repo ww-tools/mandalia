@@ -204,7 +204,7 @@ impl Core {
     }
 
     /// The inputs of the last ticks, oldest first (what an incident captures).
-    pub fn recent(&self) -> Vec<ReplayRow> {
+    pub(crate) fn recent(&self) -> Vec<ReplayRow> {
         self.ring.iter().cloned().collect()
     }
 
@@ -346,7 +346,7 @@ impl Core {
 
     /// Records an incident, or one more sighting of the open one with the same fingerprint,
     /// through `Command::RecordIncident`: the one way an incident gets into the state.
-    pub fn note_incident(
+    pub(crate) fn note_incident(
         &mut self,
         kind: IncidentKind,
         fingerprint: &str,
@@ -373,7 +373,7 @@ impl Core {
     }
 
     /// Gives every incident the domain opened the ticks whose inputs are kept.
-    pub fn capture_incidents(&mut self, at: Time) {
+    pub(crate) fn capture_incidents(&mut self, at: Time) {
         let (from_tick, to_tick) = (self.oldest_tick(), self.state.tick_number());
         let open: Vec<IncidentId> = self
             .state
@@ -392,12 +392,12 @@ impl Core {
     }
 
     /// A call to a connection was answered (yes or no): it can be reached.
-    pub fn heard_from(&mut self, forge: Option<&ForgeId>) {
+    pub(crate) fn heard_from(&mut self, forge: Option<&ForgeId>) {
         self.outages.remove(&forge.cloned());
     }
 
     /// True when the connection may be asked now: it is not in an outage, or its wait is over.
-    pub fn may_ask(&self, forge: &ForgeId, now: Time) -> bool {
+    pub(crate) fn may_ask(&self, forge: &ForgeId, now: Time) -> bool {
         let longest = self.state.policy().backoff.cap;
         self.outages
             .get(&Some(forge.clone()))
@@ -409,7 +409,7 @@ impl Core {
     /// the action failed before, when the call was one. After enough failures in a row, or when
     /// the connection has been silent for too long, whichever comes first, the connection is
     /// one incident, however many actions are stuck behind it (R9).
-    pub fn unreachable(&mut self, forge: Option<&ForgeId>, tries: u32, at: Time) {
+    pub(crate) fn unreachable(&mut self, forge: Option<&ForgeId>, tries: u32, at: Time) {
         let rule = self.state.policy().backoff.clone();
         let seen = self.outages.entry(forge.cloned()).or_insert(Outage {
             since: at,
@@ -433,7 +433,7 @@ impl Core {
     /// `backoff.outage_after` is an incident now, even when its next try is still far off, so
     /// that R9 holds whatever the retry settings are. A connection that no project uses any
     /// more is let go.
-    pub fn watch_outages(&mut self, at: Time) {
+    pub(crate) fn watch_outages(&mut self, at: Time) {
         let after = self.state.policy().backoff.outage_after;
         let used: Vec<ForgeId> = self
             .state
@@ -483,7 +483,7 @@ impl Core {
     /// Feeds the recorded result of an effect to the state. The domain treats a refused close
     /// as done, so a change request may stay open; that is an incident, here, where every result
     /// goes through, whether it is applied at once or after a restart.
-    pub fn apply_done(
+    pub(crate) fn apply_done(
         &mut self,
         effect: EffectId,
         result: EffectResult,
@@ -512,7 +512,7 @@ impl Core {
 
     /// Applies the recorded results of effects that the state has not seen yet: after a
     /// crash between recording a result and applying it, and whenever applying failed.
-    pub fn apply_recorded(&mut self, at: Time) -> Result<usize> {
+    pub(crate) fn apply_recorded(&mut self, at: Time) -> Result<usize> {
         let rows = self
             .store
             .results_to_apply()
@@ -586,7 +586,7 @@ impl Core {
 
     /// Start-up: the results recorded before the last stop are applied, and a quick check
     /// of the invariants records an incident for each one that does not hold.
-    pub fn startup(&mut self, at: Time) -> Result<()> {
+    pub(crate) fn startup(&mut self, at: Time) -> Result<()> {
         self.apply_recorded(at)?;
         for v in invariants::check(&self.state) {
             self.note_incident(
@@ -608,7 +608,7 @@ impl Core {
 
     /// Runs one phase behind its own failure boundary: an error or a panic is recorded as one
     /// incident, and the caller goes on with the next phase (L4).
-    pub fn run_phase(&mut self, phase: Phase, at: Time) -> PhaseOutcome {
+    pub(crate) fn run_phase(&mut self, phase: Phase, at: Time) -> PhaseOutcome {
         let attempt = catch_unwind(AssertUnwindSafe(|| self.phase_body(phase, at)));
         let why = match attempt {
             Ok(Ok(())) => return PhaseOutcome::Ok,
@@ -665,7 +665,7 @@ impl Core {
     }
 
     /// Takes the backup settings; the next backup is counted from the last one.
-    pub fn set_backups(&mut self, every: Span, kept: usize) {
+    pub(crate) fn set_backups(&mut self, every: Span, kept: usize) {
         let Some(house) = self.house.as_mut() else {
             return;
         };

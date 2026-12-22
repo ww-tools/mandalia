@@ -21,7 +21,7 @@ pub enum Criterion {
 
 impl Criterion {
     /// True when the kernel can decide it without a model.
-    pub fn machine_checked(&self) -> bool {
+    pub(crate) fn machine_checked(&self) -> bool {
         match self {
             Criterion::Command { .. } | Criterion::Test { .. } => true,
             Criterion::Artifact { .. } | Criterion::Judgement { .. } => false,
@@ -42,7 +42,7 @@ pub struct Question {
 
 impl Question {
     /// What can be decided from the value alone.
-    pub fn is_well_formed(&self) -> bool {
+    pub(crate) fn is_well_formed(&self) -> bool {
         self.options.len() >= 2
             && self.recommended < self.options.len()
             && !self.text.trim().is_empty()
@@ -152,7 +152,7 @@ impl Finding {
         self.blocking && !self.evidence.trim().is_empty()
     }
     /// Marked blocking but without proof: it counts as a note and is recorded.
-    pub fn is_downgraded(&self) -> bool {
+    pub(crate) fn is_downgraded(&self) -> bool {
         self.blocking && !self.blocks()
     }
 }

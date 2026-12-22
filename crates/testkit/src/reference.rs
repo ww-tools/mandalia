@@ -75,10 +75,6 @@ impl Model {
         self.tickets.keys().cloned().collect()
     }
 
-    pub fn is_live(&self, id: &str) -> bool {
-        self.get(id).is_some_and(|t| t.seen == Seen::Live)
-    }
-
     /// A cancel is accepted for a ticket that is not over.
     pub fn cancel(&mut self, id: &str) -> bool {
         match self.tickets.get_mut(id) {

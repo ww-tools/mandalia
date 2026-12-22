@@ -128,11 +128,16 @@ pub fn metrics(app: &App, _: &mut Call) -> Result<Answer, ApiError> {
     })
 }
 
-fn shown(app: &App, state: &State, record: &Record) -> Result<Incident, ApiError> {
-    let ticket = record
+/// The request a problem is about, if it is about one.
+fn about(record: &Record) -> Option<TicketId> {
+    record
         .subjects
         .iter()
-        .find_map(|s| TicketId::parse(s.strip_prefix("ticket/")?).ok());
+        .find_map(|s| TicketId::parse(s.strip_prefix("ticket/")?).ok())
+}
+
+fn shown(app: &App, state: &State, record: &Record) -> Result<Incident, ApiError> {
+    let ticket = about(record);
     let project = record
         .subjects
         .iter()
@@ -194,6 +199,15 @@ fn find(state: &State, id: IncidentId) -> Result<&Record, ApiError> {
 
 pub fn clear(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     let id = incident_id(call)?;
+    if let Some(ticket) = app
+        .state()
+        .incidents()
+        .values()
+        .find(|i| i.id == id)
+        .and_then(about)
+    {
+        call.concerns("ticket", ticket);
+    }
     app.submit(call, Command::ClearIncident { incident: id })?;
     let state = app.state();
     Answer::json(&shown(app, &state, find(&state, id)?)?)
@@ -212,7 +226,12 @@ fn step_name(input: &str) -> String {
 pub fn replay(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     let id = incident_id(call)?;
     let state = app.state();
-    let range = find(&state, id)?
+    let record = find(&state, id)?;
+    let ticket = about(record);
+    if let Some(ticket) = &ticket {
+        call.concerns("ticket", ticket);
+    }
+    let range = record
         .replay
         .ok_or_else(|| ApiError::not_found("Nothing was recorded for this problem."))?;
     let rows = app
@@ -229,6 +248,7 @@ pub fn replay(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
         .collect();
     Answer::json(&IncidentReplay {
         incident: id.to_string(),
+        ticket: ticket.map(|t| t.to_string()),
         steps,
     })
 }

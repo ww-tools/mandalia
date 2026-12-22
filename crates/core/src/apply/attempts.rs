@@ -100,7 +100,7 @@ pub(crate) fn fail_unbuildable(state: &mut State, step_id: &StepId, why: &str, n
 }
 
 /// Grants a lease on a step to a runner: the attempt and its assignment are made together.
-pub fn lease_attempt(
+pub(crate) fn lease_attempt(
     state: &mut State,
     runner: &RunnerId,
     step_id: &StepId,

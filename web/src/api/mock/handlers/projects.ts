@@ -37,7 +37,7 @@ function entries(path: string): FolderEntry[] | null {
   return null;
 }
 
-export function folderExists(path: string): boolean {
+function folderExists(path: string): boolean {
   return entries(path) !== null || path === 'C:\\';
 }
 

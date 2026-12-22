@@ -3,7 +3,7 @@
 
 export type Level = 'simple' | 'advanced';
 
-export interface WordDef<T extends string = string> {
+interface WordDef<T extends string = string> {
   readonly text: T;
   readonly level: Level;
 }

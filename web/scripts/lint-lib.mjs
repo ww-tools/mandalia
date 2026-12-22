@@ -9,10 +9,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 
-export const MAX_SENTENCE_WORDS = 25;
+const MAX_SENTENCE_WORDS = 25;
 
 /** The engine's words (spec 11-app section 2): never in a Simple string. */
-export const ENGINE_WORDS = [
+const ENGINE_WORDS = [
   'ticket',
   'tickets',
   'criteria',
@@ -152,7 +152,7 @@ export function lintJsxText(files) {
 }
 
 /** Source files under a folder, skipping the folders and file kinds named. */
-export function collect(root, { extensions, skipDirs = [], skip = () => false }) {
+function collect(root, { extensions, skipDirs = [], skip = () => false }) {
   const out = [];
   const walk = (dir) => {
     for (const name of fs.readdirSync(dir)) {

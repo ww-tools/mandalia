@@ -313,9 +313,9 @@ pub struct NewIncident {
 }
 
 /// The longest fingerprint, in bytes, that `RecordIncident` accepts.
-pub const INCIDENT_FINGERPRINT_MAX: usize = 200;
+pub(crate) const INCIDENT_FINGERPRINT_MAX: usize = 200;
 /// The longest summary or detail, in bytes, that `RecordIncident` accepts.
-pub const INCIDENT_TEXT_MAX: usize = 4_000;
+pub(crate) const INCIDENT_TEXT_MAX: usize = 4_000;
 
 /// `text` cut to at most `max` bytes, at the end of a letter, with a mark that it was cut.
 fn clipped(text: String, max: usize) -> String {
@@ -557,7 +557,7 @@ pub enum Work {
 
 impl Work {
     /// True when the runner keeps a workspace on the ticket's branch for this work.
-    pub fn has_workspace(&self) -> bool {
+    pub(crate) fn has_workspace(&self) -> bool {
         match self {
             Work::Agent(w) => w.workspace.is_some(),
             Work::Command(w) => w.workspace.is_some(),

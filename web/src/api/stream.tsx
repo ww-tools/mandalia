@@ -6,7 +6,7 @@ import { useApi } from './context.tsx';
 import type { StreamState } from './client.ts';
 import type { StreamMessage } from './types.ts';
 
-export type Connection = { state: 'connecting' } | { state: 'open' } | { state: 'dropped'; since: string };
+type Connection = { state: 'connecting' } | { state: 'open' } | { state: 'dropped'; since: string };
 
 interface StreamValue {
   connection: Connection;
@@ -15,7 +15,7 @@ interface StreamValue {
 
 const StreamContext = createContext<StreamValue | null>(null);
 
-export interface StreamProviderProps {
+interface StreamProviderProps {
   children: ReactNode;
   /** Turn the stream off (a page that is only drawn once, such as a test of one view). */
   enabled?: boolean;

@@ -91,7 +91,7 @@ fn claims(line: &str) -> Vec<String> {
     found
 }
 
-pub fn run(root: &Path) -> Check {
+pub(crate) fn run(root: &Path) -> Check {
     let text = read(&root.join("rules/trace.toml"))?;
     let table: toml::Table = text
         .parse()

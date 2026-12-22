@@ -29,6 +29,4 @@ pub use error::{EngineError, Result};
 pub use executor::CrashPoint;
 pub use executor::OutboxStep;
 pub use phases::{Phase, PhaseOutcome, PhaseReport, TickReport};
-pub use record::{
-    Comparison, Input, Note, ReplayError, differences, replay, replay_and_compare, same_bytes,
-};
+pub use record::{Input, Note, ReplayError, differences, replay, same_bytes};

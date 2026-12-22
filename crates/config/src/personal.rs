@@ -148,7 +148,7 @@ pub static PERSONAL_KEYS: &[Def] = &[
     Def::personal("formats.currency_sign", "Currency sign", "The sign shown beside spending, or `system` for your computer's own.", Ty::Text { min: 1, max: 8 }, D::Text("system")),
 ];
 
-pub static PERSONAL_LAYOUT: &[Part] = &[
+pub(crate) static PERSONAL_LAYOUT: &[Part] = &[
     Part::Table("", "The version of this file's layout."),
     Part::Table("you", "What mandalia calls you. Never sent anywhere."),
     Part::Table("look", "Colours, light, typefaces and sizes."),

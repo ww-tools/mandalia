@@ -62,7 +62,7 @@ fn prove(app: &App, name: &str) -> Result<(), ApiError> {
     auth::write_private(&app.config.root.join(VERIFIED), &bytes).map_err(|_| unsaved())
 }
 
-pub fn backups(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn backups(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     let proven = verified(app);
     let items = app
         .engine
@@ -73,7 +73,7 @@ pub fn backups(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     page(call, items)
 }
 
-pub fn back_up(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn back_up(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     let _held = app.files();
     let keep = app.settings.live().running.config.backup.keep;
     let now = app.now();
@@ -87,7 +87,7 @@ pub fn back_up(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
 
 /// The records cannot be replaced while they are open: the backup is proven now and put in
 /// place at the next start (`prepare_start`).
-pub fn restore(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn restore(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     let id = call.param("id").to_string();
     let _held = app.files();
     // Only a name that is in the list, so that nothing outside the folder can be named.
@@ -140,7 +140,7 @@ pub fn checks(app: &App) -> Vec<DoctorCheck> {
         .collect()
 }
 
-pub fn doctor_report(app: &App, _: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn doctor_report(app: &App, _: &mut Call) -> Result<Answer, ApiError> {
     Answer::json(&DoctorReport {
         checked_at: time(app.now()),
         checks: checks(app),

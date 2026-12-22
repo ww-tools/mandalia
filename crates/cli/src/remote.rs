@@ -8,7 +8,7 @@ use crate::plain::{Show, clean, render};
 use serde_json::Value;
 
 /// A part of an address with everything but letters, digits and `-._~` written as bytes.
-pub fn encode(text: &str) -> String {
+pub(crate) fn encode(text: &str) -> String {
     text.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
@@ -34,7 +34,7 @@ fn fill(path: &str, parsed: &mut Parsed) -> Result<String, Failure> {
     Ok(parts.join("/"))
 }
 
-pub fn run(
+pub(crate) fn run(
     kernel: &Kernel,
     route: (&str, &str),
     make: Make,
@@ -75,7 +75,7 @@ pub fn run(
 }
 
 /// Follows the event stream. With `count`, stops after that many events.
-pub fn watch(kernel: &Kernel, count: Option<u64>, json: bool) -> Result<u8, Failure> {
+pub(crate) fn watch(kernel: &Kernel, count: Option<u64>, json: bool) -> Result<u8, Failure> {
     let mut stream = kernel.open("/api/v1/stream")?;
     if stream.status != 200 {
         return Err(Failure::refused("The events cannot be followed just now."));
@@ -112,7 +112,7 @@ pub fn watch(kernel: &Kernel, count: Option<u64>, json: bool) -> Result<u8, Fail
     Ok(0)
 }
 
-pub fn blob(kernel: &Kernel, hash: &str) -> Result<u8, Failure> {
+pub(crate) fn blob(kernel: &Kernel, hash: &str) -> Result<u8, Failure> {
     let reply = kernel.send(
         "GET",
         &format!("/api/v1/blobs/{}", encode(hash)),

@@ -21,7 +21,7 @@ interface Failure {
   retry: () => void;
 }
 
-export interface AskAreaProps {
+interface AskAreaProps {
   projects: readonly Project[];
   /** The project chosen in the top bar, or null for all. */
   chosen: Id | null;

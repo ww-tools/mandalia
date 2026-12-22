@@ -3,7 +3,7 @@
 import type { Endpoints, EndpointKey, ApiErrorBody, Problem } from '../../types.ts';
 import type { MockKernel } from '../kernel.ts';
 
-export type BodyOf<K extends EndpointKey> = Endpoints[K] extends { body: infer B } ? B : undefined;
+type BodyOf<K extends EndpointKey> = Endpoints[K] extends { body: infer B } ? B : undefined;
 
 export interface MockRequest<K extends EndpointKey = EndpointKey> {
   method: string;
@@ -31,7 +31,7 @@ export function fail(status: number, code: string, message: string, problems?: P
   return new Fail(status, code, message, problems);
 }
 
-export type Outcome<K extends EndpointKey> = Endpoints[K]['res'] | Fail;
+type Outcome<K extends EndpointKey> = Endpoints[K]['res'] | Fail;
 
 export interface Route {
   key: EndpointKey;

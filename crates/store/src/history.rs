@@ -9,7 +9,7 @@ use domain::time::{Money, Time};
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as Sql;
 
-pub const MAX_PAGE: usize = 1_000;
+pub(crate) const MAX_PAGE: usize = 1_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Order {

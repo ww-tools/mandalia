@@ -16,7 +16,7 @@ const KNOWN_GOOD: &str = "known-good.toml";
 const MARKER: &str = "marker";
 const UNDONE: &str = "undone.json";
 const RESTORE: &str = "restore.json";
-pub const RESTORE_FAILED: &str = "restore-failed";
+pub(crate) const RESTORE_FAILED: &str = "restore-failed";
 
 /// What the start of the program should do with the settings file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,7 +132,7 @@ fn optional(path: &Path) -> std::io::Result<Option<String>> {
 }
 
 /// Asks for a backup to replace the records at the next start.
-pub fn request_restore(root: &Path, name: &str) -> std::io::Result<()> {
+pub(crate) fn request_restore(root: &Path, name: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir(root))?;
     let request = Restore {
         name: name.to_string(),
@@ -262,7 +262,7 @@ pub fn prepare_start(
 }
 
 /// The start reached ready with this text: it is the one to go back to from now on.
-pub fn reached_ready(root: &Path, started_text: &str) -> std::io::Result<()> {
+pub(crate) fn reached_ready(root: &Path, started_text: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir(root))?;
     write_private(&dir(root).join(KNOWN_GOOD), started_text.as_bytes())?;
     remove(&dir(root).join(MARKER))
@@ -276,7 +276,7 @@ pub fn undone(root: &Path) -> Vec<String> {
         .map_or_else(Vec::new, |u| u.keys)
 }
 
-pub fn forget_undone(root: &Path) -> std::io::Result<()> {
+pub(crate) fn forget_undone(root: &Path) -> std::io::Result<()> {
     remove(&dir(root).join(UNDONE))
 }
 

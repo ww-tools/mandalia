@@ -307,6 +307,32 @@ fn a_second_opener_is_refused_until_the_first_lets_go() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Starting a program copies the open lock file to the new process for a moment. The lock is
+/// let go of by name, not only by closing the file, so the next opener is never refused.
+#[cfg(unix)]
+#[test]
+fn the_lock_is_free_at_once_while_other_programs_are_being_started() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let root = temp_root("lock-spawn");
+    drop(Store::open(&root, fast()).unwrap());
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    let _ = std::process::Command::new("true").status();
+                }
+            });
+        }
+        let refused = (0..200)
+            .filter(|_| Store::open(&root, fast()).is_err())
+            .count();
+        done.store(true, Ordering::SeqCst);
+        assert_eq!(refused, 0);
+    });
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_database_that_is_not_ours_is_left_alone() {
     let root = temp_root("notours");

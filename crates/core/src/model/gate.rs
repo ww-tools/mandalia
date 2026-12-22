@@ -41,7 +41,7 @@ pub struct Verdict {
 
 impl Verdict {
     /// Pass if and only if no blocking finding remains.
-    pub fn from_review(
+    pub(crate) fn from_review(
         tree: TreeHash,
         patch_id: PatchId,
         review: &ReviewOutput,
@@ -67,7 +67,7 @@ impl Verdict {
     }
 
     /// A verdict carries to a new head when the patch id is unchanged (only the base moved).
-    pub fn carries_to(&self, patch_id: &PatchId) -> bool {
+    pub(crate) fn carries_to(&self, patch_id: &PatchId) -> bool {
         &self.patch_id == patch_id
     }
 }

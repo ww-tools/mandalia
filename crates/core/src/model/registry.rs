@@ -28,7 +28,7 @@ impl Flake {
         }
     }
 
-    pub fn sightings_within(&self, now: Time, window: Span) -> usize {
+    pub(crate) fn sightings_within(&self, now: Time, window: Span) -> usize {
         let from = now.minus(window);
         self.sightings
             .iter()
@@ -37,7 +37,7 @@ impl Flake {
     }
 
     /// True when a ticket should be filed now: enough sightings in the window and none filed yet.
-    pub fn should_file(&self, now: Time, window: Span, threshold: u32) -> bool {
+    pub(crate) fn should_file(&self, now: Time, window: Span, threshold: u32) -> bool {
         self.ticket.is_none() && self.sightings_within(now, window) >= threshold as usize
     }
 }
@@ -76,7 +76,7 @@ impl FindingClass {
     }
 
     /// True on the second sighting within the window, when no ticket was filed yet.
-    pub fn should_file(&self, now: Time, window: Span) -> bool {
+    pub(crate) fn should_file(&self, now: Time, window: Span) -> bool {
         let from = now.minus(window);
         let recent = self
             .sightings
@@ -89,7 +89,7 @@ impl FindingClass {
 
 /// A finding's class: its kind plus a normalised description of the defect shape. Digits,
 /// quoted text and paths are dropped so two sightings of one shape agree.
-pub fn finding_class(finding: &Finding) -> Fingerprint {
+pub(crate) fn finding_class(finding: &Finding) -> Fingerprint {
     let mut shape = String::new();
     let mut quote: Option<char> = None;
     for c in finding.claim.chars() {

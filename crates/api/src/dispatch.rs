@@ -1,19 +1,22 @@
-//! One request: find the row of the table, check who calls, read the request strictly, run
-//! the handler, and write one log line with the ids it concerns.
+//! One request: find the row of the table and check who calls before any of the body is read,
+//! then read the request strictly, run the handler, and write one log line with the ids it
+//! concerns.
 
 use crate::auth::{Auth, TokenInfo, TokenRole, same};
 use crate::error::ApiError;
 use crate::files;
+use crate::handlers::git::{GIT_AT_ONCE, GIT_WAITING, Slots};
 use crate::logs::Logs;
 use crate::routes::{ROUTES, Role, Route};
 use crate::server::ApiConfig;
 use crate::settings::Settings;
 use crate::vault::Vault;
+use adapters::smart_http::GitResponse;
 use domain::command::{Command, Reply};
 use domain::names;
 use domain::state::State;
 use domain::time::Time;
-use domain::types::sha256_hex;
+use domain::types::{AttemptId, RunId, StepId, TicketId, sha256_hex};
 use engine::Engine;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -23,10 +26,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
-use wire::{Request, Response};
+use wire::{Admission, Headers, Request, Response};
 
 const REMEMBERED: usize = 512;
+/// The kinds of id that go with every answer and log line about one of them.
+const WORK_IDS: &[&str] = &["ticket", "run", "step", "attempt"];
 const KEY_MAX: usize = 128;
+
+type Recalled = Result<(u16, Value), ApiError>;
 
 /// What a handler gives back.
 pub enum Answer {
@@ -35,6 +42,8 @@ pub enum Answer {
     Stream(Receiver<Vec<u8>>),
     /// The single-use address was used: the session cookie's value.
     SignedIn(String),
+    /// What git's own server answered.
+    Git(GitResponse),
 }
 
 impl Answer {
@@ -61,19 +70,20 @@ pub struct Call {
     pub caller: Caller,
     pub key: Option<String>,
     pub last_event_id: Option<String>,
+    pub headers: Headers,
     /// The ids this request concerns, for its log line.
     pub ids: Vec<(&'static str, String)>,
 }
 
 impl Call {
-    pub fn concerns(&mut self, what: &'static str, id: impl ToString) {
+    pub(crate) fn concerns(&mut self, what: &'static str, id: impl ToString) {
         let id = id.to_string();
         if !self.ids.iter().any(|(w, i)| *w == what && *i == id) {
             self.ids.push((what, id));
         }
     }
 
-    pub fn param(&self, name: &str) -> &str {
+    pub(crate) fn param(&self, name: &str) -> &str {
         self.params.get(name).map_or("", String::as_str)
     }
 
@@ -108,7 +118,7 @@ impl Call {
     }
 }
 
-pub fn unreadable() -> ApiError {
+pub(crate) fn unreadable() -> ApiError {
     ApiError::bad_request("The request could not be read.")
 }
 
@@ -118,6 +128,7 @@ struct Remembered {
     request: String,
     status: u16,
     body: Value,
+    ids: Vec<(&'static str, String)>,
 }
 
 /// Everything a handler may use.
@@ -128,6 +139,8 @@ pub struct App {
     pub settings: Settings,
     pub vault: Vault,
     pub config: ApiConfig,
+    /// Room for the requests of git, which are held in memory whole.
+    pub git: Slots,
     pub stopping: AtomicBool,
     pub streams: AtomicUsize,
     changed: (Mutex<u64>, Condvar),
@@ -156,6 +169,7 @@ impl App {
             settings,
             vault,
             config,
+            git: Slots::new(GIT_AT_ONCE, GIT_WAITING),
             stopping: AtomicBool::new(false),
             streams: AtomicUsize::new(0),
             changed: (Mutex::new(0), Condvar::new()),
@@ -164,11 +178,11 @@ impl App {
     }
 
     /// The shared handle, for a thread that outlives its request.
-    pub fn shared(&self) -> Option<Arc<App>> {
+    pub(crate) fn shared(&self) -> Option<Arc<App>> {
         self.me.upgrade()
     }
 
-    pub fn registering(&self) -> MutexGuard<'_, ()> {
+    pub(crate) fn registering(&self) -> MutexGuard<'_, ()> {
         self.registering
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -193,7 +207,7 @@ impl App {
     }
 
     /// Wakes whoever waits for something to change.
-    pub fn wake(&self) {
+    pub(crate) fn wake(&self) {
         let mut count = self
             .changed
             .0
@@ -238,13 +252,16 @@ impl App {
         Ok(reply)
     }
 
-    fn recall(&self, key: &str, request: &str) -> Option<Result<(u16, Value), ApiError>> {
+    fn recall(&self, key: &str, request: &str, call: &mut Call) -> Option<Recalled> {
         let all = self
             .remembered
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let found = all.iter().find(|r| r.key == key)?;
         Some(if found.request == request {
+            for (what, id) in &found.ids {
+                call.concerns(what, id);
+            }
             Ok((found.status, found.body.clone()))
         } else {
             Err(ApiError::conflict(
@@ -253,7 +270,7 @@ impl App {
         })
     }
 
-    fn remember(&self, key: String, request: String, status: u16, body: Value) {
+    fn remember(&self, key: String, request: String, status: u16, body: Value, call: &Call) {
         let mut all = self
             .remembered
             .lock()
@@ -269,6 +286,7 @@ impl App {
             request,
             status,
             body,
+            ids: call.ids.clone(),
         });
     }
 }
@@ -408,6 +426,18 @@ fn render(answer: Answer) -> (u16, Response) {
             (200, response)
         }
         Answer::Stream(chunks) => (200, Response::stream(200, "text/event-stream", chunks)),
+        Answer::Git(git) => {
+            let mut headers = Headers::new();
+            for (name, value) in git.headers {
+                headers.add(name, value);
+            }
+            let response = Response {
+                status: git.status,
+                headers,
+                body: wire::Body::Bytes(git.body),
+            };
+            (git.status, response)
+        }
         Answer::SignedIn(session) => {
             let mut response = Response::bytes(303, "text/plain", Vec::new());
             response.headers.add("location", "/");
@@ -449,84 +479,148 @@ fn log_line(
 }
 
 /// The interface's own files, for a signed-in window.
-fn interface_file(app: &App, request: &Request) -> Response {
-    let who = caller(app, request);
+fn interface_file(app: &Arc<App>, head: &Request) -> Admission {
+    let who = caller(app, head);
     let signed_in = matches!(who, Caller::Window)
         || matches!(&who, Caller::Token(t) if t.role == TokenRole::Admin);
     if !signed_in {
-        return refuse(&request.path, &sign_in_first());
+        return Admission::Refuse(refuse(&head.path, &sign_in_first()));
     }
-    let api = request.path.starts_with("/api/")
-        || request.path == "/api"
-        || request.path.starts_with("/runner/");
-    if api || request.method.as_str() != "GET" {
-        return refuse(
-            &request.path,
-            &ApiError::not_found("There is nothing at that address."),
-        );
+    let api =
+        head.path.starts_with("/api/") || head.path == "/api" || head.path.starts_with("/runner/");
+    if api || head.method.as_str() != "GET" {
+        return Admission::Refuse(nothing_at(&head.path));
     }
-    match files::serve(&app.config.web_dir, &request.path) {
-        Some((content_type, bytes)) => {
-            let mut response = Response::bytes(200, content_type, bytes);
-            response.headers.add("x-content-type-options", "nosniff");
-            response.headers.add("x-frame-options", "DENY");
-            if content_type.starts_with("text/html") {
-                response.headers.add("cache-control", "no-store");
-            }
-            response
-        }
-        None => refuse(
-            &request.path,
-            &ApiError::not_found("There is nothing at that address."),
-        ),
+    let app = Arc::clone(app);
+    Admission::Read {
+        body_limit: 0,
+        then: Box::new(move |request| send_file(&app, &request)),
     }
 }
 
-/// Answers one request of one listener.
-pub fn handle(app: &App, request: Request, workers: bool) -> Response {
-    let mut same_path = false;
-    let mut found = None;
-    for route in ROUTES.iter().filter(|r| r.for_workers() == workers) {
-        if let Some(params) = matches(route.path, &request.path) {
-            same_path = true;
-            if route.method == request.method.as_str() {
-                found = Some((route, params));
-                break;
-            }
-        }
+fn nothing_at(path: &str) -> Response {
+    refuse(
+        path,
+        &ApiError::not_found("There is nothing at that address."),
+    )
+}
+
+fn send_file(app: &App, request: &Request) -> Response {
+    let Some((content_type, bytes)) = files::serve(&app.config.web_dir, &request.path) else {
+        return nothing_at(&request.path);
+    };
+    let mut response = Response::bytes(200, content_type, bytes);
+    response.headers.add("x-content-type-options", "nosniff");
+    response.headers.add("x-frame-options", "DENY");
+    if content_type.starts_with("text/html") {
+        response.headers.add("cache-control", "no-store");
     }
-    let Some((route, params)) = found else {
-        if same_path {
-            let error = if matches!(caller(app, &request), Caller::Nobody) {
-                sign_in_first()
-            } else {
-                ApiError::new(405, "bad_request", "That cannot be done at this address.")
-            };
-            return refuse(&request.path, &error);
-        }
-        if workers {
-            let error = if matches!(caller(app, &request), Caller::Nobody) {
-                sign_in_first()
-            } else {
-                ApiError::not_found("There is nothing at that address.")
-            };
-            return json_response(error.status, &error.body());
-        }
-        return interface_file(app, &request);
+    response
+}
+
+/// An address no row has for this method, or none at all.
+fn no_route(app: &Arc<App>, head: &Request, workers: bool, same_path: bool) -> Admission {
+    if !same_path && !workers {
+        return interface_file(app, head);
+    }
+    let error = if matches!(caller(app, head), Caller::Nobody) {
+        sign_in_first()
+    } else if same_path {
+        ApiError::new(405, "bad_request", "That cannot be done at this address.")
+    } else {
+        ApiError::not_found("There is nothing at that address.")
     };
-    let mut call = Call {
-        params,
-        query: BTreeMap::new(),
-        body: Vec::new(),
-        caller: Caller::Nobody,
-        key: None,
-        last_event_id: request.headers.get("last-event-id").map(str::to_string),
-        ids: Vec::new(),
+    Admission::Refuse(refuse(&head.path, &error))
+}
+
+/// The ids written in the address itself, so that a refusal and its log line carry them too.
+/// Only text that reads as an id of its kind is taken.
+fn path_ids(route: &Route, call: &mut Call) {
+    let at = route.path;
+    let (name, what) =
+        if at.starts_with("/api/v1/tickets/{id}") || at.starts_with("/api/v1/questions/{id}") {
+            ("id", "ticket")
+        } else if at.starts_with("/api/v1/approvals/{step}") {
+            ("step", "step")
+        } else if at.starts_with("/api/v1/runs/{id}") {
+            ("id", "run")
+        } else if at.starts_with("/api/v1/attempts/{id}") {
+            ("id", "attempt")
+        } else {
+            return;
+        };
+    let text = call.param(name);
+    let id = match what {
+        "ticket" => TicketId::parse(text).ok().map(|i| i.to_string()),
+        "step" => StepId::parse(text).ok().map(|i| i.to_string()),
+        "run" => RunId::parse(text).ok().map(|i| i.to_string()),
+        _ => AttemptId::parse(text).ok().map(|i| i.to_string()),
     };
-    let path = request.path.clone();
-    let (status, code, response) = match run(app, route, request, &mut call) {
+    if let Some(id) = id {
+        call.concerns(what, id);
+    }
+}
+
+/// The one rule of who may send what: decided from the head, before any of the body is read.
+/// What a worker holds can change while its body arrives, so a handler that depends on that
+/// looks again.
+fn gate(app: &App, route: &Route, head: &Request, call: &mut Call) -> Result<(), ApiError> {
+    call.caller = admit_caller(app, route, head)?;
+    let announced = head
+        .headers
+        .get("content-length")
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    if announced.is_some_and(|n| n > route.max_body as u64) {
+        return Err(ApiError::too_large());
+    }
+    if let Some(may) = route.may {
+        call.query = query_of(route, &head.query)?;
+        may(app, call)?;
+    }
+    Ok(())
+}
+
+fn admit_caller(app: &App, route: &Route, head: &Request) -> Result<Caller, ApiError> {
+    if route.role == Role::Public {
+        return Ok(Caller::Nobody);
+    }
+    let who = caller(app, head);
+    if matches!(who, Caller::Nobody) {
+        return Err(sign_in_first());
+    }
+    let unregistered = route.registered && !matches!(&who, Caller::Token(t) if t.runner.is_some());
+    if !allowed(route, &who) || unregistered {
+        return Err(ApiError::forbidden());
+    }
+    if matches!(who, Caller::Window) && route.method != "GET" && !own_page(head) {
+        return Err(ApiError::forbidden());
+    }
+    Ok(who)
+}
+
+/// Answers a refusal or what the handler made, and writes the log line.
+fn finish(
+    app: &App,
+    route: &Route,
+    path: &str,
+    call: &Call,
+    outcome: Result<(u16, Response), ApiError>,
+) -> Response {
+    let (status, code, response) = match outcome {
         Ok((status, response)) => (status, None, response),
-        Err(error) => (error.status, Some(error.code), refuse(&path, &error)),
+        Err(mut error) => {
+            // The log names the work a refused caller asked about; the answer does not tell
+            // it what that work belongs to.
+            for (what, id) in call.ids.iter().filter(|_| error.status != 403) {
+                if WORK_IDS.contains(what) {
+                    error
+                        .extra
+                        .entry(what.to_string())
+                        .or_insert_with(|| Value::String(id.clone()));
+                }
+            }
+            (error.status, Some(error.code), refuse(path, &error))
+        }
     };
     // The health checks come every few seconds and change nothing.
     if !matches!(route.path, "/healthz" | "/readyz") {
@@ -535,21 +629,47 @@ pub fn handle(app: &App, request: Request, workers: bool) -> Response {
     response
 }
 
-fn admit(app: &App, route: &Route, request: &Request) -> Result<Caller, ApiError> {
-    if route.role == Role::Public {
-        return Ok(Caller::Nobody);
+/// Says what is done with one request of one listener, from its head alone.
+pub(crate) fn admit(app: &Arc<App>, head: &Request, workers: bool) -> Admission {
+    let mut same_path = false;
+    let mut found = None;
+    for route in ROUTES.iter().filter(|r| r.for_workers() == workers) {
+        if let Some(params) = matches(route.path, &head.path) {
+            same_path = true;
+            if route.method == head.method.as_str() {
+                found = Some((route, params));
+                break;
+            }
+        }
     }
-    let who = caller(app, request);
-    if matches!(who, Caller::Nobody) {
-        return Err(sign_in_first());
+    let Some((route, params)) = found else {
+        return no_route(app, head, workers, same_path);
+    };
+    let mut call = Call {
+        params,
+        query: BTreeMap::new(),
+        body: Vec::new(),
+        caller: Caller::Nobody,
+        key: None,
+        last_event_id: head.headers.get("last-event-id").map(str::to_string),
+        headers: head.headers.clone(),
+        ids: Vec::new(),
+    };
+    path_ids(route, &mut call);
+    match gate(app, route, head, &mut call) {
+        Err(error) => Admission::Refuse(finish(app, route, &head.path, &call, Err(error))),
+        Ok(()) => {
+            let app = Arc::clone(app);
+            Admission::Read {
+                body_limit: route.max_body,
+                then: Box::new(move |request| {
+                    let path = request.path.clone();
+                    let outcome = run(&app, route, request, &mut call);
+                    finish(&app, route, &path, &call, outcome)
+                }),
+            }
+        }
     }
-    if !allowed(route, &who) {
-        return Err(ApiError::forbidden());
-    }
-    if matches!(who, Caller::Window) && route.method != "GET" && !own_page(request) {
-        return Err(ApiError::forbidden());
-    }
-    Ok(who)
 }
 
 fn request_key(route: &Route, request: &Request) -> Result<Option<String>, ApiError> {
@@ -577,10 +697,6 @@ fn run(
     request: Request,
     call: &mut Call,
 ) -> Result<(u16, Response), ApiError> {
-    call.caller = admit(app, route, &request)?;
-    if request.body.len() > route.max_body {
-        return Err(ApiError::too_large());
-    }
     call.query = query_of(route, &request.query)?;
     if matches!(route.input, crate::routes::Input::None)
         && !matches!(request.body.as_slice(), b"" | b"{}")
@@ -602,8 +718,8 @@ fn run(
         sha256_hex(&text)
     });
     call.body = request.body;
-    if let (Some(key), Some(print)) = (&call.key, &fingerprint)
-        && let Some(saved) = app.recall(key, print)
+    if let (Some(key), Some(print)) = (call.key.clone(), fingerprint.as_ref())
+        && let Some(saved) = app.recall(&key, print, call)
     {
         let (status, body) = saved?;
         return Ok((status, json_response(status, &body)));
@@ -611,8 +727,8 @@ fn run(
     let outcome = (route.handler)(app, call);
     if let (Some(key), Some(print)) = (call.key.clone(), fingerprint) {
         match &outcome {
-            Ok(Answer::Json(body)) => app.remember(key, print, 200, body.clone()),
-            Err(e) if e.status < 500 => app.remember(key, print, e.status, e.body()),
+            Ok(Answer::Json(body)) => app.remember(key, print, 200, body.clone(), call),
+            Err(e) if e.status < 500 => app.remember(key, print, e.status, e.body(), call),
             Ok(_) | Err(_) => {}
         }
     }

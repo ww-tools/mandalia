@@ -8,9 +8,9 @@ export const API_PREFIX = '/api/v1';
 type BodyOf<K extends EndpointKey> = Endpoints[K] extends { body: infer B } ? B : never;
 type ResOf<K extends EndpointKey> = Endpoints[K]['res'];
 
-export type Query = Record<string, string | number | boolean | undefined>;
+type Query = Record<string, string | number | boolean | undefined>;
 
-export type CallOptions<K extends EndpointKey> = {
+type CallOptions<K extends EndpointKey> = {
   /** Values for `{name}` in the path. */
   params?: Record<string, string | number>;
   query?: Query;
@@ -19,7 +19,7 @@ export type CallOptions<K extends EndpointKey> = {
   idempotencyKey?: string;
 } & ([BodyOf<K>] extends [never] ? { body?: undefined } : { body: BodyOf<K> });
 
-export interface ClientOptions {
+interface ClientOptions {
   /** Defaults to the page's own origin (an empty string). */
   baseUrl?: string;
   /** Defaults to the global `fetch` at call time, so a test or the mock can replace it. */
@@ -29,7 +29,7 @@ export interface ClientOptions {
 
 export type StreamState = { state: 'connecting' } | { state: 'open' } | { state: 'dropped'; since: string; attempt: number };
 
-export interface StreamOptions {
+interface StreamOptions {
   /** The last sequence number already seen; the stream resumes after it. */
   after?: number;
   onMessage: (m: StreamMessage) => void;
@@ -42,7 +42,7 @@ export interface StreamOptions {
   now?: () => Date;
 }
 
-export interface StreamHandle {
+interface StreamHandle {
   close: () => void;
 }
 

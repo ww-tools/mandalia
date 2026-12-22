@@ -16,7 +16,7 @@ export interface RouteDef {
   level?: 'simple' | 'advanced';
 }
 
-export type RouteParams = Record<string, string>;
+type RouteParams = Record<string, string>;
 
 export interface LocationSource {
   get: () => string;
@@ -24,7 +24,7 @@ export interface LocationSource {
   subscribe: (listener: () => void) => () => void;
 }
 
-export function hashSource(win: Window = window): LocationSource {
+function hashSource(win: Window = window): LocationSource {
   const read = (): string => {
     const h = win.location.hash.replace(/^#/, '');
     return h === '' ? '/' : h;
@@ -104,7 +104,7 @@ interface RouterValue {
 
 const RouterContext = createContext<RouterValue | null>(null);
 
-export interface RouterProviderProps {
+interface RouterProviderProps {
   routes: readonly RouteDef[];
   source?: LocationSource;
   children: ReactNode;
@@ -156,7 +156,7 @@ export function useQuery(): URLSearchParams {
   return useRouter().query;
 }
 
-export interface LinkProps {
+interface LinkProps {
   to: string;
   children: ReactNode;
   className?: string;

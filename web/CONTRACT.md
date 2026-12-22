@@ -1444,12 +1444,12 @@ export interface AuthOption {
   recommended?: boolean;
 }
 
-export interface Note {
+interface Note {
   kind: OptionKind;
   text: string;
 }
 
-export interface AccountAnswers {
+interface AccountAnswers {
   id: string;
   option: string;
   accept_terms: boolean;
@@ -1518,7 +1518,7 @@ export interface WizardView {
   current_page?: string;
 }
 
-export interface Place {
+interface Place {
   label: string;
   path: string;
 }

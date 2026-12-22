@@ -177,51 +177,168 @@ const NO_SUCH_IMAGE: &str =
 
 /// Starts `runner` on the kit's data folder and gives it a few seconds. Its exit code and what
 /// it wrote, or none when it was still working and had to be ended.
-fn second_worker(kit: &Kit) -> (Option<i32>, String) {
+/// A worker of its own on the folder `data`, pointed at nothing, with its words in a file.
+fn lone_worker(kit: &Kit, data: &std::path::Path, words: &str) -> std::process::Child {
     let file = kit.dir.join("worker-token");
     std::fs::write(&file, "canary").unwrap();
-    let file = file.display().to_string();
-    let mut command = kit.command(&["runner", "--kernel", "127.0.0.1:1", "--token-file", &file]);
-    command
-        .env("MANDALIA_RUNNER__BUILTIN__ENABLED", "false")
+    let words = std::fs::File::create(kit.dir.join(words)).unwrap();
+    std::process::Command::new(env!("CARGO_BIN_EXE_mandalia"))
+        .args(["runner", "--kernel", "127.0.0.1:1", "--token-file"])
+        .arg(&file)
+        .arg("--data-root")
+        .arg(data)
+        .env("HOME", kit.dir.join("home"))
         .env("MANDALIA_RUNNER__BUILTIN__STEP_IMAGE", NO_SUCH_IMAGE)
-        .stderr(std::process::Stdio::piped());
-    let mut child = command.spawn().unwrap();
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let code = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status.code();
-        }
-        if std::time::Instant::now() >= until {
-            break None;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    };
-    let _ = child.kill();
-    let out = child.wait_with_output().unwrap();
-    (code, String::from_utf8_lossy(&out.stderr).into_owned())
+        .stdin(std::process::Stdio::null())
+        .stderr(words)
+        .spawn()
+        .unwrap()
 }
 
-/// Two workers on one data folder tidy away each other's files (ADR 0010).
-#[test]
-fn a_second_worker_on_one_data_folder_is_refused() {
-    let mut kit = Kit::set_up();
-    let mut command = kit.command(&["serve"]);
-    command.env("MANDALIA_RUNNER__BUILTIN__STEP_IMAGE", NO_SUCH_IMAGE);
-    kit.spawn(command);
-    kit.wait_ready();
-    let started = std::time::Instant::now();
-    while !kit.log().contains("serve worker started") {
-        assert!(started.elapsed().as_secs() < 10, "{}", kit.log());
+/// The exit code, or none when the program is still running after `wait`.
+fn ends_within(child: &mut std::process::Child, wait: std::time::Duration) -> Option<i32> {
+    let until = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < until {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Some(status.code().unwrap_or(-1));
+        }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let (code, said) = second_worker(&kit);
-    assert_eq!(code, Some(1), "{said}");
-    assert!(said.contains("Another worker"), "{said}");
+    None
+}
+
+/// Waits until the worker has said it cannot reach the program: it is then at work.
+fn wait_at_work(kit: &Kit, words: &str) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let said = || std::fs::read_to_string(kit.dir.join(words)).unwrap_or_default();
+    while !said().contains("could not register yet") {
+        assert!(std::time::Instant::now() < until, "{}", said());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_worker_of_its_own_never_works_in_the_folder_of_the_program_or_of_another() {
+    let kit = Kit::set_up();
+    let five = std::time::Duration::from_secs(5);
+    // Set up is not served: the records are what mark the folder.
+    let mut served = Kit::set_up();
+    served.serve(&[]);
+    let mut refused = lone_worker(&kit, &served.data, "refused");
+    assert_eq!(ends_within(&mut refused, five), Some(1));
+    let said = std::fs::read_to_string(kit.dir.join("refused")).unwrap();
+    assert!(said.contains("belongs to the program"), "{said}");
     assert!(!said.contains("canary"), "{said}");
-    kit.run(&["stop"]).ok();
-    assert_eq!(kit.wait_end(), 0, "{}", kit.log());
-    // With nobody else on the folder, the worker of its own starts and keeps trying.
-    let (code, said) = second_worker(&kit);
-    assert_eq!(code, None, "{said}");
+
+    let own = kit.dir.join("own");
+    let mut first = lone_worker(&kit, &own, "first");
+    wait_at_work(&kit, "first");
+    let mut second = lone_worker(&kit, &own, "second");
+    assert_eq!(ends_within(&mut second, five), Some(1));
+    let said = std::fs::read_to_string(kit.dir.join("second")).unwrap();
+    assert!(said.contains("Another worker"), "{said}");
+    let _ = first.kill();
+    let _ = first.wait();
+}
+
+#[test]
+fn a_worker_given_an_empty_token_file_says_so() {
+    let kit = Kit::set_up();
+    let file = kit.dir.join("empty-token");
+    std::fs::write(&file, "\n").unwrap();
+    let words = std::fs::File::create(kit.dir.join("words")).unwrap();
+    let mut worker = std::process::Command::new(env!("CARGO_BIN_EXE_mandalia"))
+        .args(["runner", "--kernel", "127.0.0.1:1", "--token-file"])
+        .arg(&file)
+        .arg("--data-root")
+        .arg(kit.dir.join("own"))
+        .env("HOME", kit.dir.join("home"))
+        .env("MANDALIA_RUNNER__BUILTIN__STEP_IMAGE", NO_SUCH_IMAGE)
+        .stdin(std::process::Stdio::null())
+        .stderr(words)
+        .spawn()
+        .unwrap();
+    let ended = ends_within(&mut worker, std::time::Duration::from_secs(5));
+    let _ = worker.kill();
+    let _ = worker.wait();
+    let said = std::fs::read_to_string(kit.dir.join("words")).unwrap();
+    assert_eq!(ended, Some(1), "{said}");
+    assert!(said.contains("token file is empty"), "{said}");
+}
+
+/// Sends the system's own signal to a process.
+#[cfg(unix)]
+fn signal(name: &str, pid: u32) {
+    let sent = std::process::Command::new("sh")
+        .args(["-c", &format!("kill -{name} {pid}")])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_stop_signal_of_the_system_ends_the_program_and_the_worker_cleanly() {
+    for name in ["TERM", "INT"] {
+        let mut kit = Kit::set_up();
+        let mut command = kit.command(&["serve"]);
+        command.env("MANDALIA_RUNNER__BUILTIN__STEP_IMAGE", NO_SUCH_IMAGE);
+        kit.spawn(command);
+        kit.wait_ready();
+        let began = std::time::Instant::now();
+        // A person who presses twice ends it no less cleanly.
+        signal(name, kit.pid());
+        signal(name, kit.pid());
+        assert_eq!(kit.wait_end(), 0, "{name}: {}", kit.log());
+        assert!(
+            began.elapsed().as_secs() < 8,
+            "{name}: {:?}",
+            began.elapsed()
+        );
+        assert!(kit.log().contains("serve stopped"), "{name}: {}", kit.log());
+
+        let mut worker = lone_worker(&kit, &kit.dir.join("own"), "words");
+        wait_at_work(&kit, "words");
+        signal(name, worker.id());
+        signal(name, worker.id());
+        let eight = std::time::Duration::from_secs(8);
+        assert_eq!(ends_within(&mut worker, eight), Some(0), "{name}");
+    }
+}
+
+#[test]
+fn a_log_line_about_a_run_or_a_step_names_its_request() {
+    let kit = Kit::serving();
+    let demo = kit.demo();
+    kit.run(&["projects", "add", &demo, "--name", "Demo"]).ok();
+    kit.run(&[
+        "tickets",
+        "new",
+        "--project",
+        "demo",
+        "--title",
+        "Fix the greeting",
+        "--body",
+        "It says helo.",
+        "--done-when",
+        "It says hello.",
+        "--check",
+        "true",
+    ])
+    .ok();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let about_runs = || {
+        let log = kit.log();
+        let lines = log.lines().filter(|l| l.contains(" event "));
+        let found = lines.filter(|l| l.contains(" run=") || l.contains(" step="));
+        found.map(str::to_string).collect::<Vec<_>>()
+    };
+    while !about_runs().iter().any(|l| l.contains(" step=")) {
+        assert!(std::time::Instant::now() < until, "{}", kit.log());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    for line in about_runs() {
+        assert!(line.contains(" run="), "{line}");
+        assert!(line.contains(" ticket="), "{line}");
+    }
 }

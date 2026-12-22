@@ -135,7 +135,7 @@ export function defaultValues(schema: ConfigSchema): Record<string, ConfigValue>
 }
 
 /** Checks one value against its field; returns a problem message, or null. */
-export function checkValue(field: ConfigField, value: ConfigValue): string | null {
+function checkValue(field: ConfigField, value: ConfigValue): string | null {
   const t = field.type;
   switch (t.kind) {
     case 'bool':

@@ -14,7 +14,7 @@ export function folderTextProblem(text: string, os: OsName): FolderProblem | nul
   return null;
 }
 
-export function separatorOf(os: OsName): string {
+function separatorOf(os: OsName): string {
   return os === 'windows' ? '\\' : '/';
 }
 

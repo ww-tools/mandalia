@@ -7,7 +7,7 @@ import type { ApiRequestError } from '../../api/errors.ts';
 import { Button, ErrorState } from '../../ui/index.ts';
 import { useWords } from '../../words/index.ts';
 
-export interface LogPanelProps {
+interface LogPanelProps {
   attempt: string;
   /** Which attempt, for the label. */
   number: number;

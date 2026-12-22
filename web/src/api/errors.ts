@@ -43,11 +43,11 @@ export const ERROR_TEXT: Record<ErrorCode, ErrorText> = {
   unknown_error: { happened: 'error.unknown_error.happened', means: 'error.unknown_error.means', fix: { label: 'error.unknown_error.fix', action: 'retry' } },
 };
 
-export function isErrorCode(code: string): code is ErrorCode {
+function isErrorCode(code: string): code is ErrorCode {
   return (ERROR_CODES as readonly string[]).includes(code);
 }
 
-export interface ErrorView {
+interface ErrorView {
   code: ErrorCode;
   happened: string;
   means: string;

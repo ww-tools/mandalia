@@ -14,18 +14,18 @@ export interface LiveItem {
   text: string;
 }
 
-export interface LaterItem {
+interface LaterItem {
   text: string;
   /** A path or name, drawn in the literal face. */
   detail?: string;
 }
 
-export interface FooterSpec {
+interface FooterSpec {
   main: { label: string; onClick: () => void };
   second?: { label: string; onClick: () => void };
 }
 
-export interface PageLayoutProps {
+interface PageLayoutProps {
   ctl: Controller;
   title: string;
   lead?: string;
@@ -42,7 +42,7 @@ export interface PageLayoutProps {
 }
 
 /** The list on the right: what was checked, what will be made, and what has been changed so far. */
-export function Notes({ ctl, live = [], later = [] }: { ctl: Controller; live?: readonly LiveItem[]; later?: readonly LaterItem[] }): React.JSX.Element {
+function Notes({ ctl, live = [], later = [] }: { ctl: Controller; live?: readonly LiveItem[]; later?: readonly LaterItem[] }): React.JSX.Element {
   const { t } = useWords();
   const changes = ctl.view.changes;
   return (

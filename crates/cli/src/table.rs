@@ -6,7 +6,7 @@ use crate::plain::Show;
 
 /// One option: its name, the word that stands for its value (empty for a switch) and what it
 /// does.
-pub struct Opt {
+pub(crate) struct Opt {
     pub name: &'static str,
     pub value: &'static str,
     pub help: &'static str,
@@ -18,7 +18,7 @@ const fn opt(name: &'static str, value: &'static str, help: &'static str) -> Opt
 
 /// The commands that need no request of their own.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Local {
+pub(crate) enum Local {
     Setup,
     Doctor,
     Uninstall,
@@ -41,7 +41,7 @@ pub enum Local {
 }
 
 #[derive(Clone, Copy)]
-pub enum Run {
+pub(crate) enum Run {
     /// One request to a route of the kernel.
     Api(&'static str, &'static str, Make, Show),
     /// Work of its own. The route it reads, if it reads one; else why no control of the app
@@ -51,7 +51,7 @@ pub enum Run {
 
 /// Where the same thing is found outside the command line.
 #[derive(Clone, Copy)]
-pub enum Reach {
+pub(crate) enum Reach {
     Route(&'static str, &'static str),
     /// No control of the app, with the reason.
     Automation(&'static str),
@@ -59,7 +59,7 @@ pub enum Reach {
     App(&'static str),
 }
 
-pub struct Cmd {
+pub(crate) struct Cmd {
     /// One or two words.
     pub name: &'static str,
     /// The words that follow, as the help writes them.
@@ -122,7 +122,7 @@ const TICKET: Show = List(&["id", "stage", "project", "title"]);
 const PROJECT: Show = List(&["id", "key", "name", "folder"]);
 
 /// Every command.
-pub const COMMANDS: &[Cmd] = &[
+pub(crate) const COMMANDS: &[Cmd] = &[
     local(
         "serve",
         "",

@@ -21,7 +21,7 @@ import { seedExtra } from './seed-extra.ts';
 import { MOCK_NOW } from './state.ts';
 import type { MockState } from './state.ts';
 
-export const ROLE_NAMES: Record<RoleId, RoleName> = {
+const ROLE_NAMES: Record<RoleId, RoleName> = {
   intake: 'Planner',
   onboard: 'Project setup',
   implement: 'Builder',

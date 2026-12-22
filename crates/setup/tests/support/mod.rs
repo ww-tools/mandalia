@@ -8,7 +8,10 @@ use wire::{Bound, Limits, Listen, Request, Response};
 /// It lives as long as the test program.
 pub fn provider(good_key: &'static str) -> String {
     let handler = move |request: Request| {
-        if request.headers.get("x-api-key") == Some(good_key) {
+        let bearer = format!("Bearer {good_key}");
+        if request.headers.get("x-api-key") == Some(good_key)
+            || request.headers.get("authorization") == Some(bearer.as_str())
+        {
             Response::bytes(200, "application/json", r#"{"data":[{"id":"model-a"}]}"#)
         } else {
             Response::bytes(401, "application/json", "{}")

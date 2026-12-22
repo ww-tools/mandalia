@@ -67,7 +67,7 @@ impl Layout {
 pub struct Store {
     pub(crate) conn: Connection,
     pub(crate) layout: Layout,
-    _lock: File,
+    _lock: Lock,
     pub(crate) blobs: Blobs,
     pub(crate) version: u32,
     /// Test hook: the statement of the next `persist` at which a write fails.
@@ -77,8 +77,18 @@ pub struct Store {
     pub(crate) statements: usize,
 }
 
+/// The lock of a data root, let go of by name when this is dropped. Closing the file alone
+/// is not enough: a program being started at that moment holds a copy of it until it runs.
+pub(crate) struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Takes the lock on a data root; a second taker is refused.
-pub(crate) fn take_lock(layout: &Layout) -> Result<File> {
+pub(crate) fn take_lock(layout: &Layout) -> Result<Lock> {
     fs::create_dir_all(&layout.db_dir)?;
     let file = OpenOptions::new()
         .create(true)
@@ -86,7 +96,7 @@ pub(crate) fn take_lock(layout: &Layout) -> Result<File> {
         .write(true)
         .open(&layout.lock_file)?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(Lock(file)),
         Err(TryLockError::WouldBlock) => Err(StoreError::Locked),
         Err(TryLockError::Error(e)) => Err(e.into()),
     }
@@ -192,9 +202,10 @@ impl Store {
         self.version
     }
 
+    #[cfg(test)]
     /// The shape of the records as text (every table and index), for the golden file and for
     /// comparing a brought-up-to-date file with a new one.
-    pub fn schema_text(&self) -> Result<String> {
+    pub(crate) fn schema_text(&self) -> Result<String> {
         migrate::schema_text(&self.conn)
     }
 

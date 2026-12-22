@@ -35,7 +35,7 @@ pub struct Entry {
 }
 
 /// Every check, in the order they are shown.
-pub const REGISTRY: &[Entry] = &[
+pub(crate) const REGISTRY: &[Entry] = &[
     Entry {
         id: "settings",
         title: "Settings file",

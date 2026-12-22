@@ -1,14 +1,21 @@
-//! Git's "smart HTTP" for runners on other computers: one request is handed to
-//! `git http-backend`. Whoever calls this has already decided who the caller is and whether
-//! it may push. A push can only write ticket branches, never `main`. The whole request and
-//! answer are held in memory.
+//! Git's "smart HTTP" for workers of their own (ADR 0014): one request is handed to
+//! `git http-backend`. Whoever calls this has already decided who the caller is, that it may
+//! read the project, and for which tickets it works. A push that names anything but the branch
+//! of one of those tickets is refused before git starts, and git itself is told the same.
+//! `main` is never written. The whole request and answer are held in memory, within a cap.
 
 use crate::git::Git;
 use crate::proc;
-use crate::repos::Repos;
-use domain::types::ProjectId;
+use crate::repos::{Repos, ticket_branch};
+use domain::types::{ProjectId, TicketId};
 
-const ANSWER_CAP: usize = 256 * 1024 * 1024;
+/// The most one push may send.
+pub const PUSH_CAP: usize = 64 * 1024 * 1024;
+/// The most one answer to a fetch or clone may be.
+pub(crate) const ANSWER_CAP: usize = 256 * 1024 * 1024;
+/// The most a packed (gzip) request of a fetch may be. git unpacks it as it goes, up to about a
+/// thousand times this, and keeps some of what it reads.
+const PACKED_CAP: usize = 128 * 1024;
 
 /// What the server received, after the prefix that led here (`/runner/v1/git`).
 #[derive(Clone, Debug, Default)]
@@ -82,25 +89,87 @@ fn parse_cgi(out: &[u8]) -> Option<GitResponse> {
     })
 }
 
-/// Answers one request. Never fails: what goes wrong becomes a status.
-pub fn serve_git(repos: &Repos, request: GitRequest<'_>, may_push: bool) -> GitResponse {
+/// The names of the refs a push wants to write, from the commands at the start of its body
+/// (`<old> <new> <name>` in git's packet lines, ended by an empty packet). `None` when the
+/// body says anything else: a signed or shallow push is not taken.
+fn wanted_refs(body: &[u8]) -> Option<Vec<&str>> {
+    let id =
+        |text: &str| matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit());
+    let mut names = Vec::new();
+    let mut rest = body;
+    loop {
+        let length = std::str::from_utf8(rest.get(..4)?).ok()?;
+        if !length.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let length = usize::from_str_radix(length, 16).ok()?;
+        if length == 0 {
+            return Some(names);
+        }
+        let line = rest.get(4..length)?;
+        rest = &rest[length..];
+        // What follows a zero byte on the first line is what the sender can do.
+        let line = line.split(|b| *b == 0).next()?;
+        let line = std::str::from_utf8(line).ok()?.trim_end_matches('\n');
+        let mut words = line.split(' ');
+        let (old, new, name) = (words.next()?, words.next()?, words.next()?);
+        if !id(old) || !id(new) || words.next().is_some() {
+            return None;
+        }
+        names.push(name);
+    }
+}
+
+/// Answers one request. `push` are the tickets whose branches the caller may write; none
+/// means it may only read. Never fails: what goes wrong becomes a status.
+pub fn serve_git(repos: &Repos, request: GitRequest<'_>, push: &[TicketId]) -> GitResponse {
+    within(repos, request, push, ANSWER_CAP)
+}
+
+fn within(repos: &Repos, request: GitRequest<'_>, push: &[TicketId], cap: usize) -> GitResponse {
     let Some(project) = route(request.method, request.path, request.query) else {
         return plain(404, "There is nothing here.");
     };
-    if repos.git_dir(&project).is_err() {
+    let Ok(main) = repos.main_ref(&project) else {
         return plain(404, "There is no such project.");
+    };
+    let packed = request.content_encoding.is_some() && request.body.len() > PACKED_CAP;
+    if packed {
+        return plain(413, "That request is larger than the server takes.");
+    }
+    let allowed: Vec<String> = push
+        .iter()
+        .map(|ticket| format!("refs/heads/{}", ticket_branch(ticket)))
+        .filter(|name| *name != main)
+        .collect();
+    let writing = request.method == "POST" && request.path.ends_with("/git-receive-pack");
+    if writing {
+        let wanted = request
+            .content_encoding
+            .is_none()
+            .then(|| wanted_refs(&request.body))
+            .flatten();
+        let ours = wanted.is_some_and(|w| w.iter().all(|n| allowed.iter().any(|a| a == n)));
+        if allowed.is_empty() || !ours {
+            return plain(403, "Only the branch of the request in hand may be sent.");
+        }
     }
     let mut command = Git::command();
-    let push = format!("http.receivepack={may_push}");
+    let may_push = format!("http.receivepack={}", !allowed.is_empty());
     for setting in [
-        push.as_str(),
+        may_push.as_str(),
         "http.uploadpack=true",
+        // What the kernel keeps for itself: commits set aside, and candidates for main.
+        "uploadpack.hideRefs=refs/salvage",
+        "uploadpack.hideRefs=refs/candidates",
         "receive.hideRefs=refs/",
-        "receive.hideRefs=!refs/heads/t/",
         "receive.denyDeletes=true",
         "receive.fsckObjects=true",
     ] {
         command.args(["-c", setting]);
+    }
+    for name in &allowed {
+        command.args(["-c", &format!("receive.hideRefs=!{name}")]);
     }
     command.arg("http-backend");
     command
@@ -120,9 +189,10 @@ pub fn serve_git(repos: &Repos, request: GitRequest<'_>, may_push: bool) -> GitR
     if let Some(value) = request.protocol.filter(|p| *p == "version=2") {
         command.env("GIT_PROTOCOL", value);
     }
-    match proc::run(command, request.body, repos.git.limit(), ANSWER_CAP) {
+    match proc::run(command, request.body, repos.git.limit(), cap) {
         Ok(done) => parse_cgi(&done.stdout)
             .unwrap_or_else(|| plain(500, "The saved code could not be read.")),
+        Err(proc::ProcError::TooMuch) => plain(413, "The project is too large to send."),
         Err(_) => plain(503, "The saved code could not be read in time."),
     }
 }

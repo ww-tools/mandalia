@@ -134,6 +134,7 @@ fn config(temp: &Temp, kernel: &Kernel, engine: &Engine) -> Config {
         labels: vec!["linux".to_string()],
         capacity: 8,
         data_root: temp.0.join("data"),
+        own_code: false,
         engine_data: DataRoot::HostFolder(temp.0.join("data").display().to_string()),
         engine: wire::Target::Unix(engine.socket.clone()),
         instance: "one".to_string(),

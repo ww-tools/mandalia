@@ -10,6 +10,7 @@ R12 = "the missed-backup incident and the restore-and-compare are shown; the wee
 R19 = "a truncated result and a lost workspace are shown; a damaged blob is found only by the store's own scan, which the engine does not run while ticking"
 R22 = "checked on the fake host; the container test of the spec is not built"
 R26 = "setup installs and proves the engine on the fake host; the smoke run merged needs the kernel, not built"
+L9 = "a worker of its own keeps its key out of the step container, the worker's files and the logs, against the practice forge; the GitHub forge and its credentials are M7"
 L28 = "the store restores a backup into a scratch root and compares it; the weekly job that runs it is not built"
 L29 = "every attempt records duration, outcome class, cost and usage (shown in simulation); the dashboard that shows first-pass rate, cost per merge and the rest is not built"
 
@@ -17,7 +18,6 @@ L29 = "every attempt records duration, outcome class, cost and usage (shown in s
 [pending]
 L1 = "no test or rule claims it: the one owner of state is the engine, but nothing yet proves no other crate writes state"
 L2 = "no test or rule claims it: the tick reconciles, but nothing yet shows each case is handled by reconciling rather than patching"
-L9 = "agents hold no forge credentials: the runner and the local forge are built, but no test asserts that a step's environment holds no forge credential, and the GitHub forge is M7"
 L13 = "everything external is an adapter: the local forge, container engine and practice runtime are adapters behind traits, the GitHub forge and the Claude Code runtime are not built (M6, M7), and no test claims the rule"
 L16 = "acceptance is executable: the acceptance run needs the whole product (M12)"
 R30 = "two installations running different kernels: needs the release pipeline and the supervisor (M10)"

@@ -138,7 +138,12 @@ fn create(boxes: &Mutex<Boxes>, request: &Request) -> Response {
     answer(201, &json!({ "Id": id }))
 }
 
-fn pump(boxes: &Arc<Mutex<Boxes>>, id: &str, stream: u8, mut from: impl Read + Send + 'static) {
+fn pump(
+    boxes: &Arc<Mutex<Boxes>>,
+    id: &str,
+    stream: u8,
+    mut from: impl Read + Send + 'static,
+) -> thread::JoinHandle<()> {
     let (boxes, id) = (Arc::clone(boxes), id.to_string());
     thread::spawn(move || {
         let mut piece = [0_u8; 4096];
@@ -150,7 +155,7 @@ fn pump(boxes: &Arc<Mutex<Boxes>>, id: &str, stream: u8, mut from: impl Read + S
                 one.output.push((stream, piece[..n].to_vec()));
             }
         }
-    });
+    })
 }
 
 fn start(boxes: &Arc<Mutex<Boxes>>, id: &str) -> Response {
@@ -174,8 +179,7 @@ fn start(boxes: &Arc<Mutex<Boxes>>, id: &str) -> Response {
     let mut child = command.spawn().unwrap();
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
-    pump(boxes, id, 1, out);
-    pump(boxes, id, 2, err);
+    let pumps = [pump(boxes, id, 1, out), pump(boxes, id, 2, err)];
     if let Some(one) = lock(boxes).made.get_mut(id) {
         one.pid = child.id();
         one.running = true;
@@ -183,8 +187,14 @@ fn start(boxes: &Arc<Mutex<Boxes>>, id: &str) -> Response {
     let (boxes, id) = (Arc::clone(boxes), id.to_string());
     thread::spawn(move || {
         let status = child.wait().unwrap();
-        // Let the last of the output be read before the end is told.
-        thread::sleep(Duration::from_millis(50));
+        // The last of the output is read before the end is told, as an engine does it. A
+        // grandchild that keeps a pipe open is not waited for past a few seconds.
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !pumps.iter().all(thread::JoinHandle::is_finished)
+            && std::time::Instant::now() < until
+        {
+            thread::sleep(Duration::from_millis(2));
+        }
         let code = status
             .code()
             .map_or_else(|| 128 + i64::from(status.signal().unwrap_or(0)), i64::from);

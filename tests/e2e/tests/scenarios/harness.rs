@@ -1,13 +1,15 @@
-//! One installation in containers: its volume, its kernel, sometimes a worker of its own, and
-//! the calls a script would make. Everything it makes is removed again.
+//! One installation in containers: its volume, its kernel, sometimes a worker of its own with
+//! a volume of its own, and the calls a script would make. Everything it makes is removed
+//! again.
 
 use domain::model::attempt::Outcome;
 use domain::names::{ENV_PREFIX, PRODUCT};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::thread;
 use std::time::{Duration, Instant};
 use store::{Durability, EventQuery, Options as StoreOptions, Store};
 use wire::{Client, ClientLimits, Method, Outgoing, Target};
@@ -88,27 +90,39 @@ pub fn docker(args: &[&str]) -> String {
     run("docker", args, "").unwrap()
 }
 
-/// What the container engine says happened since then.
-pub fn events_since(since: u64, filters: &[&str]) -> Vec<Value> {
-    let since = since.to_string();
-    let until = (now_seconds() + 1).to_string();
-    std::thread::sleep(Duration::from_secs(2));
-    let mut args = vec![
-        "events",
-        "--since",
-        &since,
-        "--until",
-        &until,
-        "--format",
-        "{{json .}}",
-    ];
-    for filter in filters {
-        args.extend(["--filter", filter]);
+/// The engine's events from now on, gathered as they happen: the engine keeps only the
+/// last few hundred, so asking afterwards can miss some when the computer is busy.
+pub struct Watch {
+    child: Child,
+    lines: thread::JoinHandle<Vec<Value>>,
+}
+
+impl Watch {
+    pub fn start() -> Watch {
+        let since = now_seconds().to_string();
+        let mut child = Command::new("docker")
+            .args(["events", "--since", &since, "--format", "{{json .}}"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = child.stdout.take().unwrap();
+        let lines = thread::spawn(move || {
+            BufReader::new(out)
+                .lines()
+                .map_while(Result::ok)
+                .filter_map(|l| serde_json::from_str(&l).ok())
+                .collect()
+        });
+        Watch { child, lines }
     }
-    docker(&args)
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect()
+
+    /// Everything seen, after a moment for the last events to arrive.
+    pub fn stop(mut self) -> Vec<Value> {
+        thread::sleep(Duration::from_secs(2));
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.lines.join().unwrap()
+    }
 }
 
 pub fn wait_until<T>(what: &str, most: Duration, mut look: impl FnMut() -> Option<T>) -> T {
@@ -118,7 +132,7 @@ pub fn wait_until<T>(what: &str, most: Duration, mut look: impl FnMut() -> Optio
             return found;
         }
         assert!(Instant::now() < until, "gave up waiting for {what}");
-        std::thread::sleep(Duration::from_millis(400));
+        thread::sleep(Duration::from_millis(400));
     }
 }
 
@@ -195,7 +209,6 @@ impl World {
             ("INSTANCE__NAME", name.clone()),
             ("PROJECTS__HOME", "/projects".to_string()),
             ("RUNNER__BUILTIN__STEP_IMAGE", suite.step_image.clone()),
-            ("RUNNER__BUILTIN__DATA_VOLUME", volume.clone()),
             ("RUNNER__BUILTIN__SCRIPTS", "/data/scripts".to_string()),
         ]);
         for (key, value) in &options.env {
@@ -209,7 +222,10 @@ impl World {
             .into_iter()
             .map(|(k, v)| format!("{ENV_PREFIX}{k}={v}"))
             .collect();
+        // These limits end a call that hangs; they say nothing about speed. On a computer busy
+        // with other builds a connection has taken longer than the usual five seconds.
         let client = Client::new(ClientLimits {
+            connect: Duration::from_secs(30),
             total: Duration::from_secs(30),
             ..ClientLimits::default()
         })
@@ -227,28 +243,57 @@ impl World {
         world
     }
 
-    fn mounts(&self) -> [String; 4] {
-        [
-            "-v".to_string(),
-            format!("{}:/data", self.volume),
-            "-v".to_string(),
-            "/var/run/docker.sock:/var/run/docker.sock".to_string(),
-        ]
+    /// The worker's own volume; the kernel's is not given to it.
+    fn worker_volume(&self) -> String {
+        format!("{}-worker-data", self.name)
     }
 
-    /// A container of the product that stays: `more` follows the image.
-    fn detached(&self, name: &str, before: &[&str], more: &[&str]) {
-        let mounts = self.mounts();
+    /// A container of the product that stays, on `volume`: `more` follows the image.
+    fn detached(&self, name: &str, volume: &str, more: &[&str]) {
+        let data = format!("{volume}:/data");
+        // Its step containers mount folders of its own volume.
+        let mounted = format!("{ENV_PREFIX}RUNNER__BUILTIN__DATA_VOLUME={volume}");
         let mut args = vec!["run", "-d", "--init", "--name", name];
         args.extend(["--network", &self.suite.network]);
-        args.extend(mounts.iter().map(String::as_str));
+        args.extend(["-v", &data]);
+        args.extend(["-v", "/var/run/docker.sock:/var/run/docker.sock"]);
         for pair in &self.env {
             args.extend(["-e", pair]);
         }
-        args.extend(before);
+        args.extend(["-e", &mounted]);
         args.push(&self.suite.kernel_image);
         args.extend(more);
         docker(&args);
+    }
+
+    /// Writes a file into the worker's volume before the worker is there.
+    fn prepare_worker(&self, token: &str) {
+        let volume = self.worker_volume();
+        docker(&["volume", "create", &volume]);
+        let data = format!("{volume}:/data");
+        let name = format!("{}-prepare", self.name);
+        // Through the standard input, so that the key is in no command line.
+        run(
+            "docker",
+            &[
+                "run",
+                "--rm",
+                "-i",
+                "--name",
+                &name,
+                "--network",
+                "none",
+                "-v",
+                &data,
+                "--entrypoint",
+                "sh",
+                &self.suite.kernel_image,
+                "-c",
+                "mkdir -p /data/scripts && umask 077 && cat > /data/worker-token",
+            ],
+            token,
+        )
+        .unwrap();
     }
 
     fn install(&mut self) {
@@ -270,7 +315,7 @@ impl World {
             "--data-root",
             "/data",
         ]);
-        self.detached(&self.name, &[], &[]);
+        self.detached(&self.name, &self.volume, &[]);
         self.ready();
         self.exec(&["mkdir", "-p", "/projects", "/data/scripts"]);
         let scratch = scratch(&self.name);
@@ -299,24 +344,10 @@ impl World {
         self.post("/api/v1/projects", Some(&body));
         if self.remote {
             let made = self.post("/api/v1/runners/tokens", None);
-            // Through the standard input, so that it is in no command line.
-            let token = made["token"].as_str().unwrap();
-            run(
-                "docker",
-                &[
-                    "exec",
-                    "-i",
-                    &self.name,
-                    "sh",
-                    "-c",
-                    "umask 077; cat > /data/worker-token",
-                ],
-                token,
-            )
-            .unwrap();
+            self.prepare_worker(made["token"].as_str().unwrap());
             self.detached(
                 &self.worker(),
-                &[],
+                &self.worker_volume(),
                 &[
                     "runner",
                     "--kernel",
@@ -328,6 +359,10 @@ impl World {
                 ],
             );
         }
+    }
+
+    pub fn worker_name(&self) -> String {
+        self.worker()
     }
 
     fn worker(&self) -> String {
@@ -349,6 +384,15 @@ impl World {
 
     pub fn start_worker(&self) {
         docker(&["start", &self.worker()]);
+    }
+
+    /// Asks a container to stop the ordinary way and gives how it ended and how long that
+    /// took.
+    pub fn docker_stop(&self, name: &str) -> (String, Duration) {
+        let began = Instant::now();
+        docker(&["stop", "-t", "60", name]);
+        let took = began.elapsed();
+        (docker(&["wait", name]).trim().to_string(), took)
     }
 
     fn target(&self) -> Target {
@@ -475,9 +519,14 @@ impl World {
     /// A practice script, read by the worker at its next step.
     pub fn script(&self, name: &str, rule: &Value) {
         let write = format!("cat > /data/scripts/{name}.json");
+        let at = if self.remote {
+            self.worker()
+        } else {
+            self.name.clone()
+        };
         run(
             "docker",
-            &["exec", "-i", &self.name, "sh", "-c", &write],
+            &["exec", "-i", &at, "sh", "-c", &write],
             &rule.to_string(),
         )
         .unwrap();
@@ -551,7 +600,9 @@ impl Drop for World {
                 }
             }
         }
-        let _ = run("docker", &["volume", "rm", "-f", &self.volume], "");
+        for volume in [&self.volume, &self.worker_volume()] {
+            let _ = run("docker", &["volume", "rm", "-f", volume], "");
+        }
     }
 }
 

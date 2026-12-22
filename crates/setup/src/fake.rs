@@ -45,6 +45,8 @@ pub struct Place {
     pub engine: EngineSeed,
     /// Ids of the images the engine already holds.
     pub engine_images: Vec<String>,
+    /// The engine is installed and refuses to start.
+    pub engine_will_not_start: bool,
     /// The version a package manager or the vendor installer puts on the machine.
     pub installable_engine: String,
     /// Whether the operating-system feature the engine runs on is on.
@@ -66,6 +68,9 @@ pub struct Place {
     pub ports_taken: Vec<u16>,
     pub memory_mb: u64,
     pub free_disk_mb: u64,
+    /// How many files can still be written before the disk is full. None: there
+    /// is room.
+    pub disk_room: Option<usize>,
 }
 
 impl Place {
@@ -122,6 +127,7 @@ impl Place {
                 version: "29.10.2".to_string(),
             },
             engine_images: vec![STEP_IMAGE.to_string()],
+            engine_will_not_start: false,
             installable_engine: "29.10.2".to_string(),
             os_feature: true,
             feature_needs_restart: system == System::Windows,
@@ -140,6 +146,7 @@ impl Place {
             ports_taken: Vec::new(),
             memory_mb: 16_000,
             free_disk_mb: 200_000,
+            disk_room: None,
         }
     }
 
@@ -180,6 +187,8 @@ struct Inner {
     seeded: BTreeSet<PathBuf>,
     path: (String, PathKind),
     resume: Option<String>,
+    /// What was made readable by its owner only.
+    owner_only: BTreeSet<PathBuf>,
     containers: BTreeSet<String>,
     locks: BTreeSet<PathBuf>,
     effects: Vec<String>,
@@ -244,6 +253,7 @@ impl Inner {
 
     fn remove_node_tree(&mut self, path: &Path) {
         self.nodes.retain(|key, _| !key.starts_with(path));
+        self.owner_only.retain(|key| !key.starts_with(path));
     }
 
     /// What a real machine does before it can lock a file: make the folders
@@ -287,6 +297,7 @@ impl FakeMachine {
                 seeded,
                 path,
                 resume: None,
+                owner_only: BTreeSet::new(),
                 containers: BTreeSet::new(),
                 locks: BTreeSet::new(),
                 effects: Vec::new(),
@@ -365,10 +376,6 @@ impl FakeMachine {
         self.state().place.engine = engine;
     }
 
-    pub fn set_online(&self, online: bool) {
-        self.state().place.online = online;
-    }
-
     /// Someone else changes a file behind setup's back (a hand edit).
     pub fn put_file(&self, path: &Path, bytes: &[u8]) {
         let mut inner = self.state();
@@ -437,6 +444,11 @@ impl FakeMachine {
         );
         for image in &inner.place.engine_images {
             out.insert(format!("engine:image/{image}"), Vec::new());
+        }
+        for path in &inner.owner_only {
+            if inner.nodes.contains_key(path) {
+                out.insert(format!("owner-only:{}", shown(path)), Vec::new());
+            }
         }
         for container in &inner.containers {
             out.insert(format!("engine:container/{container}"), Vec::new());
@@ -603,7 +615,7 @@ impl Machine for FakeMachine {
         let mut inner = self.state();
         inner
             .make_lock_file(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+            .map_err(|e| crate::host::not_locked(path, &e))?;
         if !inner.locks.insert(path.to_path_buf()) {
             return Err(
                 "Another setup is already running. Finish it or close it, then try again."
@@ -643,6 +655,22 @@ impl Machine for FakeMachine {
             return Err(io::Error::new(e.kind(), e.to_string()));
         }
         stopped?;
+        match inner.place.disk_room {
+            Some(0) => {
+                // A full disk leaves the name with nothing in it.
+                inner
+                    .nodes
+                    .insert(path.to_path_buf(), Node::File(Vec::new()));
+                return Err(io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    "no space left on the disk",
+                ));
+            }
+            Some(room) => inner.place.disk_room = Some(room - 1),
+            None => {}
+        }
+        // A new file is readable as any other until it is restricted.
+        inner.owner_only.remove(path);
         inner
             .nodes
             .insert(path.to_path_buf(), Node::File(bytes.to_vec()));
@@ -666,6 +694,11 @@ impl Machine for FakeMachine {
         }
         match inner.nodes.remove(from) {
             Some(node) => {
+                if inner.owner_only.remove(from) {
+                    inner.owner_only.insert(to.to_path_buf());
+                } else {
+                    inner.owner_only.remove(to);
+                }
                 inner.nodes.insert(to.to_path_buf(), node);
                 Ok(())
             }
@@ -688,6 +721,7 @@ impl Machine for FakeMachine {
         match inner.nodes.get(path) {
             Some(Node::File(_)) => {
                 inner.nodes.remove(path);
+                inner.owner_only.remove(path);
                 Ok(())
             }
             Some(Node::Dir) | None => Err(not_found()),
@@ -701,6 +735,7 @@ impl Machine for FakeMachine {
         match inner.nodes.get(path) {
             Some(Node::Dir) if !has_children => {
                 inner.nodes.remove(path);
+                inner.owner_only.remove(path);
                 Ok(())
             }
             Some(Node::Dir) => Err(io::Error::other("the folder is not empty")),
@@ -735,7 +770,9 @@ impl Machine for FakeMachine {
 
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
         let mut inner = self.state();
-        inner.tick(format!("restrict_to_owner {}", shown(path)))
+        inner.tick(format!("restrict_to_owner {}", shown(path)))?;
+        inner.owner_only.insert(path.to_path_buf());
+        Ok(())
     }
 
     fn remove_after_exit(&self, exe: &Path, folders: &[PathBuf]) -> io::Result<()> {
@@ -775,6 +812,10 @@ impl Machine for FakeMachine {
         inner.tick("resume_clear".to_string())?;
         inner.resume = None;
         Ok(())
+    }
+
+    fn resume_waiting(&self) -> bool {
+        self.state().resume.is_some()
     }
 
     fn engine_facts(&self, row: &EngineRow) -> Facts {
@@ -819,6 +860,9 @@ impl Machine for FakeMachine {
                         "{} cannot start until the computer has restarted.",
                         row.name
                     ));
+                }
+                if inner.place.engine_will_not_start {
+                    return Err(format!("{} stopped while starting.", row.name));
                 }
                 inner.place.engine = EngineSeed::Running { version };
                 Ok(())

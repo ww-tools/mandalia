@@ -3,9 +3,6 @@
 import type { RouteDef } from '../../app/router.tsx';
 import { SetupView } from './SetupView.tsx';
 
-export { WizardProvider } from './context.tsx';
-export { createWizardClient } from './client.ts';
-export type { WizardApi } from './client.ts';
 
 export const routes: readonly RouteDef[] = [
   { path: '/setup', title: 'setup.title', component: SetupView, frame: 'bare' },

@@ -101,7 +101,9 @@ pub(crate) fn keep(task: &Task, outcome: &Outcome) -> std::io::Result<()> {
         fs::write(dir.join("files").join(at.to_string()), bytes)?;
         names.push(name);
     }
-    let body = serde_json::json!({ "report": outcome.report, "files": names });
+    let body = serde_json::json!({
+        "about": task.about, "report": outcome.report, "files": names
+    });
     let new = dir.join("report.new");
     fs::write(&new, body.to_string())?;
     fs::rename(new, dir.join(REPORT))
@@ -109,6 +111,13 @@ pub(crate) fn keep(task: &Task, outcome: &Outcome) -> std::io::Result<()> {
 
 /// The files of a report, by name.
 type Files = Vec<(String, Vec<u8>)>;
+
+/// The ids written beside a kept report.
+fn kept_about(dir: &Path) -> Option<String> {
+    let text = fs::read(dir.join(REPORT)).ok()?;
+    let body: serde_json::Value = serde_json::from_slice(&text).ok()?;
+    body.get("about")?.as_str().map(str::to_string)
+}
 
 fn kept(dir: &Path) -> Option<(serde_json::Value, Files)> {
     let text = fs::read(dir.join(REPORT)).ok()?;
@@ -138,17 +147,17 @@ fn attempt_delivery(
     }
     let mut blobs = Vec::new();
     for (name, bytes) in files {
-        blobs.push((name.clone(), shared.kernel.put_blob(bytes.clone())?));
+        blobs.push((
+            name.clone(),
+            shared.kernel.put_blob(task.attempt, bytes.clone())?,
+        ));
     }
     let answer = shared
         .kernel
         .report(&shared.name(), task.attempt, report, &blobs)?;
     if !answer.accepted {
         let code = answer.code.unwrap_or_default();
-        note(&format!(
-            "the report of {} was not taken: {code}",
-            task.attempt
-        ));
+        note(&format!("the report was not taken: {code} {}", task.about));
     }
     Ok(())
 }
@@ -169,13 +178,13 @@ pub(crate) fn send(shared: &Shared, task: &Task) {
             }
             Err(Fail::Refused { status, message }) => {
                 note(&format!(
-                    "the report of {} cannot be sent: {message} ({status})",
-                    task.attempt
+                    "the report cannot be sent: {message} ({status}) {}",
+                    task.about
                 ));
                 let _ = fs::remove_dir_all(&task.spool);
                 return;
             }
-            Err(Fail::Away(why)) => note(&format!("the report waits: {why}")),
+            Err(Fail::Away(why)) => note(&format!("the report waits: {why} {}", task.about)),
         }
         pause(wait.step(), &|| shared.stopping());
     }
@@ -200,7 +209,8 @@ pub(crate) fn leftovers(shared: &Arc<Shared>) -> Vec<JoinHandle<()>> {
             let _ = fs::remove_dir_all(entry.path());
             continue;
         }
-        let task = Arc::new(Task::new(&shared.config.data_root, attempt));
+        let about = kept_about(&entry.path()).unwrap_or_else(|| format!("attempt={attempt}"));
+        let task = Arc::new(Task::new(&shared.config.data_root, attempt, about));
         lock(&shared.tasks).insert(attempt, Arc::clone(&task));
         let shared = Arc::clone(shared);
         threads.push(thread::spawn(move || {
@@ -219,12 +229,13 @@ mod tests {
     #[test]
     fn a_kept_report_reads_back_with_its_files() {
         let root = std::env::temp_dir().join(format!("runner-keep-{}", std::process::id()));
-        let task = Task::new(&root, AttemptId::new(4));
+        let task = Task::new(&root, AttemptId::new(4), "attempt=a-4".to_string());
         let outcome = Outcome {
             report: Report::Infra(EnvDetail::EngineError),
             files: vec![("a".to_string(), vec![0, 1, 255])],
         };
         keep(&task, &outcome).unwrap();
+        assert_eq!(kept_about(&task.spool).as_deref(), Some("attempt=a-4"));
         let (report, files) = kept(&task.spool).unwrap();
         assert_eq!(
             serde_json::from_value::<Report>(report).unwrap(),

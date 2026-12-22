@@ -21,11 +21,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-pub const CONFIG_FILE: &str = "config.toml";
+pub(crate) const CONFIG_FILE: &str = "config.toml";
 const HISTORY_DIR: &str = "config-history";
 const INDEX_FILE: &str = "index.json";
 /// Versions of the file that are kept (spec 11 section 5).
-pub const KEPT: usize = 20;
+pub(crate) const KEPT: usize = 20;
 
 /// Every problem against its key.
 pub type Problems = Vec<(String, String)>;
@@ -64,7 +64,7 @@ pub fn effective(text: &str, env: &[(String, String)]) -> Result<Effective, Prob
 }
 
 /// The definition behind a key as the app writes it (`profiles.small.model`).
-pub fn def_for(key: &str) -> Option<&'static Def> {
+pub(crate) fn def_for(key: &str) -> Option<&'static Def> {
     if let Some(def) = config::KEYS.iter().find(|d| d.path == key) {
         return Some(def);
     }
@@ -74,12 +74,12 @@ pub fn def_for(key: &str) -> Option<&'static Def> {
     block.field(field).filter(|_| parts.next().is_none())
 }
 
-pub fn label_for(key: &str) -> String {
+pub(crate) fn label_for(key: &str) -> String {
     def_for(key).map_or_else(|| "the settings file".to_string(), |d| d.label.to_string())
 }
 
 /// Money is kept in millionths and written in whole units.
-pub fn units(micros: i64) -> Value {
+pub(crate) fn units(micros: i64) -> Value {
     if micros % 1_000_000 == 0 {
         Value::from(micros / 1_000_000)
     } else {
@@ -147,7 +147,7 @@ pub struct Difference {
 }
 
 /// What differs, the references to credentials included (they are shown as null on both sides).
-pub fn differences(before: &Config, after: &Config) -> Vec<Difference> {
+pub(crate) fn differences(before: &Config, after: &Config) -> Vec<Difference> {
     let (old, new) = (flatten(before), flatten(after));
     let refs = |c: &Config| serde_json::to_value(c).unwrap_or(Value::Null);
     let (old_raw, new_raw) = (refs(before), refs(after));
@@ -181,7 +181,7 @@ fn reference_at(raw: &Value, key: &str) -> Option<String> {
 }
 
 /// Every reference to a credential the settings hold, with its key.
-pub fn references(config: &Config) -> Vec<(String, String)> {
+pub(crate) fn references(config: &Config) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for a in &config.runtime_account {
         for (field, reference) in [("api_key", &a.api_key), ("credentials", &a.credentials)] {
@@ -301,7 +301,7 @@ pub struct Settings {
 }
 
 /// The file as it is now.
-pub struct Now {
+pub(crate) struct Now {
     pub text: String,
     pub version: u64,
 }
@@ -482,7 +482,11 @@ impl Settings {
     }
 
     /// The versions, newest first, with whether each is the one in the file.
-    pub fn versions(&self, engine: &Engine, at: Time) -> Result<Vec<(Version, bool)>, ApiError> {
+    pub(crate) fn versions(
+        &self,
+        engine: &Engine,
+        at: Time,
+    ) -> Result<Vec<(Version, bool)>, ApiError> {
         let current = self.look(engine, at)?.0;
         let mut list = self.history.list().map_err(unsaved)?;
         list.reverse();
@@ -496,7 +500,7 @@ impl Settings {
     }
 
     /// Puts an earlier version of the whole file back.
-    pub fn restore(
+    pub(crate) fn restore(
         &self,
         engine: &Engine,
         version: u64,
@@ -529,7 +533,7 @@ impl Settings {
     }
 
     /// Keys whose new value waits for a restart.
-    pub fn waiting_for_restart(&self) -> Vec<String> {
+    pub(crate) fn waiting_for_restart(&self) -> Vec<String> {
         let live = self.live();
         differences(&live.started, &live.running.config)
             .into_iter()
@@ -553,7 +557,7 @@ fn summary_of(changes: &BTreeMap<String, Value>) -> String {
 }
 
 /// The values in the form `GET /config` gives.
-pub fn values_of(effective: &Effective) -> Map<String, Value> {
+pub(crate) fn values_of(effective: &Effective) -> Map<String, Value> {
     flatten(&effective.config).into_iter().collect()
 }
 

@@ -5,7 +5,6 @@ import { table } from './table.ts';
 import type { Level } from './define.ts';
 
 export { table, wordFiles } from './table.ts';
-export type { Level } from './define.ts';
 
 export type WordKey = keyof typeof table;
 
@@ -14,7 +13,7 @@ type VarsOf<K extends WordKey> = Placeholders<(typeof table)[K]['text']>;
 type VarArgs<K extends WordKey> = [VarsOf<K>] extends [never] ? [] : [vars: Record<VarsOf<K>, string | number>];
 
 type PluralBase<K extends string = WordKey> = K extends `${infer B}.one` ? B : never;
-export type PluralKey = PluralBase;
+type PluralKey = PluralBase;
 
 const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 

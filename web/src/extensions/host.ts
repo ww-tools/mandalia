@@ -4,7 +4,7 @@ import { API_PREFIX } from '../api/client.ts';
 import type { StreamMessage } from '../api/types.ts';
 import type { HostContext, MandaliaEvent } from './host-context.ts';
 
-export interface HostDeps {
+interface HostDeps {
   moduleId: string;
   navigate: (path: string) => void;
   /** Calls `listener` for every stream message; returns a function that stops it. */

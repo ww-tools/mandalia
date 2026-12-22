@@ -8,7 +8,7 @@
 // nothing about it can differ between the app and the command line.
 import type { EndpointKey } from '../api/types.ts';
 
-export interface Control {
+interface Control {
   /** `view.thing`, such as `home.add_request`. */
   id: string;
   /** What the person presses or does, in the words of the table. */

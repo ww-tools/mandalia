@@ -4,7 +4,7 @@ import type { MockKernel } from '../kernel.ts';
 import { route } from './types.ts';
 import type { HandlerGroup } from './types.ts';
 
-export function countsOf(k: MockKernel): Counts {
+function countsOf(k: MockKernel): Counts {
   const t = k.state.tickets;
   const total = Number(k.state.config.values['limits.max_parallel'] ?? 4);
   const building = t.filter((x) => x.column === 'building').length;
@@ -20,7 +20,7 @@ export function countsOf(k: MockKernel): Counts {
   };
 }
 
-export function statusOf(k: MockKernel): Status {
+function statusOf(k: MockKernel): Status {
   const s = k.state;
   return {
     instance: s.instance,

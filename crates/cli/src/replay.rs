@@ -206,7 +206,7 @@ fn save(
     Ok(path)
 }
 
-pub fn replay(mut args: Args, data: &Path) -> Result<u8, Failure> {
+pub(crate) fn replay(mut args: Args, data: &Path) -> Result<u8, Failure> {
     let folder = args.option("--save")?.map(PathBuf::from);
     if args.list.len() != 1 {
         return Err("name one incident or one range of ticks. See: mandalia help replay".into());

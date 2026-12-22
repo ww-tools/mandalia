@@ -29,10 +29,10 @@ pub use docs::{explain, reference_markdown};
 pub use env::{Locked, Overridden, apply_env, variable_name};
 pub use keys::{BLOCKS, KEYS, SCHEMA_VERSION, place_keys};
 pub use model::*;
-pub use parse::{Issue, Parsed, Problem, Warning, cross_check, def_of, parse};
+pub use parse::{Issue, Parsed, Problem, Warning, parse};
 pub use patch::Change;
 pub use personal::{PERSONAL_KEYS, ParsedPersonal, Personal};
-pub use policy::{CONSTANTS, MAPPED, live_policy, policy_of};
+pub use policy::{MAPPED, live_policy, policy_of};
 
 use serde_json::Value;
 

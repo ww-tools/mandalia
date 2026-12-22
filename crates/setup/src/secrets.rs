@@ -109,12 +109,21 @@ impl<'a> SecretStore<'a> {
             .write_atomic(&self.index_path(), (text + "\n").as_bytes())
     }
 
-    pub fn set(&self, meta: SecretMeta, value: &SecretValue) -> io::Result<()> {
+    /// Returns false, and writes nothing, when the store already holds exactly
+    /// this.
+    pub fn set(&self, meta: SecretMeta, value: &SecretValue) -> io::Result<bool> {
         let path = self.value_path(&meta.name)?;
-        if !self.host.is_dir(&self.dir) {
-            self.host.make_dirs(&self.dir)?;
-            self.host.machine().restrict_to_owner(&self.dir)?;
+        if self.list().contains(&meta)
+            && self
+                .read(&meta.name)
+                .is_ok_and(|held| held.expose() == value.expose())
+        {
+            return Ok(false);
         }
+        self.host.make_dirs(&self.dir)?;
+        // Every time something is written: an earlier run may have been
+        // stopped between making the folder and restricting it.
+        self.host.machine().restrict_to_owner(&self.dir)?;
         // The index first: a value on the machine that the index does not list
         // is one uninstall could not name for revocation, and an index that
         // cannot be read must stop everything before a value is written.
@@ -123,8 +132,8 @@ impl<'a> SecretStore<'a> {
         list.push(meta);
         list.sort_by(|a, b| a.name.cmp(&b.name));
         self.save_index(list)?;
-        self.host.write_atomic(&path, value.expose().as_bytes())?;
-        self.host.machine().restrict_to_owner(&path)
+        self.host.write_private(&path, value.expose().as_bytes())?;
+        Ok(true)
     }
 
     /// For probes and, later, the kernel. Never for display.
@@ -152,7 +161,7 @@ impl<'a> SecretStore<'a> {
 }
 
 /// Reads the value a reference points at. No error repeats a value.
-pub fn resolve(
+pub(crate) fn resolve(
     host: &Host,
     reference: &SecretRef,
     store: &SecretStore<'_>,

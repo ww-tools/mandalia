@@ -38,13 +38,13 @@ impl Halt {
         Halt::Infra(EnvDetail::EngineError, why.into())
     }
 
-    pub fn adapter(error: AdapterError) -> Halt {
+    pub(crate) fn adapter(error: AdapterError) -> Halt {
         match error {
             AdapterError::Unavailable(why) | AdapterError::Refused(why) => Halt::engine(why),
         }
     }
 
-    pub fn container(error: ContainerError) -> Halt {
+    pub(crate) fn container(error: ContainerError) -> Halt {
         Halt::engine(error.to_string())
     }
 }
@@ -83,7 +83,10 @@ pub(crate) fn append(task: &Task, bytes: &[u8]) {
         .open(task.log_file())
         .and_then(|mut file| file.write_all(bytes));
     if let Err(e) = written {
-        note(&format!("the record of a step could not be written: {e}"));
+        note(&format!(
+            "the record of a step could not be written: {e} {}",
+            task.about
+        ));
     }
 }
 
@@ -289,7 +292,7 @@ pub(crate) fn run(job: &Job<'_>, spec: &ContainerSpec) -> Result<End, Halt> {
     })?;
     let result = run_made(job, engine, &id);
     if let Err(why) = engine.remove(&id) {
-        note(&why.to_string());
+        note(&format!("{why} {}", job.task.about));
     }
     result
 }

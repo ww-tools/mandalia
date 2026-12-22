@@ -5,12 +5,12 @@ import type { MockKernel } from '../kernel.ts';
 import { fail, route } from './types.ts';
 import type { HandlerGroup } from './types.ts';
 
-export const CATALOGUE_RUNTIME: AuthOption[] = [
+const CATALOGUE_RUNTIME: AuthOption[] = [
   { id: 'claude-code.api_key', adapter: 'claude-code', provider: "The provider's metered API", mode: 'api_key', terms_note: null, login: { kind: 'secret', fields: [{ name: 'api_key', label: 'API key' }] }, probe: { description: 'One small request, to prove the key works.' }, revoke_hint: { page: "the provider's console", menu_path: 'Settings, API keys' }, expiry: 'none' },
   { id: 'claude-code.subscription', adapter: 'claude-code', provider: "The provider's subscription", mode: 'subscription', terms_note: "Use of a subscription by an automated tool is covered by the provider's own terms. Read them first.", login: { kind: 'interactive_command', argv: ['claude', 'login'] }, probe: { description: 'One small request, and the usage window it reports.' }, revoke_hint: { page: "the provider's account page", menu_path: 'Account, Devices' }, expiry: 'from_probe' },
   { id: 'scripted', adapter: 'scripted', provider: 'Practice mode', mode: 'token', terms_note: null, login: { kind: 'secret', fields: [] }, probe: { description: 'Nothing is sent anywhere.' }, revoke_hint: { page: 'nothing to revoke', menu_path: 'none' }, expiry: 'none' },
 ];
-export const CATALOGUE_FORGE: AuthOption[] = [
+const CATALOGUE_FORGE: AuthOption[] = [
   { id: 'github.token', adapter: 'github', provider: 'GitHub', mode: 'token', terms_note: null, login: { kind: 'secret', fields: [{ name: 'token', label: 'Access token' }] }, probe: { description: 'Lists what the token can reach and which permissions are missing.' }, revoke_hint: { page: 'github.com/settings/tokens', menu_path: 'Settings, Developer settings, Tokens' }, expiry: 'ask' },
 ];
 

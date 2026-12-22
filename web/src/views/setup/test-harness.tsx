@@ -19,13 +19,13 @@ function Outlet(): React.JSX.Element | null {
   return Component === undefined ? null : <Component />;
 }
 
-export interface SetupHarness extends RenderResult {
+interface SetupHarness extends RenderResult {
   wizard: MockWizard;
   user: UserEvent;
   source: LocationSource;
 }
 
-export interface RenderSetupOptions extends MockWizardOptions {
+interface RenderSetupOptions extends MockWizardOptions {
   at?: string;
   /** Reuse a server from an earlier render: the window was closed and opened again. */
   wizard?: MockWizard;

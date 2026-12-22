@@ -12,6 +12,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 const MINUTE: Duration = Duration::from_secs(60);
+/// The changes ready to go while two hung checks hold all the room (spec 07, R1).
+const WAITING: usize = 24;
 
 fn environment_failures(records: &harness::Records, ticket: &str) -> Vec<EnvDetail> {
     records
@@ -35,7 +37,7 @@ fn environment_failures(records: &harness::Records, ticket: &str) -> Vec<EnvDeta
 fn a_change_is_merged_and_its_step_is_closed_in() {
     let Some(suite) = suite() else { return };
     // Before the installation is made, so that setting it up is watched too.
-    let since = harness::now_seconds();
+    let watch = harness::Watch::start();
     let world = World::start(&suite, "merge", &Options::default());
     world.script(
         "10-note",
@@ -102,21 +104,53 @@ fn a_change_is_merged_and_its_step_is_closed_in() {
     );
 
     // g: every container the worker made, and nothing fetched or built by anyone.
-    let made = harness::events_since(
-        since,
-        &[
-            "type=container",
-            "event=create",
-            &format!("label={}.instance={}", domain::names::PRODUCT, world.name),
-        ],
-    );
+    let seen = watch.stop();
+    let label = format!("{}.instance", domain::names::PRODUCT);
+    let made: Vec<&Value> = seen
+        .iter()
+        .filter(|e| e["Type"] == "container" && e["Action"] == "create")
+        .filter(|e| e["Actor"]["Attributes"][&label] == world.name.as_str())
+        .collect();
     let images: BTreeSet<&str> = made.iter().filter_map(|e| e["from"].as_str()).collect();
     println!("g: {} step containers made from {images:?}", made.len());
     assert!(made.len() >= 4, "{made:?}");
     assert_eq!(images, BTreeSet::from([suite.step_image.as_str()]));
-    let fetched: Vec<Value> = harness::events_since(since, &["type=image"])
-        .into_iter()
+
+    // The checks and the reviewer's step run offline too, not only the builder's: each
+    // container was joined to the engine's "none" network and to nothing else.
+    let ids: BTreeSet<&str> = made
+        .iter()
+        .filter_map(|e| e["Actor"]["ID"].as_str())
+        .collect();
+    let mut offline = BTreeSet::new();
+    for e in seen
+        .iter()
+        .filter(|e| e["Type"] == "network" && e["Action"] == "connect")
+    {
+        let of = &e["Actor"]["Attributes"];
+        let Some(id) = of["container"].as_str().filter(|id| ids.contains(id)) else {
+            continue;
+        };
+        assert_eq!(of["name"], "none", "{e}");
+        offline.insert(id);
+    }
+    println!(
+        "g: {} of {} step containers seen with no network",
+        offline.len(),
+        ids.len()
+    );
+    assert_eq!(offline, ids, "every step container is accounted for");
+    let fetched: Vec<&Value> = seen
+        .iter()
+        .filter(|e| e["Type"] == "image")
         .filter(|e| ["pull", "import", "load", "tag"].contains(&e["Action"].as_str().unwrap_or("")))
+        // Another check on this computer may be naming its own build room meanwhile.
+        .filter(|e| {
+            !e["Actor"]["Attributes"]["name"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("mandalia-toolchain")
+        })
         .collect();
     println!(
         "g: images pulled, loaded or built meanwhile: {}",
@@ -181,6 +215,7 @@ fn a_killed_kernel_converges_and_merges_once() {
 }
 
 /// Scenario d.
+/// enforces: L9
 #[test]
 fn a_killed_remote_worker_converges_and_merges_once() {
     let Some(suite) = suite() else { return };
@@ -188,6 +223,41 @@ fn a_killed_remote_worker_converges_and_merges_once() {
     world.script("10-slow", &scripted::slow("HI-1", 10));
     let id = world.file("A note from far away");
     wait_until("a step container", MINUTE, || world.steps(Some(&id)).pop());
+    // The worker has a volume of its own and nothing of the kernel's: it works from the code
+    // it fetched.
+    let worker = world.worker_name();
+    let volumes = harness::docker(&[
+        "inspect",
+        "--format",
+        "{{range .Mounts}}{{.Name}} {{end}}",
+        &worker,
+    ]);
+    let volumes: Vec<&str> = volumes.split_whitespace().collect();
+    assert_eq!(volumes, [format!("{}-worker-data", world.name)]);
+    let look = "test -d /data/repos/hello.git && test ! -e /data/db";
+    harness::docker(&["exec", &worker, "sh", "-c", look]);
+    // The worker's key is in nothing a step is given, and in nothing that is written out.
+    let key = harness::docker(&["exec", &worker, "cat", "/data/worker-token"]);
+    let key = key.trim();
+    assert!(key.len() > 16, "no key to look for");
+    let step = world.steps(Some(&id));
+    let step = step.first().expect("the step is still running");
+    let given = harness::docker(&["inspect", step]);
+    assert!(!given.contains(key), "a step container was given the key");
+    let seen = "grep -r -l -F -f /data/worker-token /data --exclude=worker-token || true";
+    let held = harness::docker(&["exec", &worker, "sh", "-c", seen]);
+    assert_eq!(held.trim(), "", "files of the worker hold the key");
+    for name in [&worker, &world.name.clone()] {
+        // The program writes to both streams.
+        let logs = std::process::Command::new("docker")
+            .args(["logs", name])
+            .output()
+            .unwrap();
+        for stream in [logs.stdout, logs.stderr] {
+            let text = String::from_utf8_lossy(&stream);
+            assert!(!text.contains(key), "{name} wrote the key in its log");
+        }
+    }
     world.kill_worker();
     std::thread::sleep(Duration::from_secs(3));
     world.start_worker();
@@ -201,6 +271,35 @@ fn a_killed_remote_worker_converges_and_merges_once() {
     );
     assert!(!failures.is_empty(), "{:?}", records.outcomes(&id));
     assert_eq!(records.work_failures(&id), 0);
+    records.sound(&[&id]);
+}
+
+/// The system's own stop signal (`docker stop`) ends the worker and the kernel within
+/// seconds and with code 0 while a step is running, and the next start finishes the work.
+#[test]
+fn a_stopped_kernel_and_worker_end_cleanly_and_the_next_start_goes_on() {
+    let Some(suite) = suite() else { return };
+    let mut world = World::start(&suite, "stopped", &Options::remote());
+    world.script("10-slow", &scripted::slow("HI-1", 15));
+    let id = world.file("A note, with a break");
+    wait_until("a step container", MINUTE, || world.steps(Some(&id)).pop());
+    let worker = world.worker_name();
+    for name in [&worker, &world.name.clone()] {
+        let (code, took) = world.docker_stop(name);
+        println!(
+            "stop: {name} ended with {code} after {} ms",
+            took.as_millis()
+        );
+        assert_eq!(code, "0", "{name}");
+        assert!(took < Duration::from_secs(10), "{name}: {took:?}");
+    }
+    let said = harness::docker(&["logs", &world.name]);
+    assert!(said.contains("serve stopped"), "{said}");
+    world.start_kernel();
+    world.start_worker();
+    world.published(&id, 5 * MINUTE);
+    world.merged_once(&[format!("note for {id}")]);
+    let records = world.stop_and_read();
     records.sound(&[&id]);
 }
 
@@ -232,7 +331,11 @@ fn r01_checks_that_hang_are_stopped_and_give_their_room_back() {
             })
         })
         .collect();
-    let ready = [world.file("Waits one"), world.file("Waits two")];
+    let ready: Vec<String> = (1..=WAITING)
+        .map(|n| world.file(&format!("Waits, number {n}")))
+        .collect();
+    let distinct: BTreeSet<&String> = ready.iter().collect();
+    assert_eq!(distinct.len(), WAITING, "{ready:?}");
     std::thread::sleep(Duration::from_secs(3));
     for id in &ready {
         let attempts = &world.ticket(id)["attempts"];
@@ -251,9 +354,17 @@ fn r01_checks_that_hang_are_stopped_and_give_their_room_back() {
     for id in &hung {
         world.post(&format!("/api/v1/tickets/{id}/cancel"), None);
     }
-    for id in &ready {
-        world.published(id, 3 * MINUTE);
-    }
+    let since = std::time::Instant::now();
+    wait_until("every waiting change published", 15 * MINUTE, || {
+        ready
+            .iter()
+            .all(|id| world.ticket(id)["stage"] == "published")
+            .then_some(())
+    });
+    println!(
+        "e: {WAITING} waiting changes published in {} s",
+        since.elapsed().as_secs()
+    );
     let records = world.stop_and_read();
     for id in &hung {
         let failures = environment_failures(&records, id);
@@ -268,11 +379,12 @@ fn r01_checks_that_hang_are_stopped_and_give_their_room_back() {
         );
         assert_eq!(records.work_failures(id), 0);
     }
-    println!(
-        "e: {} and {} were published once the room came back",
-        ready[0], ready[1]
-    );
-    records.sound(&[&ready[0], &ready[1]]);
+    for id in &ready {
+        assert_eq!(records.work_failures(id), 0, "{id}");
+    }
+    println!("e: all {WAITING} were published once the room came back");
+    let ready: Vec<&str> = ready.iter().map(String::as_str).collect();
+    records.sound(&ready);
 }
 
 /// Scenario f, first half.

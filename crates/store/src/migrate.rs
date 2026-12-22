@@ -70,6 +70,7 @@ pub(crate) fn apply_from(conn: &mut Connection, list: &[Migration], from: u32) -
     Ok(())
 }
 
+#[cfg(test)]
 /// The schema as text, one block per table or index, for the golden file and for comparing a
 /// migrated database with a new one.
 pub(crate) fn schema_text(conn: &Connection) -> Result<String> {

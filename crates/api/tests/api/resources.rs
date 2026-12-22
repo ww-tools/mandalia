@@ -619,8 +619,10 @@ fn bodies_are_read_strictly() {
     assert_eq!(send(big.to_string().as_bytes()).status, 413);
     // Only the length is announced: the answer comes before any of it is sent.
     let mut raw = std::net::TcpStream::connect(("127.0.0.1", kit.port())).unwrap();
-    let head =
-        format!("POST {path} HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-length: 2097152\r\n\r\n");
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer {}\r\ncontent-length: 2097152\r\n\r\n",
+        kit.admin
+    );
     raw.write_all(head.as_bytes()).unwrap();
     let mut answer = [0_u8; 12];
     raw.read_exact(&mut answer).unwrap();

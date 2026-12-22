@@ -6,9 +6,10 @@ use crate::deps;
 use crate::host::{Host, name_collisions};
 use crate::manifest::{Entry, Manifest};
 use crate::model::{Answers, Check, Log, State, Verdict};
-use crate::secrets::SecretStore;
+use crate::secrets::{SecretMeta, SecretStore};
 use crate::settings::{self, Standing};
 use crate::steps::{Tables, fail, outcome_check, update_record};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// What one `--fix` did, in words.
@@ -144,8 +145,9 @@ fn project_checks(host: &Host, config: &config::Config) -> Vec<Check> {
 
 fn credential_checks(host: &Host, tables: &Tables, dir: &Path) -> Vec<Check> {
     let store = SecretStore::at(host, dir);
-    let mut checks = Vec::new();
-    for meta in store.list() {
+    let listed = store.list();
+    let mut checks = missing_keys(host, dir, &listed);
+    for meta in listed {
         let id = format!("credential-{}", meta.name);
         let title = format!("Credential {}", meta.name);
         let Some(option) = tables.catalogue.find(&meta.option) else {
@@ -175,6 +177,35 @@ fn credential_checks(host: &Host, tables: &Tables, dir: &Path) -> Vec<Check> {
         });
     }
     checks
+}
+
+/// The keys the settings name in the store that are not in it.
+fn missing_keys(host: &Host, dir: &Path, listed: &[SecretMeta]) -> Vec<Check> {
+    let Ok(text) = host.read_text(&dir.join("config.toml")) else {
+        return Vec::new();
+    };
+    let config = config::parse(&text).config;
+    let runtimes = config
+        .runtime_account
+        .iter()
+        .flat_map(|a| [&a.api_key, &a.credentials]);
+    let named: BTreeSet<&str> = runtimes
+        .chain(config.forge.iter().map(|f| &f.token))
+        .flatten()
+        .filter_map(|reference| reference.strip_prefix("secret:"))
+        .collect();
+    named
+        .into_iter()
+        .filter(|name| listed.iter().all(|meta| meta.name != *name))
+        .map(|name| {
+            fail(
+                &format!("credential-{name}"),
+                &format!("Credential {name}"),
+                "The settings name this key and it is not stored.",
+            )
+            .fix("Run setup and enter it.")
+        })
+        .collect()
 }
 
 fn keys(list: &[String]) -> String {

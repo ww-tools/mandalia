@@ -11,16 +11,25 @@
 //! lints that forbid `panic!` and `unwrap` do not apply here.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-pub mod chaos;
-pub mod clock;
+#[cfg(test)]
+mod chaos;
+#[cfg(test)]
+mod clock;
 pub mod explore;
-pub mod reference;
-pub mod repo;
-pub mod rng;
-pub mod runner;
-pub mod scenario;
-pub mod universe;
-pub mod world;
+#[cfg(test)]
+mod reference;
+#[cfg(test)]
+mod repo;
+#[cfg(test)]
+mod rng;
+#[cfg(test)]
+mod runner;
+#[cfg(test)]
+mod scenario;
+#[cfg(test)]
+mod universe;
+#[cfg(test)]
+mod world;
 
 #[cfg(test)]
 mod t_crash;

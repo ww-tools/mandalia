@@ -4,9 +4,9 @@ import type { WordKey } from '../../words/index.ts';
 import type { StepId, StepRecord, StepStatus, WizardView } from './types.ts';
 
 export const STATIONS = ['place', 'check', 'install', 'connect', 'start'] as const;
-export type Station = (typeof STATIONS)[number];
+type Station = (typeof STATIONS)[number];
 
-export const PAGE_IDS = ['welcome', 'look', 'folders', 'preflight', 'dependencies', 'instance', 'runtime', 'forge', 'options', 'project', 'finish'] as const;
+const PAGE_IDS = ['welcome', 'look', 'folders', 'preflight', 'dependencies', 'instance', 'runtime', 'forge', 'options', 'project', 'finish'] as const;
 export type PageId = (typeof PAGE_IDS)[number];
 
 export interface PageDef {
@@ -62,7 +62,7 @@ export function stepRecord(view: WizardView, id: StepId): StepRecord {
   return view.state.steps.find((s) => s.id === id) ?? { id, status: 'pending', checks: [] };
 }
 
-export type PageState = 'pending' | 'done' | 'skipped' | 'failed';
+type PageState = 'pending' | 'done' | 'skipped' | 'failed';
 
 export function pageState(view: WizardView, page: PageDef): PageState {
   if (page.steps.length === 0) return 'pending';
@@ -82,9 +82,4 @@ export function firstOpenPage(view: WizardView): PageId {
   if (view.state.steps.every((s) => s.status === 'pending')) return 'welcome';
   const open = PAGES.find((p) => p.steps.length > 0 && p.id !== 'finish' && !['done', 'skipped'].includes(pageState(view, p)));
   return open === undefined ? 'finish' : open.id;
-}
-
-/** Whether a step stopped for lack of a restart. */
-export function needsRestart(view: WizardView): boolean {
-  return view.state.dependency?.state === 'restart_needed' || view.state.resume_pending;
 }

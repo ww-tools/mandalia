@@ -34,21 +34,21 @@ pub const APP_NAME: &str = if cfg!(windows) {
     "mandalia-app"
 };
 /// What the window program needs beside it.
-pub const COMPANIONS: &[&str] = if cfg!(windows) {
+pub(crate) const COMPANIONS: &[&str] = if cfg!(windows) {
     &[APP_NAME, "WebView2Loader.dll"]
 } else {
     &[APP_NAME]
 };
 pub const RESUME_NAME: &str = "mandalia-setup-resume";
-pub const PATH_BACKUP: &str = "path-before-setup.txt";
+pub(crate) const PATH_BACKUP: &str = "path-before-setup.txt";
 /// In the data folder: where the application is, when that is not the default.
-pub const LOCATION_FILE: &str = "install-location.txt";
+pub(crate) const LOCATION_FILE: &str = "install-location.txt";
 /// Exit code Windows gives when the person declines the administrator prompt.
-pub const DECLINED: i32 = 1223;
+pub(crate) const DECLINED: i32 = 1223;
 /// Part of the name of a file that is being written and is not yet the file.
 pub const TEMP_MARK: &str = ".mandalia-tmp-";
 /// The folder inside the data folder where setup keeps its progress and lock.
-pub const STATE_FOLDER: &str = "setup";
+pub(crate) const STATE_FOLDER: &str = "setup";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum System {
@@ -124,7 +124,7 @@ pub struct SysInfo {
 pub type Lock = Box<dyn Send>;
 
 /// The message of the error a fake gives once it has been "killed".
-pub const KILLED: &str = "the program was stopped here (test)";
+pub(crate) const KILLED: &str = "the program was stopped here (test)";
 
 /// Everything setup does to a machine. Methods marked (effect) change it.
 pub trait Machine: Send + Sync + fmt::Debug {
@@ -184,6 +184,8 @@ pub trait Machine: Send + Sync + fmt::Debug {
     fn resume_set(&self, command: &str) -> io::Result<()>;
     /// (effect)
     fn resume_clear(&self) -> io::Result<()>;
+    /// True while the command is registered and no sign-in has run it.
+    fn resume_waiting(&self) -> bool;
 
     // ------------------------------------------------------------ the container engine
     fn engine_facts(&self, row: &EngineRow) -> Facts;
@@ -340,13 +342,13 @@ impl Host {
     }
 
     /// True once setup has installed the application.
-    pub fn installed(&self) -> bool {
+    pub(crate) fn installed(&self) -> bool {
         self.is_file(&self.manifest_path())
     }
 
     // ------------------------------------------------------------ where things are
 
-    pub fn location_file(&self) -> PathBuf {
+    pub(crate) fn location_file(&self) -> PathBuf {
         self.data_dir.join(LOCATION_FILE)
     }
 
@@ -380,11 +382,11 @@ impl Host {
         self.state_dir().join("progress.json")
     }
 
-    pub fn lock_path(&self) -> PathBuf {
+    pub(crate) fn lock_path(&self) -> PathBuf {
         self.state_dir().join("setup.lock")
     }
 
-    pub fn instances_dir(&self) -> PathBuf {
+    pub(crate) fn instances_dir(&self) -> PathBuf {
         self.data_dir.join("instances")
     }
 
@@ -408,13 +410,9 @@ impl Host {
         self.machine.stat(path).is_some()
     }
 
-    pub fn read_text(&self, path: &Path) -> io::Result<String> {
+    pub(crate) fn read_text(&self, path: &Path) -> io::Result<String> {
         String::from_utf8(self.machine.read(path)?)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not text"))
-    }
-
-    pub fn file_digest(&self, path: &Path) -> io::Result<String> {
-        self.machine.read(path).map(|bytes| sha256_hex(&bytes))
     }
 
     /// A folder with nothing in it. A file that is only a half-written copy
@@ -438,6 +436,16 @@ impl Host {
     /// temporary file with a unique name, flushed, renamed over the target,
     /// and the folder flushed.
     pub fn write_atomic(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.write_whole(path, bytes, false)
+    }
+
+    /// The same for a file only its owner may read: it is restricted before it
+    /// takes its name, so there is no moment when it is there and open.
+    pub(crate) fn write_private(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.write_whole(path, bytes, true)
+    }
+
+    fn write_whole(&self, path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -446,6 +454,10 @@ impl Host {
         let result = self
             .machine
             .write_new(&temp, bytes)
+            .and_then(|()| match private {
+                true => self.machine.restrict_to_owner(&temp),
+                false => Ok(()),
+            })
             .and_then(|()| self.machine.sync_file(&temp))
             .and_then(|()| self.machine.rename(&temp, path));
         if let Err(e) = result {
@@ -459,7 +471,7 @@ impl Host {
     }
 
     /// Writes only if the file is not already these bytes. Returns true if written.
-    pub fn write_if_different(&self, path: &Path, bytes: &[u8]) -> io::Result<bool> {
+    pub(crate) fn write_if_different(&self, path: &Path, bytes: &[u8]) -> io::Result<bool> {
         if self
             .machine
             .read(path)
@@ -471,7 +483,7 @@ impl Host {
     }
 
     /// Folders at or above `dir` that do not exist yet, outermost first.
-    pub fn missing_folders(&self, dir: &Path) -> Vec<PathBuf> {
+    pub(crate) fn missing_folders(&self, dir: &Path) -> Vec<PathBuf> {
         let mut missing: Vec<PathBuf> = dir
             .ancestors()
             .take_while(|p| !p.as_os_str().is_empty() && !self.exists(p))
@@ -522,14 +534,14 @@ impl Host {
     }
 
     /// How many entries the PATH setup edits holds now, and their total length.
-    pub fn path_size(&self) -> io::Result<(usize, usize)> {
+    pub(crate) fn path_size(&self) -> io::Result<(usize, usize)> {
         let value = self.path_entries()?.0;
         let entries = value.split(';').filter(|entry| !entry.is_empty()).count();
         Ok((entries, value.chars().count()))
     }
 
     /// Returns true if the PATH was changed.
-    pub fn path_add(&self, dir: &Path) -> io::Result<bool> {
+    pub(crate) fn path_add(&self, dir: &Path) -> io::Result<bool> {
         let (value, kind) = self.path_entries()?;
         let Some(new_value) = path_value_add(&value, &dir.to_string_lossy(), ';') else {
             return Ok(false);
@@ -570,7 +582,7 @@ impl Host {
         self.write_atomic(&file, value.as_bytes())
     }
 
-    pub fn resume_register(&self) -> io::Result<()> {
+    pub(crate) fn resume_register(&self) -> io::Result<()> {
         let command = format!("\"{}\" setup --resume", self.binary_path().display());
         self.machine.resume_set(&command)
     }
@@ -579,17 +591,17 @@ impl Host {
         self.machine.resume_clear()
     }
 
-    // ------------------------------------------------------------ the program itself
-
-    /// Puts one file of the package in the install folder unless it is
-    /// already those bytes. Returns true if it was written; None if the
-    /// package has no such file.
-    pub fn install_package_file(&self, name: &str, target: &Path) -> io::Result<Option<bool>> {
-        match self.machine.package_file(name)? {
-            Some(bytes) => self.write_if_different(target, &bytes).map(Some),
-            None => Ok(None),
-        }
+    pub(crate) fn resume_waiting(&self) -> bool {
+        self.machine.resume_waiting()
     }
+}
+
+/// Why setup could not start, when its lock file could not be made.
+pub(crate) fn not_locked(path: &Path, error: &io::Error) -> String {
+    format!(
+        "{}: {error}. Check that this folder can be written to and that the disk has room, then run setup again.",
+        path.display()
+    )
 }
 
 /// True for the name of a file a write was making when it was stopped.
@@ -599,7 +611,7 @@ pub fn is_leftover(name: &str) -> bool {
 
 /// The command line to install: the running program, or, when the window
 /// program is what is running, the command line beside it.
-pub fn cli_beside(running: &Path) -> PathBuf {
+pub(crate) fn cli_beside(running: &Path) -> PathBuf {
     let is_window = running
         .file_name()
         .and_then(|name| name.to_str())
@@ -612,7 +624,7 @@ pub fn cli_beside(running: &Path) -> PathBuf {
 }
 
 /// The nearest folder at or above `path` that exists.
-pub fn existing_ancestor(host: &Host, path: &Path) -> PathBuf {
+pub(crate) fn existing_ancestor(host: &Host, path: &Path) -> PathBuf {
     path.ancestors()
         .find(|p| host.is_dir(p))
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
@@ -628,13 +640,13 @@ fn normal_dir(dir: &str) -> String {
 }
 
 /// Two PATH entries name the same folder, ignoring case and a trailing slash.
-pub fn same_dir(a: &str, b: &str) -> bool {
+pub(crate) fn same_dir(a: &str, b: &str) -> bool {
     !a.trim().is_empty() && normal_dir(a) == normal_dir(b)
 }
 
 /// The PATH value with `dir` appended, or None if it is already there.
 /// Other entries are left exactly as they were.
-pub fn path_value_add(value: &str, dir: &str, sep: char) -> Option<String> {
+pub(crate) fn path_value_add(value: &str, dir: &str, sep: char) -> Option<String> {
     if value.split(sep).any(|entry| same_dir(entry, dir)) {
         return None;
     }
@@ -648,7 +660,7 @@ pub fn path_value_add(value: &str, dir: &str, sep: char) -> Option<String> {
 }
 
 /// The PATH value without `dir`, or None if it was not there.
-pub fn path_value_remove(value: &str, dir: &str, sep: char) -> Option<String> {
+pub(crate) fn path_value_remove(value: &str, dir: &str, sep: char) -> Option<String> {
     let entries: Vec<&str> = value.split(sep).collect();
     let kept: Vec<&str> = entries
         .iter()
@@ -663,7 +675,7 @@ pub fn path_value_remove(value: &str, dir: &str, sep: char) -> Option<String> {
 }
 
 /// Programs named `mandalia` in `dirs` that are not the one in `own_dir`.
-pub fn name_collisions(host: &Host, dirs: &[PathBuf], own_dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn name_collisions(host: &Host, dirs: &[PathBuf], own_dir: &Path) -> Vec<PathBuf> {
     let names = [
         "mandalia.exe",
         "mandalia.cmd",
@@ -688,7 +700,7 @@ pub fn name_collisions(host: &Host, dirs: &[PathBuf], own_dir: &Path) -> Vec<Pat
     found
 }
 
-pub fn strings(items: &[&str]) -> Vec<String> {
+pub(crate) fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_string()).collect()
 }
 
@@ -764,6 +776,20 @@ mod tests {
         assert!(host.path_contains(&dir).unwrap());
         assert!(host.path_remove(&dir).unwrap());
         assert!(!host.path_contains(&dir).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// enforces: R27
+    #[test]
+    fn a_sandbox_start_at_sign_in_waits_until_it_is_cleared() {
+        let root = std::env::temp_dir().join(format!("mandalia-resume-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let host = Host::sandbox(&root);
+        assert!(!host.resume_waiting());
+        host.resume_register().unwrap();
+        assert!(host.resume_waiting());
+        host.resume_clear().unwrap();
+        assert!(!host.resume_waiting());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

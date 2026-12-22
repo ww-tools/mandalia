@@ -19,9 +19,9 @@ export interface Lost {
   restarting: boolean;
 }
 
-export type Ending = 'finished' | 'paused';
+type Ending = 'finished' | 'paused';
 
-export interface SetupState {
+interface SetupState {
   view: WizardView | null;
   lost: Lost | null;
   busy: WordKey | null;
@@ -61,7 +61,7 @@ export interface Controller {
   reload: () => void;
 }
 
-export interface SetupHook {
+interface SetupHook {
   state: SetupState;
   controller: Controller | null;
   pageId: PageId;

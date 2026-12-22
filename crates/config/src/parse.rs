@@ -391,7 +391,7 @@ fn duplicates<'a>(ids: impl Iterator<Item = &'a str>, kind: &str, out: &mut Vec<
 }
 
 /// Rules that look at more than one key.
-pub fn cross_check(c: &Config) -> Vec<Problem> {
+pub(crate) fn cross_check(c: &Config) -> Vec<Problem> {
     let mut out = Vec::new();
     duplicates(
         c.runtime_account.iter().map(|a| a.id.as_str()),
@@ -500,7 +500,7 @@ impl Config {
 }
 
 /// A key's definition by its path; `def_of("limits.max_parallel")`.
-pub fn def_of(path: &str) -> Option<&'static Def> {
+pub(crate) fn def_of(path: &str) -> Option<&'static Def> {
     CONFIG.find(path)
 }
 

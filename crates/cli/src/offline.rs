@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The connection a project gets when the settings name no code host.
-pub const LOCAL_FORGE: &str = "local";
+pub(crate) const LOCAL_FORGE: &str = "local";
 
 struct NotConnected;
 
@@ -84,7 +84,7 @@ impl AgentRuntime for NotConnected {
 }
 
 /// The ids of the connections the settings name, with the local one.
-pub fn forge_ids(config: &Config) -> Vec<ForgeId> {
+pub(crate) fn forge_ids(config: &Config) -> Vec<ForgeId> {
     config
         .forge
         .iter()
@@ -94,7 +94,7 @@ pub fn forge_ids(config: &Config) -> Vec<ForgeId> {
         .collect()
 }
 
-pub fn adapters(config: &Config) -> Adapters {
+pub(crate) fn adapters(config: &Config) -> Adapters {
     let other = Arc::new(NotConnected);
     let mut forges: BTreeMap<ForgeId, Arc<dyn Forge>> = BTreeMap::new();
     for id in forge_ids(config) {

@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 /// The file in the output folder that holds the agent's result.
-pub const RESULT_FILE: &str = "result.json";
+pub(crate) const RESULT_FILE: &str = "result.json";
 /// The file in the output folder that says why the agent had to stop.
 const END_FILE: &str = "agent-end";
 /// The file in the output folder that says what the step cost, in millionths.

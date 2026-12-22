@@ -144,6 +144,7 @@ fn an_adapter_that_hangs_is_timed_out_and_the_effect_is_retried_later() {
     rig.clock.advance(Span::from_secs(29));
     assert_eq!(engine.run_outbox_once(), OutboxStep::Idle);
     rig.fake.set(Mode::Works);
+    engine.wait_for_calls();
     rig.clock.advance(Span::from_secs(2));
     assert_eq!(engine.run_outbox_once(), OutboxStep::Executed);
     assert_eq!(effect_state(&engine, id), EffectState::Applied);

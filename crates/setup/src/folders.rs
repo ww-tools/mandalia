@@ -9,7 +9,7 @@ use serde::Serialize;
 use std::path::{Component, Path, PathBuf};
 
 /// The name of the folder the application is put in.
-pub const APP_FOLDER: &str = "mandalia";
+pub(crate) const APP_FOLDER: &str = "mandalia";
 /// The most folders one listing shows.
 const MAX_LISTED: usize = 400;
 
@@ -44,7 +44,7 @@ pub fn inside(inner: &Path, outer: &Path) -> bool {
 /// The folder the application goes in for what the person chose: the chosen
 /// folder itself when it is already named mandalia, else a folder of that
 /// name inside it.
-pub fn install_target(host: &Host, chosen: &str) -> PathBuf {
+pub(crate) fn install_target(host: &Host, chosen: &str) -> PathBuf {
     if chosen.is_empty() {
         return host.default_install.clone();
     }
@@ -57,7 +57,7 @@ pub fn install_target(host: &Host, chosen: &str) -> PathBuf {
 }
 
 /// Where new projects go.
-pub fn projects_home(host: &Host, answers: &Answers) -> PathBuf {
+pub(crate) fn projects_home(host: &Host, answers: &Answers) -> PathBuf {
     if answers.folders.projects.is_empty() {
         host.default_projects.clone()
     } else {
@@ -86,7 +86,7 @@ pub struct Repository {
 }
 
 impl Repository {
-    pub fn has_git(&self, host: &Host) -> bool {
+    pub(crate) fn has_git(&self, host: &Host) -> bool {
         host.exists(&self.path.join(".git"))
     }
 }

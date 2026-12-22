@@ -80,12 +80,16 @@ pub const MAPPED: &[(&str, &str)] = &[
     ("retention.eval_cases", "retention.eval_cases_days"),
 ];
 
+#[cfg(test)]
 const TIMING: &str = "The length of a lease or a wait is the engine's own timing, fixed by the spec and tried by the simulation; it is not a preference.";
+#[cfg(test)]
 const RETRY: &str = "The retry rule is fixed by the spec (04 section 3): thirty seconds doubling to thirty minutes, and an incident after six in a row or before ten minutes of silence.";
+#[cfg(test)]
 const SCOPE: &str = "A count the spec states as one number (04) so that every installation behaves the same way; it is not a preference.";
 
 /// The policy fields no setting decides, each with the reason.
-pub const CONSTANTS: &[(&str, &str)] = &[
+#[cfg(test)]
+pub(crate) const CONSTANTS: &[(&str, &str)] = &[
     (
         "budget.window",
         "The share is defined over the last seven days (spec 04 section 7); another length would be another share.",

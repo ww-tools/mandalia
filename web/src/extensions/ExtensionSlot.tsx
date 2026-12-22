@@ -16,7 +16,7 @@ function messageOf(e: unknown): string {
 }
 
 /** The error card: what happened, what it means, and a button that tries once more. */
-export function ExtensionError({ name, message, onRetry }: { name: string; message: string; onRetry: () => void }): React.JSX.Element {
+function ExtensionError({ name, message, onRetry }: { name: string; message: string; onRetry: () => void }): React.JSX.Element {
   const { t } = useWords();
   return (
     <section className="ext-error" role="alert">
@@ -116,7 +116,7 @@ function ExtensionElement({ contribution, attributes }: { contribution: Contribu
   );
 }
 
-export interface ExtensionSlotProps {
+interface ExtensionSlotProps {
   slot: ModuleUiSlot;
   /** The attributes the host sets in this slot (`ticket-id`, `project-id`, `run-id`), or none. */
   attributes?: Record<string, string>;

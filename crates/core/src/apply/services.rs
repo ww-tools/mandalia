@@ -20,7 +20,7 @@ use crate::types::{CommitSha, ServiceId};
 use serde_json::json;
 
 /// Phase 5, services: each one is brought to its desired state.
-pub fn reconcile(state: &mut State, now: Time) {
+pub(crate) fn reconcile(state: &mut State, now: Time) {
     let ids: Vec<ServiceId> = state.services().keys().cloned().collect();
     for id in ids {
         if let Some(service) = state.service(&id).cloned() {

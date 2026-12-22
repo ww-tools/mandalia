@@ -6,7 +6,7 @@ import { ticketFromSeed } from './seed.ts';
 import type { MockKernel } from './kernel.ts';
 import { nextId } from './state.ts';
 
-export const SCENARIOS = [
+const SCENARIOS = [
   'default',
   'empty',
   'busy',
@@ -22,7 +22,7 @@ export const SCENARIOS = [
   'upgradeRefused',
   'backupFails',
 ] as const;
-export type BaseScenario = (typeof SCENARIOS)[number];
+type BaseScenario = (typeof SCENARIOS)[number];
 export type ScenarioName = BaseScenario | `error:${ErrorCode}`;
 
 export function isScenario(name: string): name is ScenarioName {
@@ -33,7 +33,7 @@ export function allScenarioNames(): ScenarioName[] {
   return [...SCENARIOS, ...ERROR_CODES.map((c) => `error:${c}` as const)];
 }
 
-export const STATUS_OF: Record<ErrorCode, number> = {
+const STATUS_OF: Record<ErrorCode, number> = {
   not_signed_in: 401,
   forbidden: 403,
   not_found: 404,

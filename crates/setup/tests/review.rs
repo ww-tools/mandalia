@@ -502,3 +502,24 @@ fn r25_a_second_run_with_a_stored_credential_changes_nothing_even_a_day_later() 
         );
     }
 }
+
+#[test]
+fn r28_a_key_another_account_brings_is_there_on_the_first_run_whatever_the_order() {
+    let tables = tables_with_provider(&provider());
+    let machine = FakeMachine::new(Place::linux());
+    machine.put_file(std::path::Path::new("/keys/bravo"), KEY.as_bytes());
+    let mut answers = installing();
+    for (id, secret) in [
+        ("alpha", "secret:runtime.bravo.api_key"),
+        ("bravo", "file:/keys/bravo"),
+    ] {
+        answers.runtime_account.push(AccountAnswers {
+            id: id.to_string(),
+            option: "test.api_key".to_string(),
+            accept_terms: true,
+            secret: secret.to_string(),
+        });
+    }
+    let first = run(&machine, &tables, &answers);
+    assert_eq!(first.result, Ok(Ok(())), "{:?}", first.log.changes());
+}

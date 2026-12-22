@@ -4,12 +4,13 @@ use crate::dial::{BodyBox, BoxErr, Dialer, full_body, headers_from, is_hop_heade
 use crate::error::WireError;
 use crate::io::{BoxIo, ConnState, Counter, Either, Guarded, Slot, race};
 use crate::types::{
-    Body, Bound, Handler, Headers, Limits, Listen, Method, Peer, Request, Response, Upstream,
+    Admission, Body, Bound, Handler, Headers, Limits, Listen, Method, Peer, Request, Response,
+    Upstream,
 };
 use http_body_util::BodyExt;
 use hyper::body::{Body as HttpBody, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{
-    CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, RETRY_AFTER,
+    CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderName, HeaderValue, RETRY_AFTER,
     TRANSFER_ENCODING, UPGRADE,
 };
 use hyper::server::conn::http1;
@@ -20,7 +21,7 @@ use std::convert::Infallible;
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::runtime::{Builder, Runtime};
@@ -56,6 +57,7 @@ struct Shared {
     limits: Limits,
     conns: Arc<Counter>,
     workers: Arc<Counter>,
+    received: Arc<AtomicU64>,
     stopping: AtomicBool,
     dialer: Dialer,
 }
@@ -92,6 +94,7 @@ pub fn serve(
         limits,
         conns: Arc::new(Counter::default()),
         workers: Arc::new(Counter::default()),
+        received: Arc::default(),
         stopping: AtomicBool::new(false),
         dialer,
     });
@@ -117,35 +120,48 @@ impl Server {
         self.bound.clone()
     }
 
+    #[cfg(test)]
     /// Connections open right now.
-    pub fn open_connections(&self) -> usize {
+    pub(crate) fn open_connections(&self) -> usize {
         self.shared.conns.used()
     }
 
+    #[cfg(test)]
     /// Handlers running right now.
-    pub fn busy_workers(&self) -> usize {
+    pub(crate) fn busy_workers(&self) -> usize {
         self.shared.workers.used()
     }
 
+    #[cfg(test)]
     /// How many times the server's own connection code panicked. Always zero when it works.
-    pub fn internal_panics(&self) -> usize {
+    pub(crate) fn internal_panics(&self) -> usize {
         self.shared.conns.panics()
+    }
+
+    /// Bytes read from all peers since the server started.
+    pub fn bytes_received(&self) -> u64 {
+        self.shared.received.load(Ordering::Acquire)
     }
 
     /// Stops gracefully: no new connections, open streams end, running requests finish (up to the
     /// larger of the read and write limits), then every thread is joined.
     pub fn stop(mut self) -> Result<(), WireError> {
-        self.shutdown();
+        self.shutdown(self.shared.limits.read.max(self.shared.limits.write));
         Ok(())
     }
 
-    fn shutdown(&mut self) {
+    /// Like [`Server::stop`], but whatever is still running after about `grace` is left behind
+    /// (for a program that is about to end).
+    pub fn stop_within(mut self, grace: Duration) {
+        self.shutdown(grace);
+    }
+
+    fn shutdown(&mut self, grace: Duration) {
         let Some(runtime) = self.runtime.take() else {
             return;
         };
         self.shared.stopping.store(true, Ordering::Release);
         let _ = self.stop_tx.send(true);
-        let grace = self.shared.limits.read.max(self.shared.limits.write);
         let deadline = Instant::now() + grace;
         while self.shared.conns.used() > 0 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
@@ -169,7 +185,7 @@ fn file_id(path: &std::path::Path) -> Option<(u64, u64)> {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        self.shutdown();
+        self.shutdown(self.shared.limits.read.max(self.shared.limits.write));
     }
 }
 
@@ -350,7 +366,10 @@ async fn connection(shared: Arc<Shared>, mut io: BoxIo, peer: Peer, stop: watch:
         .await;
         return;
     };
-    let state = Arc::new(ConnState::default());
+    let state = Arc::new(ConnState {
+        received: Arc::clone(&shared.received),
+        ..ConnState::default()
+    });
     let seen = Arc::clone(&state);
     let guard = Arc::new(ConnGuard {
         state: Arc::clone(&state),
@@ -417,7 +436,7 @@ enum BodyFail {
     Broken,
 }
 
-async fn read_body(mut body: Incoming, limit: usize, read: Duration) -> Result<Vec<u8>, BodyFail> {
+async fn read_body(body: &mut Incoming, limit: usize, read: Duration) -> Result<Vec<u8>, BodyFail> {
     let mut out = Vec::new();
     // The whole body must arrive within `read`: a peer that sends one byte at a time, each just
     // before the silence clock runs out, would otherwise hold its connection for as long as it likes.
@@ -440,7 +459,63 @@ async fn read_body(mut body: Incoming, limit: usize, read: Duration) -> Result<V
     }
 }
 
+/// Takes in and throws away the rest of a body that was refused for its size. A connection
+/// closed with bytes still arriving is reset, and the sender may then see a broken
+/// connection instead of the answer that says why. Bounded in size and in time.
+fn discard(mut body: Incoming, limit: usize, read: Duration) {
+    let most = limit.saturating_mul(4).saturating_add(8 << 20);
+    tokio::spawn(async move {
+        let _ = timeout(read, async {
+            let mut seen = 0_usize;
+            while let Some(Ok(frame)) = body.frame().await {
+                seen = seen.saturating_add(frame.data_ref().map_or(0, Bytes::len));
+                if seen > most {
+                    break;
+                }
+            }
+        })
+        .await;
+    });
+}
+
 const TOO_LARGE: &str = "That request is bigger than this server accepts.";
+
+fn internal() -> hyper::Response<BodyBox> {
+    reply(500, "internal", "Something went wrong on our side.", true)
+}
+
+fn busy_reply() -> hyper::Response<BodyBox> {
+    reply(
+        503,
+        "busy",
+        "The server is busy. Try again in a moment.",
+        false,
+    )
+}
+
+fn body_failed(why: &BodyFail) -> hyper::Response<BodyBox> {
+    match why {
+        BodyFail::TooLarge => reply(413, "too_large", TOO_LARGE, true),
+        BodyFail::Slow => reply(
+            408,
+            "too_slow",
+            "The request took too long to arrive.",
+            true,
+        ),
+        BodyFail::Broken => reply(400, "bad_request", "The request could not be read.", true),
+    }
+}
+
+/// The handler's word on a request whose body is still unread.
+async fn admitted(shared: &Arc<Shared>, head: Request) -> Option<(Request, Admission)> {
+    let handler = Arc::clone(&shared.handler);
+    tokio::task::spawn_blocking(move || {
+        let admission = handler.admit(&head);
+        (head, admission)
+    })
+    .await
+    .ok()
+}
 
 async fn answer(
     shared: Arc<Shared>,
@@ -456,49 +531,64 @@ async fn answer(
         .get(CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    if declared.is_some_and(|n| n > limits.body_bytes as u64) {
-        return reply(413, "too_large", TOO_LARGE, true);
-    }
     let on_upgrade = req
         .headers()
         .contains_key(UPGRADE)
         .then(|| hyper::upgrade::on(&mut req));
-    let (parts, body) = req.into_parts();
-    let body = match read_body(body, limits.body_bytes, limits.read).await {
-        Ok(b) => b,
-        Err(BodyFail::TooLarge) => return reply(413, "too_large", TOO_LARGE, true),
-        Err(BodyFail::Slow) => {
-            return reply(
-                408,
-                "too_slow",
-                "The request took too long to arrive.",
-                true,
-            );
-        }
-        Err(BodyFail::Broken) => {
-            return reply(400, "bad_request", "The request could not be read.", true);
-        }
-    };
-    let request = Request {
+    let waits = req.headers().contains_key(EXPECT);
+    let (parts, mut body) = req.into_parts();
+    let head = Request {
         method: Method::parse(parts.method.as_str()),
         path: parts.uri.path().to_string(),
         query: parts.uri.query().unwrap_or("").to_string(),
         headers: headers_from(&parts.headers),
-        body,
+        body: Vec::new(),
         peer,
     };
+    let Some((mut request, admission)) = admitted(&shared, head).await else {
+        return internal();
+    };
+    let (limit, then) = match admission {
+        Admission::Handle => (limits.body_bytes, None),
+        Admission::Read { body_limit, then } => (body_limit.min(limits.body_bytes), Some(then)),
+        Admission::Refuse(response) => {
+            let unread = !body.is_end_stream();
+            let mut out = render(&shared, response, on_upgrade, &guard, stop).await;
+            // What is left of the body would be read as the next request.
+            if unread {
+                out.headers_mut()
+                    .insert(CONNECTION, HeaderValue::from_static("close"));
+            }
+            let (head, body) = out.into_parts();
+            return hyper::Response::from_parts(head, hold(body, busy));
+        }
+    };
+    if declared.is_some_and(|n| n > limit as u64) {
+        // One who waits to be told to send has sent nothing yet.
+        if !waits {
+            discard(body, limit, limits.read);
+        }
+        return body_failed(&BodyFail::TooLarge);
+    }
+    request.body = match read_body(&mut body, limit, limits.read).await {
+        Ok(b) => b,
+        Err(why) => {
+            if matches!(why, BodyFail::TooLarge) {
+                discard(body, limit, limits.read);
+            }
+            return body_failed(&why);
+        }
+    };
     let Some(slot) = shared.workers.take(limits.workers) else {
-        return reply(
-            503,
-            "busy",
-            "The server is busy. Try again in a moment.",
-            false,
-        );
+        return busy_reply();
     };
     let handler = Arc::clone(&shared.handler);
     let response = match tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        handler.handle(request)
+        match then {
+            Some(then) => then(request),
+            None => handler.handle(request),
+        }
     })
     .await
     {

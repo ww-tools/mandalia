@@ -24,7 +24,7 @@ export function Tick({ label, checked, onChange, describedBy }: { label: string;
   );
 }
 
-export interface PathFieldProps {
+interface PathFieldProps {
   label: string;
   value: string;
   onChange: (value: string) => void;

@@ -9,6 +9,8 @@
 //!   named pipe) and returns the whole answer or a stream of pieces.
 //! - A handler may answer with [`Body::Stream`] (server-sent events) or [`Body::Forward`]
 //!   (relay to another place, protocol upgrades included).
+//! - [`Handler::admit`] sees the head of a request before any of its body is read.
+//! - [`stop_on_signal`] notices the system's request to stop the program.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod client;
@@ -16,14 +18,16 @@ mod dial;
 mod error;
 mod io;
 mod server;
+mod signal;
 mod types;
 
 pub use client::{Client, StreamReply};
 pub use error::WireError;
 pub use server::{Server, serve};
+pub use signal::stop_on_signal;
 pub use types::{
-    Body, Bound, ClientLimits, Handler, Headers, Limits, Listen, Method, Outgoing, Peer, Reply,
-    Request, Response, Target, Upstream,
+    Admission, Answering, Body, Bound, ClientLimits, Handler, Headers, Limits, Listen, Method,
+    Outgoing, Peer, Reply, Request, Response, Target, Upstream,
 };
 
 #[cfg(test)]

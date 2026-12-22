@@ -7,7 +7,7 @@
 //! by any other way. What a check says is what is true now: what this run
 //! changed goes to the log's list of changes, never into a file.
 
-use crate::catalogue::{AuthOption, Catalogue, run_probe};
+use crate::catalogue::{AuthOption, Catalogue, run_probe, secret_name};
 use crate::checks;
 use crate::deps::{self, DependencyTable, Executed, Proof};
 use crate::folders;
@@ -40,6 +40,9 @@ impl Tables {
         })
     }
 }
+
+const WRITE_FIX: &str =
+    "Check that the folder can be written to and that the disk has room, then run setup again.";
 
 pub struct Ctx<'a> {
     pub host: &'a Host,
@@ -90,9 +93,12 @@ pub fn lock(host: &Host) -> Result<Lock, String> {
 }
 
 pub fn run_step(ctx: &mut Ctx<'_>, id: StepId) -> StepStatus {
-    ctx.host
-        .remove_leftovers(&working_folders(ctx.host, &ctx.state.answers.instance.name));
-    let checks = match id {
+    let mut written_in = working_folders(ctx.host, &ctx.state.answers.instance.name);
+    // An application folder an earlier run chose and was stopped in, before it
+    // could list it.
+    written_in.extend(ctx.state.folders_to_record.iter().map(PathBuf::from));
+    ctx.host.remove_leftovers(&written_in);
+    let mut checks = match id {
         StepId::Folders => folders::checks(ctx.host, &ctx.state.answers),
         StepId::Preflight => {
             let measured = checks::measure(ctx.host, &ctx.state.answers, &ctx.tables.deps);
@@ -105,13 +111,31 @@ pub fn run_step(ctx: &mut Ctx<'_>, id: StepId) -> StepStatus {
         StepId::Runners | StepId::Look | StepId::Project => options(ctx, id),
         StepId::Prove => prove(ctx),
     };
-    let status = ctx.state.finish_step(id, checks);
-    save_state(ctx.host, ctx.state, ctx.log);
-    status
+    let status = ctx.state.finish_step(id, checks.clone());
+    // A step whose progress cannot be kept is not done.
+    let Err(e) = ctx.state.save(ctx.host) else {
+        return status;
+    };
+    checks.push(
+        fail(
+            "progress",
+            "Progress",
+            format!("Could not save progress: {e}."),
+        )
+        .fix(WRITE_FIX),
+    );
+    ctx.state.finish_step(id, checks)
 }
 
 /// Runs every step in order and stops at the first that fails.
+///
+/// What the last run found stands until this one finds something else, so a
+/// run that finds the same things writes nothing.
 pub fn run_all(ctx: &mut Ctx<'_>) -> Result<(), StepId> {
+    // Progress that cannot be read is written afresh by the first step.
+    if let Ok(Some(saved)) = State::load(ctx.host) {
+        ctx.state.keep_results(saved);
+    }
     for id in StepId::ALL {
         ctx.log.line(format!("== {} ==", id.as_str()));
         let status = run_step(ctx, id);
@@ -129,6 +153,9 @@ pub fn run_all(ctx: &mut Ctx<'_>) -> Result<(), StepId> {
             }
         }
         if status == StepStatus::Failed {
+            // Nothing after it was done, whatever an earlier run found there.
+            ctx.state.forget_after(id);
+            save_state(ctx.host, ctx.state, ctx.log);
             return Err(id);
         }
     }
@@ -174,9 +201,35 @@ fn make_folders(host: &Host, manifest: &mut Manifest, dir: &Path, log: &Log) -> 
     Ok(())
 }
 
+/// Notes a folder the person chose where every later run looks first, before
+/// anything is put in it: a run stopped part way is then found again, whatever
+/// the next answers say. The note counts only once the manifest is in that
+/// folder. It is in setup's own data folder, like the progress, and is listed
+/// in the manifest as soon as there is one.
+fn note_location(host: &Host, log: &Log) -> Result<(), String> {
+    let note = host.location_file();
+    let failed = |e: std::io::Error| format!("{}: {e}", note.display());
+    if folders::same(&host.install_dir, &host.default_install) {
+        // One a stopped run left, for a folder that was given up.
+        if host.is_file(&note) {
+            host.machine().remove_file(&note).map_err(failed)?;
+        }
+        return Ok(());
+    }
+    host.make_dirs(&host.data_dir).map_err(failed)?;
+    let text = host.install_dir.display().to_string();
+    if host
+        .write_if_different(&note, text.as_bytes())
+        .map_err(failed)?
+    {
+        log.changed("Noted where the application is");
+    }
+    Ok(())
+}
+
 /// Puts `mandalia` in the install folder and on the PATH. Returns true if the PATH
 /// was changed. Safe to call again, and safe to call after being stopped at any point.
-pub fn ensure_installed(ctx: &mut Ctx<'_>) -> Result<bool, String> {
+pub(crate) fn ensure_installed(ctx: &mut Ctx<'_>) -> Result<bool, String> {
     let host = ctx.host;
     // The manifest lives in the install folder, so that folder is the one
     // thing made before its own entry can be written. What is about to be made
@@ -197,11 +250,19 @@ pub fn ensure_installed(ctx: &mut Ctx<'_>) -> Result<bool, String> {
         ctx.log
             .changed(format!("Created {}", host.install_dir.display()));
     }
+    note_location(host, ctx.log)?;
     let mut manifest = Manifest::load(host)?;
     for folder in std::mem::take(&mut ctx.state.folders_to_record) {
         manifest
             .record(host, folder_entry(Path::new(&folder)))
             .map_err(|e| e.to_string())?;
+    }
+    if !folders::same(&host.install_dir, &host.default_install) {
+        make_folders(host, &mut manifest, &host.data_dir, ctx.log)?;
+        let file = Entry::File {
+            path: host.location_file().display().to_string(),
+        };
+        manifest.record(host, file).map_err(|e| e.to_string())?;
     }
     save_state(host, ctx.state, ctx.log);
 
@@ -232,23 +293,6 @@ pub fn ensure_installed(ctx: &mut Ctx<'_>) -> Result<bool, String> {
                 .changed(format!("Copied {name} to {}", target.display()));
         }
     }
-    // A folder the person chose is noted where every later run looks first.
-    if !folders::same(&host.install_dir, &host.default_install) {
-        let note = host.location_file();
-        make_folders(host, &mut manifest, &host.data_dir, ctx.log)?;
-        let file = Entry::File {
-            path: note.display().to_string(),
-        };
-        manifest.record(host, file).map_err(|e| e.to_string())?;
-        let text = host.install_dir.display().to_string();
-        if host
-            .write_if_different(&note, text.as_bytes())
-            .map_err(|e| format!("{}: {e}", note.display()))?
-        {
-            ctx.log.changed("Noted where the application is");
-        }
-    }
-
     let on_path = host
         .path_contains(&host.install_dir)
         .map_err(|e| format!("could not read your PATH: {e}"))?;
@@ -299,7 +343,19 @@ pub fn install_dependency(ctx: &mut Ctx<'_>, accept_terms: bool) -> Result<Execu
         })?;
     }
     let mut manifest = Manifest::load(ctx.host)?;
-    let done = deps::execute(ctx.host, &row, &report.plan, &mut manifest, ctx.log)?;
+    // Noted before it starts: stopped in the middle, the next run still knows
+    // that a restart is owed.
+    let restarts = deps::restarts(&report.plan);
+    if restarts {
+        ctx.state.resume_pending = true;
+        save_state(ctx.host, ctx.state, ctx.log);
+    }
+    let done = deps::execute(ctx.host, &row, &report.plan, &mut manifest, ctx.log);
+    if done.is_err() && restarts {
+        ctx.state.resume_pending = false;
+        save_state(ctx.host, ctx.state, ctx.log);
+    }
+    let done = done?;
     ctx.state.resume_pending = done == Executed::RestartNeeded;
     save_state(ctx.host, ctx.state, ctx.log);
     Ok(done)
@@ -364,6 +420,11 @@ fn dependencies(ctx: &mut Ctx<'_>) -> Vec<Check> {
     }
 
     let resumed = ctx.state.resume_pending;
+    // The sign-in that was to follow a restart has happened: no restart is owed
+    // any more, whatever the engine does now.
+    if resumed && !host.resume_waiting() {
+        ctx.state.resume_pending = false;
+    }
     let wants_install = ctx.state.answers.dependencies.install_missing;
     let accept = ctx.state.answers.dependencies.accept_terms;
     let mut install_error = None;
@@ -376,8 +437,12 @@ fn dependencies(ctx: &mut Ctx<'_>) -> Vec<Check> {
 
     let facts = deps::detect(host, &row);
     let mut report = deps::report(&row, &facts);
-    if report.state == EngineState::Running && (resumed || ctx.state.resume_pending) {
-        // The restart is over and the engine is up: the entry has done its work.
+    // Waiting with nothing noted: Install was pressed again before the restart.
+    if facts.server_version.is_some()
+        && (resumed || ctx.state.resume_pending || host.resume_waiting())
+    {
+        // An engine answers, too old or not: the restart is over and the entry
+        // has done its work.
         ctx.state.resume_pending = false;
         let _ = host.resume_clear();
     }
@@ -394,7 +459,8 @@ fn dependencies(ctx: &mut Ctx<'_>) -> Vec<Check> {
             format!("{} is installed but not running.", row.name),
         )
         .fix("Start it, then check again."),
-        (EngineState::TooOld, _) => fail("engine", title, report.plan_text.join(" ")),
+        (EngineState::TooOld, _) => fail("engine", title, report.plan_text.join(" "))
+            .fix(format!("Update {}, then check again.", row.name)),
         (EngineState::Missing, _) => fail(
             "engine",
             title,
@@ -412,7 +478,10 @@ fn dependencies(ctx: &mut Ctx<'_>) -> Vec<Check> {
     };
     let mut checks = vec![check];
     if let Some(e) = install_error {
-        checks.push(fail("engine-install", "Install", e));
+        checks.push(
+            fail("engine-install", "Install", e)
+                .fix("Put right what it says, then run setup again."),
+        );
     }
     checks
 }
@@ -535,7 +604,7 @@ fn instance(ctx: &mut Ctx<'_>) -> Vec<Check> {
             ),
         )),
         Err(e) => {
-            checks.push(fail("config", "Instance", e));
+            checks.push(fail("config", "Instance", e).fix(WRITE_FIX));
             return checks;
         }
     }
@@ -604,10 +673,6 @@ fn find_option<'a>(
         .ok_or_else(|| format!("\"{id}\" is not an option this version offers here."))
 }
 
-fn secret_name(kind: OptionKind, account: &str, option: &AuthOption) -> String {
-    format!("{}.{}.{}", kind.as_str(), account, option.secret_name)
-}
-
 /// Tests a credential with its provider and stores it only if the test
 /// allows. An `Err` means the request itself was wrong; a refused or
 /// untestable credential comes back as an outcome, with nothing stored.
@@ -649,10 +714,12 @@ pub fn add_credential(
         revoke_hint: option.revoke_hint.clone(),
         expiry: option.expiry.clone(),
     };
-    store
+    let stored = store
         .set(meta, value)
         .map_err(|e| format!("The credential could not be stored: {e}"))?;
-    ctx.log.changed(format!("Stored the credential {name}"));
+    if stored {
+        ctx.log.changed(format!("Stored the credential {name}"));
+    }
     let (person, at) = (who(host), host.machine().now());
     let version = terms_version(&option.terms_note);
     update_record(host, |record| {
@@ -662,13 +729,17 @@ pub fn add_credential(
         record.note_probe(&name, outcome.clone(), at);
     })?;
     let accounts = ctx.state.answers.accounts_mut(request.kind);
-    accounts.retain(|account| account.id != request.account);
-    accounts.push(AccountAnswers {
+    let account = AccountAnswers {
         id: request.account.clone(),
         option: option.id.clone(),
         accept_terms: request.accept_terms,
         secret: SecretRef::Store(name).to_string(),
-    });
+    };
+    // In its place, so the saved answers keep their order.
+    match accounts.iter_mut().find(|a| a.id == account.id) {
+        Some(known) => *known = account,
+        None => accounts.push(account),
+    }
     settings::write_settings(host, &ctx.state.answers, ctx.tables, ctx.log)?;
     save_state(host, ctx.state, ctx.log);
     Ok(outcome)
@@ -711,7 +782,10 @@ fn credentials(ctx: &mut Ctx<'_>, kind: OptionKind) -> Vec<Check> {
     if let Some(check) = answer_problems(&ctx.state.answers) {
         return vec![check];
     }
-    let accounts = ctx.state.answers.accounts(kind).clone();
+    let mut accounts = ctx.state.answers.accounts(kind).clone();
+    // Those that bring a key from a variable or a file go first, so that one that
+    // names it in the store finds it there on the first run.
+    accounts.sort_by_key(|a| matches!(SecretRef::parse(&a.secret), Ok(SecretRef::Store(_))));
     if accounts.is_empty() {
         return vec![match kind {
             OptionKind::Runtime => Check::new(
@@ -734,7 +808,10 @@ fn credentials(ctx: &mut Ctx<'_>, kind: OptionKind) -> Vec<Check> {
         let option = match find_option(&ctx.tables.catalogue, &account.option, kind) {
             Ok(option) => option.clone(),
             Err(e) => {
-                checks.push(fail(&id, &account.id, e));
+                checks.push(
+                    fail(&id, &account.id, e)
+                        .fix("Remove the account, then add it again with a choice setup offers."),
+                );
                 continue;
             }
         };
@@ -743,14 +820,14 @@ fn credentials(ctx: &mut Ctx<'_>, kind: OptionKind) -> Vec<Check> {
         let store = match store_for(host, &ctx.state.answers) {
             Ok(store) => store,
             Err(e) => {
-                checks.push(fail(&id, &title, e));
+                checks.push(fail(&id, &title, e).fix("Go back to the Instance page."));
                 continue;
             }
         };
         let reference = match SecretRef::parse(&account.secret) {
             Ok(reference) => reference,
             Err(e) => {
-                checks.push(fail(&id, &title, e));
+                checks.push(fail(&id, &title, e).fix("Enter the credential again."));
                 continue;
             }
         };
@@ -766,10 +843,19 @@ fn credentials(ctx: &mut Ctx<'_>, kind: OptionKind) -> Vec<Check> {
             SecretRef::Store(name) => {
                 let outcome = run_probe(&option.probe, &value);
                 let at = host.machine().now();
-                let _ = update_record(host, |record| {
-                    record.note_probe(&name, outcome.clone(), at);
+                // What is noted under a name is the test of the account it was
+                // stored for. Another that names it too would take turns.
+                let anothers = store.list().iter().any(|meta| {
+                    meta.name == name && (meta.kind != kind || meta.account != account.id)
                 });
-                Ok(outcome)
+                if anothers {
+                    Ok(outcome)
+                } else {
+                    update_record(host, |record| {
+                        record.note_probe(&name, outcome.clone(), at);
+                    })
+                    .map(|_| outcome)
+                }
             }
             // Named by an answers file: test it and copy it into the store.
             SecretRef::Env(_) | SecretRef::File(_) => {
@@ -784,7 +870,7 @@ fn credentials(ctx: &mut Ctx<'_>, kind: OptionKind) -> Vec<Check> {
         };
         checks.push(match outcome {
             Ok(outcome) => outcome_check(&id, &title, &outcome),
-            Err(e) => fail(&id, &title, e),
+            Err(e) => fail(&id, &title, e).fix("Put right what it says, then run setup again."),
         });
     }
     checks
@@ -814,7 +900,7 @@ fn options(ctx: &mut Ctx<'_>, id: StepId) -> Vec<Check> {
     let answers = &ctx.state.answers;
     let saved = match settings::write_settings(ctx.host, answers, ctx.tables, ctx.log) {
         Ok(_) => "Saved in config.toml.",
-        Err(e) => return vec![fail(id.as_str(), "Options", e)],
+        Err(e) => return vec![fail(id.as_str(), "Options", e).fix(WRITE_FIX)],
     };
     let (title, detail) = match id {
         StepId::Runners => (
@@ -881,7 +967,7 @@ pub fn leaked_into(host: &Host, answers: &Answers) -> Vec<PathBuf> {
 /// The report says what is true now. What changed in a run is printed by the
 /// command that ran it and is not kept, so a run that changes nothing leaves
 /// this file as it was.
-pub fn render_report(host: &Host, state: &State) -> String {
+pub(crate) fn render_report(host: &Host, state: &State) -> String {
     let answers = &state.answers;
     let dir = host.instance_dir(&answers.instance.name);
     let record = Record::load(host).unwrap_or_default();
@@ -1019,7 +1105,8 @@ fn prove(ctx: &mut Ctx<'_>) -> Vec<Check> {
         Ok(true) => Check::new("path", "PATH", Verdict::Pass, "mandalia is on your PATH."),
         Ok(false) => fail("path", "PATH", "The install folder is not on your PATH.")
             .fix("Go back to the Instance page and continue from there."),
-        Err(e) => fail("path", "PATH", format!("Your PATH could not be read: {e}")),
+        Err(e) => fail("path", "PATH", format!("Your PATH could not be read: {e}"))
+            .fix("Sign out of the computer and in again, then run setup again."),
     });
 
     let config = config_path(host, &answers);
@@ -1034,7 +1121,8 @@ fn prove(ctx: &mut Ctx<'_>) -> Vec<Check> {
             "config",
             "Configuration",
             format!("{} is not valid.", config.display()),
-        ),
+        )
+        .fix("Correct the file or remove it, then run setup again."),
         Err(e) => fail(
             "config",
             "Configuration",
@@ -1051,7 +1139,9 @@ fn prove(ctx: &mut Ctx<'_>) -> Vec<Check> {
             name: dependency.name,
             version: dependency.version,
         };
-        let _ = update_record(host, |record| record.engine = Some(seen));
+        if let Err(e) = update_record(host, |record| record.engine = Some(seen)) {
+            checks.push(fail("record", "Record", e).fix(WRITE_FIX));
+        }
     }
 
     checks.push(engine_proved(ctx.state));
@@ -1064,8 +1154,8 @@ fn prove(ctx: &mut Ctx<'_>) -> Vec<Check> {
     ));
 
     // The report describes this step too, so record the checks so far first.
+    // They are saved once, with the rest, when the step is over.
     ctx.state.finish_step(StepId::Prove, checks.clone());
-    save_state(host, ctx.state, ctx.log);
     let report = host.report_path();
     match host.write_if_different(&report, render_report(host, ctx.state).as_bytes()) {
         Ok(written) => {
@@ -1079,11 +1169,8 @@ fn prove(ctx: &mut Ctx<'_>) -> Vec<Check> {
                 format!("Up to date at {}.", report.display()),
             ));
         }
-        Err(e) => checks.push(fail(
-            "report",
-            "Report",
-            format!("{}: {e}", report.display()),
-        )),
+        Err(e) => checks
+            .push(fail("report", "Report", format!("{}: {e}", report.display())).fix(WRITE_FIX)),
     }
 
     let stored = SecretStore::at(host, &host.instance_dir(&answers.instance.name))

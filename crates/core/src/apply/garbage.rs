@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 /// The tickets whose workspaces should exist: those with unfinished work, or parked and
 /// waiting for a person.
-pub fn wanted_workspaces(state: &State) -> BTreeSet<TicketId> {
+pub(crate) fn wanted_workspaces(state: &State) -> BTreeSet<TicketId> {
     state
         .tickets()
         .values()

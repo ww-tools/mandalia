@@ -3,7 +3,7 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { useWords } from '../words/index.ts';
 import { Button } from './Button.tsx';
 
-export interface DialogProps {
+interface DialogProps {
   title: string;
   onClose: () => void;
   children: ReactNode;
@@ -57,7 +57,7 @@ export function Dialog({ title, onClose, children, actions }: DialogProps): Reac
   );
 }
 
-export interface ConfirmDialogProps {
+interface ConfirmDialogProps {
   title: string;
   /** Names what will be lost (U6). Required: a destructive action never asks without saying what it costs. */
   lose: string;

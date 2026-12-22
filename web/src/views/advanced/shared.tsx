@@ -30,7 +30,7 @@ export const SECTIONS: readonly Section[] = [
   { id: 'system', to: '/advanced/system', label: 'advanced.system' },
 ];
 
-export interface AdvancedPageProps {
+interface AdvancedPageProps {
   /** The page heading. */
   heading: string;
   current: SectionId;
@@ -79,7 +79,7 @@ export function AdvancedPage({ heading, current, children, intro }: AdvancedPage
   );
 }
 
-export interface AwaitProps<T> {
+interface AwaitProps<T> {
   resource: Resource<T>;
   onRetry: () => void;
   children: (data: T) => ReactNode;
@@ -97,7 +97,7 @@ export function Await<T>({ resource, onRetry, children }: AwaitProps<T>): React.
   }
 }
 
-export interface MarkProps {
+interface MarkProps {
   kind: StateSignKind;
   /** The word beside the sign: state is never shown by the sign alone. */
   label: string;

@@ -75,7 +75,7 @@ fn named(settings_file: &Path, env: &[(String, String)], out: &mut Vec<String>) 
 }
 
 /// Replaces every occurrence of every secret; the longest secrets first.
-pub fn redact(bytes: &[u8], secrets: &[String]) -> Vec<u8> {
+pub(crate) fn redact(bytes: &[u8], secrets: &[String]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
     while at < bytes.len() {
@@ -191,7 +191,7 @@ impl Logs {
     /// Takes the bytes the worker says start at `offset`. A repeat changes nothing; a gap
     /// changes nothing. The answer is how many bytes are now held, where the next send starts.
     /// `attempt` must be an attempt id (the caller has checked it).
-    pub fn append(&self, attempt: &str, offset: u64, bytes: &[u8]) -> std::io::Result<u64> {
+    pub(crate) fn append(&self, attempt: &str, offset: u64, bytes: &[u8]) -> std::io::Result<u64> {
         let secrets = self.secrets();
         let mut all = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         let held = all.entry(attempt.to_string()).or_insert_with(|| Held {
@@ -227,7 +227,7 @@ impl Logs {
 
     /// Stores what is left of every attempt that is not among the `live` ones, so that an
     /// attempt which ended some other way holds no memory and loses no line.
-    pub fn finish_all_but(&self, live: &BTreeSet<String>) -> std::io::Result<()> {
+    pub(crate) fn finish_all_but(&self, live: &BTreeSet<String>) -> std::io::Result<()> {
         let ended: Vec<String> = {
             let all = self.held.lock().unwrap_or_else(PoisonError::into_inner);
             all.keys().filter(|a| !live.contains(*a)).cloned().collect()

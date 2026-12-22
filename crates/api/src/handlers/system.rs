@@ -17,12 +17,12 @@ use domain::types::Role;
 use engine::{Phase, PhaseOutcome};
 use store::SpendGroup;
 
-pub fn healthz(_: &App, _: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn healthz(_: &App, _: &mut Call) -> Result<Answer, ApiError> {
     Answer::json(&Health { ok: true })
 }
 
 /// Ready means: a tick ran within three intervals and what it wrote was kept.
-pub fn readyz(app: &App, _: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn readyz(app: &App, _: &mut Call) -> Result<Answer, ApiError> {
     let not = |why: &str| Err(ApiError::new(503, "kernel_not_ready", why.to_string()));
     let seconds = app.engine.read(|s| s.policy().limits.tick_seconds);
     let Some(report) = app.engine.last_tick() else {
@@ -41,7 +41,7 @@ pub fn readyz(app: &App, _: &mut Call) -> Result<Answer, ApiError> {
     Answer::json(&Health { ok: true })
 }
 
-pub fn enter(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn enter(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     app.auth
         .enter(call.param("code"), app.now())
         .map_err(|_| ApiError::server("The sign-in could not be saved."))?
@@ -65,7 +65,7 @@ pub fn grant(app: &App, _: &mut Call) -> Result<Answer, ApiError> {
     })
 }
 
-pub fn openapi(_: &App, _: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn openapi(_: &App, _: &mut Call) -> Result<Answer, ApiError> {
     Ok(Answer::Json(openapi::document()))
 }
 
@@ -186,7 +186,7 @@ fn settings_banners(app: &App) -> Vec<Banner> {
     banners
 }
 
-pub fn current_status(app: &App) -> Result<Status, ApiError> {
+pub(crate) fn current_status(app: &App) -> Result<Status, ApiError> {
     let state = app.state();
     let mut banners: Vec<Banner> = state
         .incidents()

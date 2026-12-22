@@ -95,8 +95,9 @@ impl LocalForge {
         Ok(dir.join("statuses").join(format!("{commit}.json")))
     }
 
+    #[cfg(test)]
     /// The statuses of a commit, by name.
-    pub fn statuses(
+    pub(crate) fn statuses(
         &self,
         project: &ProjectId,
         commit: &CommitSha,
@@ -139,6 +140,13 @@ impl Forge for LocalForge {
     fn merge(&self, request: &MergeRequest) -> Result<MergeAnswer, AdapterError> {
         let project = request.project();
         let (candidate, expect) = (request.candidate(), request.expect_main());
+        // A worker of its own built it in its copy and sent only the branch: built here
+        // from the same parts it is the same commit (ADR 0014).
+        if self.repos.resolve(project, candidate.as_str())?.is_none()
+            && *expect != CommitSha::zero()
+        {
+            self.repos.candidate(project, request.ticket(), expect)?;
+        }
         if self.repos.resolve(project, candidate.as_str())?.is_none() {
             return Err(refused("the change to merge is not in the saved code"));
         }

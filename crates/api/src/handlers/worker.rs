@@ -21,7 +21,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(50);
 /// Work can become due by time alone, so look again even when nothing was recorded.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
-fn token(call: &Call) -> Result<TokenInfo, ApiError> {
+pub(super) fn token(call: &Call) -> Result<TokenInfo, ApiError> {
     match &call.caller {
         Caller::Token(t) => Ok(t.clone()),
         Caller::Nobody | Caller::Window | Caller::Shell => Err(ApiError::forbidden()),
@@ -38,7 +38,7 @@ fn own(call: &mut Call, named: &str) -> Result<RunnerId, ApiError> {
     Ok(runner)
 }
 
-pub fn register(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+pub(crate) fn register(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     let body: RegisterBody = call.json()?;
     let labels_fit =
         body.labels.len() <= 16 && body.labels.iter().all(|l| !l.is_empty() && l.len() <= 64);
@@ -170,6 +170,7 @@ fn attempt_id(text: &str) -> Result<AttemptId, ApiError> {
 pub fn heartbeat(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     let body: HeartbeatBody = call.json()?;
     let runner = own(call, &body.runner)?;
+    let runner_of = runner.clone();
     if body.progress.len() > 256 || body.running.len() > 256 {
         return Err(ApiError::too_large());
     }
@@ -221,10 +222,26 @@ pub fn heartbeat(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
         stop.into_iter()
             .partition(|id| s.attempts().values().any(|a| a.id == *id && a.cancel))
     });
-    Answer::json(&HeartbeatAnswer {
-        cancel: cancel.iter().map(ToString::to_string).collect(),
-        unwanted: unwanted.iter().map(ToString::to_string).collect(),
-    })
+    let mut with_ids = |ids: Vec<AttemptId>| -> Vec<WorkIds> {
+        ids.into_iter()
+            .map(|id| {
+                // Another worker's work is named in the log, and in no answer to this one.
+                let found = of(app, call, id).filter(|f| f.runner == runner_of);
+                let (step, run, ticket) = found.map_or((None, None, None), |f| {
+                    (Some(f.step), Some(f.run), f.ticket)
+                });
+                WorkIds {
+                    attempt: id.to_string(),
+                    step,
+                    run,
+                    ticket,
+                }
+            })
+            .collect()
+    };
+    let cancel = with_ids(cancel);
+    let unwanted = with_ids(unwanted);
+    Answer::json(&HeartbeatAnswer { cancel, unwanted })
 }
 
 /// The ids of an attempt, for answers and log lines.
@@ -370,7 +387,7 @@ pub fn report(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
         return Err(ApiError::too_large());
     }
     let blobs = take_files(&mut report, files)?;
-    let found = of(app, call, attempt);
+    let found = of(app, call, attempt).filter(|f| f.runner == runner);
     let answer = |accepted: bool, code: Option<String>, found: Option<Of>| {
         let (step, run, ticket) = found.map_or((None, None, None), |f| {
             (Some(f.step), Some(f.run), f.ticket)
@@ -416,23 +433,55 @@ pub fn report(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     answer(code.is_none(), code, found)
 }
 
-pub fn blob(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
-    // Only a registered worker may fill the disk.
-    if token(call)?.runner.is_none() {
+/// The attempt a file belongs to, which must be one of this worker's own.
+fn of_own(app: &App, call: &mut Call) -> Result<(AttemptId, Of), ApiError> {
+    let attempt = attempt_id(call.query.get("attempt").map_or("", String::as_str))?;
+    let found = of(app, call, attempt)
+        .ok_or_else(|| ApiError::not_found("There is no such piece of work."))?;
+    if token(call)?.runner.as_ref() != Some(&found.runner) {
         return Err(ApiError::forbidden());
     }
+    Ok((attempt, found))
+}
+
+/// Asked before a file is read from the caller.
+pub(crate) fn may_send(app: &App, call: &mut Call) -> Result<(), ApiError> {
+    of_own(app, call).map(|_| ())
+}
+
+pub fn blob(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+    let (attempt, found) = of_own(app, call)?;
     let store = app.engine.read_store(|s| s.blobs().clone());
     // A stored key's value is taken out before the file is kept, as in the logs.
     let hash = store.put(&redact(&call.body, &app.logs.secrets()))?;
     Answer::json(&Stored {
         hash: hash.to_string(),
+        attempt: attempt.to_string(),
+        step: found.step,
+        run: found.run,
+        ticket: found.ticket,
     })
 }
 
-/// A file an earlier step stored, for a step that takes it as input.
-pub fn fetch_blob(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
-    if token(call)?.runner.is_none() {
-        return Err(ApiError::forbidden());
+/// A file an earlier step of the same run stored, for a step that takes it as input.
+pub(crate) fn fetch_blob(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+    let (attempt, found) = of_own(app, call)?;
+    if !found.live {
+        return Err(ApiError::conflict("That work has already ended."));
+    }
+    let wanted = BlobHash::parse(call.param("hash")).ok();
+    let of_its_run = app.engine.read(|s| {
+        let run = s
+            .attempts()
+            .values()
+            .find(|a| a.id == attempt)
+            .map(|a| a.run);
+        s.artifacts()
+            .values()
+            .any(|a| a.run == run && run.is_some() && Some(&a.blob) == wanted.as_ref())
+    });
+    if !of_its_run {
+        return Err(ApiError::not_found("There is no such file."));
     }
     crate::handlers::work::blob(app, call)
 }

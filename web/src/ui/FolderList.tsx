@@ -4,7 +4,7 @@ import { useWords } from '../words/index.ts';
 import { Button } from './Button.tsx';
 import { Loading, ErrorState } from './States.tsx';
 
-export interface FolderListProps {
+interface FolderListProps {
   /** Where to start; empty shows the starting places. */
   start?: string;
   /** Called with the folder the person settled on. */

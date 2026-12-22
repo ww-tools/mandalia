@@ -38,7 +38,6 @@ pub fn patch_id(writes: &Files) -> PatchId {
 
 #[derive(Clone, Debug)]
 pub struct Commit {
-    pub parent: Option<CommitSha>,
     pub files: Files,
     pub tree: TreeHash,
 }
@@ -67,7 +66,6 @@ impl Repo {
         commits.insert(
             zero.clone(),
             Commit {
-                parent: None,
                 files: Files::new(),
                 tree: tree_hash(&Files::new()),
             },
@@ -85,14 +83,7 @@ impl Repo {
         let tree = tree_hash(&files);
         let text = format!("commit {parent} {tree} {}", self.made);
         let sha = CommitSha::parse(&sha256_hex(text.as_bytes())).expect("a hash");
-        self.commits.insert(
-            sha.clone(),
-            Commit {
-                parent: Some(parent.clone()),
-                files,
-                tree,
-            },
-        );
+        self.commits.insert(sha.clone(), Commit { files, tree });
         sha
     }
 

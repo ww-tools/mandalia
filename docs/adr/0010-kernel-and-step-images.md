@@ -36,20 +36,18 @@ built tonight can be built again.
 8. **A worker that starts** first removes every container that carries its own name: it
    holds no step yet, and a container left by its earlier run would go on writing to a
    workspace that is about to be handed out again.
-9. **One worker for each data folder.** Whichever worker works on a folder, the built-in one
-   or one of its own, holds the lock of `worker.lock` in it; a second one is refused. The
-   system lets go of the lock when the process ends, however it ends.
+9. **One worker for each data folder.** A worker holds the lock of `worker.lock` in the
+   folder it works in (the built-in one in the kernel's, one of its own in its own); a second
+   one is refused. The system lets go of the lock when the process ends, however it ends.
 10. **The end-to-end tests run on an internal network**, so nothing they show can have been
     fetched while they ran. The one thing building the images may download is the base, on an
     engine that does not have it yet.
 
 ## Consequence
 
-- **A worker on its own** (`mandalia runner`) shares the data volume with the kernel in
-  this version, because workspaces and the saved code are read and written as files and
-  there is no `git` over HTTP between them yet. It therefore works on the same computer,
-  and it is refused while the built-in worker is on: the two would tidy away each other's
-  files. A worker on another computer needs that transport first.
+- **A worker on its own** (`mandalia runner`) has a data folder or volume of its own and
+  gets the code from the kernel over `git` (ADR 0014). Its step containers mount folders of
+  its own volume.
 - The images are large (the base is about half a gigabyte unpacked), mostly `git` and its
   surroundings.
 - Without `web/dist` the kernel image holds an empty interface folder and serves no pages.

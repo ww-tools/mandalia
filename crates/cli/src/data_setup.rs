@@ -98,7 +98,7 @@ fn make_folder(path: &Path) -> std::io::Result<()> {
     builder.create(path)
 }
 
-pub fn setup(mut args: Args, data: &Path, root: Option<String>) -> Result<u8, Failure> {
+pub(crate) fn setup(mut args: Args, data: &Path, root: Option<String>) -> Result<u8, Failure> {
     let tables = Tables::load()?;
     let dry_run = args.flag("--dry-run");
     let answers = answers(&mut args, &tables)?;

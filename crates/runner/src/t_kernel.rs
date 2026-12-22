@@ -99,9 +99,9 @@ impl Record {
         for one in body["running"].as_array().unwrap() {
             let id = attempt(one);
             if self.cancel.contains(&id) {
-                cancel.push(id.to_string());
+                cancel.push(json!({ "attempt": id.to_string() }));
             } else if !self.live.contains(&id) {
-                unwanted.push(id.to_string());
+                unwanted.push(json!({ "attempt": id.to_string() }));
             }
         }
         self.heartbeats.push(body);

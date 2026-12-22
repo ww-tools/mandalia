@@ -152,7 +152,7 @@ impl Repos {
     }
 
     /// The full name of the branch that is `main` for this project.
-    pub fn main_ref(&self, project: &ProjectId) -> Result<String, AdapterError> {
+    pub(crate) fn main_ref(&self, project: &ProjectId) -> Result<String, AdapterError> {
         let name = self.on(project, &["symbolic-ref", "HEAD"])?;
         if safe_ref(&name) && name.starts_with("refs/heads/") {
             Ok(name)
@@ -276,15 +276,6 @@ impl Repos {
         self.git.bytes(&args, Vec::new())
     }
 
-    /// The content of one file at a commit; `None` when the commit has no such file.
-    pub fn file_at(&self, project: &ProjectId, commit: &CommitSha, path: &str) -> Option<Vec<u8>> {
-        let dir = self.git_dir(project).ok()?;
-        let name = format!("{commit}:{path}");
-        self.git
-            .bytes(&[&dir, "cat-file", "blob", &name], Vec::new())
-            .ok()
-    }
-
     /// Removes lock files a killed kernel left behind. Call it once at start, before
     /// anything else uses the repositories.
     pub fn clear_stale_locks(&self) -> Result<(), AdapterError> {
@@ -303,7 +294,8 @@ impl Repos {
     }
 
     /// The change on the ticket's branch on top of `onto`, as a merge commit kept under
-    /// `refs/candidates/<ticket>`. No working tree is involved.
+    /// `refs/candidates/<ticket>`. No working tree is involved. The commit is dated by its
+    /// parents, so a copy of this repository on another computer builds the very same one.
     pub fn candidate(
         &self,
         project: &ProjectId,
@@ -332,19 +324,26 @@ impl Repos {
         let printed = String::from_utf8_lossy(&done.stdout);
         let tree = git::parse_tree(printed.lines().next().unwrap_or_default())?;
         let message = format!("Merge {ticket}");
-        let commit = self.on(
+        let dated = self.on(
             project,
-            &[
-                "commit-tree",
-                tree.as_str(),
-                "-p",
-                onto.as_str(),
-                "-p",
-                head.as_str(),
-                "-m",
-                &message,
-            ],
+            &["show", "-s", "--format=%ct", onto.as_str(), head.as_str()],
         )?;
+        let newest = dated
+            .split_whitespace()
+            .filter_map(|t| t.parse().ok())
+            .max();
+        let args = [
+            dir.as_str(),
+            "commit-tree",
+            tree.as_str(),
+            "-p",
+            onto.as_str(),
+            "-p",
+            head.as_str(),
+            "-m",
+            &message,
+        ];
+        let commit = self.git.text_dated(&args, newest.unwrap_or(0))?;
         let commit = git::parse_commit(&commit)?;
         self.on(
             project,

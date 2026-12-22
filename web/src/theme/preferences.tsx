@@ -17,7 +17,7 @@ export const DEFAULT_PERSONAL: Personal = {
   formats: { clock: 'system', week_starts: 'system', date: 'system', currency_sign: 'system' },
 };
 
-export function mergePersonal(base: Personal, patch: PersonalPatch): Personal {
+function mergePersonal(base: Personal, patch: PersonalPatch): Personal {
   return {
     you: { ...base.you, ...patch.you },
     look: { ...base.look, ...patch.look },

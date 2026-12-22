@@ -25,8 +25,8 @@ use crate::command::{Command, Refusal, RefusalCode, Reply};
 use crate::state::State;
 use crate::time::Time;
 
-pub use attempts::lease_attempt;
-pub use garbage::wanted_workspaces;
+#[cfg(test)]
+pub(crate) use garbage::wanted_workspaces;
 pub use tick::{
     advance_phase, begin_tick, expire, garbage, invariants_phase, schedule, services_and_schedules,
 };

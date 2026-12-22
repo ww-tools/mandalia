@@ -191,8 +191,8 @@ impl Default for Timeouts {
 pub const MAX_WAIT: Span = Span::from_days(400);
 
 /// The shortest and longest time a row may be kept (`Command::Prune`).
-pub const MIN_RETENTION: Span = Span::from_days(1);
-pub const MAX_RETENTION: Span = Span::from_days(3650);
+pub(crate) const MIN_RETENTION: Span = Span::from_days(1);
+pub(crate) const MAX_RETENTION: Span = Span::from_days(3650);
 
 /// How long old rows are kept before `Command::Prune` removes them. A row that open work, a
 /// running run or the budget window still needs is kept longer, whatever these say.
@@ -219,7 +219,7 @@ impl Default for Retention {
 
 /// The longest an outage may last before it is an incident (spec 07 section 4, R9): an outage
 /// of ten minutes must already be one.
-pub const MAX_OUTAGE_BEFORE_INCIDENT: Span = Span::from_minutes(10);
+pub(crate) const MAX_OUTAGE_BEFORE_INCIDENT: Span = Span::from_minutes(10);
 
 /// Environment retries: 30 s doubling to 30 min; after `incident_after` in a row, or when the
 /// other side has not answered for `outage_after`, whichever comes first, an incident.
@@ -363,7 +363,7 @@ impl Policy {
     }
 
     /// Hard timeout of an agent step: small 30, standard 60, large 90 minutes; review 20.
-    pub fn hard_timeout(&self, role: Role, profile: Profile) -> Span {
+    pub(crate) fn hard_timeout(&self, role: Role, profile: Profile) -> Span {
         self.settings_for(role, profile).timeout
     }
 

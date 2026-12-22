@@ -9,16 +9,16 @@ use std::time::Duration;
 use wire::{Client, ClientLimits, Method, Outgoing, Reply, StreamReply, Target};
 
 /// Where the running kernel says it listens, under the data folder.
-pub const ADDRESS_FILE: &str = "kernel.address";
+pub(crate) const ADDRESS_FILE: &str = "kernel.address";
 
 /// The sign-in key of scripts, under the data folder, beside the other keys.
-pub fn token_file(data: &Path) -> PathBuf {
+pub(crate) fn token_file(data: &Path) -> PathBuf {
     data.join("secrets").join("admin-token")
 }
 
 /// True while a program holds the records of this folder. An address file alone proves
 /// nothing: after a kernel ends without tidying up, anyone on this computer can listen there.
-pub fn running_on(data: &Path) -> bool {
+pub(crate) fn running_on(data: &Path) -> bool {
     let lock = store::Layout::new(data).lock_file;
     let Ok(file) = std::fs::OpenOptions::new()
         .read(true)
@@ -30,7 +30,7 @@ pub fn running_on(data: &Path) -> bool {
     matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
 }
 
-pub struct Kernel {
+pub(crate) struct Kernel {
     client: Client,
     target: Target,
     token: String,
@@ -43,7 +43,7 @@ fn not_running() -> Failure {
 }
 
 impl Kernel {
-    pub fn connect(data: &Path) -> Result<Kernel, Failure> {
+    pub(crate) fn connect(data: &Path) -> Result<Kernel, Failure> {
         let address =
             std::fs::read_to_string(data.join(ADDRESS_FILE)).map_err(|_| not_running())?;
         let address: SocketAddr = address.trim().parse().map_err(|_| not_running())?;
@@ -80,7 +80,7 @@ impl Kernel {
         request
     }
 
-    pub fn send(&self, method: &str, path: &str, body: Vec<u8>) -> Result<Reply, Failure> {
+    pub(crate) fn send(&self, method: &str, path: &str, body: Vec<u8>) -> Result<Reply, Failure> {
         self.client
             .send(&self.target, self.outgoing(method, path, body))
             .map_err(|_| {
@@ -90,14 +90,14 @@ impl Kernel {
             })
     }
 
-    pub fn open(&self, path: &str) -> Result<StreamReply, Failure> {
+    pub(crate) fn open(&self, path: &str) -> Result<StreamReply, Failure> {
         self.client
             .open(&self.target, self.outgoing("GET", path, Vec::new()))
             .map_err(|_| not_running())
     }
 
     /// The answer of a read, for a command that needs it before it can ask for a change.
-    pub fn read(&self, path: &str) -> Result<serde_json::Value, Failure> {
+    pub(crate) fn read(&self, path: &str) -> Result<serde_json::Value, Failure> {
         let reply = self.send("GET", path, Vec::new())?;
         if reply.status != 200 {
             return Err(refusal(reply.status, &reply.body));
@@ -108,7 +108,7 @@ impl Kernel {
 }
 
 /// A refusal of the kernel in its own sentence, with each problem against its key.
-pub fn refusal(status: u16, body: &[u8]) -> Failure {
+pub(crate) fn refusal(status: u16, body: &[u8]) -> Failure {
     let body: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
     let mut message = body["message"]
         .as_str()

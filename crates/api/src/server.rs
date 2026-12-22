@@ -1,7 +1,7 @@
 //! Starting and stopping: the two listeners over one `App`.
 
 use crate::auth::{Auth, RUNNER_TOKEN_LIFE, TokenRole};
-use crate::dispatch::{App, handle};
+use crate::dispatch::{App, admit};
 use crate::logs::Logs;
 use crate::routes::BLOB;
 use crate::settings::Settings;
@@ -15,7 +15,27 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use wire::{Bound, Limits, Listen, Request, Server};
+use wire::{Admission, Bound, Limits, Listen, Request, Response, Server};
+
+/// How long a request in hand may still take once the interface is told to stop.
+const STOP_GRACE: Duration = Duration::from_secs(1);
+
+/// One listener over the `App`. Every request is decided at its head.
+struct Front {
+    app: Arc<App>,
+    workers: bool,
+}
+
+impl wire::Handler for Front {
+    fn admit(&self, head: &Request) -> Admission {
+        admit(&self.app, head, self.workers)
+    }
+
+    /// Never asked: [`Front::admit`] always says what is to be done.
+    fn handle(&self, _: Request) -> Response {
+        Response::bytes(500, "text/plain", "Something went wrong on our side.")
+    }
+}
 
 /// Where a log line goes.
 pub type LogSink = Arc<dyn Fn(&str) + Send + Sync>;
@@ -90,8 +110,9 @@ impl std::error::Error for StartError {}
 /// The running interface. Dropping it stops it.
 pub struct Running {
     app: Arc<App>,
-    main: Server,
-    workers: Server,
+    /// The app's listener, then the workers'.
+    bound: (Bound, Bound),
+    servers: Vec<Server>,
 }
 
 /// Starts both listeners and returns at once.
@@ -108,12 +129,7 @@ pub fn start(engine: Arc<Engine>, config: ApiConfig) -> Result<Running, StartErr
     let app = App::new(engine, auth, logs, settings, vault, config);
     let serve = |listen: Listen, limits: Limits, workers: bool| {
         let app = Arc::clone(&app);
-        wire::serve(
-            listen,
-            limits,
-            Arc::new(move |request: Request| handle(&app, request, workers)),
-        )
-        .map_err(StartError::Listen)
+        wire::serve(listen, limits, Arc::new(Front { app, workers })).map_err(StartError::Listen)
     };
     let main = serve(
         listen,
@@ -133,16 +149,21 @@ pub fn start(engine: Arc<Engine>, config: ApiConfig) -> Result<Running, StartErr
         },
         true,
     )?;
-    Ok(Running { app, main, workers })
+    let bound = (main.address(), workers.address());
+    Ok(Running {
+        app,
+        bound,
+        servers: vec![main, workers],
+    })
 }
 
 impl Running {
     pub fn address(&self) -> Bound {
-        self.main.address()
+        self.bound.0.clone()
     }
 
     pub fn runner_address(&self) -> Bound {
-        self.workers.address()
+        self.bound.1.clone()
     }
 
     /// Call once the program is ready: the settings it started with are the ones to go back
@@ -169,10 +190,19 @@ impl Running {
         self.app.auth.issue_token(role, runner, expires)
     }
 
-    /// Ends long polls and streams, lets running requests finish, and stops.
-    pub fn stop(self) {
+    /// Bytes read from callers on both listeners since the start.
+    pub fn bytes_received(&self) -> u64 {
+        self.servers.iter().map(Server::bytes_received).sum()
+    }
+
+    /// Ends long polls and streams and stops taking calls. A request in hand has a moment to
+    /// finish; one that takes longer is left behind.
+    pub fn stop(mut self) {
         self.app.stopping.store(true, Ordering::SeqCst);
         self.app.wake();
+        for server in std::mem::take(&mut self.servers) {
+            server.stop_within(STOP_GRACE);
+        }
     }
 }
 

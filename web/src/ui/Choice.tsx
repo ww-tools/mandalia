@@ -2,7 +2,7 @@ import { useId } from 'react';
 import { useWords } from '../words/index.ts';
 import { Button } from './Button.tsx';
 
-export interface ChoiceOptionView {
+interface ChoiceOptionView {
   id: string;
   label: string;
   /** What happens if this is chosen; read out with the button. */
@@ -10,7 +10,7 @@ export interface ChoiceOptionView {
   recommended?: boolean;
 }
 
-export interface ChoiceProps {
+interface ChoiceProps {
   /** Names the group for assistive technology, usually the question. */
   label: string;
   options: readonly ChoiceOptionView[];

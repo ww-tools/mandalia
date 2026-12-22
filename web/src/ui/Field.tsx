@@ -11,8 +11,8 @@ interface FieldBase {
   mono?: boolean;
 }
 
-export type TextFieldProps = FieldBase & Omit<InputHTMLAttributes<HTMLInputElement>, 'className' | 'children'> & { multiline?: false };
-export type TextAreaProps = FieldBase & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'className' | 'children'> & { multiline: true };
+type TextFieldProps = FieldBase & Omit<InputHTMLAttributes<HTMLInputElement>, 'className' | 'children'> & { multiline?: false };
+type TextAreaProps = FieldBase & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'className' | 'children'> & { multiline: true };
 
 /** A labelled field. The label is always a real <label>; help and error are tied to the control. */
 export function Field(props: TextFieldProps | TextAreaProps): React.JSX.Element {

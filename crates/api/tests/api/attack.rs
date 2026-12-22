@@ -110,7 +110,13 @@ fn a_key_in_the_name_of_a_reported_file_is_not_kept() {
     assert_eq!(put_key(&kit, "forge.local.token", key), 200);
     let (worker, attempt) = working(&kit);
     let blob = kit
-        .request("PUT", "/runner/v1/blob", &worker.token, &[], b"a file")
+        .request(
+            "PUT",
+            &format!("/runner/v1/blob?attempt={attempt}"),
+            &worker.token,
+            &[],
+            b"a file",
+        )
         .ok()["hash"]
         .clone();
     let report = json!({ "runner": worker.id, "attempt": attempt, "report": implemented(),
@@ -172,7 +178,8 @@ fn a_report_refused_for_a_missing_file_can_be_sent_again() {
             .ok()
     };
     assert_eq!(send()["code"], "blob_missing");
-    kit.request("PUT", "/runner/v1/blob", &worker.token, &[], b"the file")
+    let path = format!("/runner/v1/blob?attempt={attempt}");
+    kit.request("PUT", &path, &worker.token, &[], b"the file")
         .ok();
     assert_eq!(send()["accepted"], true);
 }

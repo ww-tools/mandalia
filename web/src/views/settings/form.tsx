@@ -9,7 +9,7 @@ import { toApiError } from '../../api/errors.ts';
 import type { ApiRequestError } from '../../api/errors.ts';
 import type { ConfigField, ConfigSchema, ConfigValue, ConfigValues, Problem } from '../../api/types.ts';
 
-export type SaveState =
+type SaveState =
   | { state: 'idle' }
   | { state: 'saving' }
   | { state: 'saved'; restart: boolean }
@@ -29,7 +29,7 @@ function same(a: ConfigValue, b: ConfigValue): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-export interface SettingsForm {
+interface SettingsForm {
   schema: ConfigSchema;
   version: number;
   fingerprint: string;

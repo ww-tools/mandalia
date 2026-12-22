@@ -49,7 +49,7 @@ fn hits(rule: &Rule, text: &str) -> Vec<String> {
     found
 }
 
-pub fn run(root: &Path) -> Check {
+pub(crate) fn run(root: &Path) -> Check {
     let dir = root.join("rules/structure");
     let mut problems = Vec::new();
     let mut entries: Vec<_> = fs::read_dir(&dir)

@@ -38,12 +38,24 @@ fn check_text(text: &str, env: &[(String, String)]) -> Checked {
 }
 
 /// The settings of a file with the environment on top, when nothing is wrong with them.
-pub fn effective(file: &Path) -> Result<Config, Failure> {
-    let checked = check_text(&read(file)?, &own_variables());
+pub(crate) fn effective(file: &Path) -> Result<Config, Failure> {
+    from_text(&read(file)?)
+}
+
+fn from_text(text: &str) -> Result<Config, Failure> {
+    let checked = check_text(text, &own_variables());
     match checked.problems.first() {
         None => Ok(checked.config),
         Some(problem) => Err(Failure::refused(line("Problem", problem))),
     }
+}
+
+/// Like [`effective`], where a folder without a settings file means every default.
+pub(crate) fn effective_or_default(file: &Path) -> Result<Config, Failure> {
+    if file.exists() {
+        return effective(file);
+    }
+    from_text("")
 }
 
 fn read(file: &Path) -> Result<String, Failure> {
@@ -59,7 +71,7 @@ fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
-pub fn check(file: &Path, json: bool) -> Result<u8, Failure> {
+pub(crate) fn check(file: &Path, json: bool) -> Result<u8, Failure> {
     let checked = check_text(&read(file)?, &own_variables());
     let code = if checked.problems.is_empty() {
         0
@@ -138,7 +150,7 @@ fn leaves(value: &Value, path: &str, hidden: &[&str], lines: &mut Vec<String>) {
     }
 }
 
-pub fn show(file: &Path, json: bool) -> Result<u8, Failure> {
+pub(crate) fn show(file: &Path, json: bool) -> Result<u8, Failure> {
     let checked = check_text(&read(file)?, &own_variables());
     if !checked.problems.is_empty() {
         for issue in &checked.problems {

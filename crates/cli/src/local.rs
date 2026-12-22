@@ -11,7 +11,7 @@ use setup::steps::{self, Ctx, Tables};
 use setup::{doctor, uninstall, wizard};
 use std::io::Write;
 
-pub fn setup(mut args: Args, root: Option<String>) -> Result<u8, String> {
+pub(crate) fn setup(mut args: Args, root: Option<String>) -> Result<u8, String> {
     let host = Host::for_root(root.clone())?;
     let answers_file = args.option("--answers")?;
     let defaults = args.flag("--defaults");
@@ -146,7 +146,7 @@ fn setup_in_window(root: Option<&str>, resume: bool) -> Option<u8> {
     }
 }
 
-pub fn doctor(mut args: Args, host: &Host, json: bool) -> Result<u8, String> {
+pub(crate) fn doctor(mut args: Args, host: &Host, json: bool) -> Result<u8, String> {
     let fix = args.flag("--fix");
     args.done()?;
     let log = Log::new(false);
@@ -174,7 +174,7 @@ pub fn doctor(mut args: Args, host: &Host, json: bool) -> Result<u8, String> {
     Ok(if failed { FAILED } else { 0 })
 }
 
-pub fn ask(question: &str) -> String {
+pub(crate) fn ask(question: &str) -> String {
     print!("{question}");
     let _ = std::io::stdout().flush();
     let mut line = String::new();
@@ -182,7 +182,7 @@ pub fn ask(question: &str) -> String {
     line.trim().to_string()
 }
 
-pub fn remove(mut args: Args, host: &Host) -> Result<u8, String> {
+pub(crate) fn remove(mut args: Args, host: &Host) -> Result<u8, String> {
     let yes = args.flag("--yes");
     let delete_data = args.option("--delete-data")?;
     args.done()?;
@@ -241,7 +241,7 @@ pub fn remove(mut args: Args, host: &Host) -> Result<u8, String> {
 
 /// The roles are data in this program, so they can be read before the kernel
 /// that runs them exists.
-pub fn agents(mut args: Args, json: bool) -> Result<u8, String> {
+pub(crate) fn agents(mut args: Args, json: bool) -> Result<u8, String> {
     let brief = args.option("--brief")?;
     args.done()?;
     let roles = agents::roles()?;
@@ -266,7 +266,7 @@ pub fn agents(mut args: Args, json: bool) -> Result<u8, String> {
     Ok(0)
 }
 
-pub fn secret(mut args: Args, host: &Host) -> Result<u8, String> {
+pub(crate) fn secret(mut args: Args, host: &Host) -> Result<u8, String> {
     let action = if args.list.is_empty() {
         String::new()
     } else {

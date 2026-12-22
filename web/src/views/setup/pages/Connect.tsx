@@ -10,7 +10,7 @@ import { PageLayout } from '../PageLayout.tsx';
 import { problemFromError } from '../problems.ts';
 import type { AuthOption, OptionKind, ProbeOutcome, SecretMeta } from '../types.ts';
 
-export function probeSentence(probe: ProbeOutcome): string {
+function probeSentence(probe: ProbeOutcome): string {
   switch (probe.result) {
     case 'proven': {
       const parts = [probe.identity === '' ? say('setup.probe.accepted') : say('setup.probe.accepted_as', { identity: probe.identity })];

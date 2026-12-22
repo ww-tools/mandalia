@@ -2,6 +2,7 @@
 //! Nothing here touches the host.
 
 use crate::host::Host;
+use crate::secrets::{SecretStore, resolve};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -15,7 +16,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const SCHEMA: u32 = 1;
 
 /// Refuses a file written by a newer release, in words a person can act on.
-pub fn check_schema(what: &str, found: u32) -> Result<(), String> {
+pub(crate) fn check_schema(what: &str, found: u32) -> Result<(), String> {
     if found > SCHEMA {
         Err(format!(
             "{what} was written by a newer version of mandalia (file format {found}; this version reads up to {SCHEMA}). Update mandalia, then try again."
@@ -26,7 +27,7 @@ pub fn check_schema(what: &str, found: u32) -> Result<(), String> {
 }
 
 /// What a file with no number is taken to be: the first format.
-pub fn first_schema() -> u32 {
+pub(crate) fn first_schema() -> u32 {
     SCHEMA
 }
 
@@ -263,7 +264,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         match self {
             Action::EnableOsFeature { name, command, .. } => format!(
                 "Turn on {name}. Runs with administrator rights: {}",
@@ -313,7 +314,7 @@ pub struct DepReport {
 
 // ---------------------------------------------------------------- secrets
 
-pub const REF_HELP: &str = "this field takes a reference (secret:<name>, env:<NAME> or file:<path>), never the value itself";
+pub(crate) const REF_HELP: &str = "this field takes a reference (secret:<name>, env:<NAME> or file:<path>), never the value itself";
 
 pub fn valid_id(text: &str) -> bool {
     let mut chars = text.chars();
@@ -444,7 +445,7 @@ pub enum ProbeOutcome {
 }
 
 impl ProbeOutcome {
-    pub fn storable(&self) -> bool {
+    pub(crate) fn storable(&self) -> bool {
         match self {
             ProbeOutcome::Proven { .. } | ProbeOutcome::Unproven { .. } => true,
             ProbeOutcome::Rejected { .. } | ProbeOutcome::Unreachable { .. } => false,
@@ -611,10 +612,10 @@ pub struct FolderAnswers {
 }
 
 /// The most repository folders one setup takes.
-pub const MAX_REPOSITORIES: usize = 50;
+pub(crate) const MAX_REPOSITORIES: usize = 50;
 
 /// What is wrong with a folder as text, before the machine is looked at.
-pub fn folder_text_problem(text: &str) -> Option<&'static str> {
+pub(crate) fn folder_text_problem(text: &str) -> Option<&'static str> {
     if text.len() > 240 || text.chars().any(char::is_control) {
         Some("the folder is too long or has characters a folder cannot have")
     } else if text.starts_with(r"\\") || text.starts_with("//") {
@@ -677,6 +678,20 @@ fn plain_text(text: &str, max: usize) -> bool {
     text.len() <= max && !text.chars().any(char::is_control)
 }
 
+/// True when an address carries a password or a token in front of the host,
+/// as in `https://name:token@host/...`. The bare user of an `ssh://` address
+/// is not one.
+fn holds_sign_in(address: &str) -> bool {
+    let Some((scheme, rest)) = address.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let web = scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http");
+    authority
+        .rsplit_once('@')
+        .is_some_and(|(user, _)| web || user.contains(':'))
+}
+
 /// The words a one-of key of `personal.toml` accepts, from its one definition.
 fn choices_of(path: &str) -> &'static [&'static str] {
     for def in config::PERSONAL_KEYS {
@@ -695,7 +710,7 @@ impl Answers {
         }
     }
 
-    pub fn accounts_mut(&mut self, kind: OptionKind) -> &mut Vec<AccountAnswers> {
+    pub(crate) fn accounts_mut(&mut self, kind: OptionKind) -> &mut Vec<AccountAnswers> {
         match kind {
             OptionKind::Runtime => &mut self.runtime_account,
             OptionKind::Forge => &mut self.forge,
@@ -758,6 +773,12 @@ impl Answers {
         if !plain_text(&self.project.url, 500) {
             out.push(
                 "first project: the address is too long or has control characters".to_string(),
+            );
+        }
+        if holds_sign_in(&self.project.url) {
+            out.push(
+                "first project: the address has a password or token in it; take out everything from after the two slashes up to the @"
+                    .to_string(),
             );
         }
         for kind in [OptionKind::Runtime, OptionKind::Forge] {
@@ -893,7 +914,7 @@ impl State {
     }
 
     /// A step is done unless one of its checks failed.
-    pub fn finish_step(&mut self, id: StepId, checks: Vec<Check>) -> StepStatus {
+    pub(crate) fn finish_step(&mut self, id: StepId, checks: Vec<Check>) -> StepStatus {
         let failed = checks.iter().any(|check| check.verdict == Verdict::Fail);
         let status = if failed {
             StepStatus::Failed
@@ -906,6 +927,31 @@ impl State {
 
     pub fn skip_step(&mut self, id: StepId) {
         self.record(id, StepStatus::Skipped, Vec::new());
+    }
+
+    /// Takes over what an earlier run found for the steps this one has no
+    /// result for yet.
+    pub(crate) fn keep_results(&mut self, saved: State) {
+        for record in saved.steps {
+            if record.status != StepStatus::Pending && self.status(record.id) == StepStatus::Pending
+            {
+                self.record(record.id, record.status, record.checks);
+            }
+        }
+        if self.dependency.is_none() {
+            self.dependency = saved.dependency;
+        }
+    }
+
+    /// Puts every step after `id` back to not done.
+    pub(crate) fn forget_after(&mut self, id: StepId) {
+        for later in StepId::ALL
+            .into_iter()
+            .skip_while(|step| *step != id)
+            .skip(1)
+        {
+            self.record(later, StepStatus::Pending, Vec::new());
+        }
     }
 
     /// Keeps the answers and forgets the results, so every check runs again.
@@ -945,6 +991,42 @@ impl State {
         Ok(Some(state))
     }
 
+    /// Only references are saved, and a credential that is in the store already
+    /// keeps the name it has there, so an answers file read again changes
+    /// nothing. A file or variable that now holds something else stays named:
+    /// a run resumed from this progress has to read it.
+    fn keep_references(&mut self, host: &Host) {
+        let before = State::load(host).ok().flatten();
+        let store = SecretStore::at(host, &host.instance_dir(&self.answers.instance.name));
+        for kind in [OptionKind::Runtime, OptionKind::Forge] {
+            for account in self.answers.accounts_mut(kind) {
+                let Ok(reference) = SecretRef::parse(&account.secret) else {
+                    // Not a reference: it may be the secret itself.
+                    account.secret.clear();
+                    continue;
+                };
+                if matches!(reference, SecretRef::Store(_)) {
+                    continue;
+                }
+                let stored = before
+                    .iter()
+                    .flat_map(|state| state.answers.accounts(kind))
+                    .find(|old| old.id == account.id && old.option == account.option)
+                    .and_then(|old| match SecretRef::parse(&old.secret) {
+                        Ok(SecretRef::Store(name)) => Some((name, &old.secret)),
+                        Ok(SecretRef::Env(_) | SecretRef::File(_)) | Err(_) => None,
+                    });
+                if let Some((name, secret)) = stored
+                    && let (Ok(held), Ok(named)) =
+                        (store.read(&name), resolve(host, &reference, &store))
+                    && held.expose() == named.expose()
+                {
+                    account.secret.clone_from(secret);
+                }
+            }
+        }
+    }
+
     /// Writes the progress to the state folder, which is made if need be.
     /// That folder and the data folder around it are setup's own: uninstall
     /// removes them when they are empty, so they need no entry in the manifest
@@ -953,6 +1035,10 @@ impl State {
         // The name is for greeting and lives only in personal.toml (A28).
         let mut kept = self.clone();
         kept.answers.look.name.clear();
+        kept.keep_references(host);
+        if holds_sign_in(&kept.answers.project.url) {
+            kept.answers.project.url.clear();
+        }
         let text = serde_json::to_string_pretty(&kept)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
         host.make_dirs(&host.state_dir())?;
@@ -963,7 +1049,10 @@ impl State {
 
 /// Reads a JSON file. The message names the file and the place, never what is
 /// in it: a file may hold something that must not be repeated.
-pub fn parse_file<T: serde::de::DeserializeOwned>(what: &str, text: &str) -> Result<T, String> {
+pub(crate) fn parse_file<T: serde::de::DeserializeOwned>(
+    what: &str,
+    text: &str,
+) -> Result<T, String> {
     serde_json::from_str(text).map_err(|e| {
         format!(
             "{what} cannot be read (line {}, column {}).",

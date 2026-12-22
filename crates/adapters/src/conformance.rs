@@ -7,7 +7,7 @@ use domain::types::{CommitSha, ProjectId, TicketId};
 use engine::{AdapterError, Forge, MergeAnswer};
 
 /// A forge with one project that has at least one commit on `main`.
-pub struct ForgeUnderTest<'a> {
+pub(crate) struct ForgeUnderTest<'a> {
     pub forge: &'a dyn Forge,
     pub project: ProjectId,
     /// Makes a commit on top of the given one that the forge holds but that is on no branch
@@ -129,7 +129,7 @@ fn unknown_project(t: &ForgeUnderTest<'_>) -> Result<(), String> {
 }
 
 /// Every check, in order.
-pub fn check_forge(t: &ForgeUnderTest<'_>) -> Result<(), String> {
+pub(crate) fn check_forge(t: &ForgeUnderTest<'_>) -> Result<(), String> {
     merges(t)?;
     records(t)?;
     unknown_project(t)

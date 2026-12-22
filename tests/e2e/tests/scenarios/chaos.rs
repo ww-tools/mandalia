@@ -2,7 +2,7 @@
 //! are filed; then let it all settle. Every change is published once and every invariant
 //! holds. `sh build/e2e.sh chaos MINUTES` runs it.
 
-use crate::harness::{Options, World, scripted, suite_for_chaos};
+use crate::harness::{Options, Records, World, scripted, suite_for_chaos};
 use std::time::{Duration, Instant};
 
 /// A small generator with a seed that is printed, so that a run can be told apart.
@@ -38,11 +38,17 @@ fn file_one(world: &World, ids: &mut Vec<String>) -> bool {
     taken
 }
 
-/// Kills the first step container seen. Steps are short, so it watches for a while.
+/// Kills the first step container seen. Steps are short, so it watches for a while: longer
+/// than a lease, because after a killed worker its changes are not offered again until then.
 fn kill_a_step(world: &World) -> bool {
-    let until = Instant::now() + Duration::from_secs(30);
+    let began = Instant::now();
+    let until = began + Duration::from_secs(150);
     while Instant::now() < until {
         if let Some(step) = world.steps(None).first() {
+            println!(
+                "chaos: a step was seen after {} s",
+                began.elapsed().as_secs()
+            );
             // It may have ended between the look and the kill.
             let killed = std::process::Command::new("docker")
                 .args(["kill", step])
@@ -54,6 +60,24 @@ fn kill_a_step(world: &World) -> bool {
         std::thread::sleep(Duration::from_millis(300));
     }
     false
+}
+
+/// An attempt cut off after its agent committed leaves that commit in the workspace, where
+/// commits stay, and the next attempt's commit comes on top. Nothing else adds one.
+fn cut_off_commits_only(records: &Records, filed: &[&str], history: &str) {
+    for id in filed {
+        let message = format!("note for {id}");
+        let notes = history.lines().filter(|l| *l == message).count();
+        let outcomes = records.outcomes(id);
+        let cut_off = outcomes
+            .iter()
+            .filter(|o| matches!(o, domain::model::attempt::Outcome::Environment(_)))
+            .count();
+        assert!(
+            (1..=1 + cut_off).contains(&notes),
+            "{id}: {notes} commits of the agent for {cut_off} attempts cut off"
+        );
+    }
 }
 
 #[test]
@@ -110,9 +134,10 @@ fn chaos() {
     crate::harness::wait_until("every change published", Duration::from_secs(600), || {
         (open_of(&world, &ids) == 0).then_some(())
     });
-    // Each change's one commit is on main once, whatever was killed around its merge.
-    let commits: Vec<String> = ids.iter().map(|id| format!("note for {id}")).collect();
-    world.merged_once(&commits);
+    // Each change is merged once, whatever was killed around its merge.
+    let merges: Vec<String> = ids.iter().map(|id| format!("Merge {id}")).collect();
+    world.merged_once(&merges);
+    let history = world.repo_git(&["log", "--format=%s", "main"]);
     let records = world.stop_and_read();
     let filed: Vec<&str> = ids.iter().map(String::as_str).collect();
     records.sound(&filed);
@@ -131,6 +156,7 @@ fn chaos() {
         .count();
     println!("chaos: {disrupted} changes had a step cut off by a kill");
     assert!(disrupted > 0, "no kill came while a step was running");
+    cut_off_commits_only(&records, &filed, &history);
     let failures: u32 = filed.iter().map(|id| records.work_failures(id)).sum();
     println!(
         "chaos: all {} published once, invariants hold, work failures {failures}",

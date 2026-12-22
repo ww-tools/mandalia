@@ -1,11 +1,11 @@
 //! `mandalia serve`: reads the data folder, opens the records, starts the engine and both
 //! listeners, and writes plain log lines until it is told to stop.
 //!
-//! Stopping. The standard library cannot catch a signal without `unsafe`, and nothing the
-//! program depends on offers one, so a clean stop is asked for: `mandalia stop` leaves a file
-//! in the data folder, a line `stop` on standard input does the same, and
-//! `--stop-on-stdin-close` stops when the program holding the other end goes away. A signal
-//! ends the process at once; the records are saved in whole steps, and the next start goes on.
+//! Stopping. The system's own stop signal (`docker stop`, Ctrl+C) asks for it, and so do
+//! `mandalia stop`, which leaves a file in the data folder, a line `stop` on standard input,
+//! and `--stop-on-stdin-close` when the program holding the other end goes away. The program
+//! takes no more calls, lets the write in hand finish and closes the records within a few
+//! seconds. Steps that are running are not waited for: the next start gives them out again.
 
 use crate::args::Args;
 use crate::failure::Failure;
@@ -14,21 +14,27 @@ use crate::offline;
 use crate::output::out;
 use crate::work;
 use api::{ApiConfig, Running, StartPlan, TokenRole};
+use domain::state::State;
 use domain::time::Span;
+use domain::types::{AttemptId, RunId, StepId};
 use engine::{Clock, Engine, EngineConfig, Housekeeping, PhaseOutcome, SystemClock};
+use serde_json::Value;
+use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use store::{EventQuery, Options, Store, StoreError};
 
 /// What `mandalia stop` leaves in the data folder.
-pub const STOP_FILE: &str = "stop-request";
+pub(crate) const STOP_FILE: &str = "stop-request";
 const SETTINGS_FILE: &str = "config.toml";
 const LOOK_EVERY: Duration = Duration::from_millis(200);
 const EVENTS: usize = 200;
+/// How long a stop waits for the engine and the worker before it leaves them behind.
+pub(crate) const STOP_WAIT: Duration = Duration::from_secs(3);
 
 /// The name of the worker that `serve` itself runs.
 const BUILT_IN: &str = "builtin";
@@ -153,7 +159,7 @@ fn variables() -> Vec<(String, String)> {
 }
 
 /// The variables that set settings.
-pub fn own_variables() -> Vec<(String, String)> {
+pub(crate) fn own_variables() -> Vec<(String, String)> {
     let mut all = variables();
     all.retain(|(k, _)| k.starts_with(domain::names::ENV_PREFIX));
     all
@@ -203,7 +209,50 @@ fn newest_event(engine: &Engine) -> Option<u64> {
     page.items.first().map(|e| e.seq)
 }
 
-/// One line for each new event, with the ids it names.
+const EVENT_IDS: [&str; 7] = [
+    "project", "ticket", "run", "step", "attempt", "runner", "incident",
+];
+
+/// The ids an event names, in its payload and in the name of its stream.
+fn named_by(stream: &str, payload: &Value) -> BTreeMap<&'static str, String> {
+    let of_stream = stream.split_once('/');
+    EVENT_IDS
+        .into_iter()
+        .filter_map(|name| {
+            let own = of_stream.filter(|(kind, _)| *kind == name);
+            let id = payload[name].as_str().or(own.map(|(_, id)| id))?;
+            let plain = id.bytes().all(|b| b.is_ascii_graphic());
+            plain.then(|| (name, id.to_string()))
+        })
+        .collect()
+}
+
+/// Adds the ids that go with the ones an event names: an attempt's step, a step's run, a
+/// run's request.
+fn completed(state: &State, ids: &mut BTreeMap<&'static str, String>) {
+    let parsed = |ids: &BTreeMap<&str, String>, name: &str| ids.get(name).cloned();
+    if let Some(a) = parsed(ids, "attempt")
+        .and_then(|text| AttemptId::parse(&text).ok())
+        .and_then(|id| state.attempt(&id))
+    {
+        ids.entry("step").or_insert_with(|| a.step.to_string());
+    }
+    if let Some(step) = parsed(ids, "step")
+        .and_then(|text| StepId::parse(&text).ok())
+        .and_then(|id| state.step(&id))
+    {
+        ids.entry("run").or_insert_with(|| step.run.to_string());
+    }
+    if let Some(ticket) = parsed(ids, "run")
+        .and_then(|text| RunId::parse(&text).ok())
+        .and_then(|id| state.run(&id))
+        .and_then(|run| run.ticket.as_ref())
+    {
+        ids.entry("ticket").or_insert_with(|| ticket.to_string());
+    }
+}
+
+/// One line for each new event, with the ids it concerns.
 fn log_events(engine: &Engine, after: &mut Option<u64>) {
     let query = EventQuery::default();
     let Ok(page) = engine.read_store(|s| s.events(&query, *after, EVENTS)) else {
@@ -215,12 +264,10 @@ fn log_events(engine: &Engine, after: &mut Option<u64>) {
             "event seq={} kind={} stream={}",
             stored.seq, event.kind, event.stream
         );
-        for name in [
-            "project", "ticket", "run", "step", "attempt", "runner", "incident",
-        ] {
-            if let Some(id) = event.payload[name].as_str()
-                && id.bytes().all(|b| b.is_ascii_graphic())
-            {
+        let mut ids = named_by(&event.stream, &event.payload);
+        engine.read(|state| completed(state, &mut ids));
+        for name in EVENT_IDS {
+            if let Some(id) = ids.get(name) {
                 line.push_str(&format!(" {name}={id}"));
             }
         }
@@ -249,9 +296,7 @@ fn log_failed_phases(engine: &Engine, seen: &mut u64) {
 }
 
 /// True when a line `stop` came, or standard input closed and that was to be taken so.
-fn listen_to_stdin(stop_on_close: bool) -> Arc<AtomicBool> {
-    let stop = Arc::new(AtomicBool::new(false));
-    let told = stop.clone();
+fn listen_to_stdin(stop_on_close: bool, told: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             match line {
@@ -264,7 +309,55 @@ fn listen_to_stdin(stop_on_close: bool) -> Arc<AtomicBool> {
             told.store(true, Ordering::SeqCst);
         }
     });
-    stop
+}
+
+/// A flag the system's stop signal sets.
+pub(crate) fn stop_flag() -> Result<Arc<AtomicBool>, Failure> {
+    let flag = Arc::new(AtomicBool::new(false));
+    wire::stop_on_signal(Arc::clone(&flag))
+        .map_err(|_| Failure::from("the program could not listen for the request to stop"))?;
+    Ok(flag)
+}
+
+/// Waits for a thread until `until`; false when it is still at work then.
+pub(crate) fn ended_by(thread: JoinHandle<()>, until: Instant) -> bool {
+    while !thread.is_finished() {
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = thread.join();
+    true
+}
+
+/// Takes no more work and no more calls, lets the write in hand finish and closes the records.
+fn shut_down(
+    engine: Arc<Engine>,
+    running: Running,
+    worker: Option<BuiltIn>,
+    after: &mut Option<u64>,
+) {
+    log("serve stopping");
+    let until = Instant::now() + STOP_WAIT;
+    if let Some(worker) = &worker {
+        worker.stop.store(true, Ordering::SeqCst);
+    }
+    let stopping = Arc::clone(&engine);
+    let ticking = std::thread::spawn(move || stopping.stop());
+    running.stop();
+    if let Some(worker) = worker
+        && !ended_by(worker.thread, until)
+    {
+        log("serve left a step behind");
+    }
+    if !ended_by(ticking, until) {
+        // A call to the outside is still open. It is done again at the next start.
+        log("serve left a call behind");
+    }
+    // Every write is made under the engine's lock: this waits for the one in hand.
+    log_events(&engine, after);
+    drop(engine);
 }
 
 fn start_engine(data: &Path, plan: &StartPlan, migrate: bool) -> Result<Engine, Failure> {
@@ -335,6 +428,7 @@ fn built_in(plan: &StartPlan, data: &Path, running: &Running) -> Result<Option<B
         kernel: wire::Target::http(&address.ip().to_string(), address.port()),
         token,
         instance: plan.config.instance.name.clone(),
+        own_code: false,
     };
     let worker = match work::worker(&plan.config, data, identity) {
         Ok(worker) => worker,
@@ -358,7 +452,7 @@ fn built_in(plan: &StartPlan, data: &Path, running: &Running) -> Result<Option<B
     }))
 }
 
-pub fn serve(args: Args, data: &Path) -> Result<u8, Failure> {
+pub(crate) fn serve(args: Args, data: &Path) -> Result<u8, Failure> {
     let asked = asked(args)?;
     let data = &work::full_path(data)?;
     if !data.join(SETTINGS_FILE).is_file() {
@@ -366,6 +460,8 @@ pub fn serve(args: Args, data: &Path) -> Result<u8, Failure> {
             "This data folder is not set up yet. Run: mandalia setup --defaults --data-root FOLDER",
         ));
     }
+    // Taken over before anything is opened, so that a stop during the start is not lost.
+    let told = stop_flag()?;
     preflight(data, asked.migrate)?;
     let env = own_variables();
     let plan = api::prepare_start(data, &env, SystemClock.now())
@@ -400,26 +496,14 @@ pub fn serve(args: Args, data: &Path) -> Result<u8, Failure> {
     log(&format!("serve ready address={address}"));
     let worker = built_in(&plan, data, &running)?;
 
-    let told = listen_to_stdin(asked.stop_on_close);
+    listen_to_stdin(asked.stop_on_close, Arc::clone(&told));
     let mut tick = 0;
     while !told.load(Ordering::SeqCst) && !stop_file.exists() {
         log_events(&engine, &mut after);
         log_failed_phases(&engine, &mut tick);
         std::thread::sleep(LOOK_EVERY);
     }
-    log("serve stopping");
-    // The worker stops its steps, the engine finishes its tick, then the listeners stop,
-    // then the records are closed.
-    if let Some(worker) = &worker {
-        worker.stop.store(true, Ordering::SeqCst);
-    }
-    engine.stop();
-    log_events(&engine, &mut after);
-    running.stop();
-    if let Some(worker) = worker {
-        let _ = worker.thread.join();
-    }
-    drop(engine);
+    shut_down(engine, running, worker, &mut after);
     let _ = std::fs::remove_file(data.join(ADDRESS_FILE));
     let _ = std::fs::remove_file(&stop_file);
     log("serve stopped");
@@ -427,7 +511,7 @@ pub fn serve(args: Args, data: &Path) -> Result<u8, Failure> {
 }
 
 /// Leaves the request to stop, and waits until the engine has taken its address away.
-pub fn stop(data: &Path) -> Result<u8, Failure> {
+pub(crate) fn stop(data: &Path) -> Result<u8, Failure> {
     let address = data.join(ADDRESS_FILE);
     if !address.is_file() || !running_on(data) {
         return Err(Failure::refused(

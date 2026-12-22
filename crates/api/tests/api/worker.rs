@@ -161,8 +161,17 @@ fn a_whole_attempt_goes_through_the_protocol() {
     );
 
     let blob = kit
-        .request("PUT", "/runner/v1/blob", &worker.token, &[], b"a file")
+        .request(
+            "PUT",
+            &format!("/runner/v1/blob?attempt={attempt}"),
+            &worker.token,
+            &[],
+            b"a file",
+        )
         .ok();
+    for id in ["step", "run", "ticket", "attempt"] {
+        assert!(blob[id].is_string(), "{blob}");
+    }
     assert_eq!(
         kit.get(&format!("/api/v1/blobs/{}", blob["hash"].as_str().unwrap()))
             .body,
@@ -235,7 +244,13 @@ fn a_cancelled_request_is_told_to_the_worker() {
     let answer = worker.post("/runner/v1/heartbeat", &beat).ok();
     let told = [&answer["cancel"], &answer["unwanted"]]
         .iter()
-        .any(|l| l.as_array().unwrap().contains(&json!(attempt)));
+        .flat_map(|l| l.as_array().unwrap())
+        .any(|one| {
+            one["attempt"] == json!(attempt)
+                && one["step"] == work["step"]
+                && one["run"] == work["run"]
+                && one["ticket"] == work["ticket"]
+        });
     assert!(told, "{answer}");
 }
 

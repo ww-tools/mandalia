@@ -16,3 +16,4 @@
 # Old screenshots of setup: they show the folders of the machine they were taken on.
 # Retake them from the finished setup pages in a test root with a neutral path.
 /docs/setup-*.png
+/web/browser/results/

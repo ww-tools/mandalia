@@ -27,7 +27,7 @@ const STAGE_WORD: Record<PipelineStage, WordKey> = {
 type Where = 'done' | 'now' | 'next';
 
 /** Which of the four stages the request is at: -1 before the first, 4 when all are done. */
-export function stageIndex(t: Pick<TicketDetail, 'stage' | 'column'>): number {
+function stageIndex(t: Pick<TicketDetail, 'stage' | 'column'>): number {
   const stage: Stage = t.stage;
   switch (stage) {
     case 'asked':

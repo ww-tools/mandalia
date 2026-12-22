@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The label of a backup made just before the records are brought up to date.
-pub const BEFORE_MIGRATION: &str = "before-migration";
+pub(crate) const BEFORE_MIGRATION: &str = "before-migration";
 
 /// How a backup describes itself, in `<name>.json` beside `<name>.sqlite`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,7 +172,7 @@ fn clear_leftovers(dir: &Path) -> Result<()> {
 
 /// The backups in a folder, oldest first. A description that cannot be read is skipped here
 /// and refused when that backup is asked for.
-pub fn list_backups(dir: &Path) -> Result<Vec<BackupInfo>> {
+pub(crate) fn list_backups(dir: &Path) -> Result<Vec<BackupInfo>> {
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -450,7 +450,8 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 impl Store {
     /// The same row counts and digests the backups carry, for the live records.
-    pub fn table_sums(&self) -> Result<BTreeMap<String, TableSum>> {
+    #[cfg(test)]
+    pub(crate) fn table_sums(&self) -> Result<BTreeMap<String, TableSum>> {
         table_sums(&self.conn)
     }
 }

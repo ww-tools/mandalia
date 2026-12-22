@@ -29,7 +29,7 @@ pub struct RealMachine {
 }
 
 /// A test root, made and given its plain name.
-pub fn prepare_root(root: &Path) -> Result<PathBuf, String> {
+pub(crate) fn prepare_root(root: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     // Windows gives canonical paths a `\\?\` prefix that other programs dislike.
@@ -264,21 +264,21 @@ impl Machine for RealMachine {
 
     fn lock(&self, path: &Path) -> Result<Lock, String> {
         if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            fs::create_dir_all(dir).map_err(|e| crate::host::not_locked(dir, &e))?;
         }
         let file = fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(false)
             .open(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+            .map_err(|e| crate::host::not_locked(path, &e))?;
         match file.try_lock() {
             Ok(()) => Ok(Box::new(HeldLock { _file: file })),
             Err(fs::TryLockError::WouldBlock) => Err(
                 "Another setup is already running. Finish it or close it, then try again."
                     .to_string(),
             ),
-            Err(fs::TryLockError::Error(e)) => Err(format!("{}: {e}", path.display())),
+            Err(fs::TryLockError::Error(e)) => Err(crate::host::not_locked(path, &e)),
         }
     }
 
@@ -363,6 +363,13 @@ impl Machine for RealMachine {
                 Ok(()) | Err(_) => Ok(()),
             },
             None => run_once_clear(crate::host::RESUME_NAME),
+        }
+    }
+
+    fn resume_waiting(&self) -> bool {
+        match &self.resume_file {
+            Some(file) => file.is_file(),
+            None => run_once_waiting(crate::host::RESUME_NAME),
         }
     }
 
@@ -492,7 +499,7 @@ fn server_version(client: &str) -> Option<String> {
 }
 
 /// Replaces `%NAME%` with that environment variable, where it is set.
-pub fn expand_env(text: &str) -> String {
+pub(crate) fn expand_env(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some((before, after)) = rest.split_once('%') {
@@ -519,7 +526,8 @@ pub fn expand_env(text: &str) -> String {
     out
 }
 
-pub fn string_to_utf16le(text: &str) -> Vec<u8> {
+#[cfg(any(windows, test))]
+pub(crate) fn string_to_utf16le(text: &str) -> Vec<u8> {
     text.encode_utf16()
         .chain(std::iter::once(0))
         .flat_map(u16::to_le_bytes)
@@ -546,6 +554,11 @@ fn run_once_clear(name: &str) -> io::Result<()> {
     crate::windows::run_once_clear(name)
 }
 
+#[cfg(windows)]
+fn run_once_waiting(name: &str) -> bool {
+    crate::windows::run_once_waiting(name)
+}
+
 #[cfg(not(windows))]
 fn not_here<T>() -> io::Result<T> {
     Err(io::Error::new(
@@ -570,6 +583,11 @@ fn run_once_set(_name: &str, _command: &str) -> io::Result<()> {
 }
 
 #[cfg(not(windows))]
+fn run_once_waiting(_name: &str) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
 fn run_once_clear(_name: &str) -> io::Result<()> {
     not_here()
 }
@@ -577,7 +595,7 @@ fn run_once_clear(_name: &str) -> io::Result<()> {
 // ---------------------------------------------------------------- commands
 
 #[derive(Clone, Debug, Default)]
-pub struct CmdOutput {
+pub(crate) struct CmdOutput {
     pub code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
@@ -590,7 +608,7 @@ impl CmdOutput {
     }
 
     /// The last thing the command said, for an error message.
-    pub fn last_words(&self) -> String {
+    pub(crate) fn last_words(&self) -> String {
         let text = if self.stderr.trim().is_empty() {
             &self.stdout
         } else {

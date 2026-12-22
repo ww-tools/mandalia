@@ -36,7 +36,7 @@ fn shown(app: &App, call: &mut Call, id: &TicketId) -> Result<TicketSummary, Api
 }
 
 /// The project a list is asked to keep to, from `project` in the address.
-pub fn project_asked_for(call: &Call) -> Result<Option<ProjectId>, ApiError> {
+pub(crate) fn project_asked_for(call: &Call) -> Result<Option<ProjectId>, ApiError> {
     call.query
         .get("project")
         .map(|text| {
@@ -203,7 +203,7 @@ pub fn cancel(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
 }
 
 /// The request's words with the change that was asked for added, once.
-pub fn with_change(body: &str, change: &str) -> Result<String, ApiError> {
+pub(crate) fn with_change(body: &str, change: &str) -> Result<String, ApiError> {
     let suffix = format!("\n\nChange asked for: {change}");
     let next = if body.ends_with(&suffix) {
         body.to_string()
@@ -217,7 +217,7 @@ pub fn with_change(body: &str, change: &str) -> Result<String, ApiError> {
 }
 
 /// Tries a parked request again; `change` is added to what was asked.
-pub fn try_again(
+pub(crate) fn try_again(
     app: &App,
     call: &mut Call,
     id: &TicketId,

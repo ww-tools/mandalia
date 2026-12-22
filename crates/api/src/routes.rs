@@ -4,7 +4,7 @@
 use crate::dispatch::{Answer, App, Call};
 use crate::error::ApiError;
 use crate::handlers::{
-    care, config, insight, needs, ops, projects, secrets, setup, system, tickets, work, worker,
+    care, config, git, insight, needs, ops, projects, secrets, setup, system, tickets, work, worker,
 };
 use crate::shape::{Defs, Shape};
 use crate::types::*;
@@ -61,6 +61,7 @@ pub(crate) enum Output {
 }
 
 pub(crate) type Handler = fn(&App, &mut Call) -> Result<Answer, ApiError>;
+pub(crate) type Check = fn(&App, &mut Call) -> Result<(), ApiError>;
 
 pub struct Route {
     pub method: &'static str,
@@ -77,6 +78,10 @@ pub struct Route {
     pub query: &'static [&'static str],
     /// The largest body it takes, in bytes.
     pub(crate) max_body: usize,
+    /// True when only a worker that has registered may call.
+    pub(crate) registered: bool,
+    /// What else is asked of a worker before any of its upload is read.
+    pub(crate) may: Option<Check>,
     pub(crate) handler: Handler,
 }
 
@@ -112,6 +117,16 @@ impl Route {
         self
     }
 
+    const fn registered(mut self) -> Route {
+        self.registered = true;
+        self
+    }
+
+    const fn only_if(mut self, check: Check) -> Route {
+        self.may = Some(check);
+        self
+    }
+
     const fn up_to(mut self, max_body: usize) -> Route {
         self.max_body = max_body;
         self
@@ -122,6 +137,8 @@ const SMALL: usize = 64 * 1024;
 const REPORT: usize = 8 * 1024 * 1024;
 const LOG: usize = 1024 * 1024;
 pub(crate) const BLOB: usize = 64 * 1024 * 1024;
+/// What a worker says it wants of the saved code.
+const WANTS: usize = 8 * 1024 * 1024;
 const PAGED: &[&str] = &["after", "limit"];
 
 #[allow(clippy::too_many_arguments)]
@@ -145,6 +162,8 @@ const fn route(
         output: Output::Json(output),
         query: &[],
         max_body: SMALL,
+        registered: false,
+        may: None,
         handler,
     }
 }
@@ -865,7 +884,10 @@ pub const ROUTES: &[Route] = &[
         Stored::shape,
         worker::blob,
     )
-    .takes_bytes(BLOB),
+    .takes_bytes(BLOB)
+    .query(&["attempt"])
+    .registered()
+    .only_if(worker::may_send),
     route(
         "GET",
         "/runner/v1/blob/{hash}",
@@ -875,5 +897,46 @@ pub const ROUTES: &[Route] = &[
         Stored::shape,
         worker::fetch_blob,
     )
-    .gives("application/octet-stream"),
+    .gives("application/octet-stream")
+    .query(&["attempt"])
+    .registered(),
+    route(
+        "GET",
+        "/runner/v1/git/{repository}/info/refs",
+        Runner,
+        SCRIPTS,
+        "A worker asks what the saved code of a project holds.",
+        Empty::shape,
+        git::advertise,
+    )
+    .gives("application/x-git-advertisement")
+    .query(&["service"])
+    .registered()
+    .only_if(git::may),
+    route(
+        "POST",
+        "/runner/v1/git/{repository}/git-upload-pack",
+        Runner,
+        SCRIPTS,
+        "A worker fetches the saved code of a project it has work in.",
+        Empty::shape,
+        git::fetch,
+    )
+    .takes_bytes(WANTS)
+    .gives("application/x-git-upload-pack-result")
+    .registered()
+    .only_if(git::may),
+    route(
+        "POST",
+        "/runner/v1/git/{repository}/git-receive-pack",
+        Runner,
+        SCRIPTS,
+        "A worker sends the branch of a request it works on.",
+        Empty::shape,
+        git::push,
+    )
+    .takes_bytes(adapters::smart_http::PUSH_CAP)
+    .gives("application/x-git-receive-pack-result")
+    .registered()
+    .only_if(git::may),
 ];

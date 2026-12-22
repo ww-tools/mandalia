@@ -78,7 +78,7 @@ impl Service {
     }
 
     /// True when another restart would stay within `max_per_hour`.
-    pub fn may_restart(&self, now: Time) -> bool {
+    pub(crate) fn may_restart(&self, now: Time) -> bool {
         self.restarts_in_last_hour(now) < self.def.restart_max_per_hour as usize
     }
 }
@@ -115,7 +115,7 @@ impl Schedule {
     }
 
     /// The firing after `after`, in the schedule's zone.
-    pub fn next_after(&self, after: Time) -> Option<Time> {
+    pub(crate) fn next_after(&self, after: Time) -> Option<Time> {
         self.def.cron.next_after(after, self.def.zone)
     }
 }

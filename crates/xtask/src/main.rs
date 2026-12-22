@@ -6,9 +6,13 @@
 //!   xtask budget --update  rewrite budget.toml from the tree as it is
 //!   xtask timing FILE      the time budget of the fast check
 //!   xtask trace            write docs/trace.md and fail on a rule with no check
+//!   xtask exports          unused exports and unreached modules
+//!   xtask agent-text [--write]  the inventory of agent-facing text and its budgets
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+mod agent_text;
 mod budget;
+mod exports;
 mod rules;
 mod stack;
 mod trace;
@@ -35,9 +39,12 @@ fn main() -> ExitCode {
         Some("budget") => budget::run(&root, args.iter().any(|a| a == "--update")),
         Some("timing") => timing(args.get(1).map(String::as_str).unwrap_or("")),
         Some("trace") => trace::run(&root),
+        Some("exports") => exports::run(&root),
+        Some("agent-text") => agent_text::run(&root, args.iter().any(|a| a == "--write")),
         Some("stack") => stack_command(&root, &args),
         Some(_) | None => Err(vec![
-            "usage: xtask all|deps|names|rules|unused|licences|budget|timing|trace|stack".into(),
+            "usage: xtask all|deps|names|rules|unused|exports|agent-text|licences|budget|timing|trace|stack"
+                .into(),
         ]),
     };
     match result {
@@ -53,11 +60,13 @@ fn main() -> ExitCode {
 
 fn all(root: &Path, args: &[String]) -> Check {
     let mut problems = Vec::new();
-    let checks: [(&str, CheckFn); 7] = [
+    let checks: [(&str, CheckFn); 9] = [
         ("deps", deps),
         ("names", names),
         ("rules", rules::run),
         ("unused", unused),
+        ("exports", exports::run),
+        ("agent-text", |root| agent_text::run(root, false)),
         ("licences", licences),
         ("budget", |root| budget::run(root, false)),
         ("trace", trace::run),
@@ -92,12 +101,12 @@ fn stack_command(root: &Path, args: &[String]) -> Check {
     stack::run(root, &options, args.iter().any(|a| a == "--write"))
 }
 
-pub fn read(path: &Path) -> Result<String, Vec<String>> {
+pub(crate) fn read(path: &Path) -> Result<String, Vec<String>> {
     fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])
 }
 
 /// Every `.rs` file under a folder, in a fixed order.
-pub fn rust_files(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn rust_files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(next) = stack.pop() {
@@ -117,14 +126,19 @@ pub fn rust_files(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The source with its unit-test module and its comments removed. Tests sit at
-/// the end of a file under `#[cfg(test)]`, by the convention of this repository.
-pub fn production_code(text: &str) -> String {
+/// The source with its test-only items and its comments removed. Unit tests sit at
+/// the end of a file in `mod tests`, by the convention of this repository, and reading
+/// stops there; any other item under `#[cfg(test)]` is left out and what follows it counts.
+pub(crate) fn production_code(text: &str) -> String {
     let mut out = String::new();
-    for line in text.lines() {
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
         let trimmed = line.trim_start();
-        if trimmed.starts_with("#[cfg(test)]") {
-            break;
+        if trimmed.starts_with("#[cfg(test)]") || trimmed.starts_with("#[cfg(all(test") {
+            if skip_item(&mut lines) {
+                break;
+            }
+            continue;
         }
         if trimmed.starts_with("//") {
             continue;
@@ -133,6 +147,51 @@ pub fn production_code(text: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// Passes over the item after a test attribute; true when it is the module of tests.
+fn skip_item(lines: &mut std::str::Lines<'_>) -> bool {
+    let mut depth: i64 = 0;
+    for line in lines {
+        let code = without_literals(line.trim());
+        if depth == 0 && (code.starts_with("#[") || code.starts_with("//") || code.is_empty()) {
+            continue;
+        }
+        if depth == 0 && code.starts_with("mod tests {") {
+            return true;
+        }
+        let opened = |c: char| matches!(c, '{' | '(' | '[');
+        let closed = |c: char| matches!(c, '}' | ')' | ']');
+        depth += code.matches(opened).count() as i64 - code.matches(closed).count() as i64;
+        // A `where` clause or a signature over several lines has not opened its body yet.
+        if depth <= 0 && (code.ends_with(';') || code.ends_with('}') || code.ends_with(',')) {
+            return false;
+        }
+    }
+    false
+}
+
+/// A line without what stands in quotes, so that a brace in a text is not counted.
+fn without_literals(line: &str) -> String {
+    let mut out = String::new();
+    let mut chars = line.chars();
+    let mut quoted = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if quoted => {
+                chars.next();
+            }
+            '"' => quoted = !quoted,
+            '\'' if !quoted && matches!(chars.clone().nth(1), Some('\'')) => {
+                chars.next();
+                chars.next();
+            }
+            '/' if !quoted && chars.clone().next() == Some('/') => break,
+            _ if !quoted => out.push(c),
+            _ => {}
+        }
+    }
+    out.trim_end().to_string()
 }
 
 fn metadata(root: &Path) -> Result<Value, Vec<String>> {
@@ -447,6 +506,15 @@ fn timing(file: &str) -> Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_item_only_tests_have_hides_itself_and_nothing_after_it() {
+        let text = "use a;\n#[cfg(test)]\nmod conformance;\n#[cfg(test)]\npub(crate) fn seen(\n    a: u8,\n) -> u8 {\n    let t = \"}\";\n    a\n}\nfn kept() {}\n#[cfg(all(test, unix))]\nstruct Gone {\n    id: u8,\n}\nstruct S {\n    #[cfg(test)]\n    only: u8,\n    stays: u8,\n}\n#[cfg(test)]\nmod tests {\n    fn b() {}\n}\nfn never() {}\n";
+        assert_eq!(
+            production_code(text),
+            "use a;\nfn kept() {}\nstruct S {\n    stays: u8,\n}\n"
+        );
+    }
 
     fn allowed() -> Vec<String> {
         [

@@ -205,7 +205,7 @@ impl Ticket {
 
     /// The only way a failure is counted: only a `work` outcome increments (L6, invariant 3).
     /// Returns whether it counted.
-    pub fn record_outcome(&mut self, outcome: &Outcome) -> bool {
+    pub(crate) fn record_outcome(&mut self, outcome: &Outcome) -> bool {
         if outcome.counts_as_work_failure() {
             self.work_failures = self.work_failures.saturating_add(1);
             true
@@ -215,7 +215,7 @@ impl Ticket {
     }
 
     /// A diagnosis found the environment at fault: the failures so far are reclassified.
-    pub fn reset_work_failures(&mut self) {
+    pub(crate) fn reset_work_failures(&mut self) {
         self.work_failures = 0;
     }
 
@@ -244,7 +244,7 @@ fn words(text: &str) -> String {
 
 /// Fingerprint of a ticket: normalised title, project and kind. Two tickets with the
 /// same fingerprint are near-duplicates.
-pub fn ticket_fingerprint(title: &str, project: &ProjectId, kind: KindName) -> Fingerprint {
+pub(crate) fn ticket_fingerprint(title: &str, project: &ProjectId, kind: KindName) -> Fingerprint {
     let text = format!("{}\n{}\n{}", words(title), project, kind.as_str());
     Fingerprint::of(text.as_bytes())
 }

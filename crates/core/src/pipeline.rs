@@ -60,7 +60,7 @@ impl Facts {
         }
     }
     /// What a `verify` step or a merge candidate saw.
-    pub fn verification(&self) -> Option<&VerifyFacts> {
+    pub(crate) fn verification(&self) -> Option<&VerifyFacts> {
         match &self.report {
             Some(Report::Verify(facts)) => Some(facts),
             Some(Report::MergeCandidate(MergeReport::Candidate { facts, .. })) => Some(facts),
@@ -74,7 +74,7 @@ impl Facts {
 }
 
 /// The stages a change's `verify` step runs.
-pub const VERIFY_STAGES: [GateStage; 2] = [GateStage::Fast, GateStage::Full];
+pub(crate) const VERIFY_STAGES: [GateStage; 2] = [GateStage::Fast, GateStage::Full];
 
 /// Decides what follows a step that ended with `outcome`.
 pub fn advance(state: &mut State, step: &StepId, outcome: &Outcome, facts: &Facts, now: Time) {
@@ -425,7 +425,7 @@ fn perform_done(state: &mut State, step: &Step, ticket: &TicketId, facts: &Facts
 
 /// Runs a kernel-side `publish` step: the named outputs must exist as artifacts of the run;
 /// they are then the ticket's artifacts. A name nobody produced fails the step.
-pub fn publish(state: &mut State, step_id: &StepId, now: Time) {
+pub(crate) fn publish(state: &mut State, step_id: &StepId, now: Time) {
     let Some(step) = state.step(step_id).cloned() else {
         return;
     };

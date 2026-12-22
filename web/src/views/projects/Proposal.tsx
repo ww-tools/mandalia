@@ -8,7 +8,7 @@ import { useWords } from '../../words/index.ts';
 
 const POLL_MS = 1500;
 
-export function checkLine(check: OnboardCheck, t: ReturnType<typeof useWords>['t']): string {
+function checkLine(check: OnboardCheck, t: ReturnType<typeof useWords>['t']): string {
   const result = check.result;
   switch (result.state) {
     case 'passes':
@@ -20,7 +20,7 @@ export function checkLine(check: OnboardCheck, t: ReturnType<typeof useWords>['t
   }
 }
 
-export interface ProposalProps {
+interface ProposalProps {
   project: Project;
   /** The person pressed Use this and the setup was filed as the project's first request. */
   onAccepted: (ticket: TicketSummary) => void;

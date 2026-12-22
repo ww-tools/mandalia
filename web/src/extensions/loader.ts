@@ -3,9 +3,9 @@
 export type Importer = (url: string) => Promise<unknown>;
 
 /** The real importer. Vite must not try to bundle an address that is only known at run time. */
-export const browserImporter: Importer = (url) => import(/* @vite-ignore */ url);
+const browserImporter: Importer = (url) => import(/* @vite-ignore */ url);
 
-export class ExtensionLoadError extends Error {
+class ExtensionLoadError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'ExtensionLoadError';

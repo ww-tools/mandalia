@@ -11,7 +11,7 @@ export type Resource<T> =
   | { state: 'ready'; data: T; reloading: boolean }
   | { state: 'error'; error: ApiRequestError };
 
-export interface UseResourceOptions {
+interface UseResourceOptions {
   /** Re-read when a stream event of one of these kinds arrives (a prefix such as `ticket.`), at most every 150 ms. */
   refreshOn?: readonly string[];
   /** Skip loading (for example until a project is chosen). */
@@ -78,7 +78,7 @@ export function useResource<T>(
   return { resource, reload };
 }
 
-export type ActionState<R> =
+type ActionState<R> =
   | { state: 'idle' }
   | { state: 'running' }
   | { state: 'done'; result: R }

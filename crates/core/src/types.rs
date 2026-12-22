@@ -156,7 +156,7 @@ impl PipelineRef {
         }
     }
     /// A project may not define a pipeline with a built-in name.
-    pub fn is_reserved(text: &str) -> bool {
+    pub(crate) fn is_reserved(text: &str) -> bool {
         matches!(text, "change" | "task")
     }
 }
@@ -530,7 +530,7 @@ pub enum Profile {
 
 impl Profile {
     /// One step up; `Large` stays `Large`.
-    pub fn raised(self) -> Profile {
+    pub(crate) fn raised(self) -> Profile {
         match self {
             Profile::Small => Profile::Standard,
             Profile::Standard | Profile::Large => Profile::Large,

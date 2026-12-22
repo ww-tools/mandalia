@@ -43,7 +43,7 @@ pub enum Entry {
 }
 
 impl Entry {
-    pub fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         match self {
             Entry::Folder { path } => format!("Folder {path}"),
             Entry::File { path } => format!("File {path}"),
@@ -96,7 +96,7 @@ impl Manifest {
         Ok(manifest)
     }
 
-    pub fn to_text(&self) -> io::Result<String> {
+    pub(crate) fn to_text(&self) -> io::Result<String> {
         serde_json::to_string_pretty(self)
             .map(|text| text + "\n")
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))

@@ -13,11 +13,12 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p browser/tsconfig.json --noEmit",
     "lint": "eslint .",
     "lint:strings": "node scripts/lint-all.mjs",
+    "lint:unused": "node scripts/unused.mjs",
     "test": "vitest run",
     "gen": "node scripts/gen-licences.mjs && node scripts/gen-themes.mjs && node scripts/gen-expected.mjs && node scripts/gen-extension-types.mjs && node scripts/gen-contract.mjs",
     "gen:check": "node scripts/gen-licences.mjs --check && node scripts/gen-themes.mjs --check && node scripts/gen-expected.mjs --check && node scripts/gen-extension-types.mjs --check && node scripts/gen-contract.mjs --check",
     "serve-mock": "node scripts/serve-mock.mjs",
-    "check": "npm run gen:check && npm run typecheck && npm run lint && npm run lint:strings && npm run test && npm run build",
+    "check": "npm run gen:check && npm run typecheck && npm run lint && npm run lint:strings && npm run test && npm run build && npm run lint:unused",
     "browser": "playwright test -c browser/playwright.config.ts"
   },
   "dependencies": {

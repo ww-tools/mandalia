@@ -1,0 +1,6 @@
+# Exceptions to `xtask exports` (spec 09 section 2.3): a public item no other crate names that
+# stays public all the same, each with why. A line that is no longer needed fails the check.
+#
+#   "crates/<crate>/src/<file>.rs:<name>" = "the reason"
+
+[keep]
