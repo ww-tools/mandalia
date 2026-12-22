@@ -90,8 +90,19 @@ enabled = true
 labels = ["linux", "docker"]
 capacity = 8                       # weight units
 engine_socket = "/var/run/docker.sock"
+# Added after the spec's example was copied here: how the built-in worker finds its parts.
+# step_image = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+# data_volume = "mandalia-data"
+# scripts = "/data/scripts"
 
 # Remote runners authenticate with tokens created by `mandalia runner token create`.
+
+# Added after the spec's example was copied here: when a quiet step is stopped, and how long
+# the work folder of a finished step is kept.
+[timeouts]
+agent_silence_seconds = 600
+command_silence_seconds = 600
+workspace_grace_seconds = 3600
 
 # --- Merge and review policy ---------------------------------------------
 

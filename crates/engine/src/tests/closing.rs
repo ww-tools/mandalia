@@ -12,8 +12,9 @@ use crate::record::{Input, Note, replay, same_bytes};
 use domain::command::{RefusalCode, Reply};
 use domain::model::effect::{EffectKind, StatusState};
 use domain::model::infra::IncidentKind;
+use domain::model::ticket::TicketState;
 use domain::policy::Policy;
-use domain::state::State;
+use domain::state::{Changes, Entity, EntityRef, State};
 use domain::time::Span;
 use domain::types::{CommitSha, ProjectId, TicketId};
 
@@ -210,6 +211,30 @@ fn a_changed_setting_reaches_the_running_engine_unless_it_needs_a_restart() {
     assert_eq!(engine.load_settings(&changed).unwrap(), Reply::Done);
     assert_eq!(engine.read(|s| s.policy().limits.tick_seconds), 9);
     assert_eq!(engine.read(|s| s.policy().limits.max_parallel), 7);
+}
+
+#[test]
+fn the_backup_settings_decide_how_often_one_is_made_and_how_many_are_kept() {
+    let rig = Rig::new("backup-settings");
+    let engine = rig.start(EngineConfig {
+        housekeeping: Some(Housekeeping::default()),
+        ..EngineConfig::manual()
+    });
+    assert!(engine.tick().failed().is_empty());
+    let numbers = || -> Vec<u64> {
+        engine.read_store(|s| s.backups().unwrap().into_iter().map(|b| b.number).collect())
+    };
+    let changed = settings_with(|c| {
+        c.backup.every_hours = 2;
+        c.backup.keep = 3;
+    });
+    assert_eq!(engine.reload_settings(&changed).unwrap(), Reply::Done);
+    // Every two hours from the last one, not every day.
+    for _ in 0..4 {
+        rig.clock.advance(Span::from_hours(2));
+        assert!(engine.tick().failed().is_empty());
+    }
+    assert_eq!(numbers(), vec![3, 4, 5]);
 }
 
 #[test]
@@ -574,4 +599,193 @@ fn a_late_answer_for_an_older_main_is_not_made_true_by_a_report_that_skipped_the
     say('b');
     say('a');
     assert_eq!(main_of(&engine), Some(commit('b')));
+}
+
+// ------------------------------------------------------------------ calls that never return
+
+fn short_calls() -> EngineConfig {
+    let mut config = polling();
+    config.call_timeout = std::time::Duration::from_millis(60);
+    config.max_in_flight = 3;
+    config
+}
+
+fn calls_starting(rig: &Rig, prefix: &str) -> usize {
+    rig.fake
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c.starts_with(prefix))
+        .count()
+}
+
+/// enforces: R9
+#[test]
+fn r09_a_forge_that_never_answers_about_main_does_not_use_up_the_calls_the_engine_may_make() {
+    let rig = Rig::new("main-hangs");
+    let engine = rig.start(short_calls());
+    engine.submit(add_project("app", "APP")).unwrap();
+    drop(engine);
+    rig.seed_effect(super::fakes::stop_service("web"));
+    let engine = rig.start(short_calls());
+    rig.fake.set(Mode::MainHangs);
+    for _ in 0..6 {
+        engine.tick();
+        rig.clock.advance(Span::from_minutes(31));
+    }
+    assert_eq!(
+        calls_starting(&rig, "main "),
+        1,
+        "the question that has not come back is not asked again beside itself"
+    );
+    assert!(
+        incident_fingerprints(&engine).contains(&"outage:local".to_string()),
+        "a forge that stays silent is still an outage"
+    );
+    assert_eq!(
+        engine.run_outbox_once(),
+        OutboxStep::Executed,
+        "other work goes on"
+    );
+    rig.fake.set(Mode::Works);
+}
+
+#[test]
+fn a_meter_that_never_answers_is_asked_once_and_leaves_room_for_the_work() {
+    let rig = Rig::new("meter-pile");
+    rig.seed_effect(super::fakes::stop_service("web"));
+    let engine = rig.start(short_calls());
+    rig.fake.set(Mode::MetersHang);
+    for _ in 0..6 {
+        engine.poll_meters();
+    }
+    assert_eq!(calls_starting(&rig, "usage "), 1);
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Executed);
+    rig.fake.set(Mode::Works);
+}
+
+#[test]
+fn an_action_that_hangs_is_not_started_again_beside_itself() {
+    let rig = Rig::new("effect-pile");
+    rig.seed_effect(super::fakes::stop_service("web"));
+    let engine = rig.start(short_calls());
+    rig.fake.set(Mode::Hangs);
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Retrying);
+    for _ in 0..4 {
+        rig.clock.advance(Span::from_minutes(31));
+        assert_eq!(engine.run_outbox_once(), OutboxStep::Idle);
+    }
+    assert_eq!(calls_starting(&rig, "stop "), 1);
+    rig.fake.set(Mode::Works);
+}
+
+// ------------------------------------------------------------------ whose fault a failure is
+
+/// enforces: R9
+#[test]
+fn r09_a_result_that_cannot_be_saved_is_not_blamed_on_the_connection() {
+    let rig = Rig::new("save-not-outage");
+    seeded_status(&rig);
+    let engine = rig.manual();
+    engine.fail_recording_results(true);
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Retrying);
+    engine.fail_recording_results(false);
+    rig.clock.advance(Span::from_minutes(6));
+    engine.tick();
+    assert_eq!(
+        incident_fingerprints(&engine),
+        vec!["result-not-saved"],
+        "the connection answered; it is the record that failed, and that is said"
+    );
+    super::assert_plain_summaries(&engine);
+}
+
+// ------------------------------------------------------------------ a clock set back
+
+#[test]
+fn a_clock_set_back_while_running_does_not_stop_the_forge_being_asked() {
+    let rig = Rig::new("clock-poll");
+    let engine = rig.start(EngineConfig {
+        main_every: Some(Span::from_secs(30)),
+        ..EngineConfig::manual()
+    });
+    engine.submit(add_project("app", "APP")).unwrap();
+    engine.tick();
+    assert_eq!(rig.fake.count(), 1);
+    rig.clock
+        .set(rig.clock.now_time().minus(Span::from_days(2)).millis());
+    engine.tick();
+    assert_eq!(rig.fake.count(), 2, "not two days from now");
+}
+
+/// enforces: R12
+#[test]
+fn a_clock_set_back_while_running_does_not_put_the_backup_off() {
+    let rig = Rig::new("clock-backup-running");
+    rig.clock.advance(Span::from_days(5));
+    let engine = rig.start(EngineConfig {
+        housekeeping: Some(Housekeeping::default()),
+        ..EngineConfig::manual()
+    });
+    engine.tick();
+    assert_eq!(engine.read_store(|s| s.backups().unwrap().len()), 1);
+    rig.clock
+        .set(rig.clock.now_time().minus(Span::from_days(4)).millis());
+    engine.tick();
+    rig.clock.advance(Span::from_hours(25));
+    engine.tick();
+    assert_eq!(engine.read_store(|s| s.backups().unwrap().len()), 2);
+}
+
+// ------------------------------------------------------------------ a late open
+
+fn finish_ticket(rig: &Rig, ticket: &TicketId) {
+    let mut store = open_store(&rig.root);
+    let mut state = store.load().unwrap();
+    let mut done = state.ticket(ticket).unwrap().clone();
+    done.state = TicketState::Done;
+    state.restore(Entity::Ticket(Box::new(done)));
+    let changes = Changes {
+        touched: vec![EntityRef::Ticket(ticket.clone())],
+        ..Changes::default()
+    };
+    store.persist(&changes, &state, None, None).unwrap();
+}
+
+#[test]
+fn a_change_request_is_not_opened_for_a_ticket_that_is_already_finished() {
+    let rig = Rig::new("late-open");
+    let engine = rig.manual();
+    engine.submit(add_project("app", "APP")).unwrap();
+    engine.submit(new_change("app", "one")).unwrap();
+    drop(engine);
+    let ticket = TicketId::parse("APP-1").unwrap();
+    // The open was waiting out a failed try while the change was merged.
+    rig.seed_effect(EffectKind::ForgeOpenChange {
+        project: ProjectId::parse("app").unwrap(),
+        ticket: ticket.clone(),
+        branch: "t/app-1".to_string(),
+        head: commit('d'),
+        title: "one".to_string(),
+    });
+    finish_ticket(&rig, &ticket);
+    let engine = rig.manual();
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Executed);
+    assert_eq!(rig.fake.count(), 0, "no request is left open for good");
+}
+
+#[test]
+fn a_ring_longer_than_one_page_is_read_back_whole_after_a_restart() {
+    let rig = Rig::new("ring-pages");
+    let engine = rig.manual();
+    engine.submit(add_project("app", "APP")).unwrap();
+    // More rows than the store hands out at once (500), all inside the kept ticks.
+    for _ in 0..90 {
+        engine.tick();
+    }
+    let before = engine.recent_inputs().len();
+    assert!(before > 600, "{before}");
+    drop(engine);
+    assert_eq!(rig.manual().recent_inputs().len(), before);
 }

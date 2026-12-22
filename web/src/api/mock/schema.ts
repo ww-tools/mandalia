@@ -52,6 +52,10 @@ const DEFS: Def[] = [
   { key: 'backup.every_hours', section: 'backups', label: 'Back up every', help: 'How often mandalia makes a backup by itself.', type: int(1, 168, 'hours'), default: 6 },
   { key: 'backup.keep', section: 'backups', label: 'Backups to keep', help: 'Older backups are removed.', type: int(1, 100), default: 14 },
   { key: 'backup.verify_restore', section: 'backups', label: 'Check that a backup restores', help: 'How often a backup is tried out on a spare copy.', type: { kind: 'choice', choices: choices(['weekly', 'Every week'], ['monthly', 'Every month'], ['never', 'Never']) }, default: 'weekly', level: 'advanced' },
+  { key: 'retention.spend_days', section: 'backups', label: 'Days to keep spending records', help: 'How long the record of what each step cost is kept.', type: int(7, 3650, 'days'), default: 90, level: 'advanced' },
+  { key: 'retention.verdicts_days', section: 'backups', label: 'Days to keep review results', help: 'How long the answers of the Reviewer on finished changes are kept.', type: int(1, 3650, 'days'), default: 30, level: 'advanced' },
+  { key: 'retention.gate_results_days', section: 'backups', label: 'Days to keep check results', help: 'How long the results of the automatic checks are kept.', type: int(1, 3650, 'days'), default: 30, level: 'advanced' },
+  { key: 'retention.eval_cases_days', section: 'backups', label: 'Days to keep saved examples', help: 'How long the cases kept to test the workers are kept.', type: int(1, 3650, 'days'), default: 365, level: 'advanced' },
   { key: 'modules.enabled', section: 'modules', label: 'Modules in use', help: 'Modules add pages and panels. With none, mandalia still works fully.', type: { kind: 'list', item: 'text', choices: null }, default: [], restart: true },
   // personal.toml: Look, and the name mandalia calls the person
   { key: 'you.name', section: 'look', file: 'personal', label: 'What mandalia calls you', help: 'Used only to greet you. Never sent anywhere.', type: text(40), default: '' },

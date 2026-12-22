@@ -49,6 +49,8 @@ pub(crate) enum Mode {
     Hangs,
     /// Only the meters (usage and credential probes) hang; everything else works.
     MetersHang,
+    /// Only the question where `main` is hangs; everything else works.
+    MainHangs,
 }
 
 /// Forge, host and runtime in one: it counts what it was asked and answers by its mode.
@@ -82,7 +84,7 @@ impl Fake {
 
     pub fn set(&self, mode: Mode) {
         *self.mode.lock().unwrap_or_else(PoisonError::into_inner) = mode;
-        if mode != Mode::Hangs {
+        if !matches!(mode, Mode::Hangs | Mode::MetersHang | Mode::MainHangs) {
             self.release();
         }
     }
@@ -102,17 +104,25 @@ impl Fake {
 
     fn answer(&self, what: String) -> Result<(), AdapterError> {
         let what_is_meter = what.starts_with("usage ") || what.starts_with("probe ");
+        let what_is_main = what.starts_with("main ");
         self.calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(what);
         let mut mode = *self.mode.lock().unwrap_or_else(PoisonError::into_inner);
+        if mode == Mode::MainHangs {
+            mode = if what_is_main {
+                Mode::Hangs
+            } else {
+                Mode::Works
+            };
+        }
         if mode == Mode::MetersHang {
             let meter = what_is_meter;
             mode = if meter { Mode::Hangs } else { Mode::Works };
         }
         match mode {
-            Mode::Works | Mode::MetersHang => Ok(()),
+            Mode::Works | Mode::MetersHang | Mode::MainHangs => Ok(()),
             Mode::Down => Err(AdapterError::Unavailable("down".to_string())),
             Mode::SaysNo => Err(AdapterError::Refused(
                 self.refusal

@@ -714,6 +714,9 @@ fn every_key_has_label_help_type_section_level_and_kind_and_a_default_unless_it_
     let no_default_by_spec = [
         "instance.runner_listen",
         "instance.runner_url",
+        "runner.builtin.step_image",
+        "runner.builtin.data_volume",
+        "runner.builtin.scripts",
         "budget.self_work_sprint_until",
         "project.id",
         "project.path",

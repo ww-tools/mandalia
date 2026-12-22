@@ -1,0 +1,450 @@
+mandalia: the command line. People use the mandalia window; this is for scripts.
+
+  mandalia serve                        Run the work engine for a data folder until it is told to stop.
+  mandalia runner                       Run a worker that takes work from a running work engine.
+  mandalia step play FILE               Play a practice script; a worker starts this inside a step.
+  mandalia stop                         Ask a running work engine to stop.
+  mandalia setup                        Set up mandalia, or with --data-root only a data folder.
+  mandalia doctor                       Check what setup installed on this computer.
+  mandalia uninstall                    Remove what setup installed; your data is kept.
+  mandalia secret list                  List the keys an install holds, read from its files; never a value.
+  mandalia agents                       List the roles and what each may do.
+  mandalia config check [FILE]          Check a settings file and name every problem.
+  mandalia config show                  Show the settings file as it would be used, with no keys.
+  mandalia replay INCIDENT|FROM..TO     Play the recorded steps again and show where a problem was decided.
+  mandalia status                       What is going on.
+  mandalia watch                        Print what happens as it happens.
+  mandalia projects list                The projects.
+  mandalia projects show ID             One project.
+  mandalia projects add FOLDER|ADDRESS  Add a project from a folder or an address.
+  mandalia projects folders             The folders a project may be added from.
+  mandalia projects manifest ID         How the project is checked.
+  mandalia projects save-manifest ID    File a request that changes how the project is checked.
+  mandalia tickets list                 Requests and tasks.
+  mandalia tickets show ID              One request with its history.
+  mandalia tickets new                  File a request.
+  mandalia tickets cancel ID            Cancel a request.
+  mandalia tickets restart ID           Try a stuck request again.
+  mandalia tickets undo ID              File a request that takes a published change back.
+  mandalia needs-you                    What waits for you, oldest first.
+  mandalia answer ID CHOICE             Answer a question, or skip a to-do.
+  mandalia approve STEP                 Approve what waits at a step.
+  mandalia reject STEP                  Ask for changes instead of approving.
+  mandalia runs list                    The runs, newest first.
+  mandalia runs show ID                 One run with its steps.
+  mandalia runs start PROJECT PIPELINE  Start a project's own steps.
+  mandalia attempts show ID             One attempt.
+  mandalia logs ATTEMPT                 The log of an attempt.
+  mandalia blob HASH                    Write out a file that a step produced.
+  mandalia activity                     What happened, newest first.
+  mandalia pause                        Stop new work from starting.
+  mandalia resume                       Let work start again.
+  mandalia services list                The services.
+  mandalia services enable ID           Switch a service on.
+  mandalia services disable ID          Switch a service off.
+  mandalia schedules list               The schedules.
+  mandalia schedules enable ID          Switch a schedule on.
+  mandalia schedules disable ID         Switch a schedule off.
+  mandalia schedules run ID             Run a schedule now.
+  mandalia metrics                      How the work is going, in numbers.
+  mandalia incidents list               The problems.
+  mandalia incidents show ID            What happened before a problem.
+  mandalia incidents clear ID           Mark a problem as dealt with.
+  mandalia runners                      The workers.
+  mandalia tokens new                   Make a one-time code for another worker.
+  mandalia roles                        The roles with their accounts and models.
+  mandalia config explain [KEY]         What each setting means.
+  mandalia config get [KEY]             The settings in use.
+  mandalia config set KEY VALUE ...     Change settings.
+  mandalia config history               Earlier versions of the settings.
+  mandalia config restore VERSION       Go back to an earlier version of the settings.
+  mandalia personal get                 Your own choices of look and notices.
+  mandalia personal set KEY VALUE ...   Change your own choices.
+  mandalia secrets list                 The keys by name; never a value.
+  mandalia secrets set NAME             Store a key that is read from standard input.
+  mandalia secrets test NAME            Try a stored key with its provider.
+  mandalia secrets remove NAME          Remove a stored key.
+  mandalia setup state                  How far setup has come.
+  mandalia setup step STEP ACTION       Do or skip one step of setup.
+  mandalia backups list                 The backups.
+  mandalia backups make                 Make a backup now and try it out.
+  mandalia backups restore ID           Put a backup in place at the next start.
+  mandalia checks                       Check the running installation.
+  mandalia checks repair ID             Repair what a check found.
+  mandalia about                        Version and licences.
+  mandalia parity                       Each command and action with the app control that does the same.
+  mandalia version                      The version of this program.
+  mandalia help [COMMAND]               What a command does.
+
+With any command:
+  --data-root FOLDER   the data folder of the work engine
+  --instance NAME      the installed instance to use (home unless said)
+  --root FOLDER        a test root: everything is inside it and nothing is installed
+  --json               print the answer as it came
+
+It ends with 0 when done, 1 when a check failed or the answer was no, 2 when the command was
+wrong or broke, and 3 when the computer must restart before setup can go on.
+
+----
+mandalia serve
+  Run the work engine for a data folder until it is told to stop.
+  --migrate                    Bring older records up to date, after a backup.
+  --web FOLDER                 Where the built interface is.
+  --listen-all                 Answer on every address of this container; publish the port to this computer only.
+  --session-secret-file FILE   The secret the app shows to be given a window.
+  --stop-on-stdin-close        Stop when the program that started it goes away.
+
+----
+mandalia runner
+  Run a worker that takes work from a running work engine.
+  --kernel ADDRESS             Where the work engine listens for workers, as host and port.
+  --token-file FILE            A file holding the key made with: mandalia tokens new
+  --name NAME                  What tells this worker's containers apart.
+
+----
+mandalia step play FILE
+  Play a practice script; a worker starts this inside a step.
+
+----
+mandalia stop
+  Ask a running work engine to stop.
+
+----
+mandalia setup
+  Set up mandalia, or with --data-root only a data folder.
+  --defaults                   Every default answer, no questions.
+  --answers FILE               Answers from a file, no questions.
+  --dry-run                    Show what would change and change nothing.
+  --no-browser                 Serve setup on a local address, with no window.
+  --resume                     Go on after a restart of the computer.
+
+----
+mandalia doctor
+  Check what setup installed on this computer.
+  --fix                        Repair what can be repaired without changing your choices.
+
+----
+mandalia uninstall
+  Remove what setup installed; your data is kept.
+  --yes                        Do not ask first.
+  --delete-data NAME           Also delete the instance with this name.
+
+----
+mandalia secret list
+  List the keys an install holds, read from its files; never a value.
+
+----
+mandalia agents
+  List the roles and what each may do.
+  --brief ROLE                 Print one role's brief as it receives it.
+
+----
+mandalia config check [FILE]
+  Check a settings file and name every problem.
+
+----
+mandalia config show
+  Show the settings file as it would be used, with no keys.
+
+----
+mandalia replay INCIDENT|FROM..TO
+  Play the recorded steps again and show where a problem was decided.
+  --save FOLDER                Write the run as a scenario file into this folder.
+
+----
+mandalia status
+  What is going on.
+
+----
+mandalia watch
+  Print what happens as it happens.
+  --count N                    Stop after this many events.
+
+----
+mandalia projects list
+  The projects.
+  --after CURSOR               Go on from where the last page ended.
+  --limit N                    Show at most this many.
+
+----
+mandalia projects show ID
+  One project.
+
+----
+mandalia projects add FOLDER|ADDRESS
+  Add a project from a folder or an address.
+  --name NAME                  What to call it.
+
+----
+mandalia projects folders
+  The folders a project may be added from.
+  --path FOLDER                Look inside this folder.
+
+----
+mandalia projects manifest ID
+  How the project is checked.
+
+----
+mandalia projects save-manifest ID
+  File a request that changes how the project is checked.
+  --file FILE                  The new text.
+
+----
+mandalia tickets list
+  Requests and tasks.
+  --project ID                 Only this project.
+  --state STAGE                Only those at this stage.
+  --needs-you                  Only those that wait for you.
+  --after CURSOR               Go on from where the last page ended.
+  --limit N                    Show at most this many.
+
+----
+mandalia tickets show ID
+  One request with its history.
+
+----
+mandalia tickets new
+  File a request.
+  --project ID                 The project it is for.
+  --title TEXT                 A short name for it.
+  --body TEXT                  What is wanted.
+  --effort SIZE                small, standard or large.
+  --done-when TEXT             A sentence that must be true; may be repeated.
+  --check COMMAND              A command that must succeed; may be repeated.
+
+----
+mandalia tickets cancel ID
+  Cancel a request.
+
+----
+mandalia tickets restart ID
+  Try a stuck request again.
+  --change TEXT                What to do differently.
+
+----
+mandalia tickets undo ID
+  File a request that takes a published change back.
+
+----
+mandalia needs-you
+  What waits for you, oldest first.
+  --after CURSOR               Go on from where the last page ended.
+  --limit N                    Show at most this many.
+
+----
+mandalia answer ID CHOICE
+  Answer a question, or skip a to-do.
+
+----
+mandalia approve STEP
+  Approve what waits at a step.
+
+----
+mandalia reject STEP
+  Ask for changes instead of approving.
+  --note TEXT                  What should change.
+
+----
+mandalia runs list
+  The runs, newest first.
+  --after CURSOR               Go on from where the last page ended.
+  --limit N                    Show at most this many.
+
+----
+mandalia runs show ID
+  One run with its steps.
+
+----
+mandalia runs start PROJECT PIPELINE
+  Start a project's own steps.
+
+----
+mandalia attempts show ID
+  One attempt.
+
+----
+mandalia logs ATTEMPT
+  The log of an attempt.
+  --from BYTE                  Start at this place in the log.
+
+----
+mandalia blob HASH
+  Write out a file that a step produced.
+
+----
+mandalia activity
+  What happened, newest first.
+  --project ID                 Only this project.
+  --ticket ID                  Only this request.
+  --after CURSOR               Go on from where the last page ended.
+  --limit N                    Show at most this many.
+
+----
+mandalia pause
+  Stop new work from starting.
+
+----
+mandalia resume
+  Let work start again.
+
+----
+mandalia services list
+  The services.
+  --after CURSOR               Go on from where the last page ended.
+  --limit N                    Show at most this many.
+
+----
+mandalia services enable ID
+  Switch a service on.
+
+----
+mandalia services disable ID
+  Switch a service off.
+
+----
+mandalia schedules list
+  The schedules.
+  --after CURSOR               Go on from where the last page ended.
+  --limit N                    Show at most this many.
+
+----
+mandalia schedules enable ID
+  Switch a schedule on.
+
+----
+mandalia schedules disable ID
+  Switch a schedule off.
+
+----
+mandalia schedules run ID
+  Run a schedule now.
+
+----
+mandalia metrics
+  How the work is going, in numbers.
+
+----
+mandalia incidents list
+  The problems.
+  --after CURSOR               Go on from where the last page ended.
+  --limit N                    Show at most this many.
+
+----
+mandalia incidents show ID
+  What happened before a problem.
+
+----
+mandalia incidents clear ID
+  Mark a problem as dealt with.
+
+----
+mandalia runners
+  The workers.
+  --after CURSOR               Go on from where the last page ended.
+  --limit N                    Show at most this many.
+
+----
+mandalia tokens new
+  Make a one-time code for another worker.
+
+----
+mandalia roles
+  The roles with their accounts and models.
+  --after CURSOR               Go on from where the last page ended.
+  --limit N                    Show at most this many.
+
+----
+mandalia config explain [KEY]
+  What each setting means.
+
+----
+mandalia config get [KEY]
+  The settings in use.
+
+----
+mandalia config set KEY VALUE ...
+  Change settings.
+
+----
+mandalia config history
+  Earlier versions of the settings.
+  --after CURSOR               Go on from where the last page ended.
+  --limit N                    Show at most this many.
+
+----
+mandalia config restore VERSION
+  Go back to an earlier version of the settings.
+
+----
+mandalia personal get
+  Your own choices of look and notices.
+
+----
+mandalia personal set KEY VALUE ...
+  Change your own choices.
+
+----
+mandalia secrets list
+  The keys by name; never a value.
+  --after CURSOR               Go on from where the last page ended.
+  --limit N                    Show at most this many.
+
+----
+mandalia secrets set NAME
+  Store a key that is read from standard input.
+
+----
+mandalia secrets test NAME
+  Try a stored key with its provider.
+
+----
+mandalia secrets remove NAME
+  Remove a stored key.
+
+----
+mandalia setup state
+  How far setup has come.
+
+----
+mandalia setup step STEP ACTION
+  Do or skip one step of setup.
+  --capacity N                 How much runs at once, for the workers step.
+  --folder FOLDER              The folder of a project, for the project step.
+
+----
+mandalia backups list
+  The backups.
+  --after CURSOR               Go on from where the last page ended.
+  --limit N                    Show at most this many.
+
+----
+mandalia backups make
+  Make a backup now and try it out.
+
+----
+mandalia backups restore ID
+  Put a backup in place at the next start.
+
+----
+mandalia checks
+  Check the running installation.
+
+----
+mandalia checks repair ID
+  Repair what a check found.
+
+----
+mandalia about
+  Version and licences.
+
+----
+mandalia parity
+  Each command and action with the app control that does the same.
+
+----
+mandalia version
+  The version of this program.
+
+----
+mandalia help [COMMAND]
+  What a command does.

@@ -88,6 +88,12 @@ Keys marked place differ from machine to machine and are not part of the setting
 | `runner.builtin.labels` | What the built-in worker can do. A step runs only on a worker that has every label it asks for. | a list of up to 20 short words | linux, docker | advanced |
 | `runner.builtin.capacity` | How much work the built-in worker takes at once, in weight units. A heavy step weighs more. | a whole number from 1 to 1000 | 8 | simple |
 | `runner.builtin.engine_socket` | How the built-in worker reaches the container engine on this computer. | text of 1 to 1024 characters | `/var/run/docker.sock` | advanced; place; needs restart |
+| `runner.builtin.step_image` | The id of the container image that steps run in. The program that starts mandalia sets it. | text of 1 to 128 characters | none | advanced; place; needs restart |
+| `runner.builtin.data_volume` | The name of the container volume that holds the data folder. Leave empty when the data folder is an ordinary folder. | text of 1 to 255 characters | none | advanced; place; needs restart |
+| `runner.builtin.scripts` | What the practice account plays, one file for each script. Leave empty and every practice step goes well. | text of 1 to 1024 characters | none | advanced; place; needs restart |
+| `timeouts.agent_silence_seconds` | An agent that shows nothing new for this long is stopped and tried again. | a whole number from 10 to 86400 | 600 | advanced |
+| `timeouts.command_silence_seconds` | A check or command that shows nothing new for this long is stopped and tried again. | a whole number from 10 to 86400 | 600 | advanced |
+| `timeouts.workspace_grace_seconds` | How long the folder of a finished job stays before it is cleared. Unpublished work is saved first. | a whole number from 1 to 604800 | 3600 | advanced |
 
 ## Modules
 

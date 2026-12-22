@@ -11,6 +11,7 @@ use crate::phases::{Phase, PhaseReport, TickReport};
 use domain::command::{Command, Refusal, RefusalCode, Reply};
 use domain::policy::Policy;
 use domain::state::State;
+use domain::time::Span;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -55,8 +56,8 @@ pub(crate) struct Shared {
     stop: AtomicBool,
     dead: AtomicBool,
     pub in_flight: Arc<AtomicUsize>,
-    /// The tickets that have a call to a forge in flight.
-    pub ticket_calls: executor::Calls,
+    /// The calls in flight that must not run beside themselves.
+    pub calls: executor::Calls,
     pub outbox: Signal,
     ticker: Signal,
     meters: Signal,
@@ -123,7 +124,7 @@ impl Engine {
             stop: AtomicBool::new(false),
             dead: AtomicBool::new(false),
             in_flight: Arc::new(AtomicUsize::new(0)),
-            ticket_calls: executor::Calls::default(),
+            calls: executor::Calls::default(),
             outbox: Signal::new(),
             ticker: Signal::new(),
             meters: Signal::new(),
@@ -219,18 +220,19 @@ impl Engine {
     /// `Command::SetPolicy`; nothing is sent when it is the one the engine already has. A
     /// setting that makes no policy is refused, in words that name the key.
     pub fn load_settings(&self, settings: &config::Config) -> Result<Reply> {
-        self.set_policy_from(|_| config::policy_of(settings))
+        self.set_policy_from(settings, |_| config::policy_of(settings))
     }
 
     /// Gives a running engine the policy of changed settings. A setting whose definition says it
     /// needs a restart keeps the value the engine runs with until the next start; every other
     /// setting reaches the engine at once.
     pub fn reload_settings(&self, settings: &config::Config) -> Result<Reply> {
-        self.set_policy_from(|running| config::live_policy(settings, running))
+        self.set_policy_from(settings, |running| config::live_policy(settings, running))
     }
 
     fn set_policy_from(
         &self,
+        settings: &config::Config,
         make: impl FnOnce(&Policy) -> std::result::Result<Policy, Vec<config::Problem>>,
     ) -> Result<Reply> {
         self.alive()?;
@@ -249,10 +251,18 @@ impl Engine {
                 )));
             }
         };
+        // The backup settings are not part of the policy: they go to housekeeping.
+        let every = Span::from_hours(settings.backup.every_hours.into());
+        let kept = usize::try_from(settings.backup.keep).unwrap_or(usize::MAX);
         if wanted == running {
+            core.set_backups(every, kept);
             return Ok(Reply::Done);
         }
-        core.submit(Command::SetPolicy(Box::new(wanted)), at)
+        let reply = core.submit(Command::SetPolicy(Box::new(wanted)), at)?;
+        if !matches!(reply, Reply::Refused(_)) {
+            core.set_backups(every, kept);
+        }
+        Ok(reply)
     }
 
     /// One tick: every phase in its own failure boundary. A phase that fails records one
@@ -337,6 +347,12 @@ impl Engine {
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn fail_save_at(&self, n: Option<usize>) {
         self.shared.lock().store.fail_at_statement(n);
+    }
+
+    /// Makes recording the result of an action fail until turned off (see the store's hook).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn fail_recording_results(&self, fail: bool) {
+        self.shared.lock().store.fail_recording_results(fail);
     }
 
     /// Makes the executor crash the next time it reaches `point`.

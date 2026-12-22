@@ -7,3 +7,15 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+domain = { workspace = true }
+agents = { workspace = true }
+adapters = { workspace = true }
+engine = { workspace = true }
+wire = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

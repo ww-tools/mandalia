@@ -351,6 +351,7 @@ async fn connection(shared: Arc<Shared>, mut io: BoxIo, peer: Peer, stop: watch:
         return;
     };
     let state = Arc::new(ConnState::default());
+    let seen = Arc::clone(&state);
     let guard = Arc::new(ConnGuard {
         state: Arc::clone(&state),
         _slot: slot,
@@ -380,6 +381,12 @@ async fn connection(shared: Arc<Shared>, mut io: BoxIo, peer: Peer, stop: watch:
         if !graceful && stopper.as_mut().poll(cx).is_ready() {
             graceful = true;
             conn.as_mut().graceful_shutdown();
+            // A request whose head is still arriving has not started: nothing waits for it.
+            if seen.mid_request.load(Ordering::Acquire)
+                && seen.inflight.load(Ordering::Acquire) == 0
+            {
+                return Poll::Ready(Ok(()));
+            }
         }
         conn.as_mut().poll(cx)
     })

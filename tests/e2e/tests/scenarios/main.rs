@@ -1,0 +1,372 @@
+//! Milestone M5 in real containers, driven the way a person or a script drives the kernel.
+//! `build/e2e.sh` builds the images and names them; without that every test returns at once.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod chaos;
+mod harness;
+
+use domain::model::attempt::{EnvDetail, Outcome};
+use harness::{Options, World, scripted, suite, wait_until};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+const MINUTE: Duration = Duration::from_secs(60);
+
+fn environment_failures(records: &harness::Records, ticket: &str) -> Vec<EnvDetail> {
+    records
+        .outcomes(ticket)
+        .into_iter()
+        .filter_map(|o| match o {
+            Outcome::Environment(why) => Some(why),
+            Outcome::Ok
+            | Outcome::Work(_)
+            | Outcome::Budget
+            | Outcome::Conflict
+            | Outcome::Blocked(_) => None,
+        })
+        .collect()
+}
+
+/// Scenarios a and g: implemented, checked, reviewed and merged; and how the step ran.
+/// The merge is on the forge inside the data folder, with no hosted service.
+/// enforces: L8 L14
+#[test]
+fn a_change_is_merged_and_its_step_is_closed_in() {
+    let Some(suite) = suite() else { return };
+    // Before the installation is made, so that setting it up is watched too.
+    let since = harness::now_seconds();
+    let world = World::start(&suite, "merge", &Options::default());
+    world.script(
+        "10-note",
+        &json!({"ticket": "HI-1", "role": "implement", "script": {
+            "wait_seconds": 6,
+            "cost_micros": 250_000,
+            "files": [["work/HI-1.txt", "a note from the practice agent\n"]],
+            "commit": "add the first note",
+            "ending": scripted::done("Added a note."),
+        }}),
+    );
+    let id = world.file("Add a note");
+    assert_eq!(id, "HI-1");
+
+    // g: what the running step's container is.
+    let step = wait_until("a step container", MINUTE, || world.steps(Some(&id)).pop());
+    let seen = harness::docker(&[
+        "inspect",
+        "--format",
+        "{{.Image}} {{.HostConfig.NetworkMode}} {{.Config.User}}",
+        &step,
+    ]);
+    println!("g: step container image, network and user: {}", seen.trim());
+    assert_eq!(seen.trim(), format!("{} none 1000:1000", suite.step_image));
+
+    let shown = world.published(&id, 3 * MINUTE);
+    let commit = shown["merged_commit"].as_str().unwrap().to_string();
+    let main = world.repo_git(&["log", "--format=%H %s", "main"]);
+    assert!(main.contains(&commit), "{main}");
+    world.merged_once(&["add the first note".to_string()]);
+    assert_eq!(
+        world.repo_git(&["show", "main:work/HI-1.txt"]),
+        "a note from the practice agent\n"
+    );
+    let timeline: Vec<&str> = shown["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["sentence"].as_str())
+        .collect();
+    for sentence in ["The work was reviewed.", "Work was published."] {
+        assert!(timeline.contains(&sentence), "{timeline:?}");
+    }
+    assert_eq!(shown["cost"]["amount"].as_f64(), Some(0.25), "{shown}");
+    let first = shown["attempts"][0]["id"].as_str().unwrap();
+    let log = world.get(&format!("/api/v1/attempts/{first}/log"));
+    let text = log["text"].as_str().unwrap();
+    assert!(
+        text.contains("the practice agent has done its work"),
+        "{text:?}"
+    );
+    let roles: Vec<&str> = shown["attempts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["role"].as_str())
+        .collect();
+    assert_eq!(roles, ["Builder", "Reviewer"], "{shown}");
+    println!(
+        "a: {id} published as {commit}; {} timeline lines; cost {}; log {} bytes",
+        timeline.len(),
+        shown["cost"]["amount"],
+        text.len()
+    );
+
+    // g: every container the worker made, and nothing fetched or built by anyone.
+    let made = harness::events_since(
+        since,
+        &[
+            "type=container",
+            "event=create",
+            &format!("label={}.instance={}", domain::names::PRODUCT, world.name),
+        ],
+    );
+    let images: BTreeSet<&str> = made.iter().filter_map(|e| e["from"].as_str()).collect();
+    println!("g: {} step containers made from {images:?}", made.len());
+    assert!(made.len() >= 4, "{made:?}");
+    assert_eq!(images, BTreeSet::from([suite.step_image.as_str()]));
+    let fetched: Vec<Value> = harness::events_since(since, &["type=image"])
+        .into_iter()
+        .filter(|e| ["pull", "import", "load", "tag"].contains(&e["Action"].as_str().unwrap_or("")))
+        .collect();
+    println!(
+        "g: images pulled, loaded or built meanwhile: {}",
+        fetched.len()
+    );
+    assert!(fetched.is_empty(), "{fetched:?}");
+}
+
+/// Scenario b.
+/// enforces: L7
+#[test]
+fn a_killed_step_container_is_not_the_tickets_fault() {
+    let Some(suite) = suite() else { return };
+    let mut world = World::start(&suite, "step-killed", &Options::default());
+    world.script("10-slow", &scripted::slow("HI-1", 10));
+    let id = world.file("A note, slowly");
+    let step = wait_until("a step container", MINUTE, || world.steps(Some(&id)).pop());
+    harness::docker(&["kill", &step]);
+    world.published(&id, 4 * MINUTE);
+    world.merged_once(&[format!("note for {id}")]);
+    let records = world.stop_and_read();
+    let failures = environment_failures(&records, &id);
+    println!(
+        "b: {id} published; environment failures {failures:?}; work failures {}",
+        records.work_failures(&id)
+    );
+    assert!(!failures.is_empty(), "{:?}", records.outcomes(&id));
+    assert_eq!(records.work_failures(&id), 0);
+    records.sound(&[&id]);
+}
+
+/// Scenario c.
+#[test]
+fn a_killed_kernel_converges_and_merges_once() {
+    let Some(suite) = suite() else { return };
+    let mut world = World::start(&suite, "kernel-killed", &Options::default());
+    world.script("10-slow-1", &scripted::slow("HI-1", 8));
+    world.script("10-slow-2", &scripted::slow("HI-2", 8));
+    let ids = [world.file("First note"), world.file("Second note")];
+    wait_until("two step containers", MINUTE, || {
+        (world.steps(None).len() >= 2).then_some(())
+    });
+    world.kill_kernel();
+    std::thread::sleep(Duration::from_secs(3));
+    world.start_kernel();
+    for id in &ids {
+        world.published(id, 4 * MINUTE);
+    }
+    world.merged_once(&ids.each_ref().map(|id| format!("note for {id}")));
+    let records = world.stop_and_read();
+    for id in &ids {
+        let failures = environment_failures(&records, id);
+        println!(
+            "c: {id} published; merges recorded {}; environment failures {failures:?}",
+            records.merges(id),
+        );
+        // Without one the kill came after the step had ended, and nothing is shown.
+        assert!(!failures.is_empty(), "{:?}", records.outcomes(id));
+        assert_eq!(records.work_failures(id), 0);
+    }
+    records.sound(&[&ids[0], &ids[1]]);
+}
+
+/// Scenario d.
+#[test]
+fn a_killed_remote_worker_converges_and_merges_once() {
+    let Some(suite) = suite() else { return };
+    let mut world = World::start(&suite, "worker-killed", &Options::remote());
+    world.script("10-slow", &scripted::slow("HI-1", 10));
+    let id = world.file("A note from far away");
+    wait_until("a step container", MINUTE, || world.steps(Some(&id)).pop());
+    world.kill_worker();
+    std::thread::sleep(Duration::from_secs(3));
+    world.start_worker();
+    world.published(&id, 5 * MINUTE);
+    world.merged_once(&[format!("note for {id}")]);
+    let records = world.stop_and_read();
+    let failures = environment_failures(&records, &id);
+    println!(
+        "d: {id} published; merges recorded {}; environment failures {failures:?}",
+        records.merges(&id)
+    );
+    assert!(!failures.is_empty(), "{:?}", records.outcomes(&id));
+    assert_eq!(records.work_failures(&id), 0);
+    records.sound(&[&id]);
+}
+
+/// Scenario e.
+#[test]
+fn r01_checks_that_hang_are_stopped_and_give_their_room_back() {
+    let Some(suite) = suite() else { return };
+    let options = Options {
+        env: vec![
+            ("RUNNER__BUILTIN__CAPACITY", "2"),
+            ("TIMEOUTS__COMMAND_SILENCE_SECONDS", "20"),
+            ("LIMITS__PER_PROJECT", "4"),
+        ],
+        ..Options::default()
+    };
+    let mut world = World::start(&suite, "hang", &options);
+    for id in ["HI-1", "HI-2"] {
+        world.script(&format!("10-{id}"), &scripted::hanging_check(id));
+    }
+    let hung = [world.file("Hangs one"), world.file("Hangs two")];
+    // Both checks are running and silent: the step after the agent's.
+    let first: Vec<String> = hung
+        .iter()
+        .map(|id| {
+            wait_until("a check that hangs", 2 * MINUTE, || {
+                let attempts = world.ticket(id)["attempts"].clone();
+                let checking = attempts.get(1)?["state"] == "running";
+                checking.then(|| world.steps(Some(id)).pop()).flatten()
+            })
+        })
+        .collect();
+    let ready = [world.file("Waits one"), world.file("Waits two")];
+    std::thread::sleep(Duration::from_secs(3));
+    for id in &ready {
+        let attempts = &world.ticket(id)["attempts"];
+        assert_eq!(
+            attempts.as_array().map(Vec::len),
+            Some(0),
+            "no room yet: {attempts}"
+        );
+    }
+    for (id, container) in hung.iter().zip(&first) {
+        wait_until("the hung check to be stopped", 2 * MINUTE, || {
+            let ended = world.ticket(id)["attempts"][1]["state"] == "failed";
+            (ended && !world.steps(Some(id)).contains(container)).then_some(())
+        });
+    }
+    for id in &hung {
+        world.post(&format!("/api/v1/tickets/{id}/cancel"), None);
+    }
+    for id in &ready {
+        world.published(id, 3 * MINUTE);
+    }
+    let records = world.stop_and_read();
+    for id in &hung {
+        let failures = environment_failures(&records, id);
+        println!(
+            "e: {id} hung check ended as {failures:?}; work failures {}",
+            records.work_failures(id)
+        );
+        assert!(
+            failures.contains(&EnvDetail::TimeoutInfra),
+            "{:?}",
+            records.outcomes(id)
+        );
+        assert_eq!(records.work_failures(id), 0);
+    }
+    println!(
+        "e: {} and {} were published once the room came back",
+        ready[0], ready[1]
+    );
+    records.sound(&[&ready[0], &ready[1]]);
+}
+
+/// Scenario f, first half.
+#[test]
+fn r10_a_cancelled_step_loses_its_folder_but_not_its_commits() {
+    let Some(suite) = suite() else { return };
+    let options = Options {
+        env: vec![("TIMEOUTS__WORKSPACE_GRACE_SECONDS", "5")],
+        ..Options::default()
+    };
+    let world = World::start(&suite, "cancel-keeps", &options);
+    world.script("10-hang", &scripted::commits_and_hangs("HI-1"));
+    let id = world.file("Never finished");
+    let folder = format!("/data/work/hello/{id}");
+    wait_until("the commit in the work folder", MINUTE, || {
+        let log = world.try_exec(&[
+            "git",
+            "-c",
+            "safe.directory=*",
+            "-C",
+            &folder,
+            "log",
+            "--format=%H %s",
+            "-1",
+        ])?;
+        log.contains("unpushed work").then_some(())
+    });
+    let commit = world.exec(&[
+        "git",
+        "-c",
+        "safe.directory=*",
+        "-C",
+        &folder,
+        "rev-parse",
+        "HEAD",
+    ]);
+    let commit = commit.trim();
+    world.post(&format!("/api/v1/tickets/{id}/cancel"), None);
+    wait_until("the container to stop", MINUTE, || {
+        world.steps(Some(&id)).is_empty().then_some(())
+    });
+    wait_until("the work folder to go", 2 * MINUTE, || {
+        world.try_exec(&["test", "!", "-e", &folder]).map(|_| ())
+    });
+    let salvaged = world.repo_git(&[
+        "for-each-ref",
+        "--contains",
+        commit,
+        "--format=%(refname)",
+        "refs/salvage",
+    ]);
+    println!(
+        "f (R10): folder {folder} is gone; commit {commit} is under {}",
+        salvaged.trim()
+    );
+    assert!(salvaged.contains("refs/salvage/"), "{salvaged:?}");
+    let main = world.repo_git(&["log", "--format=%s", "main"]);
+    assert!(!main.contains("unpushed work"), "{main}");
+}
+
+/// Scenario f, second half.
+#[test]
+fn r11_cancelling_one_of_four_stops_exactly_one_container() {
+    let Some(suite) = suite() else { return };
+    let options = Options {
+        env: vec![("LIMITS__PER_PROJECT", "4")],
+        ..Options::default()
+    };
+    let world = World::start(&suite, "cancel-one", &options);
+    let ids: Vec<String> = (1..=4).map(|n| format!("HI-{n}")).collect();
+    for id in &ids {
+        world.script(&format!("10-{id}"), &scripted::commits_and_hangs(id));
+    }
+    for id in &ids {
+        assert_eq!(&world.file(&format!("Stays busy, {id}")), id);
+    }
+    let before = wait_until("four step containers", 2 * MINUTE, || {
+        let now: BTreeSet<String> = world.steps(None).into_iter().collect();
+        (now.len() == 4).then_some(now)
+    });
+    let target = world.steps(Some("HI-2"));
+    assert_eq!(target.len(), 1);
+    world.post("/api/v1/tickets/HI-2/cancel", None);
+    wait_until("the cancelled container to stop", MINUTE, || {
+        world.steps(Some("HI-2")).is_empty().then_some(())
+    });
+    std::thread::sleep(Duration::from_secs(20));
+    let after: BTreeSet<String> = world.steps(None).into_iter().collect();
+    let gone: Vec<&String> = before.difference(&after).collect();
+    println!(
+        "f (R11): {} containers before, {} after; stopped {gone:?}",
+        before.len(),
+        after.len()
+    );
+    assert_eq!(gone, target.iter().collect::<Vec<_>>());
+    assert!(after.is_subset(&before), "{after:?}");
+}

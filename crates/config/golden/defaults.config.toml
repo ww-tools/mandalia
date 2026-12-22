@@ -106,3 +106,9 @@ eval_cases_days = 365
 # Modules of this release that are switched on.
 [modules]
 enabled = []
+
+# How long to wait before a silent step is stopped and a finished work folder is cleared.
+[timeouts]
+agent_silence_seconds = 600
+command_silence_seconds = 600
+workspace_grace_seconds = 3600

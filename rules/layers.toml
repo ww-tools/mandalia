@@ -13,6 +13,8 @@ shell = ["domain", "setup", "config", "wire"]
 testkit = ["domain", "store", "engine", "agents", "adapters", "runner", "api", "config"]
 wire = []
 xtask = []
+# The container end-to-end tests: they call the kernel over the wire and read its records.
+e2e = ["wire", "domain", "store"]
 
 # Outside crates a pure crate may use.
 [outside]

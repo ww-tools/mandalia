@@ -75,7 +75,8 @@ impl Store {
     pub fn backup(&self, label: &str, now: Time) -> Result<BackupInfo> {
         let dir = &self.layout.backups;
         fs::create_dir_all(dir)?;
-        let number = self.next_backup_number()?;
+        let highest = list_backups(dir)?.last().map_or(0, |b| b.number);
+        let number = self.next_backup_number(highest)?;
         let name = fresh_name(dir, number, label, now);
         let temp = dir.join(format!("{name}.partial"));
         let _ = fs::remove_file(&temp);
@@ -101,10 +102,12 @@ impl Store {
 
     /// Takes the next number of a backup from the counter in the records. The counter is
     /// raised before the copy is made, so the copy holds it and a restored root goes on from it.
-    fn next_backup_number(&self) -> Result<u64> {
+    /// `highest` is the largest number already in the folder: records put back from an older
+    /// copy hold an older counter, and their next backup must still be the newest.
+    fn next_backup_number(&self, highest: u64) -> Result<u64> {
         let n: i64 = self.conn.query_row(
-            "UPDATE counters SET value = value + 1 WHERE name = 'backup' RETURNING value",
-            [],
+            "UPDATE counters SET value = max(value, ?1) + 1 WHERE name = 'backup' RETURNING value",
+            [i64::try_from(highest).unwrap_or(i64::MAX - 1)],
             |r| r.get(0),
         )?;
         u64::try_from(n).map_err(|_| StoreError::Db("a negative backup number".to_string()))

@@ -53,6 +53,21 @@ pub static KEYS: &[Def] = &[
     Def::place("runner.builtin.engine_socket", "Container engine socket", "How the built-in worker reaches the container engine on this computer.", Ty::Text { min: 1, max: 1024 }, D::Text("/var/run/docker.sock"), Section::Workers)
         .advanced()
         .restart(),
+    Def::place("runner.builtin.step_image", "Image a step runs in", "The id of the container image that steps run in. The program that starts mandalia sets it.", Ty::Text { min: 1, max: 128 }, D::None, Section::Workers)
+        .advanced()
+        .restart(),
+    Def::place("runner.builtin.data_volume", "Volume of the data folder", "The name of the container volume that holds the data folder. Leave empty when the data folder is an ordinary folder.", Ty::Text { min: 1, max: 255 }, D::None, Section::Workers)
+        .advanced()
+        .restart(),
+    Def::place("runner.builtin.scripts", "Folder of practice scripts", "What the practice account plays, one file for each script. Leave empty and every practice step goes well.", Ty::Text { min: 1, max: 1024 }, D::None, Section::Workers)
+        .advanced()
+        .restart(),
+    Def::settings("timeouts.agent_silence_seconds", "Seconds an agent may be silent", "An agent that shows nothing new for this long is stopped and tried again.", Ty::Int { min: 10, max: 86400 }, D::Int(600), Section::Workers)
+        .advanced(),
+    Def::settings("timeouts.command_silence_seconds", "Seconds a check may be silent", "A check or command that shows nothing new for this long is stopped and tried again.", Ty::Int { min: 10, max: 86400 }, D::Int(600), Section::Workers)
+        .advanced(),
+    Def::settings("timeouts.workspace_grace_seconds", "Seconds a finished work folder is kept", "How long the folder of a finished job stays before it is cleared. Unpublished work is saved first.", Ty::Int { min: 1, max: 604800 }, D::Int(3600), Section::Workers)
+        .advanced(),
     Def::settings("policy.merge", "Publishing a checked change", "Whether a change that passed every check is published to the project by itself, or waits for you to approve it.", Ty::OneOf(MergeMode::ALL), D::Text(MergeMode::Auto.as_str()), Section::Automation)
         .danger("Changes that pass the checks reach your project without you looking at them first."),
     Def::settings("policy.work_failures_escalate_at", "Failed tries before a stronger effort", "After this many failed tries on a job, the next try uses the next stronger effort.", Ty::Int { min: 1, max: 50 }, D::Int(2), Section::Agents).advanced(),
@@ -288,6 +303,10 @@ pub static LAYOUT: &[Part] = &[
         "How many days old spending, verdicts, check results and test cases are kept.",
     ),
     Part::Table("modules", "Modules of this release that are switched on."),
+    Part::Table(
+        "timeouts",
+        "How long to wait before a silent step is stopped and a finished work folder is cleared.",
+    ),
 ];
 
 pub static CONFIG: Schema = Schema {

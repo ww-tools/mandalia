@@ -49,6 +49,26 @@ mod tests {
         server.stop().unwrap();
     }
 
+    #[test]
+    fn stop_does_not_wait_for_the_rest_of_a_request_head() {
+        let limits = Limits {
+            read: Duration::from_secs(10),
+            ..quick()
+        };
+        let server = start(limits, echo);
+        let mut half = TcpStream::connect(addr(&server)).unwrap();
+        half.write_all(b"POST /x HTTP/1.1\r\nhost: x\r\n").unwrap();
+        // Long enough for the server to have read what was sent.
+        std::thread::sleep(Duration::from_millis(300));
+        let began = Instant::now();
+        server.stop().unwrap();
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "stop took {:?}",
+            began.elapsed()
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn unix_socket_round_trips_and_the_file_goes_away_on_stop() {

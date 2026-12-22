@@ -417,6 +417,19 @@ review_by = "2027-01-07"
 why = "Compiles every program. Rust supports only its newest release (the next is about 2026-12-24, inferred), so the pin moves within two weeks of each release."
 source = "https://releases.rs/"
 
+# The base of the two images of a release (ADR 0010): the official image of Debian 13 that
+# already holds git and a shell, so that building them installs nothing.
+[[entry]]
+name = "base-image"
+layer = "Containers"
+kind = "image"
+line = "buildpack-deps:trixie-scm@sha256:89616a31658cb4824ce7265ae639c9240d91662ac28a88538e644b5ae277e02f"
+class = "lts"
+until = "2028-08-09"
+review_by = "2028-02-01"
+why = "What the kernel and every step run in: Debian 13 with git and a shell; Debian's security team supports it until 2028-08-09."
+source = "https://hub.docker.com/_/buildpack-deps"
+
 [[entry]]
 name = "rust-image"
 layer = "Build: toolchain"

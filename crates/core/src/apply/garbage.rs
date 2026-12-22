@@ -54,9 +54,10 @@ pub fn collect(state: &mut State, now: Time) {
         let Some(project) = state.ticket(&ticket).map(|t| t.project.clone()) else {
             continue;
         };
-        // Commits on the branch that never reached main are kept under a salvage ref.
-        let salvage = state.change(&ticket).is_some()
-            && state.ticket(&ticket).map(|t| t.state) != Some(TicketState::Done);
+        // Commits that never reached main are kept under a salvage ref (R10). A step cut off
+        // before its report has commits the records know nothing of, so every unfinished
+        // ticket's folder is looked through.
+        let salvage = state.ticket(&ticket).map(|t| t.state) != Some(TicketState::Done);
         state.queue_effect(
             EffectKind::WorkspaceRemove {
                 project,

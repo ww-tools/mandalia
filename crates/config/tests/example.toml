@@ -83,6 +83,14 @@ enabled = true
 labels = ["linux", "docker"]
 capacity = 8                       # weight units
 engine_socket = "/var/run/docker.sock"
+step_image = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+data_volume = "mandalia-data"
+scripts = "/data/scripts"
+
+[timeouts]
+agent_silence_seconds = 600
+command_silence_seconds = 600
+workspace_grace_seconds = 3600
 
 [policy]
 merge = "auto"                     # auto | approval

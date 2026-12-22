@@ -1,0 +1,4 @@
+# The image a step runs in: the base and the program, which plays the practice agent there.
+# Built by build/images.sh. It has no entry point: the worker gives each step its command.
+FROM buildpack-deps:trixie-scm@sha256:89616a31658cb4824ce7265ae639c9240d91662ac28a88538e644b5ae277e02f
+COPY mandalia /usr/local/bin/mandalia

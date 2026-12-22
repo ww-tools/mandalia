@@ -9,47 +9,64 @@
 //! next start (or the next tick) applies the recorded result without running the effect.
 
 use crate::adapters::{AdapterError, forge_ticket};
+use crate::core::Core;
 use crate::engine::Shared;
 use domain::command::{AccountReading, Command, ProbeSubject};
 use domain::escalation::backoff;
 use domain::model::effect::{Effect, EffectKind, EffectResult};
 use domain::model::infra::IncidentKind;
-use domain::types::{AccountId, ForgeId, ProjectId, TicketId};
+use domain::time::{Span, Time};
+use domain::types::{AccountId, EffectId, ForgeId, ProjectId, TicketId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-/// The tickets that have a call to a forge in flight.
-pub(crate) type Calls = Arc<Mutex<BTreeSet<TicketId>>>;
-
-/// The right to make a call to a forge for one ticket: at most one call for a ticket is in
-/// flight, so that a later call (the close) cannot be overtaken by an earlier one that timed out
-/// and is still running (the open). It is let go when the call's own thread returns, not when
-/// the waiter gives up.
-pub(crate) struct TicketCall {
-    calls: Calls,
-    ticket: TicketId,
+/// What a call to the outside is about, for the calls that must not run beside themselves.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum CallKey {
+    /// A call to a forge for one ticket: a later one (the close) must not be overtaken by an
+    /// earlier one that timed out and is still running (the open).
+    Ticket(TicketId),
+    /// Any other action.
+    Effect(EffectId),
+    /// The question where `main` is, to one connection; the one asked after a merge found that
+    /// the base moved is counted apart from the one the tick asks.
+    Main(ForgeId, bool),
+    /// A reading or a probe of one account.
+    Meter(AccountId),
 }
 
-impl TicketCall {
+/// The calls in flight.
+pub(crate) type Calls = Arc<Mutex<BTreeSet<CallKey>>>;
+
+/// The right to make one call: at most one call with a key is in flight, so a call that never
+/// returns holds one thread and is not joined by more of the same, which would use up
+/// `max_in_flight` and stop all other work. It is let go when the call's own thread returns,
+/// not when the waiter gives up.
+struct Hold {
+    calls: Calls,
+    key: CallKey,
+}
+
+impl Hold {
     /// Takes the right, or says it is taken.
-    fn take(calls: &Calls, ticket: &TicketId) -> Option<TicketCall> {
+    fn take(calls: &Calls, key: CallKey) -> Option<Hold> {
         let mut held = calls.lock().unwrap_or_else(PoisonError::into_inner);
-        held.insert(ticket.clone()).then(|| TicketCall {
+        held.insert(key.clone()).then(|| Hold {
             calls: calls.clone(),
-            ticket: ticket.clone(),
+            key,
         })
     }
 }
 
-impl Drop for TicketCall {
+impl Drop for Hold {
     fn drop(&mut self) {
         self.calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.ticket);
+            .remove(&self.key);
     }
 }
 
@@ -172,21 +189,13 @@ pub(crate) fn step(shared: &Shared) -> OutboxStep {
         // Not carried out: the answer says so, and the domain ignores it for a closed ticket.
         return record_and_apply(shared, &effect, forge.as_ref(), EffectResult::Failed(why));
     }
-    let hold = match forge_ticket(&effect.kind) {
-        Some(ticket) => match TicketCall::take(&shared.ticket_calls, ticket) {
-            Some(hold) => Some(hold),
-            None => {
-                // An earlier call for this ticket has not returned: this one waits its turn.
-                let until = shared.clock.now().plus(domain::time::Span::from_millis(
-                    i64::try_from(shared.config.idle_wait.as_millis())
-                        .unwrap_or(250)
-                        .max(1),
-                ));
-                let _ = shared.lock().store.defer(effect.id, until);
-                return OutboxStep::Idle;
-            }
-        },
-        None => None,
+    let key = forge_ticket(&effect.kind).map_or(CallKey::Effect(effect.id), |ticket| {
+        CallKey::Ticket(ticket.clone())
+    });
+    let Some(hold) = Hold::take(&shared.calls, key) else {
+        // An earlier call for this has not returned: this one waits its turn.
+        wait_its_turn(shared, effect.id);
+        return OutboxStep::Idle;
     };
     let adapters = shared.adapters.clone();
     let kind: EffectKind = effect.kind.clone();
@@ -217,6 +226,14 @@ pub(crate) fn step(shared: &Shared) -> OutboxStep {
     record_and_apply(shared, &effect, forge.as_ref(), result)
 }
 
+/// Puts an action back without counting a try: it was not carried out.
+fn wait_its_turn(shared: &Shared, effect: EffectId) {
+    let wait = i64::try_from(shared.config.idle_wait.as_millis()).unwrap_or(250);
+    let until = shared.clock.now().plus(Span::from_millis(wait.max(1)));
+    // If this fails the claim is let go at the next start.
+    let _ = shared.lock().store.defer(effect, until);
+}
+
 fn record_and_apply(
     shared: &Shared,
     effect: &Effect,
@@ -240,16 +257,28 @@ fn record_and_apply(
                 // The forge said the base moved: ask where `main` is now, so that the next
                 // round is built on it and not on the old one.
                 if let Some(forge) = forge {
-                    ask_main(shared, request.project(), forge);
+                    ask_main(shared, request.project(), forge, true);
                 }
             }
             OutboxStep::Executed
         }
         // Someone recorded it first: it was executed twice and counts once.
         Ok(false) => OutboxStep::Executed,
-        Err(_) => {
-            drop(core);
-            retry_later(shared, effect, forge);
+        Err(e) => {
+            // The connection answered; it is the record that failed, so the connection is not
+            // blamed and the action is carried out again later.
+            put_off(&mut core, effect, shared.clock.now());
+            core.note_incident(
+                IncidentKind::Environment,
+                "result-not-saved",
+                &format!(
+                    "An action was carried out but what came of it could not be saved, so it will be carried out again. {}",
+                    e.plain()
+                ),
+                "",
+                vec![format!("effect/{}", effect.id)],
+                shared.clock.now(),
+            );
             OutboxStep::Retrying
         }
     }
@@ -261,13 +290,18 @@ fn record_and_apply(
 fn retry_later(shared: &Shared, effect: &Effect, forge: Option<&ForgeId>) {
     let now = shared.clock.now();
     let mut core = shared.lock();
+    put_off(&mut core, effect, now);
+    core.unreachable(forge, effect.tries, now);
+}
+
+/// Counts the try and sets the time of the next one, with the growing wait.
+fn put_off(core: &mut Core, effect: &Effect, now: Time) {
     let rule = core.state.policy().backoff.clone();
     let tries = effect.tries.saturating_add(1);
     // If this fails too, the claim is let go at the next start.
     let _ = core
         .store
         .retry_later(effect.id, now.plus(backoff(tries, &rule)));
-    core.unreachable(forge, effect.tries, now);
 }
 
 /// The body of an executor thread.
@@ -299,10 +333,11 @@ pub(crate) fn poll_main(shared: &Shared) -> usize {
             .values()
             .map(|p| (p.id.clone(), p.forge.clone()))
             .filter(|(id, forge)| {
-                core.main_polled
-                    .get(id)
-                    .is_none_or(|last| now.since(*last) >= every)
-                    && core.may_ask(forge, now)
+                core.main_polled.get(id).is_none_or(|last| {
+                    // Less than nothing has passed when the clock was set back.
+                    let passed = now.since(*last);
+                    passed >= every || passed < Span::ZERO
+                }) && core.may_ask(forge, now)
             })
             .collect();
         for (id, _) in &asking {
@@ -316,7 +351,7 @@ pub(crate) fn poll_main(shared: &Shared) -> usize {
         if silent.contains(&forge_id) {
             continue;
         }
-        match ask_main(shared, &project, &forge_id) {
+        match ask_main(shared, &project, &forge_id, false) {
             Asked::Moved => moved += 1,
             Asked::Same => {}
             Asked::Silent => {
@@ -341,7 +376,7 @@ enum Asked {
 }
 
 /// One question to one forge, made outside the lock; the answer goes in as a command.
-fn ask_main(shared: &Shared, project: &ProjectId, forge_id: &ForgeId) -> Asked {
+fn ask_main(shared: &Shared, project: &ProjectId, forge_id: &ForgeId, after_merge: bool) -> Asked {
     let Some(forge) = shared.adapters.forges.get(forge_id).cloned() else {
         note_main_refused(
             shared,
@@ -351,7 +386,15 @@ fn ask_main(shared: &Shared, project: &ProjectId, forge_id: &ForgeId) -> Asked {
         return Asked::Same;
     };
     let asked = project.clone();
-    match timed(shared, move || forge.read_main(&asked)) {
+    let Some(hold) = Hold::take(&shared.calls, CallKey::Main(forge_id.clone(), after_merge)) else {
+        // The last question to this connection has not come back. Its silence already counts
+        // toward an outage, and the clock check of the tick reports it.
+        return Asked::Silent;
+    };
+    match timed(shared, move || {
+        let _hold = hold;
+        forge.read_main(&asked)
+    }) {
         Timed::Done(Ok(seen)) => {
             let mut core = shared.lock();
             core.heard_from(Some(forge_id));
@@ -425,7 +468,14 @@ pub(crate) fn poll_meters(shared: &Shared) -> usize {
     for (account, credential_ok) in accounts {
         let runtime = shared.adapters.runtime.clone();
         let id = account.clone();
-        if let Timed::Done(Ok(reading)) = timed(shared, move || runtime.usage(&id)) {
+        let Some(hold) = Hold::take(&shared.calls, CallKey::Meter(account.clone())) else {
+            continue;
+        };
+        let read = timed(shared, move || {
+            let _hold = hold;
+            runtime.usage(&id)
+        });
+        if let Timed::Done(Ok(reading)) = read {
             let command = Command::UsageReading(AccountReading {
                 account: account.clone(),
                 reading,
@@ -434,10 +484,16 @@ pub(crate) fn poll_meters(shared: &Shared) -> usize {
                 sent += 1;
             }
         }
-        if !credential_ok {
+        if !credential_ok
+            && let Some(hold) = Hold::take(&shared.calls, CallKey::Meter(account.clone()))
+        {
             let runtime = shared.adapters.runtime.clone();
             let id = account.clone();
-            if let Timed::Done(Ok(ok)) = timed(shared, move || runtime.probe(&id)) {
+            let probed = timed(shared, move || {
+                let _hold = hold;
+                runtime.probe(&id)
+            });
+            if let Timed::Done(Ok(ok)) = probed {
                 let command = Command::CredentialProbe {
                     subject: ProbeSubject::Account(account),
                     ok,

@@ -7,9 +7,9 @@ fast_check_seconds = 240
 longest_function_lines = 120
 
 [crates.adapters]
-lines = 1
-branches = 0
-public = 0
+lines = 3867
+branches = 287
+public = 115
 
 [crates.agents]
 lines = 813
@@ -17,29 +17,29 @@ branches = 87
 public = 47
 
 [crates.api]
-lines = 1
-branches = 0
-public = 0
+lines = 7802
+branches = 614
+public = 277
 
 [crates.cli]
-lines = 392
-branches = 60
-public = 0
+lines = 3429
+branches = 298
+public = 87
 
 [crates.config]
-lines = 2757
-branches = 291
-public = 108
+lines = 2808
+branches = 297
+public = 109
 
 [crates.core]
-lines = 13099
-branches = 1115
+lines = 13098
+branches = 1114
 public = 517
 
 [crates.engine]
-lines = 3602
-branches = 201
-public = 98
+lines = 3868
+branches = 214
+public = 100
 
 [crates.onefile]
 lines = 57
@@ -47,9 +47,9 @@ branches = 5
 public = 0
 
 [crates.runner]
-lines = 1
-branches = 0
-public = 0
+lines = 3996
+branches = 346
+public = 44
 
 [crates.setup]
 lines = 7633
@@ -62,22 +62,22 @@ branches = 19
 public = 0
 
 [crates.store]
-lines = 4325
-branches = 238
-public = 84
+lines = 4403
+branches = 244
+public = 85
 
 [crates.testkit]
-lines = 3989
-branches = 234
+lines = 4043
+branches = 237
 public = 148
 
 [crates.wire]
-lines = 1745
-branches = 139
+lines = 1751
+branches = 141
 public = 45
 
 [crates.xtask]
-lines = 2253
-branches = 371
+lines = 2258
+branches = 372
 public = 22
 

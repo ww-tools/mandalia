@@ -1,0 +1,10 @@
+home (version VERSION)
+Settings fingerprint: (differs by computer)
+New work: starting by itself
+Waiting: 2
+Being built: 0
+Being checked: 0
+Ready for you: 0
+Done today: 0
+Needs you: 0
+Workers busy: 0 of 0

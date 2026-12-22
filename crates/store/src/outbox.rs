@@ -50,6 +50,10 @@ impl Store {
     /// Records the result of an effect. True the first time; false when a result was
     /// already recorded (or the effect is not in the outbox), which changes nothing.
     pub fn mark_done(&mut self, id: EffectId, result: &EffectResult) -> Result<bool> {
+        #[cfg(any(test, feature = "test-hooks"))]
+        if self.fail_record {
+            return Err(StoreError::Db("a failure made on purpose".to_string()));
+        }
         let tx = self.conn.transaction()?;
         let text: Option<String> = tx
             .query_row("SELECT body FROM outbox WHERE id = ?1", [key(id)], |r| {

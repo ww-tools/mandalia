@@ -808,8 +808,9 @@ auto_deploy = AUTO
         let p = w.gated_project("app", "APP");
         let r = w.runner("r1", 4);
         let t = mid_attempt(&mut w, &p, &r, "has commits");
-        // A second ticket is cancelled before its builder committed anything.
-        let bare = w.ticket(&p, "no commits");
+        // A second ticket is cancelled while its builder runs: nothing was reported, so only
+        // the folder itself knows whether it holds commits.
+        let bare = w.ticket(&p, "nothing reported");
         let lease = w.next_work(&r);
         assert_eq!(lease.ticket.as_ref(), Some(&bare));
         w.send(Command::CancelTicket { ticket: t.clone() });
@@ -828,11 +829,11 @@ auto_deploy = AUTO
         tick_at(&mut w, Span::from_minutes(10));
         let mut found = removals(&w);
         found.sort();
-        let mut expected = vec![(t.clone(), true), (bare, false)];
+        let mut expected = vec![(t.clone(), true), (bare, true)];
         expected.sort();
         assert_eq!(
             found, expected,
-            "salvage only where commits were not handed over"
+            "every unfinished folder is looked through for commits"
         );
         w.ticks(3);
         assert_eq!(removals(&w).len(), 2, "one removal each");

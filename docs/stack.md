@@ -52,6 +52,7 @@ A date that has passed stops a release until someone has looked.
 | What | Version | Who supports it | Supported until | We look again by | Why we use it |
 |---|---|---|---|---|---|
 | [container-engine](https://docs.docker.com/reference/api/engine/) | `Engine API 1.45 or newer, read from GET /version; tested on 29.x; a warning below 29` | Kept up to date by whoever provides it. We do not hold it back. | no date published | 2027-03-31 | The person's own container engine runs the work; we read its version and warn when it is old. |
+| [base-image](https://hub.docker.com/_/buildpack-deps) | `buildpack-deps:trixie-scm` | Its makers promise long-term support. | 2028-08-09 | 2028-02-01 | What the kernel and every step run in: Debian 13 with git and a shell; Debian's security team supports it until 2028-08-09. |
 
 ### Interface
 

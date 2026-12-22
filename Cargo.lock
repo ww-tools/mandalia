@@ -5,6 +5,15 @@ version = 4
 [[package]]
 name = "adapters"
 version = "0.4.0"
+dependencies = [
+ "agents",
+ "domain",
+ "engine",
+ "proptest",
+ "serde",
+ "serde_json",
+ "wire",
+]
 
 [[package]]
 name = "agents"
@@ -18,6 +27,19 @@ dependencies = [
 [[package]]
 name = "api"
 version = "0.4.0"
+dependencies = [
+ "agents",
+ "config",
+ "domain",
+ "engine",
+ "getrandom 0.4.4",
+ "proptest",
+ "serde",
+ "serde_json",
+ "setup",
+ "store",
+ "wire",
+]
 
 [[package]]
 name = "asn1-rs"
@@ -235,9 +257,17 @@ dependencies = [
 name = "cli"
 version = "0.4.0"
 dependencies = [
+ "adapters",
  "agents",
+ "api",
+ "config",
+ "domain",
+ "engine",
+ "runner",
  "serde_json",
  "setup",
+ "store",
+ "wire",
 ]
 
 [[package]]
@@ -578,6 +608,16 @@ name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
+name = "e2e"
+version = "0.4.0"
+dependencies = [
+ "domain",
+ "serde_json",
+ "store",
+ "wire",
+]
 
 [[package]]
 name = "engine"
@@ -2055,6 +2095,16 @@ dependencies = [
 [[package]]
 name = "runner"
 version = "0.4.0"
+dependencies = [
+ "adapters",
+ "agents",
+ "domain",
+ "engine",
+ "proptest",
+ "serde",
+ "serde_json",
+ "wire",
+]
 
 [[package]]
 name = "rusqlite"

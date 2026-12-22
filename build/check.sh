@@ -96,7 +96,8 @@ case "${1:-full}" in
     ;;
   e2e)
     stage "container end-to-end"
-    if [ -f build/e2e.sh ]; then sh build/e2e.sh; else echo "no end-to-end stage yet"; fi
+    # In place of this shell: a signal to the container then reaches the stage, which cleans up.
+    exec sh build/e2e.sh
     ;;
   *) echo "unknown stage $1" >&2; exit 2 ;;
 esac

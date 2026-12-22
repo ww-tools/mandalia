@@ -447,11 +447,13 @@ impl Tree {
         ] {
             add(fixed.to_string());
         }
-        for dir in list(&root.join("crates")) {
-            add(format!("crates/{dir}/Cargo.toml"));
-            add(format!("crates/{dir}/Cargo.lock"));
-            for source in rust_sources(&root.join("crates").join(&dir).join("src")) {
-                add(format!("crates/{dir}/src/{source}"));
+        for top in MEMBER_FOLDERS {
+            for dir in list(&root.join(top)) {
+                add(format!("{top}/{dir}/Cargo.toml"));
+                add(format!("{top}/{dir}/Cargo.lock"));
+                for source in rust_sources(&root.join(top).join(&dir).join("src")) {
+                    add(format!("{top}/{dir}/src/{source}"));
+                }
             }
         }
         for name in list(&root.join("build")) {
@@ -609,6 +611,17 @@ fn collect_deps(manifest: &toml::Table, workspace: &toml::Table, base: &str, out
     }
 }
 
+/// The folders a workspace member may sit in: the crates of the product, and the test crates.
+const MEMBER_FOLDERS: [&str; 2] = ["crates", "tests"];
+
+/// The name of the folder below one of [`MEMBER_FOLDERS`], when `path` is such a folder.
+fn member_name(path: &str) -> Option<&str> {
+    MEMBER_FOLDERS
+        .iter()
+        .find_map(|top| path.strip_prefix(top)?.strip_prefix('/'))
+        .filter(|rest| !rest.is_empty() && !rest.contains('/') && *rest != "..")
+}
+
 fn manifests(tree: &Tree, problems: &mut Vec<String>) -> Vec<Manifest> {
     let workspace: toml::Table = tree
         .get("Cargo.toml")
@@ -624,8 +637,8 @@ fn manifests(tree: &Tree, problems: &mut Vec<String>) -> Vec<Manifest> {
     let mut found = Vec::new();
     for (path, body) in &tree.files {
         let Some(dir) = path
-            .strip_prefix("crates/")
-            .and_then(|p| p.strip_suffix("/Cargo.toml"))
+            .strip_suffix("/Cargo.toml")
+            .filter(|dir| member_name(dir).is_some())
         else {
             continue;
         };
@@ -642,7 +655,7 @@ fn manifests(tree: &Tree, problems: &mut Vec<String>) -> Vec<Manifest> {
             .map(|p| text(p, "name"))
             .unwrap_or_default();
         let mut deps = Vec::new();
-        collect_deps(&parsed, &workspace, &format!("crates/{dir}"), &mut deps);
+        collect_deps(&parsed, &workspace, dir, &mut deps);
         found.push(Manifest {
             dir: dir.to_string(),
             name,
@@ -675,18 +688,17 @@ fn check_cargo_setup(tree: &Tree, problems: &mut Vec<String>) {
                 .and_then(|w| w.get("members")),
         );
         for member in members {
-            let inside = member
-                .strip_prefix("crates/")
-                .is_some_and(|rest| !rest.is_empty() && !rest.contains('/') && rest != "..");
-            if !inside {
+            if member_name(&member).is_none() {
                 problems.push(format!(
-                    "workspace member `{member}` is outside the crates folder, where the stack check does not read its dependencies"
+                    "workspace member `{member}` is outside the crates and tests folders, where the stack check does not read its dependencies"
                 ));
             }
         }
     }
     for (path, body) in &tree.files {
-        if path.starts_with("crates/")
+        if MEMBER_FOLDERS
+            .iter()
+            .any(|top| path.starts_with(&format!("{top}/")))
             && path.ends_with("/Cargo.toml")
             && let Ok(table) = body.parse::<toml::Table>()
         {
@@ -715,10 +727,7 @@ fn entries_of<'a>(table: &'a Table, kind: &str) -> BTreeMap<&'a str, &'a Entry> 
 fn check_crates(table: &Table, manifests: &[Manifest], problems: &mut Vec<String>) {
     let listed = entries_of(table, "crate");
     let ours: BTreeSet<&str> = manifests.iter().map(|m| m.name.as_str()).collect();
-    let dirs: BTreeSet<String> = manifests
-        .iter()
-        .map(|m| format!("crates/{}", m.dir))
-        .collect();
+    let dirs: BTreeSet<String> = manifests.iter().map(|m| m.dir.clone()).collect();
     let mut used: BTreeSet<&str> = BTreeSet::new();
     let mut missing: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for entry in listed.values() {
@@ -888,7 +897,7 @@ fn check_cargo_lock(
     let listed = entries_of(table, "crate");
     let mut parsed: BTreeMap<String, Option<Vec<LockPackage>>> = BTreeMap::new();
     for m in manifests {
-        let own = format!("crates/{}/Cargo.lock", m.dir);
+        let own = format!("{}/Cargo.lock", m.dir);
         let path = if tree.get(&own).is_some() {
             own
         } else {
@@ -2116,6 +2125,12 @@ mod tests {
             "members = [\"crates/api\", \"crates/store\", \"tools/sneaky\"]",
         );
         assert!(says(&problems(&tree), "`tools/sneaky`"));
+        let tests = edited(
+            "Cargo.toml",
+            "members = [\"crates/api\", \"crates/store\"]",
+            "members = [\"crates/api\", \"crates/store\", \"tests/e2e\"]",
+        );
+        assert!(!says(&problems(&tests), "`tests/e2e`"));
     }
 
     #[test]

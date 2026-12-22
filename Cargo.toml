@@ -15,6 +15,7 @@ members = [
   "crates/testkit",
   "crates/wire",
   "crates/xtask",
+  "tests/e2e",
 ]
 # One file that carries the programs. It is built last, from their outputs.
 exclude = ["crates/onefile"]

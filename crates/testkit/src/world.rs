@@ -318,7 +318,12 @@ impl World {
             "{}",
             self.context("a result was applied for an effect that is not marked applied")
         );
-        let calls = lock(&self.universe).calls.len();
+        // The polls of the forge and the meters are not actions, so they are not counted.
+        let calls = lock(&self.universe)
+            .calls
+            .iter()
+            .filter(|c| !is_reading(c))
+            .count();
         assert!(
             calls + self.skipped_effects() >= applied.len(),
             "{}",
@@ -362,7 +367,7 @@ impl World {
             .collect()
     }
 
-    /// Effects the engine did not carry out, because their ticket was cancelled first: their
+    /// Effects the engine did not carry out, because their ticket was closed first: their
     /// result was applied without a call to the world.
     fn skipped_effects(&self) -> usize {
         self.events_of("effect.done")
@@ -370,7 +375,7 @@ impl World {
             .filter(|e| {
                 e.payload
                     .to_string()
-                    .contains("was cancelled before this was carried out")
+                    .contains("before this was carried out")
             })
             .count()
     }
@@ -854,6 +859,13 @@ impl World {
     }
 }
 
+/// A call that only reads (where `main` is, a meter): it carries out no action.
+fn is_reading(call: &str) -> bool {
+    ["main ", "usage ", "probe "]
+        .iter()
+        .any(|p| call.starts_with(p))
+}
+
 /// A manifest with the three gates of `GATES`.
 pub fn gated_manifest(key: &str) -> Manifest {
     let mut manifest = Manifest::default_for(&ProjectKey::parse(key).expect("a key"));
@@ -896,6 +908,7 @@ fn describe(command: &Command) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use domain::state::{Changes, Entity, EntityRef};
 
     #[test]
     fn a_world_starts_registers_its_runner_and_checks_itself() {
@@ -906,6 +919,58 @@ mod tests {
         world.tick();
         world.check_when_quiet();
         assert!(world.steps > 3);
+    }
+
+    /// enforces: INV7
+    #[test]
+    #[should_panic(expected = "no adapter was asked to perform")]
+    fn a_result_applied_with_no_call_for_it_is_caught_even_though_the_forge_is_polled() {
+        let mut world = World::new(3);
+        let project = world.gated_project("app", "APP");
+        world.ticket(&project, "make it work");
+        world.converge(60);
+        // Forget every call but the polls and the meters: the applied results now stand alone.
+        lock(&world.universe).calls.retain(|c| is_reading(c));
+        assert!(
+            !lock(&world.universe).calls.is_empty(),
+            "the forge was polled"
+        );
+        world.check_when_quiet();
+    }
+
+    /// A ticket written as finished with nothing merged: invariant 5 is broken, behind the
+    /// back of the rules, and the next step of the world has to notice.
+    /// enforces: INV5
+    #[test]
+    #[should_panic(expected = "invariants broke")]
+    fn a_step_after_which_an_invariant_is_broken_stops_the_run() {
+        let mut world = World::new(4);
+        let project = world.project("app", "APP", false);
+        let ticket = world.ticket(&project, "make it work");
+        world.engine = None;
+        {
+            let mut store = Store::open(
+                &world.root,
+                Options {
+                    durability: Durability::Off,
+                    migrate_at: None,
+                },
+            )
+            .expect("the store opens");
+            let mut state = store.load().expect("the state loads");
+            let mut broken = state.ticket(&ticket).expect("the ticket").clone();
+            broken.state = TicketState::Done;
+            state.restore(Entity::Ticket(Box::new(broken)));
+            let changes = Changes {
+                touched: vec![EntityRef::Ticket(ticket)],
+                ..Changes::default()
+            };
+            store
+                .persist(&changes, &state, None, None)
+                .expect("it is written");
+        }
+        world.start_engine();
+        world.tick_now();
     }
 
     #[test]

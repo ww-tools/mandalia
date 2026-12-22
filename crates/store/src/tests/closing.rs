@@ -219,3 +219,71 @@ fn backups_are_ordered_by_a_counter_so_a_clock_that_goes_back_changes_nothing() 
     drop(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_backup_made_after_an_older_one_was_put_back_is_still_the_newest() {
+    let root = temp_root("backup-restore-number");
+    let w = World::new(&root);
+    let at = |n: i64| Time::from_millis(1_800_000_000_000).plus(Span::from_days(n));
+    let first = w.store.backup("scheduled", at(1)).unwrap();
+    w.store.backup("scheduled", at(2)).unwrap();
+    w.store.backup("scheduled", at(3)).unwrap();
+    drop(w);
+    // An upgrade is rolled back: the records are replaced by the first copy, in the same root.
+    let layout = crate::store::Layout::new(&root);
+    for suffix in ["", "-wal", "-shm"] {
+        let mut path = layout.db_file.clone().into_os_string();
+        path.push(suffix);
+        let _ = std::fs::remove_file(path);
+    }
+    crate::backup::restore(&layout.backups, &first.name, &root).unwrap();
+    let w = World::new(&root);
+    let newest = w.store.backup("scheduled", at(4)).unwrap();
+    assert_eq!(newest.number, 4, "numbers already used are not used again");
+    w.store.prune_backups(1).unwrap();
+    let left: Vec<String> = w
+        .store
+        .backups()
+        .unwrap()
+        .into_iter()
+        .map(|i| i.name)
+        .collect();
+    assert_eq!(left, vec![newest.name], "the one just made is the one kept");
+    drop(w);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_effect_made_to_wait_its_turn_is_not_counted_as_a_try() {
+    let root = temp_root("defer");
+    let mut w = World::new(&root);
+    let project = w.project("app", "APP");
+    let runner = w.runner("r-1", 3);
+    w.ticket(&project, "request");
+    let effect = loop {
+        w.tick_once();
+        for a in w.claim(&runner) {
+            let report = w.report_for(&a.work, domain::time::Money::ZERO, 0);
+            w.send(Command::RunnerReport {
+                runner: runner.clone(),
+                attempt: a.attempt,
+                report: Box::new(report),
+            });
+        }
+        if let Some(effect) = w.store.claim_next(w.now).unwrap() {
+            break effect;
+        }
+    };
+    let later = w.now.plus(Span::from_minutes(5));
+    assert!(w.store.defer(effect.id, later).unwrap());
+    while let Some(other) = w.store.claim_next(w.now).unwrap() {
+        assert_ne!(other.id, effect.id, "it waits for its time");
+    }
+    let again = w.store.claim_next(later).unwrap().unwrap();
+    assert_eq!(
+        (again.id, again.tries, again.next_try),
+        (effect.id, effect.tries, later)
+    );
+    drop(w);
+    let _ = std::fs::remove_dir_all(&root);
+}

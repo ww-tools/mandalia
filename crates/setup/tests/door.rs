@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 /// Sends raw bytes and returns the first line of the answer.
 fn status_line(port: u16, request: &[u8]) -> String {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    // Longer than the five seconds the door holds a request while no wizard is plugged in.
     stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(15)))
         .unwrap();
     stream.write_all(request).unwrap();
     let mut seen = Vec::new();

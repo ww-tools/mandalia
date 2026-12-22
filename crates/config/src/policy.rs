@@ -65,6 +65,15 @@ pub const MAPPED: &[(&str, &str)] = &[
     ("profiles.reviewer.timeout", "profiles.timeout_minutes"),
     ("runner.labels", "runner.builtin.labels"),
     ("runner.capacity", "runner.builtin.capacity"),
+    (
+        "timeouts.no_progress_agent",
+        "timeouts.agent_silence_seconds",
+    ),
+    (
+        "timeouts.no_progress_command",
+        "timeouts.command_silence_seconds",
+    ),
+    ("workspace_grace", "timeouts.workspace_grace_seconds"),
     ("retention.spend", "retention.spend_days"),
     ("retention.verdicts", "retention.verdicts_days"),
     ("retention.gate_results", "retention.gate_results_days"),
@@ -83,8 +92,6 @@ pub const CONSTANTS: &[(&str, &str)] = &[
     ),
     ("timeouts.lease_ttl", TIMING),
     ("timeouts.heartbeat", TIMING),
-    ("timeouts.no_progress_agent", TIMING),
-    ("timeouts.no_progress_command", TIMING),
     ("timeouts.gate", TIMING),
     ("timeouts.question_wait", TIMING),
     ("timeouts.incident_wait", TIMING),
@@ -115,7 +122,6 @@ pub const CONSTANTS: &[(&str, &str)] = &[
     ("flake_sightings", SCOPE),
     ("flake_window", SCOPE),
     ("finding_class_window", SCOPE),
-    ("workspace_grace", SCOPE),
     ("cancel_grace_ticks", SCOPE),
     ("diagnosis_retries", SCOPE),
     ("unhealthy_checks", SCOPE),
@@ -182,12 +188,31 @@ fn fill(config: &Config, policy: &mut Policy) -> Result<(), Problem> {
         .labels
         .clone_from(&config.runner.builtin.labels);
     policy.runner.capacity = config.runner.builtin.capacity;
+    let t = &config.timeouts;
+    policy.timeouts.no_progress_agent = Span::from_secs(i64::from(t.agent_silence_seconds));
+    policy.timeouts.no_progress_command = Span::from_secs(i64::from(t.command_silence_seconds));
+    policy.workspace_grace = Span::from_secs(i64::from(t.workspace_grace_seconds));
     let r = &config.retention;
     policy.retention.spend = days(r.spend_days);
     policy.retention.verdicts = days(r.verdicts_days);
     policy.retention.gate_results = days(r.gate_results_days);
     policy.retention.eval_cases = days(r.eval_cases_days);
     Ok(())
+}
+
+/// The key of `config.toml` a person would change for a problem with a field of the policy.
+/// The policy's own names differ from the file's in a few places.
+fn file_key(field: &str) -> String {
+    let same_effort = field
+        .strip_prefix("profiles.")
+        .and_then(|f| f.split_once('.'));
+    match same_effort {
+        Some((effort, "timeout")) => format!("profiles.{effort}.timeout_minutes"),
+        _ => MAPPED
+            .iter()
+            .find(|(f, _)| *f == field && !f.starts_with("profiles."))
+            .map_or_else(|| field.to_string(), |(_, key)| (*key).to_string()),
+    }
 }
 
 /// The policy the settings ask for: the spec's fixed numbers, and a setting where there is one.
@@ -199,7 +224,7 @@ pub fn policy_of(config: &Config) -> Result<Policy, Vec<Problem>> {
     let problems: Vec<Problem> = policy
         .validate()
         .into_iter()
-        .map(|p| Problem::new(p.path, p.message))
+        .map(|p| Problem::new(file_key(&p.path), p.message))
         .collect();
     if problems.is_empty() {
         Ok(policy)
@@ -423,6 +448,18 @@ mod tests {
                 vec![set("runner.builtin.capacity", json!(3))],
             ),
             (
+                "timeouts.no_progress_agent",
+                vec![set("timeouts.agent_silence_seconds", json!(30))],
+            ),
+            (
+                "timeouts.no_progress_command",
+                vec![set("timeouts.command_silence_seconds", json!(40))],
+            ),
+            (
+                "workspace_grace",
+                vec![set("timeouts.workspace_grace_seconds", json!(5))],
+            ),
+            (
                 "retention.spend",
                 vec![set("retention.spend_days", json!(100))],
             ),
@@ -486,7 +523,7 @@ mod tests {
         config.retention.spend_days = 3;
         let problems = policy_of(&config).unwrap_err();
         assert_eq!(problems.len(), 1);
-        assert_eq!(problems[0].path, "retention.spend");
+        assert_eq!(problems[0].path, "retention.spend_days");
         let mut config = Config::defaults();
         config.budget.self_work_sprint_until = Some("soon".to_string());
         assert_eq!(
@@ -499,6 +536,24 @@ mod tests {
             policy_of(&config).unwrap_err()[0].path,
             "profiles.small.account"
         );
+    }
+
+    #[test]
+    fn a_refused_setting_is_named_by_a_key_that_exists_in_the_file() {
+        let mut config = Config::defaults();
+        config.retention.spend_days = 3;
+        config.profiles.get_mut("small").unwrap().timeout_minutes = 0;
+        config.runner.builtin.capacity = 0;
+        let problems = policy_of(&config).unwrap_err();
+        assert!(!problems.is_empty());
+        for p in problems {
+            let key = if p.path.starts_with("profiles.") {
+                p.path.replacen("small.", "", 1)
+            } else {
+                p.path.clone()
+            };
+            assert!(def_of(&key).is_some() || def_of(&p.path).is_some(), "{p}");
+        }
     }
 
     #[test]

@@ -398,9 +398,11 @@ impl Core {
 
     /// True when the connection may be asked now: it is not in an outage, or its wait is over.
     pub fn may_ask(&self, forge: &ForgeId, now: Time) -> bool {
+        let longest = self.state.policy().backoff.cap;
         self.outages
             .get(&Some(forge.clone()))
-            .is_none_or(|o| o.retry_at <= now)
+            // A wait longer than any that is ever set means the clock was set back.
+            .is_none_or(|o| o.retry_at <= now || o.retry_at.since(now) > longest)
     }
 
     /// A call to a connection (`None` is this computer) got no answer. `tries` is how many times
@@ -557,14 +559,14 @@ impl Core {
         }))
     }
 
-    /// Why an effect must not be carried out any more, when its ticket was cancelled after the
-    /// effect was queued: a merge would move `main` for a change the person called off, and a
-    /// retried "open" would leave a change request open for good after its "close" had run
-    /// (invariant 9).
+    /// Why an effect must not be carried out any more, when its ticket was cancelled or finished
+    /// after the effect was queued: a merge would move `main` for a change the person called off,
+    /// and a retried "open" would leave a change request open for good, after its "close" had run
+    /// or after the change was already merged (invariant 9).
     fn unwanted(&self, kind: &EffectKind) -> Option<String> {
-        let ticket = match kind {
-            EffectKind::ForgeMerge(request) => request.ticket(),
-            EffectKind::ForgeOpenChange { ticket, .. } => ticket,
+        let (ticket, opens) = match kind {
+            EffectKind::ForgeMerge(request) => (request.ticket(), false),
+            EffectKind::ForgeOpenChange { ticket, .. } => (ticket, true),
             EffectKind::ForgeCloseChange { .. }
             | EffectKind::ForgePostStatus { .. }
             | EffectKind::WorkspaceRemove { .. }
@@ -572,11 +574,14 @@ impl Core {
             | EffectKind::ServiceStop { .. }
             | EffectKind::ModuleEvent { .. } => return None,
         };
-        let cancelled = self
-            .state
-            .ticket(ticket)
-            .is_some_and(|t| t.state == TicketState::Cancelled);
-        cancelled.then(|| format!("{ticket} was cancelled before this was carried out"))
+        let how = match self.state.ticket(ticket)?.state {
+            TicketState::Cancelled => "cancelled",
+            TicketState::Done if opens => "finished",
+            TicketState::Done | TicketState::Open | TicketState::Active | TicketState::Parked => {
+                return None;
+            }
+        };
+        Some(format!("{ticket} was {how} before this was carried out"))
     }
 
     /// Start-up: the results recorded before the last stop are applied, and a quick check
@@ -659,10 +664,27 @@ impl Core {
         }
     }
 
+    /// Takes the backup settings; the next backup is counted from the last one.
+    pub fn set_backups(&mut self, every: Span, kept: usize) {
+        let Some(house) = self.house.as_mut() else {
+            return;
+        };
+        let was = std::mem::replace(&mut house.backup_every, every);
+        house.backups_kept = kept;
+        if was != every {
+            self.due.backup = self.due.backup.map(|due| due.minus(was).plus(every));
+        }
+    }
+
     fn housekeeping(&mut self, at: Time) -> std::result::Result<(), String> {
         let Some(h) = self.house else {
             return Ok(());
         };
+        // A clock that was set back must not put a job further off than one period.
+        let within = |due: Option<Time>, period: Span| due.map(|t| t.min(at.plus(period)));
+        self.due.prune = within(self.due.prune, h.prune_every);
+        self.due.keys = within(self.due.keys, Span::from_days(1));
+        self.due.backup = within(self.due.backup, h.backup_every);
         let mut failed = Vec::new();
         if is_due(self.due.prune, at) {
             self.due.prune = Some(at.plus(h.prune_every));

@@ -497,7 +497,7 @@ fn r10_cancelled_mid_attempt_their_workspaces_go_after_the_grace_period_and_comm
     );
     let project = world.gated_project("app", "APP");
     // One ticket has committed and its verify step is running; the other was cancelled while
-    // its builder had written nothing.
+    // its builder had written nothing, which the kernel cannot know without looking.
     let with_commits = world.ticket(&project, "has commits");
     let verify = world.next_of(StepKind::Verify);
     assert_eq!(verify.ticket.as_ref(), Some(&with_commits));
@@ -528,9 +528,12 @@ fn r10_cancelled_mid_attempt_their_workspaces_go_after_the_grace_period_and_comm
     world.settle();
     let mut removed = lock(&world.universe).removed.clone();
     removed.sort();
-    let mut expected = vec![(with_commits.clone(), true), (bare.clone(), false)];
+    let mut expected = vec![(with_commits.clone(), true), (bare.clone(), true)];
     expected.sort();
-    assert_eq!(removed, expected, "salvage only where there are commits");
+    assert_eq!(
+        removed, expected,
+        "every unfinished folder is looked through"
+    );
     let u = lock(&world.universe);
     assert!(
         u.salvage.contains_key(&with_commits),

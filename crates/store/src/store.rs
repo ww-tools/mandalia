@@ -72,6 +72,8 @@ pub struct Store {
     pub(crate) version: u32,
     /// Test hook: the statement of the next `persist` at which a write fails.
     pub(crate) fail_at: Option<usize>,
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(crate) fail_record: bool,
     pub(crate) statements: usize,
 }
 
@@ -148,6 +150,8 @@ impl Store {
             blobs,
             version: found,
             fail_at: None,
+            #[cfg(any(test, feature = "test-hooks"))]
+            fail_record: false,
             statements: 0,
         };
         if found < known {
@@ -204,6 +208,12 @@ impl Store {
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn fail_at_statement(&mut self, n: Option<usize>) {
         self.fail_at = n;
+    }
+
+    /// Makes recording the result of an effect fail, as a full disk would, until turned off.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn fail_recording_results(&mut self, fail: bool) {
+        self.fail_record = fail;
     }
 
     /// How many statements the last `persist` ran, for sweeping `fail_at_statement`.

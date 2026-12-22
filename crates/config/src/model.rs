@@ -117,6 +117,20 @@ pub struct Builtin {
     pub labels: Vec<String>,
     pub capacity: u32,
     pub engine_socket: String,
+    /// The id of the image a step runs in; set by whatever started the program.
+    pub step_image: Option<String>,
+    /// The name of the volume that holds the data folder, when it is one.
+    pub data_volume: Option<String>,
+    /// The folder of scripts for the practice account.
+    pub scripts: Option<String>,
+}
+
+/// How long the program waits before it gives up on something.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Timeouts {
+    pub agent_silence_seconds: u32,
+    pub command_silence_seconds: u32,
+    pub workspace_grace_seconds: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -178,4 +192,5 @@ pub struct Config {
     pub backup: Backup,
     pub retention: Retention,
     pub modules: Modules,
+    pub timeouts: Timeouts,
 }
