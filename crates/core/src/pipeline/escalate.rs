@@ -7,9 +7,9 @@
 use super::{
     Facts, agent_spec, append, close_done, current_profile, fail_step, merge, succeed_step,
 };
+use crate::apply::request_ticket;
 use crate::apply::runs::cancel_run;
 use crate::apply::tickets::{Created, cancel, create_ticket, park_ticket};
-use crate::command::NewTicket;
 use crate::escalation::{NextMove, after_work_failure};
 use crate::model::effect::EffectKind;
 use crate::model::event::{Actor, EventKind};
@@ -17,7 +17,7 @@ use crate::model::infra::IncidentKind;
 use crate::model::run::{Step, StepSpec};
 use crate::model::ticket::{TicketKind, TicketState};
 use crate::model::wait::{OnTimeout, WaitSubject};
-use crate::output::{AgentOutput, DiagnoseOutput, DraftRequest, Finding};
+use crate::output::{AgentOutput, Criterion, DiagnoseOutput, DraftRequest, Finding};
 use crate::state::State;
 use crate::time::Time;
 use crate::types::{BlobHash, Profile, Role, StepId, TicketId};
@@ -43,6 +43,11 @@ pub(crate) fn work_failed(
 ) {
     fail_step(state, &step.id);
     merge::leave(state, ticket, now);
+    if let (Some(findings), Some(id)) = (&findings, step.attempts.last())
+        && let Some(attempt) = state.attempt_mut(id)
+    {
+        attempt.findings = findings.clone();
+    }
     if let (Some(findings), Some(t)) = (findings, state.ticket_mut(ticket)) {
         t.rework = findings;
     }
@@ -89,7 +94,22 @@ fn redo_step(state: &mut State, step: &Step, ticket: &TicketId, redo: Redo, now:
         Redo::Same => step.spec.clone(),
         Redo::Implement => restart_spec(state, ticket),
     };
-    append(state, &step.run, spec, profile, Vec::new(), now);
+    let new = append(state, &step.run, spec, profile, Vec::new(), now);
+    if redo == Redo::Same {
+        carry(state, &step.id, new);
+    }
+}
+
+/// A replacement step is told what the one it replaces was refused for.
+fn carry(state: &mut State, old: &StepId, new: Option<StepId>) {
+    let reasons = state
+        .step(old)
+        .and_then(|s| s.attempts.last())
+        .and_then(|id| state.attempt(id))
+        .map(|a| a.refused.clone());
+    if let (Some(reasons), Some(step)) = (reasons, new.and_then(|id| state.step_mut(&id))) {
+        step.carried = reasons;
+    }
 }
 
 /// The first step of the ticket's own pipeline, carrying what the last failure found.
@@ -111,7 +131,7 @@ fn start_diagnosis(state: &mut State, step: &Step, ticket: &TicketId, now: Time)
     if let Some(t) = state.ticket_mut(ticket) {
         t.diagnoses = t.diagnoses.saturating_add(1);
     }
-    append(
+    let new = append(
         state,
         &step.run,
         agent_spec(Role::Diagnose, None, false),
@@ -119,6 +139,9 @@ fn start_diagnosis(state: &mut State, step: &Step, ticket: &TicketId, now: Time)
         Vec::new(),
         now,
     );
+    if matches!(step.agent_role(), Some(Role::Diagnose)) {
+        carry(state, &step.id, new);
+    }
 }
 
 /// A diagnosis that was not valid: it is tried once more, then the ticket parks.
@@ -144,56 +167,23 @@ pub(crate) fn diagnosis_failed(
     );
 }
 
-/// A text a person will read: not empty, short, no code (spec 12 section 4).
-fn plain(text: &str) -> bool {
-    !text.trim().is_empty() && text.chars().count() <= 400 && !text.contains("```")
-}
-
-/// What is wrong with a diagnosis, if anything. A split needs at least two children, each a
-/// valid request that waits only on an earlier one; a rewrite must still have an executable
-/// criterion when the ticket is a change.
+/// What the ticket makes wrong with a diagnosis the rules of its type accept: each part of a
+/// split must be a ticket that can be created.
 fn problems_of(state: &State, ticket: &TicketId, diagnosis: &DiagnoseOutput) -> Vec<String> {
-    let mut out = Vec::new();
     let Some(t) = state.ticket(ticket) else {
         return vec!["the ticket is gone".to_string()];
     };
     match diagnosis {
-        DiagnoseOutput::Rewrite {
-            why,
-            body,
-            criteria,
-        } => {
-            if !plain(why) {
-                out.push("the reason is empty, too long or has code".to_string());
-            }
-            if body.trim().is_empty() {
-                out.push("a rewrite needs a new body".to_string());
-            }
-            let change = matches!(t.kind, TicketKind::Change);
-            if change && !criteria.iter().any(|c| c.machine_checked()) {
-                out.push("a rewritten change needs a command or test criterion".to_string());
-            }
-        }
-        DiagnoseOutput::Split { why, children } => {
-            if !plain(why) {
-                out.push("the reason is empty, too long or has code".to_string());
-            }
-            if children.len() < 2 {
-                out.push("a split has at least two children".to_string());
-            }
-            for (index, child) in children.iter().enumerate() {
-                out.extend(child_problems(&t.project, index, child));
-            }
-        }
-        DiagnoseOutput::Environment { what: why }
-        | DiagnoseOutput::Cancel { why }
-        | DiagnoseOutput::Park { why, .. } => {
-            if !plain(why) {
-                out.push("the reason is empty, too long or has code".to_string());
-            }
-        }
+        DiagnoseOutput::Split { children, .. } => children
+            .iter()
+            .enumerate()
+            .flat_map(|(index, child)| child_problems(&t.project, index, child))
+            .collect(),
+        DiagnoseOutput::Rewrite { .. }
+        | DiagnoseOutput::Environment { .. }
+        | DiagnoseOutput::Cancel { .. }
+        | DiagnoseOutput::Park { .. } => Vec::new(),
     }
-    out
 }
 
 fn child_problems(
@@ -201,38 +191,11 @@ fn child_problems(
     index: usize,
     child: &DraftRequest,
 ) -> Vec<String> {
-    let mut out: Vec<String> = child_ticket(project, index, child, &[], None)
+    request_ticket(project, child, &[])
         .problems()
         .into_iter()
         .map(|p| format!("child {}: {}: {}", index + 1, p.path, p.message))
-        .collect();
-    if child.after.iter().any(|after| *after >= index) {
-        out.push(format!(
-            "child {} waits on a later or its own request",
-            index + 1
-        ));
-    }
-    out
-}
-
-fn child_ticket(
-    project: &crate::types::ProjectId,
-    _index: usize,
-    child: &DraftRequest,
-    made: &[TicketId],
-    parent: Option<&TicketId>,
-) -> NewTicket {
-    let mut new = NewTicket::change(project.clone(), &child.title, child.criteria.clone());
-    new.body = child.body.clone();
-    new.plain_summary = child.plain_summary.clone();
-    new.profile = child.profile;
-    new.parent = parent.cloned();
-    new.deps = child
-        .after
-        .iter()
-        .filter_map(|after| made.get(*after).cloned())
-        .collect();
-    new
+        .collect()
 }
 
 /// The troubleshooter returned a result: it is checked, and then applied by code.
@@ -265,10 +228,16 @@ pub(crate) fn diagnosis_done(
         now,
     );
     match diagnosis {
-        DiagnoseOutput::Rewrite { body, criteria, .. } => {
+        DiagnoseOutput::Rewrite {
+            body,
+            criteria,
+            effort,
+            why: _,
+        } => {
             if let Some(t) = state.ticket_mut(ticket) {
+                t.plan_profile = effort.or(t.plan_profile);
                 t.body = body;
-                t.criteria = criteria;
+                t.criteria = with_commit_to_fail_on(&t.criteria, criteria);
                 t.rework.clear();
                 t.review_findings.clear();
             }
@@ -287,6 +256,9 @@ pub(crate) fn diagnosis_done(
                 vec![format!("the troubleshooter asks: {}", question.text)],
                 now,
             );
+            if let Some(park) = state.ticket_mut(ticket).and_then(|t| t.park.as_mut()) {
+                park.question = Some(question);
+            }
         }
     }
 }
@@ -308,8 +280,9 @@ fn split(state: &mut State, step: &Step, ticket: &TicketId, children: &[DraftReq
         return;
     };
     let mut made: Vec<TicketId> = Vec::new();
-    for (index, child) in children.iter().enumerate() {
-        let mut new = child_ticket(&parent.project, index, child, &made, Some(ticket));
+    for child in children {
+        let mut new = request_ticket(&parent.project, child, &made);
+        new.parent = Some(ticket.clone());
         new.priority = parent.priority;
         match create_ticket(state, new, now) {
             // A child that duplicates the parent itself would make the parent wait for itself.
@@ -396,6 +369,31 @@ fn hold_until(state: &mut State, step: StepId, deadline: Time) {
         deadline,
         OnTimeout::Requeue,
     );
+}
+
+/// A rewrite may word the test another way, but not drop the commit the factory set for it
+/// to fail on: without it the test would have to fail on the base, where the fault is gone.
+fn with_commit_to_fail_on(old: &[Criterion], mut new: Vec<Criterion>) -> Vec<Criterion> {
+    if let Some(set) = old.iter().find_map(Criterion::fails_on) {
+        for criterion in &mut new {
+            if let Criterion::Test { fails_on, .. } = criterion {
+                *fails_on = Some(set.clone());
+            }
+        }
+    }
+    new
+}
+
+/// Whether a ticket was split and none of its parts is lost: its wait then goes on.
+pub(crate) fn still_split(state: &State, ticket: &TicketId) -> bool {
+    state.ticket(ticket).is_some_and(|t| {
+        !t.children.is_empty()
+            && t.children.iter().all(|c| {
+                state.ticket(c).is_some_and(|c| {
+                    !matches!(c.state, TicketState::Cancelled | TicketState::Parked)
+                })
+            })
+    })
 }
 
 /// Every tick: a split parent parks when a child was cancelled or parked, and is done when

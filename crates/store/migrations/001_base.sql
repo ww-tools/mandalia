@@ -93,6 +93,30 @@ CREATE TABLE accounts (
   body TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE credentials (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  schema INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  subject TEXT
+) STRICT;
+
+CREATE TABLE terms_accepted (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  schema INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  option TEXT
+) STRICT;
+
+CREATE TABLE credential_checks (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  schema INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  refused INTEGER
+) STRICT;
+
 CREATE TABLE waits (
   seq INTEGER PRIMARY KEY,
   id TEXT NOT NULL UNIQUE,
@@ -231,6 +255,22 @@ CREATE TABLE changes (
   verified INTEGER
 ) STRICT;
 
+CREATE TABLE drafts (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  schema INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  project TEXT
+) STRICT;
+
+CREATE TABLE onboardings (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  schema INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  project TEXT
+) STRICT;
+
 -- What was spent, kept for good: the `spend` table above loses rows when the state prunes
 -- them, this one does not, so that totals over a long time stay true.
 CREATE TABLE spend_log (
@@ -240,12 +280,13 @@ CREATE TABLE spend_log (
   ticket TEXT,
   account TEXT,
   profile TEXT,
-  brief_version INTEGER,
+  brief TEXT,
   step_kind TEXT,
   outcome TEXT,
   cost INTEGER NOT NULL,
   tokens_in INTEGER NOT NULL,
-  tokens_out INTEGER NOT NULL
+  tokens_out INTEGER NOT NULL,
+  cost_known INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX spend_log_by_time ON spend_log (at);
 

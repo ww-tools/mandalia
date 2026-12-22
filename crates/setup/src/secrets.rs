@@ -161,7 +161,7 @@ impl<'a> SecretStore<'a> {
 }
 
 /// Reads the value a reference points at. No error repeats a value.
-pub(crate) fn resolve(
+pub fn resolve(
     host: &Host,
     reference: &SecretRef,
     store: &SecretStore<'_>,

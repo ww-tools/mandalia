@@ -3,8 +3,8 @@
 
 use super::attempts::abort_attempt;
 use super::{Handled, refuse};
-use crate::command::{RefusalCode, Reply};
-use crate::manifest::{PipelineDef, StepKind};
+use crate::command::{PROBE_COMMANDS, RefusalCode, Reply};
+use crate::manifest::{Env, PipelineDef, StepKind};
 use crate::model::event::{Actor, EventKind};
 use crate::model::infra::Artifact;
 use crate::model::run::{Run, RunState, Step, StepSpec, StepState, Trigger};
@@ -14,8 +14,8 @@ use crate::pipeline;
 use crate::state::State;
 use crate::time::{Span, Time};
 use crate::types::{
-    BlobHash, GateStage, Network, PipelineRef, Profile, ProjectId, Role, RunId, StepId, StepName,
-    TicketId,
+    BlobHash, CommitSha, GateStage, Network, PipelineRef, Profile, ProjectId, Role, RunId, StepId,
+    StepName, TicketId,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -43,6 +43,46 @@ impl NewStep {
             timeout: None,
             profile,
         })
+    }
+}
+
+/// The one way to probe: a step for a run of a project (no ticket), to be given to
+/// [`append_step`]. When it has succeeded its `probed` holds an answer for every command.
+/// `None` when there is nothing to run or too much (see [`PROBE_COMMANDS`]).
+pub(crate) fn probe_step(at: CommitSha, env: Env, checks: Vec<String>) -> Option<NewStep> {
+    // The setup is the project's own and is run whole; only the checks are counted.
+    if env.setup.len() + checks.len() == 0 || checks.len() > PROBE_COMMANDS {
+        return None;
+    }
+    let spec = StepSpec::Probe { at, env, checks };
+    NewStep::new("probe", spec, Profile::Standard)
+}
+
+/// A run that does nothing but probe, on the project's main branch as it is now.
+pub(super) fn start_probe_run(
+    state: &mut State,
+    project: &ProjectId,
+    env: Env,
+    checks: Vec<String>,
+    now: Time,
+) -> Handled {
+    let Some(p) = state.active_project(project) else {
+        return refuse(RefusalCode::UnknownProject, format!("no project {project}"));
+    };
+    let Some(at) = p.main.clone() else {
+        return refuse(RefusalCode::WrongState, "the project has no saved code yet");
+    };
+    let Some(step) = probe_step(at, env, checks) else {
+        return refuse(
+            RefusalCode::InvalidRequest,
+            format!("name between 1 and {PROBE_COMMANDS} commands"),
+        );
+    };
+    let pipeline = PipelineRef::parse("probe").ok();
+    let run = pipeline.and_then(|p| new_run(state, project, p, None, Trigger::Manual, now));
+    match run.filter(|run| append_step(state, run, step, now).is_some()) {
+        Some(run) => Ok(Reply::RunStarted(run)),
+        None => refuse(RefusalCode::Inconsistent, "the run could not be made"),
     }
 }
 
@@ -92,6 +132,16 @@ fn limits_of(
             own.unwrap_or_else(|| gate_time(&[GateStage::Merge])),
             p.timeouts.no_progress_command,
         ),
+        StepSpec::Probe { env, checks, .. } => {
+            // Every command may take the longest a gate may; one more for making ready.
+            let containers = env.setup.len() + checks.len() + 1;
+            let most = (0..containers).fold(Span::ZERO, |sum, _| sum.plus(p.timeouts.gate));
+            (
+                p.weights.command,
+                own.unwrap_or(most),
+                p.timeouts.no_progress_command,
+            )
+        }
         StepSpec::Approval { .. } | StepSpec::Publish { .. } => {
             (0, p.timeouts.approval_wait, p.timeouts.approval_wait)
         }
@@ -140,6 +190,8 @@ pub(crate) fn append_step(
             inputs: new.inputs,
             summary: String::new(),
             handed_back: Vec::new(),
+            probed: Vec::new(),
+            carried: Vec::new(),
         },
     );
     if let Some(run) = state.run_mut(run_id) {
@@ -237,7 +289,7 @@ pub(crate) fn refresh_ready(state: &mut State, run_id: &RunId) {
     }
 }
 
-fn new_run(
+pub(super) fn new_run(
     state: &mut State,
     project: &ProjectId,
     pipeline: PipelineRef,
@@ -317,7 +369,7 @@ pub(super) fn start_project_run(
     pipeline: &PipelineRef,
     now: Time,
 ) -> Handled {
-    let Some(p) = state.project(project) else {
+    let Some(p) = state.active_project(project) else {
         return refuse(RefusalCode::UnknownProject, format!("no project {project}"));
     };
     let PipelineRef::Custom(id) = pipeline else {
@@ -463,6 +515,7 @@ pub(crate) fn set_run_terminal(state: &mut State, run_id: &RunId, to: RunState, 
         Actor::Kernel,
         now,
     );
+    super::drafts::run_ended(state, run_id, now);
 }
 
 /// Stops a run: running attempts are told to stop, the steps are cancelled, its waits end.

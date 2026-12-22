@@ -68,3 +68,17 @@ describe('the schedule list', () => {
     expect(within(alert).getByRole('button')).toBeInTheDocument();
   });
 });
+
+describe('"Try again" on a schedule', () => {
+  it('U4 does the failed change again instead of only putting the error away', async () => {
+    const { user, kernel } = renderAdvanced('/advanced/schedules', {
+      prepare: (k) => {
+        k.failNext('POST', '/schedules/sch-night/run', 'server_error', 500);
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Run nightly-backup now' }));
+    await user.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+    expect(kernel.calls.filter((c) => c.path === '/schedules/sch-night/run')).toHaveLength(2);
+  });
+});

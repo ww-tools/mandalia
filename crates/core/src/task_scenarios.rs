@@ -13,6 +13,7 @@ mod tests {
     use crate::output::{
         AgentClaim, AgentOutput, DiagnoseOutput, Finding, PerformOutput, Question,
     };
+    use crate::sim::event_kinds;
     use crate::sim::*;
     use crate::time::Money;
     use crate::types::{BlobHash, ProjectId, RunnerId, TicketId};
@@ -54,6 +55,8 @@ mod tests {
             tokens_in: 1,
             tokens_out: 1,
             inputs_opened: Vec::new(),
+            inputs_offered: Vec::new(),
+            notes_cut: false,
             files: names
                 .iter()
                 .map(|n| OutputFile {
@@ -62,16 +65,8 @@ mod tests {
                 })
                 .collect(),
             usage: Vec::new(),
+            cost_known: true,
         }))
-    }
-
-    fn event_kinds(w: &mut World) -> Vec<String> {
-        w.state
-            .take_changes()
-            .events
-            .into_iter()
-            .map(|e| e.kind)
-            .collect()
     }
 
     #[test]
@@ -104,8 +99,19 @@ mod tests {
     #[test]
     fn a_task_publishes_only_the_files_the_worker_named() {
         let (mut w, r, p) = world();
+        w.send(Command::MainMoved {
+            project: p.clone(),
+            sha: crate::types::CommitSha::parse(&"7".repeat(40)).unwrap(),
+            tree: crate::types::TreeHash::parse(&"8".repeat(40)).unwrap(),
+        });
         let t = w.task(&p, "look into it", "notes.md");
         let a = w.next_work(&r);
+        let crate::command::Work::Agent(agent) = &a.work else {
+            panic!("not an agent step");
+        };
+        // The worker is told what to produce and reads main, on no branch.
+        assert_eq!(agent.brief.artifact.as_deref(), Some("notes.md"));
+        assert!(agent.workspace.as_ref().is_some_and(|w| w.branch.is_none()));
         let report = with_files(
             perform(AgentClaim::Done, &["notes.md"], Vec::new()),
             &["notes.md", "scratch.txt"],
@@ -188,6 +194,7 @@ mod tests {
                     why: "unclear".to_string(),
                     body: "clearer".to_string(),
                     criteria: command_criterion(),
+                    effort: None,
                 }),
                 _ => with_files(
                     perform(AgentClaim::Failed, &[], Vec::new()),
@@ -295,6 +302,7 @@ mod tests {
             options: vec!["a".to_string(), "b".to_string()],
             recommended: 0,
             reversible: true,
+            effects: Vec::new(),
         };
         w.report(
             &r,
@@ -361,6 +369,7 @@ mod tests {
                     why: "unclear".to_string(),
                     body: "clearer".to_string(),
                     criteria: command_criterion(),
+                    effort: None,
                 }),
                 _ => w.ok_report(&a.work, Money::ZERO),
             };

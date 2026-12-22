@@ -39,6 +39,20 @@ pub struct Project {
     /// straight away, which is how a real rewind of `main` tells itself from a late answer.
     #[serde(default)]
     pub main_doubt: Option<CommitSha>,
+    /// The commit of `main` the manifest file was last read at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_at: Option<CommitSha>,
+    /// True when the manifest in force is the one a file on `main` gave.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manifest_from_file: bool,
+    /// What that file holds that was not understood, such as a key this release does not know.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manifest_warnings: Vec<String>,
+    /// The person stopped using it. The row and its history stay, so that its id, its short
+    /// name and the numbers of its requests are never given out twice; adding the same code
+    /// again brings it back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
 }
 
 /// How many earlier values of `main` a project remembers.
@@ -65,6 +79,10 @@ impl Project {
             merge_rounds: 0,
             main_before: Vec::new(),
             main_doubt: None,
+            manifest_at: None,
+            manifest_from_file: false,
+            manifest_warnings: Vec::new(),
+            removed: false,
         }
     }
 
@@ -106,6 +124,8 @@ pub struct Runner {
     /// Weight units it can carry.
     pub capacity: u32,
     pub modes: Vec<ExecMode>,
+    #[serde(default)]
+    pub holds_credentials: bool,
     pub last_seen: Time,
 }
 
@@ -186,7 +206,7 @@ impl Incident {
         }
     }
 
-    pub fn seen_again(&mut self, now: Time) {
+    pub(crate) fn seen_again(&mut self, now: Time) {
         self.last = now;
         self.count = self.count.saturating_add(1);
         self.state = IncidentState::Open;
@@ -234,6 +254,7 @@ mod tests {
             labels: vec!["linux".into(), "docker".into()],
             capacity: 8,
             modes: vec![ExecMode::Container],
+            holds_credentials: false,
             last_seen: Time::EPOCH,
         };
         assert!(r.has_labels(&["docker".to_string()]));

@@ -1,7 +1,13 @@
 #!/bin/sh
 # The monthly refresh (ADR 0006 section 7). Needs a container engine and the network.
 #   sh build/refresh.sh
-# What it does:
+#   sh build/refresh.sh program [VERSION]
+# The second form is run by a person before a release. It changes nothing: it prints the
+# publisher's current stable version, and for that version (or VERSION) the address, size
+# and SHA-256 of each copy the provider file needs. The program itself is not downloaded.
+# The signature of the list of checksums (manifest.json.sig) is not checked here: check it
+# against the publisher's key before you copy a value.
+# What the first form does:
 #   1. cargo update inside the toolchain image: Cargo.lock moves, but only inside the
 #      lines in Cargo.toml (which are the lines in stack.toml).
 #   2. npm: every package is pinned exactly, so nothing moves by itself; it lists the
@@ -21,6 +27,34 @@ trap 'rm -rf "$TMP"' EXIT
 FAILED=0
 # DOCKER can be set to another program, so the script can be tried against a stand-in.
 DOCKER=${DOCKER:-docker}
+
+if [ "${1:-}" = program ]; then
+  "$DOCKER" run --rm --network bridge "$NODE" node -e '
+    const base = "https://downloads.claude.ai/claude-code-releases";
+    const get = async (url, how) => {
+      const got = await fetch(url, { method: how || "GET", redirect: "error" });
+      if (!got.ok) throw new Error(url + ": HTTP " + got.status);
+      return got;
+    };
+    (async () => {
+      const stable = (await (await get(base + "/stable")).text()).trim();
+      console.log("stable version now: " + stable);
+      const version = process.argv[1] || stable;
+      if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) throw new Error("not a version: " + version);
+      const list = await (await get(base + "/" + version + "/manifest.json")).json();
+      for (const id of ["linux-x64", "linux-arm64"]) {
+        const url = base + "/" + version + "/" + id + "/claude";
+        const row = list.platforms[id] || {};
+        const size = row.size || (await get(url, "HEAD")).headers.get("content-length");
+        if (!/^[0-9a-f]{64}$/.test(row.checksum) || !(size > 0)) throw new Error("no size or checksum for " + id);
+        console.log("\n[[program.platform]]\nid = \"" + id + "\"\nurl = \"" + url + "\"\nsize = " + size + "\nsha256 = \"" + row.checksum + "\"");
+      }
+    })().catch((e) => { console.error(e.message); process.exit(1); });
+  ' -- "${2:-}"
+  echo
+  echo "Nothing was changed. Put the rows into crates/providers/data/claude-code.toml, with the version and today's date."
+  exit 0
+fi
 
 "$DOCKER" build -q -t mandalia-toolchain "$SRC/build" >/dev/null
 
@@ -50,21 +84,27 @@ fi
 echo "== Interface packages: newer versions that exist (nothing is changed)"
 "$DOCKER" run --rm --network bridge -e CI=1 -e TZ=UTC \
   -v "$SRC/web:/src/web" -v mandalia-web-node-modules:/src/web/node_modules -v mandalia-web-npm-cache:/root/.npm \
-  -w /src/web "$NODE" sh -c 'npm outdated --long || true' 2>&1 | sed 's/^/  /'
+  -w /src/web "$NODE" sh -c 'npm outdated --long >/tmp/outdated 2>&1; code=$?; cat /tmp/outdated; grep -q npm.error /tmp/outdated && exit 2; [ $code -le 1 ]' > "$TMP/outdated" 2>&1 || { echo "npm outdated FAILED: newer versions were not listed." >&2; FAILED=1; }
+sed 's/^/  /' "$TMP/outdated"
 echo "  (a newer version is taken by editing the exact line in web/package.json and stack.toml, then 'sh build/web.sh lock')"
 
 echo "== Images: is the digest we hold still what the tag points at?"
-grep '^line = ".*@sha' "$ROOT/stack.toml" | sed 's/^line = "\(.*\)"$/\1/' | while read -r ref; do
+# Through a file: in a pipe an unreadable stack.toml would read as no image to look at, and
+# the loop could not set FAILED.
+grep '^line = ".*@sha' "$ROOT/stack.toml" > "$TMP/pinned" \
+  || { echo "no pinned image could be read from stack.toml" >&2; FAILED=1; }
+sed 's/^line = "\(.*\)"$/\1/' "$TMP/pinned" > "$TMP/refs"
+while read -r ref; do
   tag=${ref%@*}; held=${ref#*@}
   now=$("$DOCKER" buildx imagetools inspect "$tag" 2>/dev/null | sed -n 's/^Digest: *//p' | head -1 || true)
-  if [ -z "$now" ]; then echo "  $tag: could not be looked up"
+  if [ -z "$now" ]; then echo "  $tag: could not be looked up"; FAILED=1
   elif [ "$now" = "$held" ]; then echo "  $tag: unchanged"
   else echo "  $tag: NEWER digest $now (we hold $held); edit stack.toml and the Dockerfile or script to take it"; fi
-done
+done < "$TMP/refs"
 
 echo
 if [ "$FAILED" -ne 0 ]; then
-  echo "The refresh did not finish: see the error above. Nothing else was changed." >&2
+  echo "The refresh did not finish: see the errors above. Nothing else was changed." >&2
   exit 1
 fi
 echo "Nothing in stack.toml, a manifest or a Dockerfile was changed by this script."

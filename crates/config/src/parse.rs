@@ -422,12 +422,6 @@ pub(crate) fn cross_check(c: &Config) -> Vec<Problem> {
                 "must be a reference when the account signs in with a key",
             ));
         }
-        if a.auth == Some(Auth::Subscription) && a.credentials.is_none() {
-            out.push(Issue::new(
-                format!("{label}.credentials"),
-                "must be a reference when the account signs in with a login",
-            ));
-        }
     }
     for f in &c.forge {
         if f.kind == ForgeKind::Github && f.token.is_none() {
@@ -565,7 +559,7 @@ mod tests {
 
     #[test]
     fn a_value_where_a_reference_belongs_is_refused_and_never_echoed() {
-        let secret = "sk-live-abc123SECRET";
+        let secret = "sk-canary-live-abc123SECRET";
         let text = format!(
             "[[runtime_account]]\nid = \"main\"\nruntime = \"claude-code\"\nprovider = \"x\"\nauth = \"api_key\"\napi_key = \"{secret}\"\n"
         );
@@ -640,8 +634,14 @@ mod tests {
     fn money_accepts_whole_and_fractional_units() {
         let p = parse("[budget.ticket_cost_ceiling]\nsmall = 2.5\nlarge = 30\n");
         assert_eq!(p.problems, vec![]);
-        assert_eq!(p.config.budget.ticket_cost_ceiling.small.0, 2_500_000);
-        assert_eq!(p.config.budget.ticket_cost_ceiling.large.0, 30_000_000);
+        assert_eq!(
+            p.config.budget.ticket_cost_ceiling.small.micros(),
+            2_500_000
+        );
+        assert_eq!(
+            p.config.budget.ticket_cost_ceiling.large.micros(),
+            30_000_000
+        );
     }
 
     #[test]

@@ -87,6 +87,9 @@ export function useSetup(client: WizardApi, pollMs: number, pageId: PageId, onFi
   const saverRef = useRef<(() => Promise<void>) | null>(null);
   const firstSeen = useRef(false);
   const autoRan = useRef<PageId | null>(null);
+  // Looks are numbered, so that a slow answer never goes over a later one.
+  const asked = useRef(0);
+  const shown = useRef(0);
   const drafts = useRef(new Map<string, unknown>());
   const workRef = useRef<(label: WordKey, task: () => Promise<PageId | undefined>) => void>(() => undefined);
   const runRef = useRef<(ids: readonly StepId[]) => Promise<boolean>>(() => Promise.resolve(false));
@@ -105,9 +108,12 @@ export function useSetup(client: WizardApi, pollMs: number, pageId: PageId, onFi
   }, []);
 
   const refresh = useCallback(async (): Promise<WizardView | null> => {
+    const look = ++asked.current;
     try {
       const next = await client.state();
       if (!alive.current) return null;
+      if (look < shown.current) return viewRef.current;
+      shown.current = look;
       viewRef.current = next;
       restartingRef.current = false;
       setView(next);

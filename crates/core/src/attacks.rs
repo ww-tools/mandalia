@@ -8,11 +8,14 @@
 #[cfg(test)]
 mod tests {
     use crate::apply::apply;
+    use crate::command::AccountReading;
     use crate::command::{
-        AgentEnd, AgentReport, Command, NewKind, NewTicket, RefusalCode, Reply, Report, Work,
+        AgentEnd, AgentReport, Command, MergeReport, NewKind, NewTicket, ProbeOutcome,
+        ProbeSubject, RefusalCode, Reply, Report, Work,
     };
     use crate::invariants;
     use crate::manifest::Manifest;
+    use crate::model::account::{Reading, UsageWindow};
     use crate::model::attempt::{EnvDetail, Markers, Outcome, WorkDetail};
     use crate::model::effect::{EffectKind, EffectResult, EffectState};
     use crate::model::run::{RunState, StepSpec, StepState};
@@ -21,29 +24,17 @@ mod tests {
     use crate::output::{DiagnoseOutput, DraftRequest};
     use crate::policy::{MergeMode, Policy};
     use crate::sim::{
-        World, command_criterion, diagnose_report, failing_facts, gated_manifest, kind_of,
+        World, command_criterion, diagnose_report, failing_facts, gated_manifest, kind_of, refusal,
+        rig,
     };
     use crate::state::State;
     use crate::time::{Money, Span, Time};
-    use crate::types::{PipelineRef, Profile, ProjectId, RunnerId, TicketId};
+    use crate::types::AccountId;
+    use crate::types::{ForgeId, PipelineRef, Profile, ProjectId, RunnerId, TicketId};
     use std::collections::BTreeSet;
-
-    fn rig() -> (World, ProjectId, RunnerId) {
-        let mut w = World::new();
-        let p = w.gated_project("app", "APP");
-        let r = w.runner("r1", 8);
-        (w, p, r)
-    }
 
     fn state_of(w: &World, t: &TicketId) -> TicketState {
         w.state.ticket(t).unwrap().state
-    }
-
-    fn refusal(reply: &Reply) -> RefusalCode {
-        let Reply::Refused(r) = reply else {
-            panic!("expected a refusal, got {reply:?}");
-        };
-        r.code
     }
 
     fn crashed(cost: Money) -> Report {
@@ -56,8 +47,11 @@ mod tests {
             tokens_in: 0,
             tokens_out: 0,
             inputs_opened: Vec::new(),
+            inputs_offered: Vec::new(),
+            notes_cut: false,
             files: Vec::new(),
             usage: Vec::new(),
+            cost_known: true,
         }))
     }
 
@@ -66,7 +60,9 @@ mod tests {
     fn kind_name(command: &Command) -> &'static str {
         match command {
             Command::AddProject(_) => "AddProject",
+            Command::RemoveProject { .. } => "RemoveProject",
             Command::SetManifest { .. } => "SetManifest",
+            Command::ManifestRead { .. } => "ManifestRead",
             Command::CreateTicket(_) => "CreateTicket",
             Command::CancelTicket { .. } => "CancelTicket",
             Command::AnswerQuestion { .. } => "AnswerQuestion",
@@ -75,10 +71,18 @@ mod tests {
             Command::Pause => "Pause",
             Command::Resume => "Resume",
             Command::StartRun { .. } => "StartRun",
+            Command::StartProbe { .. } => "StartProbe",
+            Command::CreateDraft { .. } => "CreateDraft",
+            Command::ReviseDraft { .. } => "ReviseDraft",
+            Command::StartDraft { .. } => "StartDraft",
+            Command::DropDraft { .. } => "DropDraft",
+            Command::StartOnboard { .. } => "StartOnboard",
+            Command::AcceptOnboard { .. } => "AcceptOnboard",
             Command::SetService { .. } => "SetService",
             Command::SetSchedule { .. } => "SetSchedule",
             Command::SetPolicy(_) => "SetPolicy",
             Command::ClearIncident { .. } => "ClearIncident",
+            Command::EndIncident { .. } => "EndIncident",
             Command::RecordIncident(_) => "RecordIncident",
             Command::CaptureReplay { .. } => "CaptureReplay",
             Command::ImportBacklog { .. } => "ImportBacklog",
@@ -90,6 +94,10 @@ mod tests {
             Command::MainMoved { .. } => "MainMoved",
             Command::UsageReading(_) => "UsageReading",
             Command::CredentialProbe { .. } => "CredentialProbe",
+            Command::CredentialSet(_) => "CredentialSet",
+            Command::CredentialRemoved { .. } => "CredentialRemoved",
+            Command::AcceptTerms { .. } => "AcceptTerms",
+            Command::InstallProgram { .. } => "InstallProgram",
             Command::ServiceObserved { .. } => "ServiceObserved",
             Command::Tick => "Tick",
             Command::Prune => "Prune",
@@ -105,7 +113,7 @@ mod tests {
         let kinds: BTreeSet<&str> = commands.iter().map(kind_name).collect();
         assert_eq!(
             kinds.len(),
-            29,
+            43,
             "a command variant is missing from the list: {kinds:?}"
         );
         for command in &commands {
@@ -228,6 +236,7 @@ mod tests {
             let markers = Markers {
                 log_bytes: n * 10,
                 workspace_changed: None,
+                ..Markers::default()
             };
             w.heartbeat(&r, &[a.attempt], &[(a.attempt, markers)]);
             w.send(Command::Tick);
@@ -237,6 +246,7 @@ mod tests {
         let same = Markers {
             log_bytes: 1_590,
             workspace_changed: None,
+            ..Markers::default()
         };
         for _ in 0..60 {
             w.pass(Span::from_secs(15));
@@ -261,6 +271,7 @@ mod tests {
             let markers = Markers {
                 log_bytes: n,
                 workspace_changed: None,
+                ..Markers::default()
             };
             w.heartbeat(&r, &[a.attempt], &[(a.attempt, markers)]);
             w.send(Command::Tick);
@@ -446,6 +457,7 @@ mod tests {
                         options: vec!["a".into(), "b".into()],
                         recommended: 0,
                         reversible: false,
+                        effects: Vec::new(),
                     }],
                     discovered: Vec::new(),
                 },
@@ -510,8 +522,20 @@ mod tests {
         assert!(w.state.runs().values().all(|run| run.state.is_terminal()));
         let told = w.heartbeat(r, &[a.attempt], &[]);
         assert_eq!(told, Reply::Cancellations(vec![a.attempt]));
+        // The late report of an agent is refused, but what it says was spent is taken, once.
         let late = w.report(r, a.attempt, crashed(Money::ZERO));
-        assert_eq!(refusal(&late), RefusalCode::AttemptFinished);
+        let agent = w.state.attempt(&a.attempt).unwrap().account.is_some();
+        let why = if agent {
+            let Reply::Late(why) = &late else {
+                panic!("an agent's late report is taken for its spend, got {late:?}");
+            };
+            why.code
+        } else {
+            refusal(&late)
+        };
+        assert_eq!(why, RefusalCode::AttemptFinished);
+        let again = w.report(r, a.attempt, crashed(Money::ZERO));
+        assert_eq!(refusal(&again), RefusalCode::AttemptFinished);
         w.ticks(4);
         w.pass(Span::from_hours(1));
         w.ticks(2);
@@ -591,6 +615,38 @@ mod tests {
             .map(|e| e.id)
             .unwrap();
         (w, p, r, t, effect)
+    }
+
+    /// A worker is not trusted to have run every check: the permit asks for each one itself.
+    #[test]
+    fn inv6_a_candidate_with_a_merge_check_missing_is_never_offered_to_the_forge() {
+        let (mut w, p, r) = rig();
+        w.ticket(&p, "a check left out");
+        let a = w.play_until(&r, "merge");
+        let mut report = w.ok_report(&a.work, Money::ZERO);
+        let Report::MergeCandidate(MergeReport::Candidate { facts, .. }) = &mut report else {
+            panic!("a candidate");
+        };
+        facts.gates.clear();
+        w.report(&r, a.attempt, report);
+        let offered = w
+            .state
+            .effects()
+            .values()
+            .any(|e| matches!(e.kind, EffectKind::ForgeMerge(_)));
+        assert!(!offered);
+    }
+
+    #[test]
+    fn r16_a_moved_base_spends_no_round_for_a_change_that_is_being_held() {
+        let (mut w, p, _r, _t, effect) = merge_in_flight();
+        let repair = w.ticket(&p, "repair the base");
+        w.state.project_mut(&p).unwrap().base_broken = Some(repair);
+        w.send(Command::EffectDone {
+            effect,
+            result: EffectResult::BaseMoved,
+        });
+        assert_eq!(w.state.project(&p).unwrap().merge_rounds, 0);
     }
 
     #[test]
@@ -756,6 +812,7 @@ mod tests {
             why: "unclear".into(),
             body: "clearer".into(),
             criteria: command_criterion(),
+            effort: None,
         };
         let mut given = Some(rewrite);
         w.drive(&r, 40, |_, a| match kind_of(a) {
@@ -798,7 +855,10 @@ mod tests {
                         false,
                         false,
                     ))),
-                    Work::Agent(_) | Work::Command(_) | Work::MergeCandidate(_) => None,
+                    Work::Agent(_)
+                    | Work::Command(_)
+                    | Work::MergeCandidate(_)
+                    | Work::Probe(_) => None,
                 });
             }
             let fix = fix.expect("the base was marked broken");
@@ -941,6 +1001,7 @@ id = "release"
             let markers = Markers {
                 log_bytes: n,
                 workspace_changed: None,
+                ..Markers::default()
             };
             w.heartbeat(&r, &[a.attempt], &[(a.attempt, markers)]);
             w.send(Command::Tick);
@@ -1115,6 +1176,36 @@ id = "ask"
     }
 
     #[test]
+    fn a_test_quarantined_in_one_project_is_not_excused_in_another() {
+        use crate::sim::test_name;
+        let (mut w, p, r) = rig();
+        let other = w.project("elsewhere", "ELSE", false);
+        w.state
+            .flake_entry(&other, &test_name("suite::flaky"))
+            .quarantined = true;
+        let t = w.ticket(&p, "its own failure");
+        let mut failed_once = false;
+        w.drive(&r, 100, |_, a| match &a.work {
+            Work::Verify(v) if !failed_once => {
+                failed_once = true;
+                Some(Report::Verify(failing_facts(
+                    &v.input,
+                    "tests",
+                    &["suite::flaky"],
+                    false,
+                    true,
+                )))
+            }
+            Work::Agent(_)
+            | Work::Command(_)
+            | Work::Verify(_)
+            | Work::MergeCandidate(_)
+            | Work::Probe(_) => None,
+        });
+        assert_eq!(w.state.ticket(&t).unwrap().work_failures(), 1);
+    }
+
+    #[test]
     fn a_change_whose_only_failure_is_a_quarantined_test_goes_on_to_merge() {
         use crate::sim::test_name;
         let (mut w, p, r) = rig();
@@ -1134,10 +1225,284 @@ id = "ask"
                     false,
                 )))
             }
-            Work::Agent(_) | Work::Command(_) | Work::Verify(_) | Work::MergeCandidate(_) => None,
+            Work::Agent(_)
+            | Work::Command(_)
+            | Work::Verify(_)
+            | Work::MergeCandidate(_)
+            | Work::Probe(_) => None,
         });
         assert!(failed_once);
         assert_eq!(state_of(&w, &t), TicketState::Done);
         assert_eq!(w.state.ticket(&t).unwrap().work_failures(), 0);
+    }
+
+    // ------------------------------------------------------------ spend and connections
+
+    fn spent(cost: i64, cost_known: bool) -> Markers {
+        Markers {
+            tokens_in: 100,
+            tokens_out: 50,
+            cost: Money::from_units(cost),
+            cost_known,
+            ..Markers::default()
+        }
+    }
+
+    fn charged(w: &World, t: &TicketId) -> (Money, u32) {
+        let ticket = w.state.ticket(t).unwrap();
+        (ticket.cost, ticket.cost_unknown)
+    }
+
+    #[test]
+    fn l27_an_attempt_without_a_report_is_charged_what_was_seen_and_a_late_one_counts_once() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "spend that stays");
+        let a = w.play_until(&r, "implement");
+        w.heartbeat(&r, &[a.attempt], &[(a.attempt, spent(2, false))]);
+        // A runner that reports less later does not lower what was seen.
+        w.heartbeat(&r, &[a.attempt], &[(a.attempt, spent(1, false))]);
+        w.send(Command::CancelTicket { ticket: t.clone() });
+        assert_eq!(charged(&w, &t), (Money::from_units(2), 1));
+        let row = w.state.spend().last().unwrap().clone();
+        assert_eq!(
+            (row.cost, row.tokens_in, row.cost_known),
+            (Money::from_units(2), 100, false)
+        );
+
+        let late = w.report(&r, a.attempt, crashed(Money::from_units(3)));
+        assert!(matches!(late, Reply::Late(_)), "{late:?}");
+        assert_eq!(charged(&w, &t), (Money::from_units(3), 0));
+        let rows: Vec<_> = w
+            .state
+            .spend()
+            .iter()
+            .filter(|s| s.attempt == a.attempt)
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].cost, rows[0].cost_known),
+            (Money::from_units(3), true)
+        );
+        assert_eq!(state_of(&w, &t), TicketState::Cancelled);
+
+        let again = w.report(&r, a.attempt, crashed(Money::from_units(9)));
+        assert_eq!(refusal(&again), RefusalCode::AttemptFinished);
+        assert_eq!(charged(&w, &t), (Money::from_units(3), 0));
+    }
+
+    #[test]
+    fn l27_the_ceiling_parks_a_ticket_at_a_heartbeat() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "too dear");
+        let a = w.play_until(&r, "implement");
+        let ceiling = w.state.policy().ceiling(Profile::Standard);
+        let Work::Agent(work) = &a.work else {
+            panic!("an agent step");
+        };
+        assert_eq!(work.cost_cap, ceiling);
+        let under = w.heartbeat(&r, &[a.attempt], &[(a.attempt, spent(1, false))]);
+        assert_eq!(under, Reply::Cancellations(vec![]));
+        let mut over = spent(0, false);
+        over.cost = ceiling;
+        let told = w.heartbeat(&r, &[a.attempt], &[(a.attempt, over)]);
+        assert_eq!(told, Reply::Cancellations(vec![a.attempt]));
+        assert_eq!(state_of(&w, &t), TicketState::Parked);
+        assert_eq!(charged(&w, &t), (ceiling, 1));
+        let tried = &w.state.ticket(&t).unwrap().park.as_ref().unwrap().tried;
+        assert!(
+            tried.iter().any(|l| l.starts_with("spent at least")),
+            "{tried:?}"
+        );
+    }
+
+    #[test]
+    fn l27_an_attempt_may_spend_what_is_left_of_the_ceiling() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "second try");
+        let a = w.play_until(&r, "implement");
+        w.report(&r, a.attempt, crashed(Money::from_units(4)));
+        let next = w.next_work(&r);
+        let Work::Agent(work) = &next.work else {
+            panic!("an agent step");
+        };
+        let ceiling = w.state.policy().ceiling(Profile::Standard);
+        assert_eq!(work.cost_cap, ceiling.minus(Money::from_units(4)));
+        assert_eq!(charged(&w, &t), (Money::from_units(4), 0));
+    }
+
+    #[test]
+    fn l27_late_spend_past_the_ceiling_parks_the_ticket_at_once() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "dear and late");
+        let a = w.play_until(&r, "implement");
+        w.report(&r, a.attempt, Report::Infra(EnvDetail::RunnerLost));
+        assert_eq!(state_of(&w, &t), TicketState::Active);
+        let ceiling = w.state.policy().ceiling(Profile::Standard);
+        let late = w.report(&r, a.attempt, crashed(ceiling));
+        assert!(matches!(late, Reply::Late(_)), "{late:?}");
+        assert_eq!(state_of(&w, &t), TicketState::Parked);
+        assert_eq!(charged(&w, &t), (ceiling, 0));
+    }
+
+    #[test]
+    fn l27_spend_reported_late_from_before_a_restart_does_not_use_up_the_new_budget() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "restarted and then billed");
+        let a = w.play_until(&r, "implement");
+        let ceiling = w.state.policy().ceiling(Profile::Standard);
+        let mut over = spent(0, false);
+        over.cost = ceiling;
+        w.heartbeat(&r, &[a.attempt], &[(a.attempt, over)]);
+        assert_eq!(state_of(&w, &t), TicketState::Parked);
+        w.send(Command::RestartTicket {
+            ticket: t.clone(),
+            body: None,
+            criteria: None,
+        });
+        let late = w.report(&r, a.attempt, crashed(ceiling.plus(ceiling)));
+        assert!(matches!(late, Reply::Late(_)), "{late:?}");
+        assert_ne!(state_of(&w, &t), TicketState::Parked);
+        // The money was spent all the same.
+        assert_eq!(charged(&w, &t).0, ceiling.plus(ceiling));
+        let next = w.next_work(&r);
+        let Work::Agent(work) = &next.work else {
+            panic!("an agent step");
+        };
+        assert_eq!(work.cost_cap, ceiling);
+    }
+
+    #[test]
+    fn a_refused_connection_is_held_with_one_incident_until_a_probe_passes() {
+        let (mut w, _p, _r) = rig();
+        let forge = || ProbeSubject::Forge(ForgeId::parse("local").unwrap());
+        w.probe(forge(), ProbeOutcome::Rejected);
+        w.probe(forge(), ProbeOutcome::Rejected);
+        assert!(w.state.is_refused(&forge()));
+        assert_eq!(w.state.incidents().len(), 1);
+        let mut accounts = w.state.accounts().keys();
+        assert!(accounts.all(|id| !w.state.is_refused(&ProbeSubject::Account(id.clone()))));
+        // The wait is renewed, not dropped, while no probe passes.
+        w.pass(Span::from_days(2));
+        w.ticks(2);
+        assert!(w.state.is_refused(&forge()));
+        w.probe(forge(), ProbeOutcome::Passed);
+        assert!(!w.state.is_refused(&forge()));
+    }
+
+    #[test]
+    fn l27_a_report_that_could_not_say_its_cost_keeps_what_was_seen_where_it_is_more() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "died early");
+        let a = w.play_until(&r, "implement");
+        w.heartbeat(&r, &[a.attempt], &[(a.attempt, spent(2, false))]);
+        let Report::Agent(mut report) = crashed(Money::from_units(1)) else {
+            panic!("an agent report");
+        };
+        report.cost_known = false;
+        w.report(&r, a.attempt, Report::Agent(report));
+        assert_eq!(charged(&w, &t), (Money::from_units(2), 1));
+    }
+
+    /// An agent's report for a step the computer ended, or that ended any other way.
+    fn ended(end: AgentEnd, cost: Money, usage: Vec<AccountReading>) -> Report {
+        let Report::Agent(mut report) = crashed(cost) else {
+            unreachable!("a crash is an agent's report");
+        };
+        report.end = end;
+        report.usage = usage;
+        Report::Agent(report)
+    }
+
+    fn reading(percent: u32, resets: Time) -> AccountReading {
+        let windows = vec![UsageWindow {
+            name: "5h".to_string(),
+            percent,
+            resets,
+        }];
+        AccountReading {
+            account: AccountId::scripted(),
+            reading: Reading::Windows(windows),
+        }
+    }
+
+    #[test]
+    fn l27_an_agent_the_computer_keeps_ending_reaches_the_ceiling_of_its_ticket() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "killed again and again");
+        let cut = AgentEnd::CutOff(EnvDetail::EngineError);
+        for n in 1..=4 {
+            let a = w.play_until(&r, "implement");
+            assert_eq!(state_of(&w, &t), TicketState::Active, "before attempt {n}");
+            let report = ended(cut, Money::from_units(3), Vec::new());
+            assert_eq!(w.report(&r, a.attempt, report.clone()), Reply::Done);
+            assert_eq!(
+                refusal(&w.report(&r, a.attempt, report)),
+                RefusalCode::AttemptFinished
+            );
+            assert_eq!(
+                w.state.attempt(&a.attempt).unwrap().outcome(),
+                Some(&Outcome::Environment(EnvDetail::EngineError))
+            );
+            assert_eq!(charged(&w, &t), (Money::from_units(3 * n), 0));
+        }
+        assert_eq!(state_of(&w, &t), TicketState::Parked);
+        assert_eq!(w.state.ticket(&t).unwrap().work_failures(), 0);
+        let rows: Vec<_> = w.state.spend().iter().map(|row| row.cost).collect();
+        assert_eq!(rows, vec![Money::from_units(3); 4]);
+    }
+
+    #[test]
+    fn l27_the_readings_and_the_limit_of_a_late_report_hold_the_account() {
+        for end in [AgentEnd::Crashed, AgentEnd::UsageLimited { resets: None }] {
+            let (mut w, p, r) = rig();
+            w.ticket(&p, "late");
+            let a = w.play_until(&r, "implement");
+            w.report(&r, a.attempt, Report::Infra(EnvDetail::RunnerLost));
+            let resets = w.now.plus(Span::from_hours(3));
+            let usage = if end == AgentEnd::Crashed {
+                vec![reading(99, resets)]
+            } else {
+                Vec::new()
+            };
+            let late = w.report(&r, a.attempt, ended(end, Money::ZERO, usage));
+            assert!(matches!(late, Reply::Late(_)), "{late:?}");
+            let held = w.state.accounts()[&AccountId::scripted()].usage.hold_until;
+            assert!(held.is_some_and(|t| t > w.now), "{end:?}: {held:?}");
+        }
+    }
+
+    #[test]
+    fn l27_the_reading_of_a_late_report_does_not_replace_a_newer_one() {
+        let (mut w, p, r) = rig();
+        w.ticket(&p, "late and old");
+        let a = w.play_until(&r, "implement");
+        w.report(&r, a.attempt, Report::Infra(EnvDetail::RunnerLost));
+        w.pass(Span::from_minutes(1));
+        let resets = w.now.plus(Span::from_hours(3));
+        w.send(Command::UsageReading(reading(10, resets)));
+        let newer = w.state.accounts()[&AccountId::scripted()].usage.clone();
+        let old = vec![reading(99, resets)];
+        w.report(&r, a.attempt, ended(AgentEnd::Crashed, Money::ZERO, old));
+        let usage = &w.state.accounts()[&AccountId::scripted()].usage;
+        assert_eq!(
+            (&usage.reading, usage.read_at),
+            (&newer.reading, newer.read_at)
+        );
+        assert_eq!(usage.hold_until, Some(resets), "the old one still holds");
+    }
+
+    #[test]
+    fn l27_a_late_limit_that_names_no_reset_holds_no_longer_than_a_timely_one() {
+        let (mut w, p, r) = rig();
+        w.ticket(&p, "very late");
+        let a = w.play_until(&r, "implement");
+        w.report(&r, a.attempt, Report::Infra(EnvDetail::RunnerLost));
+        w.pass(Span::from_days(1));
+        let end = AgentEnd::UsageLimited { resets: None };
+        let late = w.report(&r, a.attempt, ended(end, Money::ZERO, Vec::new()));
+        assert!(matches!(late, Reply::Late(_)), "{late:?}");
+        let account = w.state.accounts().get(&AccountId::scripted()).cloned();
+        let held = account.and_then(|a| a.usage.hold_until);
+        assert!(held.is_none_or(|t| t <= w.now), "{held:?}");
     }
 }

@@ -8,6 +8,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod auth;
+mod desk;
 mod dispatch;
 mod doctor;
 mod error;
@@ -27,6 +28,7 @@ mod vault;
 mod views;
 
 pub use auth::TokenRole;
+pub use desk::SignInDesk;
 pub use error::ApiError;
 pub use handlers::system::parity_rows;
 pub use openapi::document as openapi_document;

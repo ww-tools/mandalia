@@ -3,6 +3,7 @@
 //! step of every simulation, and in phase 8 of the production tick, where a violation is
 //! one incident. 7 and 8 are properties of runs over time and are tested in `testkit`.
 
+use crate::apply::scheduling::held_by_broken_base;
 use crate::model::attempt::OutcomeClass;
 use crate::model::effect::{EffectKind, EffectState};
 use crate::model::run::{Step, StepSpec, StepState};
@@ -103,7 +104,51 @@ pub(crate) fn l03_nothing_running_is_stuck(state: &State) -> Vec<Violation> {
             ));
         }
     }
+    out.extend(merge_behind_a_broken_base(state));
+    out.extend(nobody_waits_for_nothing(state));
     out
+}
+
+/// No merge step is held for ever behind a broken base: a change that may not merge now has
+/// no merge step, so that the repair behind it in the queue can have one.
+fn merge_behind_a_broken_base(state: &State) -> Vec<Violation> {
+    state
+        .steps()
+        .values()
+        .filter(|s| matches!(s.spec, StepSpec::Merge) && !s.state.is_terminal())
+        .filter_map(|s| {
+            let run = state.run(&s.run).filter(|r| !r.state.is_terminal())?;
+            let ticket = run.ticket.as_ref().and_then(|t| state.ticket(t))?;
+            let project = state.project(&run.project)?;
+            held_by_broken_base(project, ticket).then(|| {
+                broke(
+                    LIVENESS,
+                    format!("step/{}", s.id),
+                    "a merge step that the broken base holds",
+                )
+            })
+        })
+        .collect()
+}
+
+/// A draft being worked on, or a project being read, has a run that still goes on: each one
+/// ends, or waits for something that has a deadline.
+fn nobody_waits_for_nothing(state: &State) -> Vec<Violation> {
+    let goes_on = |run| state.run(run).is_some_and(|r| !r.state.is_terminal());
+    let drafts = state
+        .drafts()
+        .values()
+        .filter(|d| d.is_drafting() && !goes_on(&d.run))
+        .map(|d| format!("draft/{}", d.id));
+    let readings = state
+        .onboardings()
+        .values()
+        .filter(|o| o.is_reading() && !goes_on(&o.run))
+        .map(|o| format!("project/{}", o.project));
+    drafts
+        .chain(readings)
+        .map(|subject| broke(LIVENESS, subject, "being worked on, but no run does it"))
+        .collect()
 }
 
 /// A step the kernel says is with a runner has the attempt; one waiting for a person has the
@@ -254,6 +299,7 @@ pub(crate) fn inv4_every_wait_ends(state: &State) -> Vec<Violation> {
             S::Step(id) | S::Approval(id) => state.step(id).is_some(),
             S::Ticket(id) | S::Question(id) => state.ticket(id).is_some(),
             S::Account(_) => true,
+            S::Credential(subject) => state.check(subject).is_some_and(|c| c.refused),
             S::Project(id) => state.project(id).is_some(),
         };
         if !exists {
@@ -268,6 +314,16 @@ pub(crate) fn inv4_every_wait_ends(state: &State) -> Vec<Violation> {
                 4,
                 format!("wait/{}", w.id()),
                 "its deadline is further away than any wait may be",
+            ));
+        }
+    }
+    for check in state.checks().values().filter(|c| c.refused) {
+        let waits = WaitSubject::Credential(check.subject.clone());
+        if state.wait_for(&waits).is_none() {
+            out.push(broke(
+                4,
+                format!("check/{:?}", check.subject),
+                "a refused sign-in is held with no wait",
             ));
         }
     }
@@ -318,10 +374,26 @@ pub(crate) fn inv5_done_has_its_result(state: &State) -> Vec<Violation> {
 
 /// Invariant 6: No merge happens on a tree without a passing gate result and a passing verdict for its
 /// patch id. A merge effect can only be built from a permit (a type); this checks the state
-/// agrees: for every merge effect, each gate of the project's merge stage passed on that
-/// tree and a passing verdict covers the patch.
+/// agrees: for every merge effect, each gate of the merge stage passed on that tree and a
+/// passing verdict covers the patch. The gates are those of the manifest the ticket's run
+/// was started with, as the permit's were: the project's may have changed since.
 pub(crate) fn inv6_merges_have_a_permit(state: &State) -> Vec<Violation> {
     let mut out = Vec::new();
+    // A run without a ticket (drafting, setting up, a project pipeline) never merges.
+    for run in state.runs().values().filter(|r| r.ticket.is_none()) {
+        let merges = run
+            .steps
+            .iter()
+            .filter_map(|s| state.step(s))
+            .any(|s| matches!(s.spec, StepSpec::Merge));
+        if merges {
+            out.push(broke(
+                6,
+                format!("run/{}", run.id),
+                "a run without a ticket holds a merge",
+            ));
+        }
+    }
     for effect in state.effects().values() {
         let EffectKind::ForgeMerge(request) = &effect.kind else {
             continue;
@@ -331,9 +403,14 @@ pub(crate) fn inv6_merges_have_a_permit(state: &State) -> Vec<Violation> {
         if effect.state == crate::model::effect::EffectState::Applied {
             continue;
         }
-        let gates = state
-            .project(request.project())
-            .map(|p| p.manifest.stage_gates(crate::types::GateStage::Merge))
+        let run = state
+            .runs()
+            .values()
+            .rfind(|r| r.ticket.as_ref() == Some(request.ticket()));
+        let gates = run
+            .map(|r| &r.manifest)
+            .or_else(|| state.project(request.project()).map(|p| &p.manifest))
+            .map(|m| m.stage_gates(crate::types::GateStage::Merge))
             .unwrap_or_default();
         for gate in gates {
             let passed = state
@@ -352,10 +429,12 @@ pub(crate) fn inv6_merges_have_a_permit(state: &State) -> Vec<Violation> {
                 ));
             }
         }
-        let verdict = state
-            .verdicts()
-            .iter()
-            .any(|v| &v.tree == request.tree() && v.carries_to(request.patch_id()) && v.pass);
+        let verdict = state.verdicts().iter().any(|v| {
+            &v.ticket == request.ticket()
+                && &v.tree == request.tree()
+                && v.carries_to(request.patch_id())
+                && v.pass
+        });
         if !verdict {
             out.push(broke(
                 6,
@@ -504,7 +583,8 @@ mod tests {
             runner: r,
             account: None,
             profile: None,
-            brief_version: 1,
+            role: None,
+            brief: String::new(),
             kernel_version: "test".into(),
             now: w.now,
             lease_ttl: Span::from_secs(60),
@@ -584,6 +664,7 @@ mod tests {
         let tree = TreeHash::parse(&crate::sim::hex(1)).unwrap();
         let patch = PatchId::parse(&crate::sim::hex(2)).unwrap();
         let verdict = Verdict::from_review(
+            t.clone(),
             tree.clone(),
             patch.clone(),
             &ReviewOutput {
@@ -632,7 +713,8 @@ mod tests {
             runner: r,
             account: None,
             profile: None,
-            brief_version: 1,
+            role: None,
+            brief: String::new(),
             kernel_version: "test".into(),
             now: w.now,
             lease_ttl: Span::from_secs(60),
@@ -661,9 +743,10 @@ mod tests {
             step_kind: "implement".into(),
             profile: None,
             account: Some(crate::types::AccountId::scripted()),
-            brief_version: 1,
+            brief: String::new(),
             cost: Money::from_units(cost),
             tokens_in: 0,
+            cost_known: true,
             tokens_out: 0,
             outcome: OutcomeClass::Ok,
             at: w.now,
@@ -674,6 +757,23 @@ mod tests {
         assert!(check(&w.state).is_empty());
         w.state.push_spend(row(3, 15));
         assert_eq!(numbers(&w.state), vec![10]);
+    }
+
+    #[test]
+    fn l03_a_merge_step_behind_a_broken_base_is_found() {
+        let mut w = World::new();
+        let p = w.gated_project("app", "APP");
+        let r = w.runner("r1", 8);
+        let t = w.ticket(&p, "x");
+        w.play_until(&r, "merge");
+        assert!(liveness(&w.state).is_empty());
+        let fix = w.ticket(&p, "the repair");
+        assert_ne!(fix, t);
+        w.state.project_mut(&p).unwrap().base_broken = Some(fix);
+        assert_eq!(
+            liveness(&w.state),
+            vec!["a merge step that the broken base holds".to_string()]
+        );
     }
 
     #[test]
@@ -743,5 +843,33 @@ mod tests {
                 .iter()
                 .any(|m| m.contains("outlives its ticket"))
         );
+    }
+
+    #[test]
+    fn inv6_and_l03_see_a_broken_run_without_a_ticket() {
+        let mut w = World::new();
+        let p = w.project("app", "APP", false);
+        let reply = w.send(Command::CreateDraft {
+            project: p.clone(),
+            text: "show the total".to_string(),
+        });
+        let crate::command::Reply::Drafted(id) = reply else {
+            panic!("expected a draft, got {reply:?}");
+        };
+        w.send(Command::StartOnboard { project: p });
+        assert!(numbers(&w.state).is_empty() && liveness(&w.state).is_empty());
+
+        let run = w.state.draft(&id).map(|d| d.run).unwrap();
+        let mut merging = w.state.clone();
+        let step = merging.run(&run).unwrap().steps[0];
+        merging.step_mut(&step).unwrap().spec = crate::model::run::StepSpec::Merge;
+        assert_eq!(numbers(&merging), vec![6]);
+
+        for run in w.state.runs().keys().copied().collect::<Vec<_>>() {
+            w.state.run_mut(&run).unwrap().state = crate::model::run::RunState::Failed;
+        }
+        let nobody = liveness(&w.state);
+        let said = nobody.iter().filter(|m| m.contains("no run does it"));
+        assert_eq!(said.count(), 2, "{nobody:?}");
     }
 }

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "mandalia"
@@ -13,6 +14,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+providers = { workspace = true }
 domain = { workspace = true }
 store = { workspace = true }
 engine = { workspace = true }
@@ -22,6 +24,7 @@ wire = { workspace = true }
 setup = { workspace = true }
 agents = { workspace = true }
 adapters = { workspace = true }
+getrandom = { workspace = true }
 runner = { workspace = true }
 serde_json = { workspace = true }
 

@@ -3,13 +3,14 @@
 //! again later with the backoff of the domain.
 
 use super::fakes::{Mode, Rig, stop_service};
+use super::incident_fingerprints;
 use super::submit::add_project;
 use crate::config::EngineConfig;
 use crate::executor::{CrashPoint, OutboxStep};
-use domain::command::{Command, RefusalCode, Reply};
+use domain::command::{Command, ProbeSubject, RefusalCode, Reply};
 use domain::model::effect::{EffectKind, EffectResult, EffectState, StatusState};
 use domain::time::Span;
-use domain::types::{CommitSha, EffectId, ProjectId};
+use domain::types::{CommitSha, EffectId, ForgeId, ProjectId};
 use std::time::Duration;
 use store::EventQuery;
 
@@ -146,7 +147,18 @@ fn an_adapter_that_hangs_is_timed_out_and_the_effect_is_retried_later() {
     rig.fake.set(Mode::Works);
     engine.wait_for_calls();
     rig.clock.advance(Span::from_secs(2));
-    assert_eq!(engine.run_outbox_once(), OutboxStep::Executed);
+    // The call that hung was let go just now and holds the effect until its thread is back; a
+    // step that comes too early puts the effect off again, by the records' clock.
+    let mut step = engine.run_outbox_once();
+    for _ in 0..500 {
+        if step != OutboxStep::Idle {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        rig.clock.advance(Span::from_secs(60));
+        step = engine.run_outbox_once();
+    }
+    assert_eq!(step, OutboxStep::Executed);
     assert_eq!(effect_state(&engine, id), EffectState::Applied);
     assert_eq!(rig.fake.count(), 2);
 }
@@ -307,15 +319,6 @@ fn close_effect() -> EffectKind {
     }
 }
 
-fn incident_names(engine: &crate::Engine) -> Vec<String> {
-    engine.read(|s| {
-        s.incidents()
-            .values()
-            .map(|i| i.fingerprint.clone())
-            .collect()
-    })
-}
-
 /// The domain counts a refused close as done, so a change request may stay open: that must
 /// not be silent, whether the answer is applied at once or only after a restart.
 #[test]
@@ -329,7 +332,7 @@ fn a_forge_that_refuses_to_close_a_change_request_is_an_incident() {
     rig.fake.set(Mode::SaysNo);
     assert_eq!(engine.run_outbox_once(), OutboxStep::Executed);
     assert_eq!(effect_state(&engine, id), EffectState::Applied);
-    assert_eq!(incident_names(&engine), vec!["close-refused:APP-1"]);
+    assert_eq!(incident_fingerprints(&engine), vec!["close-refused:APP-1"]);
     super::assert_plain_summaries(&engine);
 }
 
@@ -348,5 +351,177 @@ fn a_refused_close_that_is_applied_after_a_restart_is_an_incident_too() {
     // The result was recorded and not applied; the next start applies it.
     let engine = rig.manual();
     assert_eq!(effect_state(&engine, id), EffectState::Applied);
-    assert_eq!(incident_names(&engine), vec!["close-refused:APP-1"]);
+    assert_eq!(incident_fingerprints(&engine), vec!["close-refused:APP-1"]);
+}
+
+#[test]
+fn a_refused_credential_holds_that_connection_only_until_a_probe_passes() {
+    let rig = Rig::new("refused-key");
+    let status = rig.seed_effect(EffectKind::ForgePostStatus {
+        project: ProjectId::parse("app").unwrap(),
+        commit: CommitSha::parse(&"a".repeat(40)).unwrap(),
+        name: "merge".to_string(),
+        state: StatusState::Success,
+        text: "done".to_string(),
+    });
+    let service = rig.seed_effect(stop_service("web"));
+    let engine = rig.manual();
+    engine.submit(add_project("app", "APP")).unwrap();
+    let forge = ForgeId::parse("local").unwrap();
+    let held = |e: &crate::Engine| e.read(|s| s.is_refused(&ProbeSubject::Forge(forge.clone())));
+    *rig.fake.credential_ok.lock().unwrap() = false;
+    rig.fake.set(Mode::ForgeRefusesKey);
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Retrying);
+    assert!(held(&engine));
+    // Everything that is not this connection goes on.
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Executed);
+    assert_eq!(effect_state(&engine, service), EffectState::Applied);
+    // While held the action is not tried, and nothing is counted against it.
+    rig.fake.calls.lock().unwrap().clear();
+    rig.clock.advance(Span::from_hours(1));
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Idle);
+    assert_eq!(rig.fake.count(), 0);
+    assert_eq!(effect_state(&engine, status), EffectState::Pending);
+    assert_eq!(engine.read(|s| s.incidents().len()), 1);
+    // A probe that does not pass leaves it held; one that passes lets the action go.
+    engine.poll_meters();
+    assert!(held(&engine));
+    *rig.fake.credential_ok.lock().unwrap() = true;
+    rig.fake.set(Mode::Works);
+    rig.clock.advance(Span::from_minutes(1));
+    engine.poll_meters();
+    assert!(!held(&engine));
+    rig.clock.advance(Span::from_hours(1));
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Executed);
+    assert_eq!(effect_state(&engine, status), EffectState::Applied);
+}
+
+#[test]
+fn a_refused_question_about_main_holds_the_connection_too() {
+    let rig = Rig::new("refused-main");
+    let engine = rig.start(EngineConfig {
+        main_every: Some(Span::from_secs(30)),
+        ..EngineConfig::manual()
+    });
+    engine.submit(add_project("app", "APP")).unwrap();
+    rig.fake.set(Mode::ForgeRefusesKey);
+    let forge = ForgeId::parse("local").unwrap();
+    engine.tick();
+    assert!(engine.read(|s| s.is_refused(&ProbeSubject::Forge(forge.clone()))));
+    // While held, main is not asked about again.
+    rig.fake.calls.lock().unwrap().clear();
+    rig.clock.advance(Span::from_hours(1));
+    engine.tick();
+    assert_eq!(rig.fake.count(), 0);
+}
+
+fn install() -> [Command; 2] {
+    [
+        Command::AcceptTerms {
+            option: "acme.program".to_string(),
+            digest: "c0ffee".to_string(),
+        },
+        Command::InstallProgram {
+            name: "acme".to_string(),
+            version: "1.0.0".to_string(),
+            terms: "c0ffee".to_string(),
+        },
+    ]
+}
+
+/// Waits for the install thread to record and apply what came of it.
+fn install_ended(engine: &crate::Engine) {
+    for _ in 0..500 {
+        if !engine.read(|s| s.program_installing("acme")) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    unreachable!("the install did not end");
+}
+
+#[test]
+fn an_install_is_refused_until_the_terms_are_accepted() {
+    let rig = Rig::new("install-terms");
+    let engine = rig.manual();
+    let [accept, ask] = install();
+    let Reply::Refused(refusal) = engine.submit(ask.clone()).unwrap() else {
+        unreachable!("not refused");
+    };
+    assert!(refusal.message.contains("agree to them"), "{refusal:?}");
+    engine.submit(accept).unwrap();
+    engine.submit(ask.clone()).unwrap();
+    // Asked twice, it is installed once.
+    engine.submit(ask).unwrap();
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Executed);
+    install_ended(&engine);
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Idle);
+    assert_eq!(rig.fake.count(), 1);
+    assert_eq!(
+        engine.read(|s| s.program_failure("acme").map(String::from)),
+        None
+    );
+}
+
+#[test]
+fn an_install_shows_its_progress_leaves_other_actions_going_and_a_restart_starts_it_again() {
+    let rig = Rig::new("install-restart");
+    let engine = rig.manual();
+    for command in install() {
+        engine.submit(command).unwrap();
+    }
+    rig.fake.set(Mode::Hangs);
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Executed);
+    while rig.fake.count() == 0 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(engine.program_progress("acme"), Some(7));
+    // The claim is held: it is not started a second time beside itself.
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Idle);
+    // Stopping cancels the download and records nothing.
+    drop(engine);
+    rig.fake.stop_hanging();
+    let engine = rig.manual();
+    assert!(engine.read(|s| s.program_installing("acme")));
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Executed);
+    install_ended(&engine);
+    assert_eq!(rig.fake.count(), 2);
+    assert_eq!(engine.program_progress("acme"), None);
+}
+
+#[test]
+fn a_failed_install_keeps_its_reason_until_it_is_asked_for_again() {
+    let rig = Rig::new("install-fails");
+    let engine = rig.manual();
+    let [accept, ask] = install();
+    engine.submit(accept).unwrap();
+    engine.submit(ask.clone()).unwrap();
+    rig.fake.set(Mode::SaysNo);
+    engine.run_outbox_once();
+    install_ended(&engine);
+    let why = engine.read(|s| s.program_failure("acme").map(String::from));
+    assert_eq!(why.as_deref(), Some("no"));
+    rig.fake.set(Mode::Works);
+    engine.submit(ask).unwrap();
+    assert_eq!(
+        engine.read(|s| s.program_failure("acme").map(String::from)),
+        None
+    );
+}
+
+#[test]
+fn a_new_pin_is_asked_for_while_an_older_install_still_waits() {
+    let rig = Rig::new("install-new-pin");
+    let engine = rig.manual();
+    let [accept, older] = install();
+    engine.submit(accept).unwrap();
+    engine.submit(older).unwrap();
+    // An upgrade came before the older one was carried out.
+    let newer = Command::InstallProgram {
+        name: "acme".to_string(),
+        version: "1.1.0".to_string(),
+        terms: "c0ffee".to_string(),
+    };
+    engine.submit(newer).unwrap();
+    assert_eq!(engine.outbox_counts().unwrap().pending, 2);
 }

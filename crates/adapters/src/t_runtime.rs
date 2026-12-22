@@ -1,8 +1,12 @@
 //! The scripted runtime, played by a real shell in temp folders.
 
 use super::*;
+use crate::conformance::{
+    Played, RuntimeCase, RuntimeUnderTest, SUITE_COST_MICROS, SUITE_RESET_SECONDS, check_runtime,
+};
 use crate::testutil::{Temp, run_in, source};
 use agents::ResultKind;
+use domain::types::Profile;
 use std::process::Command;
 
 struct Stage {
@@ -24,7 +28,18 @@ fn stage() -> Stage {
 }
 
 fn play(runtime: &ScriptedRuntime, task: Task<'_>, stage: &Stage) -> AgentRan {
-    let launch = runtime.launch(task, &stage.places);
+    let account = AccountId::scripted();
+    let launch = runtime.launch(&AgentTask {
+        role: task.role,
+        ticket: task.ticket,
+        model: "",
+        effort: Profile::Standard,
+        max_turns: 1,
+        cost_cap: None,
+        account: &account,
+        places: &stage.places,
+        step_program: None,
+    });
     let done = Command::new(&launch.command[0])
         .args(&launch.command[1..])
         .output()
@@ -33,6 +48,8 @@ fn play(runtime: &ScriptedRuntime, task: Task<'_>, stage: &Stage) -> AgentRan {
         exit_code: i64::from(done.status.code().unwrap()),
         log: &done.stdout,
         output: Path::new(&stage.places.output),
+        input: &stage.places.input,
+        account: &account,
     })
 }
 
@@ -157,4 +174,81 @@ fn a_link_left_as_the_result_is_not_read() {
     std::fs::remove_file(output.join(RESULT_FILE)).unwrap();
     std::fs::write(output.join(RESULT_FILE), vec![b'a'; 2 << 20]).unwrap();
     assert_eq!(read_output(output, RESULT_FILE), None);
+}
+
+#[test]
+fn what_a_running_step_said_it_cost_can_be_seen() {
+    let temp = Temp::new();
+    let folder = temp.path().to_path_buf();
+    let runtime = ScriptedRuntime::default();
+    assert!(!runtime.seen(&folder).cost_known);
+    std::fs::write(folder.join("agent-cost"), "1500000").unwrap();
+    let seen = runtime.seen(&folder);
+    assert_eq!(
+        (seen.cost, seen.cost_known),
+        (domain::time::Money::from_micros(1_500_000), true)
+    );
+}
+
+#[test]
+fn the_scripted_runtime_does_what_every_runtime_has_to() {
+    let stage = stage();
+    let account = AccountId::scripted();
+    let task = AgentTask {
+        role: Role::Perform,
+        ticket: None,
+        model: "",
+        effort: Profile::Standard,
+        max_turns: 1,
+        cost_cap: None,
+        account: &account,
+        places: &stage.places,
+        step_program: None,
+    };
+    let resets = Time::from_millis(SUITE_RESET_SECONDS * 1000);
+    let cases = |case: RuntimeCase| {
+        let mut script = Script::success(Role::Perform, None);
+        match case {
+            RuntimeCase::Finishes => {
+                script.cost_micros = SUITE_COST_MICROS;
+                script.opens = vec!["brief.md".into()];
+            }
+            RuntimeCase::NoResult => script = Script::ending(Ending::NoResult),
+            RuntimeCase::UsageLimit => script = Script::ending(Ending::UsageLimit(Some(resets))),
+            RuntimeCase::UsageLimitNoReset => {
+                script = Script::ending(Ending::UsageLimit(None));
+            }
+            RuntimeCase::Credential => script = Script::ending(Ending::Credential),
+            RuntimeCase::OutOfRoom => script = Script::ending(Ending::OutOfRoom),
+            RuntimeCase::ProviderDown => script = Script::ending(Ending::ProviderDown),
+            RuntimeCase::Crash => script = Script::ending(Ending::Crash),
+        }
+        ScriptedRuntime::new(vec![Rule {
+            role: None,
+            ticket: None,
+            times: None,
+            script,
+        }])
+    };
+    let default = ScriptedRuntime::default();
+    check_runtime(&RuntimeUnderTest {
+        runtime: &default,
+        task,
+        play: &|case, _| {
+            let output = Path::new(&stage.places.output);
+            let _ = std::fs::remove_dir_all(output);
+            std::fs::create_dir_all(output).map_err(|e| e.to_string())?;
+            let launch = cases(case).launch(&task);
+            let done = Command::new(&launch.command[0])
+                .args(&launch.command[1..])
+                .output()
+                .map_err(|e| e.to_string())?;
+            Ok(Played {
+                exit_code: i64::from(done.status.code().unwrap_or(-1)),
+                log: done.stdout,
+                output: output.to_path_buf(),
+            })
+        },
+    })
+    .unwrap();
 }

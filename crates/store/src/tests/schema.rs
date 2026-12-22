@@ -296,7 +296,7 @@ fn r05_a_newer_schema_is_refused_with_one_plain_sentence() {
 }
 
 #[test]
-fn a_second_opener_is_refused_until_the_first_lets_go() {
+fn l01_a_second_opener_is_refused_until_the_first_lets_go() {
     let root = temp_root("lock");
     let first = Store::open(&root, fast()).unwrap();
     let err = Store::open(&root, fast()).err().unwrap();

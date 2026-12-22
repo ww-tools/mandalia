@@ -6,7 +6,7 @@
     {
       "tick": 0,
       "at": 1800000000000,
-      "input": "{\"command\":{\"runner_register\":{\"id\":\"r1\",\"labels\":[\"linux\"],\"capacity\":8,\"modes\":[\"container\"]}}}"
+      "input": "{\"command\":{\"runner_register\":{\"id\":\"r1\",\"labels\":[\"linux\"],\"capacity\":8,\"modes\":[\"container\"],\"holds_credentials\":false}}}"
     },
     {
       "tick": 0,
@@ -24,6 +24,11 @@
       "input": "{\"command\":{\"create_ticket\":{\"project\":\"app\",\"kind\":\"change\",\"title\":\"second job\",\"body\":\"\",\"criteria\":[{\"kind\":\"command\",\"run\":\"true\",\"says\":\"it passes\"}],\"priority\":\"p2\",\"profile\":\"standard\",\"deps\":[],\"parent\":null,\"discovered_from\":null,\"assignee\":\"agent\",\"path_hints\":[],\"plain_summary\":\"\",\"repair\":false}}}"
     },
     {
+      "tick": 0,
+      "at": 1800000005000,
+      "input": "{\"command\":{\"main_moved\":{\"project\":\"app\",\"sha\":\"0000000000000000000000000000000000000000\",\"tree\":\"dc9c5edb8b2d479e697b4b0b8ab874f32b325138598ce9e7b759eb8292110622\"}}}"
+    },
+    {
       "tick": 1,
       "at": 1800000005000,
       "input": "{\"phase\":\"ingest\"}"
@@ -71,7 +76,7 @@
     {
       "tick": 2,
       "at": 1800000010000,
-      "input": "{\"note\":{\"incident\":{\"kind\":\"phase\",\"fingerprint\":\"phase:advance\",\"summary\":\"The step of the regular check that is moving finished work on to what comes next failed, so it was skipped this time and the other steps went on.\",\"subjects\":[\"phase/advance\"],\"ticks\":[0,2]}}}"
+      "input": "{\"command\":{\"record_incident\":{\"kind\":\"phase\",\"fingerprint\":\"phase:advance\",\"summary\":\"The step of the regular check that is moving finished work on to what comes next failed, so it was skipped this time and the other steps went on.\",\"detail\":\"it stopped unexpectedly\",\"subjects\":[\"phase/advance\"],\"ticks\":{\"from_tick\":0,\"to_tick\":2}}}}"
     },
     {
       "tick": 2,
@@ -131,7 +136,7 @@
     {
       "tick": 3,
       "at": 1800000015000,
-      "input": "{\"note\":{\"capture\":{\"incident\":\"i-2\",\"from_tick\":0,\"to_tick\":3}}}"
+      "input": "{\"command\":{\"capture_replay\":{\"incident\":\"i-2\",\"range\":{\"from_tick\":0,\"to_tick\":3}}}}"
     },
     {
       "tick": 4,
@@ -169,5 +174,5 @@
       "input": "{\"phase\":\"invariants\"}"
     }
   ],
-  "digest": "381759d4e2c51ee0622c3f6236cf85f1f69d2e3309b4d9835aacaae1077fa58c"
+  "digest": "fc7d407ec88c27300d8b4688ec87accddf6911f0dca8c3a4d1017e684990c47c"
 }

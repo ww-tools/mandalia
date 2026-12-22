@@ -1,3 +1,4 @@
+import { screen } from '@testing-library/react';
 // Renders the Setup view against the mock of the setup server, with a memory router. Tests only.
 import { render } from '@testing-library/react';
 import type { RenderResult } from '@testing-library/react';
@@ -50,3 +51,6 @@ export function renderSetup(options: RenderSetupOptions = {}): SetupHarness {
   );
   return { ...result, wizard, source, user: userEvent.setup() };
 }
+
+/** The page's heading, once the page is there. */
+export const h1 = (name: string | RegExp): Promise<HTMLElement> => screen.findByRole('heading', { level: 1, name });

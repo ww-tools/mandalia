@@ -7,7 +7,6 @@
 //! by any other way. What a check says is what is true now: what this run
 //! changed goes to the log's list of changes, never into a file.
 
-use crate::catalogue::{AuthOption, Catalogue, run_probe, secret_name};
 use crate::checks;
 use crate::deps::{self, DependencyTable, Executed, Proof};
 use crate::folders;
@@ -17,9 +16,11 @@ use crate::model::{
     AccountAnswers, Answers, Check, EngineState, Log, OptionKind, ProbeOutcome, SCHEMA, SecretRef,
     SecretValue, State, StepId, StepStatus, VERSION, Verdict, valid_id,
 };
+use crate::probe::{run_probe, secret_name};
 use crate::record::{EngineSeen, Record, terms_version};
 use crate::secrets::{SecretMeta, SecretStore, resolve};
 use crate::settings::{self, config_path};
+use providers::{AuthOption, Catalogue};
 use std::path::{Path, PathBuf};
 
 pub struct Tables {
@@ -669,7 +670,7 @@ fn find_option<'a>(
 ) -> Result<&'a AuthOption, String> {
     catalogue
         .find(id)
-        .filter(|option| option.kind == kind)
+        .filter(|option| option.kind == kind && !option.always_on())
         .ok_or_else(|| format!("\"{id}\" is not an option this version offers here."))
 }
 
@@ -687,53 +688,70 @@ pub fn add_credential(
             "The account name must be 1 to 32 lower-case letters, digits or hyphens.".to_string(),
         );
     }
-    if value.is_empty() {
-        return Err(format!(
-            "Enter the {} first.",
-            option.field_label.to_lowercase()
-        ));
+    if let Some(why) = &option.not_yet {
+        return Err(why.clone());
     }
-    if !option.terms_note.is_empty() && !request.accept_terms {
+    let field = option.secret_field().cloned();
+    if let Some(field) = &field
+        && value.is_empty()
+    {
+        return Err(format!("Enter the {} first.", field.label.to_lowercase()));
+    }
+    if !option.terms_note().is_empty() && !request.accept_terms {
         return Err("Read the note for this option and accept it first.".to_string());
     }
     let host = ctx.host;
-    let store = store_for(host, &ctx.state.answers)?;
-
-    let outcome = run_probe(&option.probe, value);
-    if !outcome.storable() {
-        return Ok(outcome);
-    }
-
-    let name = secret_name(request.kind, &request.account, &option);
-    let meta = SecretMeta {
-        name: name.clone(),
-        kind: request.kind,
-        account: request.account.clone(),
-        option: option.id.clone(),
-        fingerprint: value.fingerprint(),
-        revoke_hint: option.revoke_hint.clone(),
-        expiry: option.expiry.clone(),
+    let mut secret = String::new();
+    let mut noted = None;
+    let outcome = match &field {
+        // The program's own sign-in: there is nothing to test or keep here.
+        None => {
+            forget_stored(ctx, request.kind, &request.account)?;
+            sign_in_later()
+        }
+        Some(field) => {
+            let store = store_for(host, &ctx.state.answers)?;
+            let outcome = run_probe(&option.probe, value);
+            if !outcome.storable() {
+                return Ok(outcome);
+            }
+            let name = secret_name(request.kind, &request.account, field);
+            let meta = SecretMeta {
+                name: name.clone(),
+                kind: request.kind,
+                account: request.account.clone(),
+                option: option.id.clone(),
+                fingerprint: value.fingerprint(),
+                revoke_hint: option.revoke_hint.sentence(),
+                expiry: option.expiry.sentence().to_string(),
+            };
+            let stored = store
+                .set(meta, value)
+                .map_err(|e| format!("The credential could not be stored: {e}"))?;
+            if stored {
+                ctx.log.changed(format!("Stored the credential {name}"));
+            }
+            secret = SecretRef::Store(name.clone()).to_string();
+            noted = Some(name);
+            outcome
+        }
     };
-    let stored = store
-        .set(meta, value)
-        .map_err(|e| format!("The credential could not be stored: {e}"))?;
-    if stored {
-        ctx.log.changed(format!("Stored the credential {name}"));
-    }
     let (person, at) = (who(host), host.machine().now());
-    let version = terms_version(&option.terms_note);
+    let version = terms_version(option.terms_note());
     update_record(host, |record| {
-        if !option.terms_note.is_empty() {
+        if !option.terms_note().is_empty() {
             record.accept(&option.id, &version, &person, at);
         }
-        record.note_probe(&name, outcome.clone(), at);
+        if let Some(name) = &noted {
+            record.note_probe(name, outcome.clone(), at);
+        }
     })?;
     let accounts = ctx.state.answers.accounts_mut(request.kind);
     let account = AccountAnswers {
         id: request.account.clone(),
         option: option.id.clone(),
         accept_terms: request.accept_terms,
-        secret: SecretRef::Store(name).to_string(),
+        secret,
     };
     // In its place, so the saved answers keep their order.
     match accounts.iter_mut().find(|a| a.id == account.id) {
@@ -743,6 +761,44 @@ pub fn add_credential(
     settings::write_settings(host, &ctx.state.answers, ctx.tables, ctx.log)?;
     save_state(host, ctx.state, ctx.log);
     Ok(outcome)
+}
+
+/// An account that now signs in with the program leaves behind no value it
+/// had stored, unless another account names it.
+fn forget_stored(ctx: &mut Ctx<'_>, kind: OptionKind, account: &str) -> Result<(), String> {
+    let host = ctx.host;
+    // Before the Instance page there is no store, so nothing is in it.
+    let Ok(store) = store_for(host, &ctx.state.answers) else {
+        return Ok(());
+    };
+    for meta in store.list() {
+        let shared = [OptionKind::Runtime, OptionKind::Forge]
+            .into_iter()
+            .flat_map(|k| ctx.state.answers.accounts(k).iter().map(move |a| (k, a)))
+            .any(|(k, a)| {
+                (k != kind || a.id != account) && a.secret == format!("secret:{}", meta.name)
+            });
+        if meta.kind != kind || meta.account != account || shared {
+            continue;
+        }
+        store.remove(&meta.name).map_err(|e| e.to_string())?;
+        update_record(host, |record| {
+            record.credentials.remove(&meta.name);
+        })?;
+        ctx.log.changed(format!(
+            "Removed the stored credential {}. It still works at its provider until you cancel it there: {}",
+            meta.name, meta.revoke_hint
+        ));
+    }
+    Ok(())
+}
+
+/// The program's own sign-in: there is nothing for setup to test or keep.
+fn sign_in_later() -> ProbeOutcome {
+    ProbeOutcome::Unproven {
+        reason: "You sign in after setup, in mandalia itself. Until then no step can use this account. Setup keeps nothing of the sign-in."
+            .to_string(),
+    }
 }
 
 /// Takes an account out of the config and its credential out of the store.
@@ -771,10 +827,36 @@ pub(crate) fn outcome_check(id: &str, title: &str, outcome: &ProbeOutcome) -> Ch
     match outcome {
         ProbeOutcome::Proven { .. } => Check::new(id, title, Verdict::Pass, detail),
         ProbeOutcome::Unproven { .. } => Check::new(id, title, Verdict::Warn, detail),
-        ProbeOutcome::Rejected { .. } => {
+        ProbeOutcome::Rejected { .. } | ProbeOutcome::NoAccess { .. } => {
             fail(id, title, detail).fix("Replace the credential, or remove the account.")
         }
         ProbeOutcome::Unreachable { .. } => Check::new(id, title, Verdict::Warn, detail),
+    }
+}
+
+/// An account the program signs in itself: nothing is tested or stored.
+fn sign_in_check(
+    ctx: &mut Ctx<'_>,
+    id: &str,
+    title: &str,
+    account: &AccountAnswers,
+    option: &AuthOption,
+) -> Check {
+    if !account.secret.is_empty() {
+        let why = "This way of signing in takes no reference: the program signs in itself.";
+        return fail(id, title, why).fix("Remove the account, then add it again.");
+    }
+    // Adding it again writes only what is not there yet.
+    let request = CredentialRequest {
+        kind: option.kind,
+        account: account.id.clone(),
+        option: option.id.clone(),
+        accept_terms: account.accept_terms,
+    };
+    let added = add_credential(ctx, &request, &SecretValue::new(String::new()));
+    match added {
+        Ok(outcome) => outcome_check(id, title, &outcome),
+        Err(e) => fail(id, title, e).fix("Put right what it says, then run setup again."),
     }
 }
 
@@ -817,6 +899,10 @@ fn credentials(ctx: &mut Ctx<'_>, kind: OptionKind) -> Vec<Check> {
         };
         let title = format!("{} ({})", option.label, account.id);
         let host = ctx.host;
+        if option.secret_field().is_none() {
+            checks.push(sign_in_check(ctx, &id, &title, &account, &option));
+            continue;
+        }
         let store = match store_for(host, &ctx.state.answers) {
             Ok(store) => store,
             Err(e) => {

@@ -6,55 +6,68 @@
 fast_check_seconds = 240
 longest_function_lines = 120
 
+# M6: the second agent runtime, the program install, sign-in and the search for keys in work handed over.
 [crates.adapters]
-lines = 4389
-branches = 339
-public = 109
+lines = 5436
+branches = 532
+public = 192
 
 [crates.agents]
-lines = 813
-branches = 87
-public = 43
+lines = 587
+branches = 76
+public = 16
 
+# M6: routes for requests in plain words, project setup, AI accounts, keys and run files.
 [crates.api]
-lines = 8172
-branches = 648
-public = 188
+lines = 9931
+branches = 765
+public = 195
 
+# M6: AI accounts, terms, sign-in and setup from answers at the command line.
 [crates.cli]
-lines = 3530
-branches = 315
+lines = 4398
+branches = 389
 public = 0
 
+# M6: the settings of questions, the figures and AI accounts.
 [crates.config]
-lines = 2764
-branches = 296
-public = 99
+lines = 2782
+branches = 297
+public = 97
 
+# M6: drafts, project setup, credentials and terms, the finding registry, the queue and failure sorting rules, and the result types moved here from agents.
 [crates.core]
-lines = 13096
-branches = 1114
-public = 441
+lines = 16293
+branches = 1499
+public = 471
 
 [crates.engine]
-lines = 3842
-branches = 213
-public = 79
+lines = 2313
+branches = 181
+public = 70
 
 [crates.onefile]
 lines = 57
 branches = 5
 public = 0
 
-[crates.runner]
-lines = 4093
-branches = 361
-public = 24
+# M6: new crate, what each adapter offers for signing in, read by setup, the API and the adapters.
+[crates.providers]
+lines = 706
+branches = 63
+public = 35
 
+# M6: one public item more, for work that only tries commands.
+[crates.runner]
+lines = 3362
+branches = 345
+public = 25
+
+# M6: the AI provider step reads the providers crate, installs the program and records terms.
 [crates.setup]
-lines = 7944
-branches = 788
-public = 252
+lines = 8139
+branches = 818
+public = 249
 
 [crates.shell]
 lines = 191
@@ -62,22 +75,24 @@ branches = 19
 public = 0
 
 [crates.store]
-lines = 4406
-branches = 247
-public = 80
+lines = 2051
+branches = 153
+public = 72
 
 [crates.testkit]
-lines = 4007
-branches = 236
-public = 135
+lines = 202
+branches = 24
+public = 8
 
+# M6: the model relay and the one program download, the only code with sockets.
 [crates.wire]
-lines = 2073
-branches = 169
-public = 51
+lines = 2931
+branches = 265
+public = 70
 
+# M6: the inventory of agent-facing text and the check for private things in tracked files.
 [crates.xtask]
-lines = 3887
-branches = 681
-public = 9
+lines = 4416
+branches = 828
+public = 0
 

@@ -5,9 +5,8 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { WizardError } from './client.ts';
 import type { Listing } from './types.ts';
-import { renderSetup } from './test-harness.tsx';
+import { renderSetup, h1 } from './test-harness.tsx';
 
-const h1 = (name: string | RegExp): Promise<HTMLElement> => screen.findByRole('heading', { level: 1, name });
 const INSTALLED = ['folders', 'preflight', 'dependencies'] as const;
 
 describe('Review fixes', () => {

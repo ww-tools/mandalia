@@ -34,16 +34,28 @@ mod world;
 #[cfg(test)]
 mod t_crash;
 #[cfg(test)]
+mod t_creds;
+#[cfg(test)]
+mod t_drafts;
+#[cfg(test)]
 mod t_faults;
 #[cfg(test)]
 mod t_flow;
 #[cfg(test)]
 mod t_model;
 #[cfg(test)]
+mod t_queue;
+#[cfg(test)]
 mod t_regress_a;
 #[cfg(test)]
 mod t_regress_b;
 #[cfg(test)]
+mod t_reload;
+#[cfg(test)]
 mod t_replay;
 #[cfg(test)]
 mod t_review;
+#[cfg(test)]
+mod t_rules;
+#[cfg(test)]
+mod t_work;

@@ -69,9 +69,6 @@
 .setup-chooser__places { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
 /* A tick box that is easy to hit */
-.setup-tick { cursor: pointer; display: flex; align-items: center; gap: 0.6rem; min-height: var(--ui-control-h); }
-.setup-tick input { width: 1.4rem; height: 1.4rem; flex: none; accent-color: var(--ui-focus); }
-.setup-tick span { flex: 1 1 auto; }
 
 /* Checks */
 .setup-checks { border-top: var(--ui-rule-width) solid var(--ui-rule); max-width: 44rem; }
@@ -114,6 +111,7 @@
   display: flex; align-items: center; gap: 0.55rem; min-height: var(--ui-control-h); padding: 0.4rem 0.75rem;
   border: 0; border-radius: var(--ui-radius); text-align: left; cursor: pointer; background: var(--ui-btn-2); color: var(--ui-ink);
   transition: background-color var(--ui-duration) ease;
+  min-width: 0; overflow-wrap: anywhere;
 }
 .setup-option:hover { background: var(--ui-tab-hover); }
 .setup-option[aria-pressed='true'] { background: var(--ui-tab); font-weight: 700; outline: var(--ui-focus-width) solid var(--ui-line); outline-offset: calc(-1 * var(--ui-focus-width)); }

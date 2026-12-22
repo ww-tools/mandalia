@@ -1,7 +1,9 @@
 //! The handlers, one file per group of routes.
 
+pub mod accounts;
 pub(crate) mod care;
 pub mod config;
+pub(crate) mod drafts;
 pub mod git;
 pub(crate) mod insight;
 pub mod needs;

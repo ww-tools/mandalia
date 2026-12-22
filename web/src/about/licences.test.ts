@@ -1,9 +1,9 @@
 // enforces: spec 10 section 3.7 (every bundled face carries its licence, collected by script)
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FACES } from '../fonts/faces.ts';
 import { LICENCES } from './licences.ts';
+import { readText } from '../../scripts/read.ts';
 
 describe('font licences', () => {
   it.each(FACES.map((f) => f.family))('%s has a licence with its text', (family) => {
@@ -19,7 +19,7 @@ describe('font licences', () => {
   });
 
   it('imports exactly the weights that each face lists', () => {
-    const source = readFileSync(join(import.meta.dirname, '..', 'fonts', 'index.ts'), 'utf8');
+    const source = readText(join(import.meta.dirname, '..', 'fonts', 'index.ts'));
     for (const f of FACES) {
       for (const w of f.weights) expect(source, `${f.pkg} ${w}`).toContain(`${f.pkg}/latin-${w}.css`);
       if (f.italic) expect(source).toContain(`${f.pkg}/latin-400-italic.css`);

@@ -145,8 +145,10 @@ export function Facts({ children }: { children: ReactNode }): React.JSX.Element 
 /**
  * An error with its fix button. `go_home` goes to the Advanced overview, `repair` to the System view, `resume` resumes
  * the work and tries again, and `dismiss` tries again: none of these views can carry on without what it asked for.
+ * After a change that failed, give `onDismiss` (puts the error away) and `onReload` (reads again), so that only
+ * "Try again" and "Resume" repeat the change.
  */
-export function Failure({ error, onRetry }: { error: unknown; onRetry: () => void }): React.JSX.Element {
+export function Failure({ error, onRetry, onDismiss, onReload }: { error: unknown; onRetry: () => void; onDismiss?: () => void; onReload?: () => void }): React.JSX.Element {
   const navigate = useNavigate();
   const api = useApi();
   return (
@@ -160,7 +162,8 @@ export function Failure({ error, onRetry }: { error: unknown; onRetry: () => voi
         repair: () => {
           navigate('/advanced/system');
         },
-        dismiss: onRetry,
+        dismiss: onDismiss ?? onRetry,
+        reload: onReload ?? onRetry,
         resume: () => {
           void api
             .call('POST /resume')

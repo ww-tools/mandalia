@@ -10,8 +10,10 @@ dependencies = [
  "domain",
  "engine",
  "proptest",
+ "providers",
  "serde",
  "serde_json",
+ "sha2",
  "wire",
 ]
 
@@ -19,6 +21,8 @@ dependencies = [
 name = "agents"
 version = "0.4.0"
 dependencies = [
+ "domain",
+ "proptest",
  "serde",
  "serde_json",
  "toml",
@@ -35,6 +39,7 @@ dependencies = [
  "engine",
  "getrandom 0.4.4",
  "proptest",
+ "providers",
  "serde",
  "serde_json",
  "setup",
@@ -264,6 +269,8 @@ dependencies = [
  "config",
  "domain",
  "engine",
+ "getrandom 0.4.4",
+ "providers",
  "runner",
  "serde_json",
  "setup",
@@ -296,6 +303,7 @@ version = "0.4.0"
 dependencies = [
  "domain",
  "proptest",
+ "providers",
  "serde",
  "serde_json",
  "sha2",
@@ -614,7 +622,11 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 name = "e2e"
 version = "0.4.0"
 dependencies = [
+ "adapters",
+ "agents",
  "domain",
+ "providers",
+ "runner",
  "serde_json",
  "store",
  "wire",
@@ -1997,6 +2009,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "providers"
+version = "0.4.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2112,8 +2133,10 @@ dependencies = [
  "domain",
  "engine",
  "proptest",
+ "providers",
  "serde",
  "serde_json",
+ "sha2",
  "wire",
 ]
 
@@ -2302,8 +2325,10 @@ dependencies = [
  "getrandom 0.4.4",
  "httpdate",
  "proptest",
+ "providers",
  "serde",
  "serde_json",
+ "setup",
  "sha2",
  "toml",
  "winreg",
@@ -2605,6 +2630,8 @@ dependencies = [
 name = "testkit"
 version = "0.4.0"
 dependencies = [
+ "agents",
+ "config",
  "domain",
  "engine",
  "proptest",
@@ -3406,6 +3433,7 @@ dependencies = [
  "proptest",
  "rcgen",
  "rustls",
+ "sha2",
  "tokio",
  "webpki-roots",
 ]

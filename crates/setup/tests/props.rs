@@ -14,7 +14,7 @@
 
 use proptest::prelude::*;
 use proptest::sample::Index;
-use setup::catalogue::Probe;
+use providers::Probe;
 use setup::fake::{EngineSeed, FakeMachine, Place, STEP_IMAGE};
 use setup::host::{System, sha256_hex};
 use setup::model::{AccountAnswers, Answers, Log, OptionKind, State, StepId, StepStatus, Verdict};
@@ -245,7 +245,12 @@ impl World {
         let stub = STUB.get_or_init(|| support::provider(GOOD));
         let mut tables = Tables::load().unwrap();
         tables.step_image = Some(STEP_IMAGE.to_string());
-        for option in &mut tables.catalogue.option {
+        let options = tables
+            .catalogue
+            .adapters
+            .iter_mut()
+            .flat_map(|a| &mut a.options);
+        for option in options {
             if let Probe::Http { url, .. } = &mut option.probe {
                 // Nothing listens on port 9.
                 *url = if self.offline {
@@ -392,9 +397,8 @@ fn answers() -> impl Strategy<Value = Answers> {
 fn built(list: &[Account], kind: OptionKind) -> Vec<AccountAnswers> {
     let catalogue = Tables::load().unwrap().catalogue;
     let rows: Vec<&str> = catalogue
-        .option
-        .iter()
-        .filter(|option| option.kind == kind)
+        .options()
+        .filter(|option| option.kind == kind && !option.always_on())
         .map(|option| option.id.as_str())
         .collect();
     list.iter()
@@ -416,6 +420,16 @@ fn built(list: &[Account], kind: OptionKind) -> Vec<AccountAnswers> {
                 Key::InStore => "secret:kept.by-hand",
             }
             .to_string(),
+        })
+        .map(|mut account| {
+            // The program's own sign-in holds no reference.
+            if catalogue
+                .find(&account.option)
+                .is_some_and(|option| option.secret_field().is_none())
+            {
+                account.secret.clear();
+            }
+            account
         })
         .collect()
 }
@@ -566,9 +580,8 @@ fn no_secret_outside(machine: &FakeMachine, ran: &Ran) -> Result<(), TestCaseErr
         prop_assert!(!holds(&name), "a secret in the name {}", name);
         let text = String::from_utf8_lossy(&bytes);
         if stored {
-            // A credential nothing can test is kept as it is given.
             prop_assert!(
-                !text.contains(PASTED) && (!text.contains(WRONG) || cannot_be_tested(&name)),
+                !text.contains(PASTED) && !text.contains(WRONG),
                 "a refused secret was stored in {}",
                 name
             );
@@ -597,19 +610,6 @@ fn no_secret_outside(machine: &FakeMachine, ran: &Ran) -> Result<(), TestCaseErr
         prop_assert!(!line.contains(NAME), "the person's name was said: {}", line);
     }
     Ok(())
-}
-
-/// True for the file of a credential this version has no way to test.
-fn cannot_be_tested(file: &str) -> bool {
-    Tables::load()
-        .unwrap()
-        .catalogue
-        .option
-        .iter()
-        .any(|option| {
-            matches!(option.probe, Probe::Unproven { .. })
-                && file.contains(&format!(".{}", option.secret_name))
-        })
 }
 
 /// The one thing a finished install does again: the check that the engine can
@@ -1285,7 +1285,7 @@ fn r25_kept_a_token_in_a_project_address_is_refused_and_not_saved() -> Result<()
         "https://example.test/me/app.git",
         "ssh://git@example.test/me/app.git",
         "git@example.test:me/app.git",
-        "https://example.test/me/a@b.git",
+        "https://example.test/me/a@b/app.git",
     ] {
         let mut answers = Answers::default();
         answers.project.url = address.to_string();
@@ -1360,8 +1360,7 @@ fn r27_kept_a_resumed_run_tests_the_key_the_answers_now_name() {
 #[test]
 fn r28_kept_two_accounts_naming_one_stored_key_write_nothing_again() -> Result<(), TestCaseError> {
     let mut answers = with_accounts();
-    answers.runtime_account[1].option = "claude-code.subscription".to_string();
-    answers.runtime_account[1].secret = "secret:runtime.main.api_key".to_string();
+    answers.forge[0].secret = "secret:runtime.main.api_key".to_string();
     let world = World::healthy();
     let machine = world.machine();
     prop_assert_eq!(run(&world, &machine, &answers).result, Ok(Ok(())));

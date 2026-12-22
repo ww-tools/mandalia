@@ -49,6 +49,19 @@ mandalia step play FILE
 
 Not in the app: The workers' own step; no person uses it.
 
+## relay
+
+```text
+mandalia relay
+  Pass a step's secure connections to the listed names only; a worker starts this.
+  --listen ADDRESS             Where to listen, as address and port.
+  --from NETWORK               The only network whose callers are served, such as 172.20.0.0/16.
+  --allow NAME                 A name that may be reached, as name or name:port (443). May be repeated.
+  --allow-private              For tests: let a name point inside the local network.
+```
+
+Not in the app: The workers' own helper; no person uses it.
+
 ## stop
 
 ```text
@@ -189,6 +202,15 @@ mandalia projects add FOLDER|ADDRESS
 
 In the app: `projects.add`.
 
+## projects remove
+
+```text
+mandalia projects remove ID
+  Stop using a project. Its folder is left alone.
+```
+
+In the app: `projects.stop`.
+
 ## projects folders
 
 ```text
@@ -217,6 +239,78 @@ mandalia projects save-manifest ID
 ```
 
 In the app: `projects.settings.save`.
+
+## projects onboard
+
+```text
+mandalia projects onboard ID
+  Read a project and propose how to check it.
+```
+
+In the app: `projects.onboard.ask_again`.
+
+## projects proposal
+
+```text
+mandalia projects proposal ID
+  Show the proposal of how to check a project.
+```
+
+In the app: `projects`.
+
+## projects accept
+
+```text
+mandalia projects accept ID
+  File a request that saves the proposal.
+```
+
+In the app: `projects.onboard.accept`.
+
+## drafts new
+
+```text
+mandalia drafts new PROJECT TEXT
+  Have requests written up from what you want.
+```
+
+In the app: `home.add_request`.
+
+## drafts show
+
+```text
+mandalia drafts show ID
+  Show a draft as far as it is.
+```
+
+In the app: `home`.
+
+## drafts change
+
+```text
+mandalia drafts change ID TEXT
+  Say it again, or answer a question.
+```
+
+In the app: `home.draft.change`.
+
+## drafts start
+
+```text
+mandalia drafts start ID
+  File the requests of a ready draft.
+```
+
+In the app: `home.draft.start`.
+
+## drafts drop
+
+```text
+mandalia drafts drop ID
+  Throw a draft away.
+```
+
+In the app: `home.draft.cancel`.
 
 ## tickets list
 
@@ -255,6 +349,15 @@ mandalia tickets new
 ```
 
 Not in the app: A request is made through a draft, which the person can read and change first.
+
+## tickets diff
+
+```text
+mandalia tickets diff ID
+  What a request changed.
+```
+
+In the app: `advanced.request`.
 
 ## tickets cancel
 
@@ -339,6 +442,15 @@ In the app: `advanced.runs`.
 ```text
 mandalia runs show ID
   One run with its steps.
+```
+
+In the app: `advanced.runs`.
+
+## runs artifacts
+
+```text
+mandalia runs artifacts ID
+  The files a run produced.
 ```
 
 In the app: `advanced.runs`.
@@ -659,13 +771,26 @@ mandalia setup state
 
 In the app: `setup`.
 
+## setup choices
+
+```text
+mandalia setup choices
+  The ways to sign in that this version offers.
+```
+
+In the app: `setup`.
+
 ## setup step
 
 ```text
 mandalia setup step STEP ACTION
-  Do or skip one step of setup.
+  Do or skip one step of setup. A key or a sign-in code is read from standard input.
   --capacity N                 How much runs at once, for the workers step.
   --folder FOLDER              The folder of a project, for the project step.
+  --option ID                  The way to connect, from setup choices.
+  --account ID                 The AI account the action is about.
+  --accept-terms               You read the terms and agree to them.
+  --field NAME                 What the key read from standard input is called; api_key if left out.
 ```
 
 In the app: `settings.account.add`.
@@ -717,6 +842,15 @@ mandalia checks repair ID
 
 In the app: `advanced.doctor.repair`.
 
+## heartbeat
+
+```text
+mandalia heartbeat
+  When the regular check last ran, and how long each part took.
+```
+
+In the app: `advanced.system`.
+
 ## about
 
 ```text
@@ -725,6 +859,25 @@ mandalia about
 ```
 
 In the app: `settings.about`.
+
+## account sign-in
+
+```text
+mandalia account sign-in ID
+  Sign an AI account in with the AI program's own sign-in.
+  --accept-terms               You read the terms and agree to them.
+```
+
+Not in the app: The app gets its own page for this; here the program is typed into.
+
+## account sign-out
+
+```text
+mandalia account sign-out ID
+  Sign an AI account out and remove its sign-in from this computer.
+```
+
+Not in the app: The app gets its own page for this.
 
 ## parity
 

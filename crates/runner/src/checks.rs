@@ -1,7 +1,7 @@
 //! What every kind of step shares: the folders it is given, the image and limits of its
 //! container, and reading what it left behind without trusting it.
 
-use crate::sandbox::{self, End, Halt, How};
+use crate::sandbox::{self, End, FROM_OUTSIDE, Halt, How};
 use crate::task::Job;
 use crate::{Shared, lock};
 use adapters::containers::{ContainerSpec, ImageId, Mount, Owner, SubPath};
@@ -24,7 +24,12 @@ const FILE_CAP: u64 = 16 * 1024 * 1024;
 
 /// A line of the runner's own in the step's log.
 pub(crate) fn say(job: &Job<'_>, text: &str) {
-    sandbox::append(job.task, format!("-- {text}\n").as_bytes());
+    let line = format!("-- {text}\n");
+    let line = match job.task.redaction.get() {
+        Some(redaction) => redaction.clean(line.as_bytes()),
+        None => line.into_bytes(),
+    };
+    sandbox::append(job.task, &line);
 }
 
 pub(crate) fn shell(command: &str) -> Vec<String> {
@@ -38,13 +43,13 @@ pub(crate) fn plain_env() -> Vec<(String, String)> {
 
 /// Gives a folder below the data root to the step's user.
 #[cfg(unix)]
-fn give(path: &Path) -> Result<(), Halt> {
+pub(crate) fn give(path: &Path) -> Result<(), Halt> {
     std::os::unix::fs::lchown(path, Some(STEP_USER), Some(STEP_GROUP))
         .map_err(|e| Halt::engine(format!("a folder could not be given to the step: {e}")))
 }
 
 #[cfg(not(unix))]
-fn give(_path: &Path) -> Result<(), Halt> {
+pub(crate) fn give(_path: &Path) -> Result<(), Halt> {
     Ok(())
 }
 
@@ -79,11 +84,30 @@ pub(crate) fn prepare(
         .workspaces
         .prepare(&job.assignment.project, ticket, spec)
         .map_err(Halt::adapter)?;
+    for leak in &prepared.dropped {
+        say(job, &leak.sentence());
+    }
     if writable {
         give_workspace(job.shared, job)?;
     }
     *lock(&job.task.workspace) = Some(prepared.dir.clone());
     Ok(prepared)
+}
+
+/// A checkout of one commit of main for a step that only reads, with or without a request.
+pub(crate) fn look(job: &Job<'_>, spec: &WorkspaceSpec) -> Result<Prepared, Halt> {
+    let prepared = job
+        .shared
+        .workspaces
+        .look(&job.assignment.project, job.task.attempt, &spec.base)
+        .map_err(Halt::adapter)?;
+    *lock(&job.task.workspace) = Some(prepared.dir.clone());
+    Ok(prepared)
+}
+
+pub(crate) fn look_mount(job: &Job<'_>) -> Result<Mount, Halt> {
+    let relative = Workspaces::look_relative(&job.assignment.project, job.task.attempt);
+    mount(&relative, WORKSPACE, true)
 }
 
 /// Gives the request's workspace, as it is now, to the step's user.
@@ -95,7 +119,7 @@ fn sub_path(relative: &str) -> Result<SubPath, Halt> {
     SubPath::parse(relative).map_err(Halt::container)
 }
 
-fn mount(relative: &str, to: &str, read_only: bool) -> Result<Mount, Halt> {
+pub(crate) fn mount(relative: &str, to: &str, read_only: bool) -> Result<Mount, Halt> {
     Ok(Mount {
         from: sub_path(relative)?,
         to: to.to_string(),
@@ -227,14 +251,25 @@ pub(crate) fn read_plain(folder: &Path, relative: &str) -> Option<Vec<u8>> {
 }
 
 /// The image a step runs in. Nothing is downloaded or built here: a project that names an
-/// image must name one that is on this computer, by its id.
+/// image must name one that is on this computer, by its id or by a name the engine knows.
 pub(crate) fn image(shared: &Shared, env: &Env) -> Result<ImageId, Halt> {
     let cannot = |why: &str| Halt::Infra(EnvDetail::ImageError, why.to_string());
     match &env.source {
         ImageSource::Unspecified => Ok(shared.config.step_image.clone()),
-        ImageSource::Image(name) => ImageId::parse(name).map_err(|_| {
-            cannot("the project names a container image by name, and this worker cannot fetch one")
-        }),
+        ImageSource::Image(name) => match ImageId::parse(name) {
+            Ok(id) => Ok(id),
+            Err(_) => shared
+                .engine()
+                .map_err(Halt::engine)?
+                .image_named(name)
+                .map_err(Halt::container)?
+                .ok_or_else(|| {
+                    cannot(&format!(
+                        "the container image {name} is not on this computer, \
+                         and it is never downloaded by itself"
+                    ))
+                }),
+        },
         ImageSource::Dockerfile(_) => Err(cannot(
             "the project builds its own container image, and this worker cannot build one yet",
         )),
@@ -267,6 +302,7 @@ pub(crate) fn spec(job: &Job<'_>, one: Container<'_>) -> Result<ContainerSpec, H
         memory_bytes: config.memory_per_weight.saturating_mul(u64::from(weight)),
         cpu_millis: config.cpu_millis_per_weight.saturating_mul(weight),
         network: one.network,
+        behind: None,
         mounts: one.mounts,
     })
 }
@@ -279,6 +315,7 @@ pub(crate) fn run(job: &Job<'_>, one: Container<'_>) -> Result<End, Halt> {
         How::Exited => return Ok(end),
         How::Silent => "the step was stopped: nothing came out of it for too long",
         How::Overtime => "the step was stopped: it ran out of time",
+        How::FromOutside => return Err(Halt::engine(FROM_OUTSIDE)),
     };
     Err(Halt::Infra(EnvDetail::TimeoutInfra, why.to_string()))
 }

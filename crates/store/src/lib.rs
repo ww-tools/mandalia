@@ -9,6 +9,7 @@
 pub mod backup;
 pub mod blobs;
 pub mod error;
+mod figures;
 pub mod history;
 mod load;
 pub mod migrate;
@@ -20,6 +21,7 @@ mod tables;
 pub use backup::{BackupInfo, Verified, restore, verify_backup};
 pub use blobs::{BlobReport, Blobs};
 pub use error::{Result, StoreError};
+pub use figures::{FigureLine, Figures, InputUse};
 pub use history::{EventQuery, Order, Page, SpendGroup, SpendTotal, StoredEvent};
 pub use migrate::SCHEMA_VERSION;
 pub use outbox::OutboxCounts;

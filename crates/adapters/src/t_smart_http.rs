@@ -254,12 +254,12 @@ fn a_worker_keeps_a_copy_and_sends_its_branch_without_the_history() {
     // The sign-in is what gets a worker served.
     let base = url.strip_suffix("/my-site.git").unwrap();
     let stranger = Remote::new(own.clone(), base, "canary-other");
-    let no = stranger.sync(&project(), &ticket("APP-9"));
+    let no = stranger.sync(&project(), Some(&ticket("APP-9")));
     assert!(matches!(no, Err(AdapterError::Refused(_))), "{no:?}");
     let away = Remote::new(own.clone(), "http://127.0.0.1:1", "canary-token");
-    let no = away.sync(&project(), &ticket("APP-9"));
+    let no = away.sync(&project(), Some(&ticket("APP-9")));
     assert!(matches!(no, Err(AdapterError::Unavailable(_))), "{no:?}");
-    remote.sync(&project(), &ticket("APP-9")).unwrap();
+    remote.sync(&project(), Some(&ticket("APP-9"))).unwrap();
     assert_eq!(
         own.main(&project()).unwrap(),
         kernel.main(&project()).unwrap()
@@ -299,12 +299,33 @@ fn a_worker_keeps_a_copy_and_sends_its_branch_without_the_history() {
         "{settings}"
     );
 
+    // Work that belongs to no request brings the main branch alone.
+    remote.sync(&project(), None).unwrap();
+
     // A branch the kernel no longer has is not kept.
     kernel
         .on(&project(), &["update-ref", "-d", "refs/heads/t/APP-9"])
         .unwrap();
-    remote.sync(&project(), &ticket("APP-9")).unwrap();
+    remote.sync(&project(), Some(&ticket("APP-9"))).unwrap();
     assert_eq!(own.resolve(&project(), "refs/heads/t/APP-9").unwrap(), None);
+}
+
+#[test]
+fn l24_a_worker_is_given_the_commits_kept_for_a_check() {
+    let temp = Temp::new();
+    let kernel = imported(&temp);
+    let (_server, url, _) = noting(kernel.clone(), &["APP-9"], ANSWER_CAP);
+    let (remote, own) = worker(&temp, &url);
+    let main = kernel
+        .resolve(&project(), "refs/heads/main")
+        .unwrap()
+        .unwrap();
+    let name = format!("refs/kept/{main}");
+    kernel
+        .on(&project(), &["update-ref", &name, main.as_str()])
+        .unwrap();
+    remote.sync(&project(), Some(&ticket("APP-9"))).unwrap();
+    assert_eq!(own.resolve(&project(), &name).unwrap(), Some(main));
 }
 
 #[test]
@@ -312,7 +333,7 @@ fn a_project_too_large_for_a_worker_is_said_in_plain_words() {
     let temp = Temp::new();
     let (_server, url, _) = noting(imported(&temp), &[], 64);
     let (remote, _) = worker(&temp, &url);
-    let why = remote.sync(&project(), &ticket("APP-9")).unwrap_err();
+    let why = remote.sync(&project(), Some(&ticket("APP-9"))).unwrap_err();
     let text = format!("{why:?}");
     assert!(
         text.contains("256 MB") && !text.contains("canary"),
@@ -368,7 +389,7 @@ fn a_no_from_the_kernel_is_not_asked_again_and_anything_else_is() {
     ] {
         let (_server, url, _) = saying(status, Vec::new());
         let (remote, _) = worker(&temp, &url);
-        let why = remote.sync(&project(), &ticket("APP-9")).unwrap_err();
+        let why = remote.sync(&project(), Some(&ticket("APP-9"))).unwrap_err();
         assert_eq!(
             matches!(why, AdapterError::Refused(_)),
             final_answer,
@@ -386,7 +407,7 @@ fn a_redirect_does_not_take_the_sign_in_elsewhere() {
         let to = format!("{elsewhere}/info/refs?service=git-upload-pack");
         let (_server, url, here) = saying(status, vec![("location", to)]);
         let (remote, _) = worker(&temp, &url);
-        assert!(remote.sync(&project(), &ticket("APP-9")).is_err());
+        assert!(remote.sync(&project(), Some(&ticket("APP-9"))).is_err());
         assert_eq!(*here.lock().unwrap(), ["Bearer canary-token"], "{status}");
     }
     assert_eq!(*there.lock().unwrap(), Vec::<String>::new());
@@ -397,7 +418,7 @@ fn a_push_over_the_size_limit_is_said_in_plain_words_and_not_tried_again() {
     let temp = Temp::new();
     let (_server, url, _) = taking(imported(&temp), &["APP-9"], ANSWER_CAP, 128 * 1024);
     let (remote, own) = worker(&temp, &url);
-    remote.sync(&project(), &ticket("APP-9")).unwrap();
+    remote.sync(&project(), Some(&ticket("APP-9"))).unwrap();
     let work = temp.path().join("workspace");
     let bare = own.bare(&project());
     crate::testutil::git()

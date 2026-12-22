@@ -13,6 +13,7 @@ use crate::kernel::{ADDRESS_FILE, running_on, token_file};
 use crate::offline;
 use crate::output::out;
 use crate::work;
+use adapters::sign_in::SignIns;
 use api::{ApiConfig, Running, StartPlan, TokenRole};
 use domain::state::State;
 use domain::time::Span;
@@ -135,7 +136,9 @@ fn api_config(data: &Path, plan: &StartPlan, asked: &Asked) -> Result<ApiConfig,
         root: data.to_path_buf(),
         web_dir,
         env: variables(),
-        catalogue: setup::catalogue::Catalogue::load().map_err(Failure::from)?,
+        catalogue: setup::steps::Tables::load()
+            .map_err(Failure::from)?
+            .catalogue,
         engine_digest: String::new(),
         session_secret: asked.session_secret.clone(),
         folder_roots: folder_roots(plan),
@@ -144,6 +147,7 @@ fn api_config(data: &Path, plan: &StartPlan, asked: &Asked) -> Result<ApiConfig,
             .next()
             .ok_or_else(|| Failure::from("there is no code host connection"))?,
         copy_code: work::copy_code(data.to_path_buf()),
+        sign_ins: None,
         flags: Default::default(),
         clock: Arc::new(SystemClock),
         log: Arc::new(log),
@@ -360,7 +364,12 @@ fn shut_down(
     drop(engine);
 }
 
-fn start_engine(data: &Path, plan: &StartPlan, migrate: bool) -> Result<Engine, Failure> {
+fn start_engine(
+    data: &Path,
+    plan: &StartPlan,
+    migrate: bool,
+    sign_ins: Option<Arc<SignIns>>,
+) -> Result<Engine, Failure> {
     let options = Options {
         migrate_at: migrate.then(|| SystemClock.now()),
         ..Options::default()
@@ -382,14 +391,33 @@ fn start_engine(data: &Path, plan: &StartPlan, migrate: bool) -> Result<Engine, 
     let engine = Engine::start(
         store,
         Arc::new(SystemClock),
-        work::adapters(&plan.config, data),
+        work::adapters(&plan.config, data, sign_ins),
         config,
     )
     .map_err(|e| Failure::from(e.plain()))?;
+    renew_programs(&engine, data);
     match engine.load_settings(&plan.config) {
         Ok(domain::command::Reply::Refused(refusal)) => Err(Failure::refused(refusal.message)),
         Ok(_) => Ok(engine),
         Err(e) => Err(Failure::from(e.plain())),
+    }
+}
+
+/// A release with a new pin of a program fetches it in the same way as before. The kernel
+/// refuses this until the program's terms, as linked now, were accepted on its pages.
+fn renew_programs(engine: &Engine, data: &Path) {
+    for program in work::declared_programs() {
+        if !adapters::program::outdated(data, &program) {
+            continue;
+        }
+        let asked = engine.submit(domain::command::Command::InstallProgram {
+            terms: setup::record::terms_version(&program.terms_link),
+            name: program.name,
+            version: program.version,
+        });
+        if let Err(e) = asked {
+            log(&format!("a program could not be asked for: {}", e.plain()));
+        }
     }
 }
 
@@ -429,6 +457,7 @@ fn built_in(plan: &StartPlan, data: &Path, running: &Running) -> Result<Option<B
         token,
         instance: plan.config.instance.name.clone(),
         own_code: false,
+        credentials: Some(work::credentials(data.to_path_buf())),
     };
     let worker = match work::worker(&plan.config, data, identity) {
         Ok(worker) => worker,
@@ -480,10 +509,13 @@ pub(crate) fn serve(args: Args, data: &Path) -> Result<u8, Failure> {
     // Left by a run that ended without tidying up.
     let _ = std::fs::remove_file(data.join(ADDRESS_FILE));
     work::clear_stale_locks(data)?;
-    let engine = Arc::new(start_engine(data, &plan, asked.migrate)?);
+    let sign_ins = work::sign_ins(&plan.config, data);
+    let engine = Arc::new(start_engine(data, &plan, asked.migrate, sign_ins.clone())?);
     let mut after = newest_event(&engine);
-    let running = api::start(engine.clone(), api_config(data, &plan, &asked)?)
-        .map_err(|e| Failure::refused(e.to_string()))?;
+    let mut for_api = api_config(data, &plan, &asked)?;
+    for_api.sign_ins = sign_ins.map(|s| s as Arc<dyn api::SignInDesk>);
+    let running =
+        api::start(engine.clone(), for_api).map_err(|e| Failure::refused(e.to_string()))?;
     admin_key(data, &running)?;
     // The first tick now, so that the program is ready without waiting for one.
     engine.tick();

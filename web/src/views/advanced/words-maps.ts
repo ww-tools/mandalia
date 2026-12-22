@@ -14,6 +14,15 @@ export const STAGE_WORDS: Record<Stage, WordKey> = {
   cancelled: 'advanced.stage.cancelled',
 };
 
+export const ROLE_WORDS: Record<string, WordKey> = {
+  intake: 'advanced.role.intake',
+  onboard: 'advanced.role.onboard',
+  implement: 'advanced.role.implement',
+  review: 'advanced.role.review',
+  diagnose: 'advanced.role.diagnose',
+  perform: 'advanced.role.perform',
+};
+
 export const ATTEMPT_WORDS: Record<AttemptState, WordKey> = {
   running: 'advanced.attempt.running',
   succeeded: 'advanced.attempt.succeeded',

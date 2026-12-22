@@ -53,6 +53,7 @@ export function ProjectPage(): React.JSX.Element {
         <Button
           variant="second"
           onClick={() => {
+            stop.reset();
             setAsking(true);
           }}
         >
@@ -60,7 +61,9 @@ export function ProjectPage(): React.JSX.Element {
         </Button>
       </div>
       <p className="projects__lead">{t('projects.page.folder', { folder: project.folder })}</p>
-      {stop.action.state === 'failed' && <ErrorState error={stop.action.error} onRetry={confirm} />}
+      {stop.action.state === 'failed' &&
+        // The one refusal a person can do something about: there is still work on it.
+        (stop.action.error.code === 'conflict' ? <p role="alert">{t('projects.page.stop_open')}</p> : <ErrorState error={stop.action.error} onRetry={confirm} />)}
       {asking && (
         <ConfirmDialog
           title={t('projects.stop.title', { name: project.name })}

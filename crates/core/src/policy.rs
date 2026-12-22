@@ -4,8 +4,9 @@
 
 use crate::manifest::Problem;
 use crate::time::{Money, Span, Time};
-use crate::types::{AccountId, Profile, Role};
+use crate::types::{AccountId, Effort, Profile, Role};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -273,6 +274,10 @@ impl Default for Weights {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Policy {
+    /// The accounts whose agent steps need a credential handed to them.
+    pub accounts_with_credential: BTreeSet<AccountId>,
+    /// The most agent steps at once on an account that has such a limit.
+    pub account_parallel: BTreeMap<AccountId, u32>,
     pub limits: Limits,
     pub budget: BudgetPolicy,
     pub escalation: Escalation,
@@ -290,6 +295,11 @@ pub struct Policy {
     pub stall_ticks: u32,
     /// A ticket closed this recently still blocks a near-duplicate.
     pub duplicate_window: Span,
+    /// A file that no agent opened in this many attempts is reported.
+    pub unopened_after: u32,
+    /// A reversible question takes its recommended answer this long after it is asked;
+    /// zero means never.
+    pub question_default_after: Span,
     pub flake_sightings: u32,
     pub flake_window: Span,
     pub finding_class_window: Span,
@@ -308,6 +318,8 @@ pub struct Policy {
 impl Default for Policy {
     fn default() -> Self {
         Policy {
+            accounts_with_credential: BTreeSet::new(),
+            account_parallel: BTreeMap::new(),
             limits: Limits::default(),
             budget: BudgetPolicy::default(),
             escalation: Escalation::default(),
@@ -321,6 +333,8 @@ impl Default for Policy {
             replay_buffer_ticks: 2_000,
             stall_ticks: 3,
             duplicate_window: Span::from_days(7),
+            unopened_after: 20,
+            question_default_after: Span::from_hours(24),
             flake_sightings: 3,
             flake_window: Span::from_days(7),
             finding_class_window: Span::from_days(30),
@@ -352,13 +366,15 @@ impl Policy {
         }
     }
 
-    /// The settings an agent step of `role` runs with: the reviewer has its own, the
-    /// troubleshooter runs at `large`, the rest at the ticket's profile.
+    /// The settings an agent step of `role` runs with: the role's effort, and the ticket's
+    /// profile where the role says `request`.
     pub fn settings_for(&self, role: Role, profile: Profile) -> &ProfileSettings {
-        match role {
-            Role::Review => &self.profiles.reviewer,
-            Role::Diagnose => &self.profiles.large,
-            Role::Intake | Role::Onboard | Role::Implement | Role::Perform => self.profile(profile),
+        match role.effort() {
+            Effort::Request => self.profile(profile),
+            Effort::Small => &self.profiles.small,
+            Effort::Standard => &self.profiles.standard,
+            Effort::Large => &self.profiles.large,
+            Effort::Reviewer => &self.profiles.reviewer,
         }
     }
 
@@ -441,6 +457,11 @@ impl Policy {
         );
         need(self.stall_ticks >= 1, "stall_ticks", "must be at least 1");
         need(
+            self.unopened_after >= 1,
+            "unopened_after",
+            "must be at least 1",
+        );
+        need(
             self.merge_rounds_max >= 1,
             "merge_rounds_max",
             "must be at least 1",
@@ -505,6 +526,11 @@ impl Policy {
                 "must be positive and at most 400 days",
             );
         }
+        need(
+            self.question_default_after >= Span::ZERO && self.question_default_after <= MAX_WAIT,
+            "question_default_after",
+            "must be between zero and 400 days",
+        );
         need(
             self.duplicate_window >= Span::ZERO && self.workspace_grace >= Span::ZERO,
             "duplicate_window",

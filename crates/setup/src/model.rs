@@ -411,21 +411,7 @@ impl fmt::Debug for SecretValue {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OptionKind {
-    Runtime,
-    Forge,
-}
-
-impl OptionKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            OptionKind::Runtime => "runtime",
-            OptionKind::Forge => "forge",
-        }
-    }
-}
+pub use providers::OptionKind;
 
 /// What a live test of a credential found.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -440,6 +426,8 @@ pub enum ProbeOutcome {
     Unproven { reason: String },
     /// The provider refused the credential.
     Rejected { reason: String },
+    /// The provider knows the credential and lets it use no model.
+    NoAccess { reason: String },
     /// The provider could not be reached, so nothing is known.
     Unreachable { reason: String },
 }
@@ -448,7 +436,9 @@ impl ProbeOutcome {
     pub(crate) fn storable(&self) -> bool {
         match self {
             ProbeOutcome::Proven { .. } | ProbeOutcome::Unproven { .. } => true,
-            ProbeOutcome::Rejected { .. } | ProbeOutcome::Unreachable { .. } => false,
+            ProbeOutcome::Rejected { .. }
+            | ProbeOutcome::NoAccess { .. }
+            | ProbeOutcome::Unreachable { .. } => false,
         }
     }
 
@@ -479,6 +469,7 @@ impl ProbeOutcome {
             }
             ProbeOutcome::Unproven { reason }
             | ProbeOutcome::Rejected { reason }
+            | ProbeOutcome::NoAccess { reason }
             | ProbeOutcome::Unreachable { reason } => reason.clone(),
         }
     }
@@ -519,10 +510,10 @@ pub struct DependencyAnswers {
 #[serde(default, deny_unknown_fields)]
 pub struct AccountAnswers {
     pub id: String,
-    /// The id of a row in the provider catalogue.
+    /// The id of a declared option.
     pub option: String,
     pub accept_terms: bool,
-    /// A reference, never a value.
+    /// A reference, never a value. Empty for a sign-in the program itself keeps.
     #[serde(alias = "api_key", alias = "token")]
     pub secret: String,
 }
@@ -805,7 +796,7 @@ impl Answers {
                 if account.option.is_empty() {
                     out.push(format!("{place}: option is missing"));
                 }
-                if SecretRef::parse(&account.secret).is_err() {
+                if !account.secret.is_empty() && SecretRef::parse(&account.secret).is_err() {
                     out.push(format!("{place}: {REF_HELP}"));
                 }
             }

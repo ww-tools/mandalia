@@ -7,14 +7,10 @@ export const requestWords = {
   'request.stage.checking': s('Checking'),
   'request.stage.reviewing': s('Reviewing'),
   'request.stage.published': s('Published'),
-  'request.draft.start': s('Start'),
-  'request.draft.change': s('Change something'),
-  'request.draft.cancel': s('Cancel'),
   'request.done_when': s('Done when'),
   'request.details': s('Details'),
   'request.try_it': s('Try it'),
   'request.undo': s('Undo this change'),
-  'request.not_found': s('That request could not be found.'),
 
   'request.back': s('Back to Home'),
   'request.meta.with_who': s('{project}, {who}, {since}'),
@@ -24,7 +20,6 @@ export const requestWords = {
   'request.stage.is_now': s('Now'),
   'request.stage.is_next': s('Next'),
   'request.stage.stuck': s('Stuck'),
-  'request.stage.cancelled': s('Cancelled'),
   'request.sentence.none': s('Nothing has happened yet.'),
   'request.sentence.region': s('What is happening'),
 
@@ -34,7 +29,6 @@ export const requestWords = {
   'request.undo.hint': s('This asks for a new request that puts things back as they were.'),
   'request.undo.filed': s('Undo was asked for. A new request is putting things back.'),
   'request.undo.open': s('See the undo request'),
-  'request.undo.made': s('Undo asked for'),
 
   'request.cancel': s('Cancel this request'),
   'request.cancel.title': s('Cancel this request?'),
@@ -56,6 +50,10 @@ export const requestWords = {
   'request.change.hide': s('Hide the change'),
   'request.change.title': s('The change'),
   'request.change.none': s('There is no change to show yet.'),
+  'request.change.unread': s('The changed lines could not be read.'),
+  'request.change.cut': s('Only the start of the file is shown.'),
+  'request.change.lines': s('Show the lines of {path}'),
+  'request.change.lines_of': s('Lines changed in {path}'),
   'request.change.file': s('{path}: {added} added, {removed} removed'),
 
   'request.needs.region': s('Needs you'),
@@ -76,8 +74,6 @@ export const requestWords = {
   'request.need.open': s('Open the request'),
   'request.need.tried': s('What was tried'),
   'request.need.working': s('Working on it.'),
-  'request.need.done': s('Done.'),
-  'request.need.choices': s('Your choices'),
 
   'request.stuck.change_label': s('What should change in the request?'),
   'request.stuck.change_help': s('Say it in your own words. The request is tried again with it.'),

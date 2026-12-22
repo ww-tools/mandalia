@@ -7,6 +7,7 @@ workspace = "read_only"
 network = "none"
 may = []
 inputs = ["brief.md", "diff.patch", "findings.json"]
-vars = ["request_id", "title", "body", "criteria_results", "base", "head", "previous_findings", "decided_by_tools"]
+vars = ["request_id", "title", "body", "criteria_results", "base", "head", "documents", "previous_findings", "decided_by_tools", "known_classes"]
 result = "review"
-brief_budget_bytes = 1050
+# Raised for the second wording, used when a task's document is judged.
+brief_budget_bytes = 1300

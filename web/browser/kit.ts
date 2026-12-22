@@ -1,7 +1,15 @@
 // Helpers shared by the browser tests: a fresh mock kernel for each test, the person's look, and the checks that
 // need a real layout engine (nothing clipped, nothing overlapping, no control under 44 px).
-import { expect } from '@playwright/test';
+import { expect, test as base } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { PORT } from './ports.ts';
+
+/** `test` with the address of this shard's own mock kernel. Every browser test uses it. */
+export const test = base.extend({
+  baseURL: async ({ browserName: _ }, give, info) => {
+    await give(`http://localhost:${PORT + info.parallelIndex}`);
+  },
+});
 
 type Look = {
   colours?: string;
@@ -115,6 +123,13 @@ export async function layoutProblems(page: Page): Promise<LayoutProblems> {
     const overflowX = document.documentElement.scrollWidth > window.innerWidth + 1;
     return { small, clipped, overlapping, overflowX };
   });
+}
+
+export function nothingWrong(p: LayoutProblems): void {
+  expect(p.small, 'controls under 44 px tall').toEqual([]);
+  expect(p.clipped, 'text cut off inside its box').toEqual([]);
+  expect(p.overlapping, 'controls drawn over each other').toEqual([]);
+  expect(p.overflowX, 'the page scrolls sideways').toBe(false);
 }
 
 /** The views a person can reach, as routes. `{run}` is filled in with a real run id by `mainRoutes`. */

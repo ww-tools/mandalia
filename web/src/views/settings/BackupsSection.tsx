@@ -1,5 +1,5 @@
 // Backups: back up now, the list, Restore (which asks once and says what is replaced).
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useAction, useResource } from '../../api/hooks.ts';
 import type { BackupInfo } from '../../api/types.ts';
 import { useFormat } from '../../format/useFormat.ts';
@@ -16,6 +16,17 @@ export function BackupsSection({ onRestartNeeded }: { onRestartNeeded: () => voi
   const restore = useAction((c, id: string) => c.call('POST /backups/{id}/restore', { params: { id } }));
   const [asking, setAsking] = useState<BackupInfo | null>(null);
   const [restored, setRestored] = useState(false);
+  const tried = useRef('');
+  const putBack = (id: string): void => {
+    if (restore.action.state === 'running') return;
+    tried.current = id;
+    void restore.run(id).then((r) => {
+      if (r !== null) {
+        setRestored(true);
+        if (r.restart_needed) onRestartNeeded();
+      }
+    });
+  };
   const backUp = (): void => {
     if (make.action.state === 'running') return;
     void make.run().then(reload);
@@ -29,7 +40,7 @@ export function BackupsSection({ onRestartNeeded }: { onRestartNeeded: () => voi
     list = (
       <>
         <div className="set-actions">
-          <Button variant="main" aria-disabled={make.action.state === 'running'} onClick={backUp}>
+          <Button variant="main" off={make.action.state === 'running'} onClick={backUp}>
             {make.action.state === 'running' ? t('settings.backups.working') : t('settings.backups.now')}
           </Button>
         </div>
@@ -50,6 +61,7 @@ export function BackupsSection({ onRestartNeeded }: { onRestartNeeded: () => voi
                   <Button
                     variant="second"
                     onClick={() => {
+                      restore.reset();
                       setAsking(b);
                     }}
                   >
@@ -76,7 +88,13 @@ export function BackupsSection({ onRestartNeeded }: { onRestartNeeded: () => voi
         <ErrorState
           error={restore.action.error}
           onRetry={() => {
-            if (asking !== null) void restore.run(asking.id);
+            putBack(tried.current);
+          }}
+          handlers={{
+            reload: () => {
+              restore.reset();
+              reload();
+            },
           }}
         />
       )}
@@ -99,12 +117,7 @@ export function BackupsSection({ onRestartNeeded }: { onRestartNeeded: () => voi
           onConfirm={() => {
             const id = asking.id;
             setAsking(null);
-            void restore.run(id).then((r) => {
-              if (r !== null) {
-                setRestored(true);
-                if (r.restart_needed) onRestartNeeded();
-              }
-            });
+            putBack(id);
           }}
         />
       )}

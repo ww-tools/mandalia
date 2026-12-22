@@ -18,7 +18,10 @@ pub mod record;
 #[cfg(test)]
 mod tests;
 
-pub use adapters::{AdapterError, Adapters, AgentRuntime, Forge, Host, MainSeen, MergeAnswer};
+pub use adapters::{
+    AdapterError, Adapters, AgentRuntime, Forge, Host, MainSeen, MergeAnswer, RepoFile,
+    SignInState, SignedIn,
+};
 pub use clock::{Clock, SystemClock};
 pub use config::{EngineConfig, Housekeeping};
 #[cfg(any(test, feature = "test-hooks"))]
@@ -29,4 +32,4 @@ pub use error::{EngineError, Result};
 pub use executor::CrashPoint;
 pub use executor::OutboxStep;
 pub use phases::{Phase, PhaseOutcome, PhaseReport, TickReport};
-pub use record::{Input, Note, ReplayError, differences, replay, same_bytes};
+pub use record::{Input, ReplayError, differences, replay, same_bytes};

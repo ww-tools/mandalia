@@ -10,7 +10,6 @@
     clippy::result_large_err
 )]
 
-use setup::catalogue::Catalogue;
 use setup::fake::{FakeMachine, Place, STEP_IMAGE};
 use setup::host::TEMP_MARK;
 use setup::model::{AccountAnswers, Answers, Log, State, StepId};
@@ -43,33 +42,7 @@ fn provider() -> String {
 fn tables_with_provider(url: &str) -> Tables {
     let mut tables = Tables::load().unwrap();
     tables.step_image = Some(STEP_IMAGE.to_string());
-    tables.catalogue = Catalogue::from_toml(&format!(
-        r#"
-checked = "test"
-[[option]]
-id = "test.api_key"
-kind = "runtime"
-adapter = "claude-code"
-provider = "test-provider"
-mode = "api_key"
-label = "Test key"
-summary = "A key for the stub provider."
-field_label = "API key"
-how_to = ""
-secret_name = "api_key"
-config_key = "api_key"
-env_var = "TEST_KEY"
-revoke_hint = "The stub provider's key page."
-expiry = "none"
-[option.probe]
-type = "http"
-url = "{url}"
-auth_header = "x-api-key"
-list_pointer = "/data"
-list_key = "id"
-"#
-    ))
-    .unwrap();
+    tables.catalogue = support::catalogue(url);
     tables
 }
 
@@ -242,7 +215,7 @@ fn with_account(machine: &FakeMachine, answers: &mut Answers, key: &str) {
     machine.put_file(&path, key.as_bytes());
     answers.runtime_account.push(AccountAnswers {
         id: "main".to_string(),
-        option: "test.api_key".to_string(),
+        option: "claude-code.test_key".to_string(),
         accept_terms: false,
         secret: format!("file:{}", path.to_string_lossy().replace('\\', "/")),
     });
@@ -313,7 +286,7 @@ fn l32_a_credential_and_a_name_go_only_where_they_belong_through_the_whole_flow(
 #[test]
 fn l32_a_refused_credential_is_in_no_message_file_or_effect() {
     let url = provider();
-    let wrong = "sk-review-wrong-0000000000000";
+    let wrong = "sk-canary-review-wrong-0000000000000";
     for (name, place) in places() {
         let tables = tables_with_provider(&url);
         let machine = FakeMachine::new(place);
@@ -515,7 +488,7 @@ fn r28_a_key_another_account_brings_is_there_on_the_first_run_whatever_the_order
     ] {
         answers.runtime_account.push(AccountAnswers {
             id: id.to_string(),
-            option: "test.api_key".to_string(),
+            option: "claude-code.test_key".to_string(),
             accept_terms: true,
             secret: secret.to_string(),
         });

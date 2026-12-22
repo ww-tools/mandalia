@@ -1,13 +1,13 @@
 // enforces: A26 (a pack that fails contrast is refused, with the measured ratio), A22 (twelve packs, all pass)
-import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
 import { compilePack, contrastRatio, parseColour } from './compile.ts';
 import { builtinIds, builtinPack } from './packs.ts';
+import { listFiles, readText } from '../../scripts/read.ts';
 
 const themes = join(import.meta.dirname, '..', '..', 'themes');
-const day = parse(readFileSync(join(themes, 'pink-and-cream-day.toml'), 'utf8')) as Record<string, Record<string, unknown>>;
+const day = parse(readText(join(themes, 'pink-and-cream-day.toml'))) as Record<string, Record<string, unknown>>;
 
 function withColour(key: string, value: string): unknown {
   const copy = structuredClone(day);
@@ -85,12 +85,12 @@ describe('the built-in packs', () => {
     const res = builtinPack(id);
     expect(res?.ok).toBe(true);
     if (res?.ok !== true) return;
-    expect(res.css).toBe(readFileSync(join(themes, 'expected', `${id}.css`), 'utf8'));
-    const golden = JSON.parse(readFileSync(join(themes, 'expected', `${id}.json`), 'utf8')) as { checks: { fg: string; bg: string; ratio: number }[] };
+    expect(res.css).toBe(readText(join(themes, 'expected', `${id}.css`)));
+    const golden = JSON.parse(readText(join(themes, 'expected', `${id}.json`))) as { checks: { fg: string; bg: string; ratio: number }[] };
     expect(res.checks.map((c) => [c.fg, c.bg, c.ratio])).toEqual(golden.checks.map((c) => [c.fg, c.bg, c.ratio]));
   });
   it('has a golden file for every pack and no other', () => {
-    const files = readdirSync(join(themes, 'expected')).filter((f) => f.endsWith('.css')).map((f) => f.replace('.css', ''));
+    const files = listFiles(join(themes, 'expected')).filter((f) => f.endsWith('.css')).map((f) => f.replace('.css', ''));
     expect(files.sort()).toEqual([...ids].sort());
   });
 });

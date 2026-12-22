@@ -29,7 +29,7 @@ export function record(k: MockKernel, kind: string, line: Omit<ActivityLine, 'se
   const s = k.state;
   const name = line.project_name ?? s.projects.find((p) => p.id === line.project)?.name ?? line.project;
   s.activity.unshift({ ...line, seq: s.seq + 1, at: iso(s, 0), project_name: name });
-  k.audit(kind, line.ticket ?? line.project, line.sentence);
+  k.audit(kind, line.ticket ?? line.project ?? 'mandalia', line.sentence);
 }
 
 export function dropNeeds(k: MockKernel, id: string): NeedsYouItem | undefined {

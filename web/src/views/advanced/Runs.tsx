@@ -4,7 +4,7 @@ import { ExtensionSlot } from '../../extensions/ExtensionSlot.tsx';
 import { useRef, useState } from 'react';
 import { useApi } from '../../api/context.tsx';
 import { useAction, useResource } from '../../api/hooks.ts';
-import type { ApprovalButton, NeedsYouItem, RunSummary, StepSummary } from '../../api/types.ts';
+import type { ApprovalButton, NeedsYouItem, RunArtifact, RunSummary, StepSummary } from '../../api/types.ts';
 import { Link, useNavigate, useParams } from '../../app/router.tsx';
 import { Choice, Dialog, EmptyState, Button, Entry, Field, Loading, RuledList } from '../../ui/index.ts';
 import { useWords } from '../../words/index.ts';
@@ -162,9 +162,11 @@ function ApprovalControls({ item, step, runTicket, onDecided }: { item: Approval
   const [asking, setAsking] = useState(false);
   const busy = useRef(false);
   const [note, setNote] = useState('');
+  const sent = useRef({ approved: true, text: '' });
   const decide = async (approved: boolean, text: string): Promise<void> => {
     if (busy.current) return;
     busy.current = true;
+    sent.current = { approved, text };
     const done = await run(approved, text);
     busy.current = false;
     if (done !== null) {
@@ -172,6 +174,19 @@ function ApprovalControls({ item, step, runTicket, onDecided }: { item: Approval
       setNote('');
       onDecided();
     }
+  };
+  const retry = (): void => {
+    void decide(sent.current.approved, sent.current.text);
+  };
+  const reread = (): void => {
+    reset();
+    onDecided();
+  };
+  // Neither the dialog nor the choice changes while a send is on its way: its "Try again" would send what was left.
+  const openNote = (open: boolean): void => {
+    if (busy.current) return;
+    reset();
+    setAsking(open);
   };
   const options = item.buttons.map((b: ApprovalButton) => ({ id: b.action, label: b.label, recommended: b.recommended }));
   return (
@@ -182,26 +197,26 @@ function ApprovalControls({ item, step, runTicket, onDecided }: { item: Approval
         options={options}
         onPick={(id) => {
           if (id === 'approve') void decide(true, '');
-          else if (id === 'ask_for_changes') setAsking(true);
+          // A failed "approve" must not be repeated once the person wants changes.
+          else if (id === 'ask_for_changes') openNote(true);
           else {
             const target = item.ticket ?? runTicket;
             if (target !== null) navigate(`/advanced/tickets/${encodeURIComponent(target)}`);
           }
         }}
       />
-      {action.state === 'failed' && !asking && <Failure error={action.error} onRetry={reset} />}
+      {action.state === 'failed' && !asking && <Failure error={action.error} onRetry={retry} onDismiss={reset} onReload={reread} />}
       {asking && (
         <Dialog
           title={t('advanced.approval.changes_title')}
           onClose={() => {
-            setAsking(false);
-            reset();
+            openNote(false);
           }}
           actions={
             <>
               <Button
                 variant="main"
-                disabled={action.state === 'running'}
+                off={action.state === 'running'}
                 onClick={() => {
                   void decide(false, note.trim());
                 }}
@@ -211,8 +226,7 @@ function ApprovalControls({ item, step, runTicket, onDecided }: { item: Approval
               <Button
                 variant="second"
                 onClick={() => {
-                  setAsking(false);
-                  reset();
+                  openNote(false);
                 }}
               >
                 {t('advanced.approval.changes_cancel')}
@@ -224,11 +238,14 @@ function ApprovalControls({ item, step, runTicket, onDecided }: { item: Approval
             multiline
             label={t('advanced.approval.changes_note')}
             value={note}
+            readOnly={action.state === 'running'}
             onChange={(e) => {
+              if (busy.current) return;
               setNote(e.target.value);
+              reset();
             }}
           />
-          {action.state === 'failed' && <Failure error={action.error} onRetry={reset} />}
+          {action.state === 'failed' && <Failure error={action.error} onRetry={retry} onDismiss={reset} onReload={reread} />}
         </Dialog>
       )}
     </div>
@@ -236,7 +253,7 @@ function ApprovalControls({ item, step, runTicket, onDecided }: { item: Approval
 }
 
 function Artifacts({ run }: { run: string }): React.JSX.Element {
-  const { t } = useWords();
+  const { t, tn } = useWords();
   const api = useApi();
   const { resource, reload } = useResource((_c, signal) => api.call('GET /runs/{id}/artifacts', { params: { id: run }, signal }), [run], { refreshOn: ['run.'] });
   switch (resource.state) {
@@ -247,12 +264,60 @@ function Artifacts({ run }: { run: string }): React.JSX.Element {
     case 'ready':
       break;
   }
-  if (resource.data.artifacts.length === 0) return <p>{t('advanced.artifacts.empty')}</p>;
+  const { artifacts, left_out } = resource.data;
+  const left = left_out > 0 && <p>{tn('advanced.artifacts.left_out', left_out)}</p>;
+  if (artifacts.length === 0) return left || <p>{t('advanced.artifacts.empty')}</p>;
   return (
+    <>
     <RuledList label={t('advanced.artifacts.title')}>
-      {resource.data.artifacts.map((a) => (
-        <Entry key={`${a.step}-${a.name}`} title={<code>{a.name}</code>} detail={t('advanced.artifacts.detail', { step: a.step, hash: a.hash, kb: Math.max(1, Math.round(a.size_bytes / 1024)) })} />
+      {artifacts.map((a) => (
+        <Entry key={`${a.step}-${a.name}`} title={<code>{a.name}</code>} detail={t('advanced.artifacts.detail', { step: a.step, hash: a.hash, kb: Math.max(1, Math.round(a.size_bytes / 1024)) })}>
+          <ArtifactText artifact={a} />
+        </Entry>
       ))}
     </RuledList>
+    {left}
+    </>
+  );
+}
+
+/** How much of a kept file is put on the page. */
+const SHOWN_CHARS = 100_000;
+
+/** A kept file as text, read when asked for. Nothing in it is run or drawn. */
+function ArtifactText({ artifact }: { artifact: RunArtifact }): React.JSX.Element {
+  const { t } = useWords();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        variant="second"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen((o) => !o);
+        }}
+      >
+        {open ? t('advanced.artifacts.hide', { name: artifact.name }) : t('advanced.artifacts.show', { name: artifact.name })}
+      </Button>
+      {open && <ArtifactBody artifact={artifact} />}
+    </>
+  );
+}
+
+function ArtifactBody({ artifact }: { artifact: RunArtifact }): React.JSX.Element {
+  const { t } = useWords();
+  const api = useApi();
+  const { resource, reload } = useResource((_c, signal) => api.blobText(artifact.hash, signal), [artifact.hash]);
+  if (resource.state === 'loading') return <Loading />;
+  if (resource.state === 'error') return <Failure error={resource.error} onRetry={reload} />;
+  const text = resource.data;
+  if (text.includes('\u0000')) return <p>{t('advanced.artifacts.binary')}</p>;
+  return (
+    <>
+      <pre className="adv-diff__patch" tabIndex={0} aria-label={t('advanced.artifacts.text', { name: artifact.name })}>
+        {text.slice(0, SHOWN_CHARS)}
+      </pre>
+      {text.length > SHOWN_CHARS && <p>{t('advanced.artifacts.cut')}</p>}
+    </>
   );
 }

@@ -37,13 +37,21 @@ export function SaveBar({ current }: { current: string }): React.JSX.Element | n
       </Dialog>
     );
 
-  if (dirty === 0 && s.state === 'idle') return confirm;
+  if (dirty === 0 && s.state === 'idle' && !form.canUndoDiscard) return confirm;
   return (
     <section className="set-savebar" aria-label={t('settings.save')}>
       {dirty > 0 && (
         <p className="set-savebar__count" role="status">
           {tn('settings.dirty', dirty)}
         </p>
+      )}
+      {form.canUndoDiscard && (
+        <div className="set-actions">
+          <p role="status">{t('settings.discarded')}</p>
+          <Button variant="second" autoFocus onClick={form.undoDiscard}>
+            {t('settings.undo_discard')}
+          </Button>
+        </div>
       )}
       {s.state === 'saving' && <p role="status">{t('settings.saving')}</p>}
       {s.state === 'saved' && dirty === 0 && <p role="status">{s.restart ? t('settings.saved_restart') : t('settings.saved')}</p>}
@@ -87,7 +95,7 @@ export function SaveBar({ current }: { current: string }): React.JSX.Element | n
       )}
       {dirty > 0 && (
         <div className="set-actions">
-          <Button variant="main" aria-disabled={s.state === 'saving'} onClick={form.save}>
+          <Button variant="main" off={s.state === 'saving'} onClick={form.save}>
             {t('settings.save')}
           </Button>
           <Button variant="second" onClick={form.discard}>

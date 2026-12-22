@@ -2,8 +2,12 @@
 //! `build/e2e.sh` builds the images and names them; without that every test returns at once.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod boxes;
 mod chaos;
+mod flows;
 mod harness;
+#[path = "../shared/program.rs"]
+mod program;
 
 use domain::model::attempt::{EnvDetail, Outcome};
 use harness::{Options, World, scripted, suite, wait_until};
@@ -144,12 +148,11 @@ fn a_change_is_merged_and_its_step_is_closed_in() {
         .iter()
         .filter(|e| e["Type"] == "image")
         .filter(|e| ["pull", "import", "load", "tag"].contains(&e["Action"].as_str().unwrap_or("")))
-        // Another check on this computer may be naming its own build room meanwhile.
+        // Another check on this computer may be naming its own build room or test image meanwhile.
         .filter(|e| {
-            !e["Actor"]["Attributes"]["name"]
-                .as_str()
-                .unwrap_or("")
-                .starts_with("mandalia-toolchain")
+            let name = e["Actor"]["Attributes"]["name"].as_str().unwrap_or("");
+            let of_another_test = name.starts_with("e2e-") && !name.starts_with(&world.name);
+            !name.starts_with("mandalia-toolchain") && !of_another_test
         })
         .collect();
     println!(
@@ -188,18 +191,37 @@ fn a_killed_kernel_converges_and_merges_once() {
     let Some(suite) = suite() else { return };
     let mut world = World::start(&suite, "kernel-killed", &Options::default());
     world.script("10-slow-1", &scripted::slow("HI-1", 8));
-    world.script("10-slow-2", &scripted::slow("HI-2", 8));
+    // Longer than the kernel is away, so that its step is still running at the restart.
+    world.script("10-slow-2", &scripted::slow("HI-2", 45));
     let ids = [world.file("First note"), world.file("Second note")];
-    wait_until("two step containers", MINUTE, || {
-        (world.steps(None).len() >= 2).then_some(())
-    });
+    let [quick, slow] = ids
+        .each_ref()
+        .map(|id| wait_until("a step container", MINUTE, || world.steps(Some(id)).pop()));
     world.kill_kernel();
-    std::thread::sleep(Duration::from_secs(3));
+    // One agent commits with nobody there to hear of it; the other has not got that far.
+    wait_until("the first agent to end", MINUTE, || {
+        (!world.steps(None).contains(&quick)).then_some(())
+    });
+    assert!(world.steps(None).contains(&slow), "both agents ended");
     world.start_kernel();
+    // The restarted worker stops what was left, so it cannot write any more. The limit is
+    // well inside what the agent still had to wait, so its own end does not pass for this.
+    let soon = Duration::from_secs(20);
+    wait_until("the lost step to be stopped", soon, || {
+        (!world.steps(None).contains(&slow)).then_some(())
+    });
     for id in &ids {
         world.published(id, 4 * MINUTE);
     }
-    world.merged_once(&ids.each_ref().map(|id| format!("note for {id}")));
+    let notes = ids.each_ref().map(|id| format!("note for {id}"));
+    world.merged_once_after_a_loss(&notes);
+    // The repeated step began from the lost attempt's commit (its own commit is the empty
+    // one), and the attempt that was stopped left none.
+    let history = world.repo_git(&["log", "--format=%s", "main"]);
+    for (note, commits) in notes.iter().zip([2, 1]) {
+        let found = history.lines().filter(|l| l == note).count();
+        assert_eq!(found, commits, "{history}");
+    }
     let records = world.stop_and_read();
     for id in &ids {
         let failures = environment_failures(&records, id);
@@ -262,7 +284,7 @@ fn a_killed_remote_worker_converges_and_merges_once() {
     std::thread::sleep(Duration::from_secs(3));
     world.start_worker();
     world.published(&id, 5 * MINUTE);
-    world.merged_once(&[format!("note for {id}")]);
+    world.merged_once_after_a_loss(&[format!("note for {id}")]);
     let records = world.stop_and_read();
     let failures = environment_failures(&records, &id);
     println!(

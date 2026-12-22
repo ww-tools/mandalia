@@ -151,9 +151,9 @@ export function ticketFromSeed(s: TicketSeed, state: { now: Date }): TicketDetai
 }
 
 const PROJECTS: Project[] = [
-  { id: 'my-site', name: 'my-site', key: 'SITE', source: { kind: 'folder', path: 'C:\\Users\\you\\code\\my-site' }, folder: 'C:\\Users\\you\\code\\my-site', existing_folder: true, default_branch: 'main', onboarding: 'accepted', has_checks: true, counts: { requests_open: 0, needs_you: 0 } },
-  { id: 'shop-api', name: 'shop-api', key: 'SHOP', source: { kind: 'address', url: 'https://github.com/you/shop-api.git' }, folder: 'C:\\Users\\you\\mandalia\\shop-api', existing_folder: false, default_branch: 'main', onboarding: 'accepted', has_checks: true, counts: { requests_open: 0, needs_you: 0 } },
-  { id: 'docs', name: 'docs', key: 'DOCS', source: { kind: 'starter', starter: 'documentation' }, folder: 'C:\\Users\\you\\mandalia\\docs', existing_folder: false, default_branch: 'main', onboarding: 'accepted', has_checks: false, counts: { requests_open: 0, needs_you: 0 } },
+  { id: 'my-site', name: 'my-site', key: 'SITE', source: { kind: 'folder', path: 'C:\\Users\\you\\code\\my-site' }, folder: 'C:\\Users\\you\\code\\my-site', existing_folder: true, default_branch: 'main', onboarding: 'accepted', has_checks: true, warnings: [], counts: { requests_open: 0, needs_you: 0 } },
+  { id: 'shop-api', name: 'shop-api', key: 'SHOP', source: { kind: 'address', url: 'https://github.com/you/shop-api.git' }, folder: 'C:\\Users\\you\\mandalia\\shop-api', existing_folder: false, default_branch: 'main', onboarding: 'accepted', has_checks: true, warnings: [], counts: { requests_open: 0, needs_you: 0 } },
+  { id: 'docs', name: 'docs', key: 'DOCS', source: { kind: 'starter', starter: 'documentation' }, folder: 'C:\\Users\\you\\mandalia\\docs', existing_folder: false, default_branch: 'main', onboarding: 'accepted', has_checks: false, warnings: [], counts: { requests_open: 0, needs_you: 0 } },
 ];
 
 function needsYouFor(state: { now: Date }): NeedsYouItem[] {
@@ -305,8 +305,10 @@ function build(): MockState {
         { id: 'prove', optional: false, status: { state: 'done', summary: 'The test run passed.' } },
       ],
       current: null,
-      accounts: [{ id: 'main', provider: 'The provider\'s API', mode: 'api_key', probe: { ok: true, identity: 'you@example.com', models: ['small-model', 'large-model'], meter: 'window', missing: [], message: 'The provider accepted it.' } }],
-      prove: { state: 'passed', summary: 'One request went from asked to published.', report_available: true },
+      accounts: [{ id: 'main', option: 'claude-code.api_key', provider: 'The provider\'s API', mode: 'api_key', probe: { ok: true, identity: 'you@example.com', models: ['small-model', 'large-model'], meter: 'window', missing: [], message: 'The provider accepted it.' }, proposed: { small: 'small-model', standard: 'large-model', large: 'large-model', reviewer: 'large-model' }, models_checked: true, standing: { state: 'ok' } }],
+      programs: [{ name: 'claude-code', version: '2.1.352', size_bytes: 240_000_000, state: 'installed' }],
+      sign_ins: [],
+      prove: { state: 'passed', summary: 'One request went from asked to published.' },
     },
     runs: [],
     services: [],

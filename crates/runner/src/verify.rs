@@ -5,31 +5,32 @@ use crate::checks::{self, Container};
 use crate::deliver::Outcome;
 use crate::reports::{self, Case};
 use crate::sandbox::Halt;
-use crate::task::{self, Job};
+use crate::task::{self, Handed, Job};
 use adapters::repos::Candidate;
+use adapters::workspace::BaseMerge;
 use domain::command::{MergeReport, MergeWork, Report, VerifyWork};
 use domain::manifest::{Env, Gate, GateNetwork};
 use domain::output::Criterion;
 use domain::time::Span;
-use domain::types::{CommitSha, Network, TestName};
+use domain::types::{CommitSha, GateId, Network, TestName};
 use domain::verify_plan::{
-    Job as Planned, JobResult, MechanicalJob, Next, Side, VerifyFacts, VerifyInput, VerifyPlan,
+    BaseUpdate, Job as Planned, JobResult, MechanicalJob, Next, Side, VerifyFacts, VerifyInput,
+    VerifyPlan,
 };
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-/// Where a coverage report is looked for.
-const LCOV: &str = "coverage/lcov.info";
 /// More jobs than any plan asks for: a plan that does not end is a fault.
 const MOST_JOBS: u32 = 1000;
 
 /// What is checked out now.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum At {
     Head,
     Base,
-    /// The base with the change's test files put on top.
-    BaseWithTests,
+    /// An older commit (the base, or the one a test criterion names) with the change's test
+    /// files put on top.
+    WithTests(CommitSha),
 }
 
 /// What one gate showed.
@@ -55,6 +56,8 @@ struct Checking<'a, 'b> {
     lcov: Option<String>,
     /// A gate has run on the change itself.
     ran_head: bool,
+    /// The test cases each gate reported on each checkout, for the criteria that name them.
+    seen: Vec<(GateId, At, Option<Vec<Case>>, bool)>,
 }
 
 fn network(gate: &Gate) -> Network {
@@ -66,16 +69,17 @@ fn network(gate: &Gate) -> Network {
 
 impl Checking<'_, '_> {
     fn check_out(&mut self, want: At) -> Result<(), Halt> {
-        if self.at == Some(want) {
+        if self.at.as_ref() == Some(&want) {
             return Ok(());
         }
-        let commit = match want {
+        let commit = match &want {
             At::Head => &self.head,
-            At::Base | At::BaseWithTests => &self.base,
+            At::Base => &self.base,
+            At::WithTests(commit) => commit,
         };
         let spec = task::at_commit(self.job.ticket()?, commit);
         checks::prepare(self.job, &spec, false)?;
-        if want == At::BaseWithTests {
+        if matches!(want, At::WithTests(_)) {
             self.overlay()?;
         }
         // Gates write beside the sources, so the step's user gets the files.
@@ -158,8 +162,8 @@ impl Checking<'_, '_> {
         })
     }
 
-    fn gate(&mut self, gate: &Gate, at: At) -> Result<Ran, Halt> {
-        self.check_out(at)?;
+    fn gate(&mut self, gate: &Gate, at: &At) -> Result<Ran, Halt> {
+        self.check_out(at.clone())?;
         if let Some(why) = self.setup()? {
             return Ok(Ran {
                 pass: false,
@@ -171,7 +175,8 @@ impl Checking<'_, '_> {
         let report = gate.junit.as_deref();
         // A report left from before, or committed with the change, must not be read as this
         // run's.
-        let coverage = (at == At::Head).then_some(LCOV);
+        let lcov = self.input.flags.lcov.as_str();
+        let coverage = (*at == At::Head).then_some(lcov);
         for name in report.into_iter().chain(coverage) {
             if let Some(old) = checks::inside(&dir, name) {
                 let _ = std::fs::remove_file(old);
@@ -182,17 +187,17 @@ impl Checking<'_, '_> {
         let cases = report
             .and_then(|r| checks::read_plain(&dir, r))
             .map(|bytes| reports::junit(&String::from_utf8_lossy(&bytes)));
-        if at == At::Head {
+        if *at == At::Head {
             self.ran_head = true;
-            if let Some(found) = checks::read_plain(&dir, LCOV) {
+            if let Some(found) = checks::read_plain(&dir, lcov) {
                 self.lcov = Some(String::from_utf8_lossy(&found).into_owned());
             }
         }
-        Ok(Ran {
-            pass: code == 0,
-            cases,
-            tail,
-        })
+        let pass = code == 0;
+        self.seen.retain(|(g, a, ..)| (g, a) != (&gate.id, at));
+        self.seen
+            .push((gate.id.clone(), at.clone(), cases.clone(), pass));
+        Ok(Ran { pass, cases, tail })
     }
 
     /// The names of the failed tests. A test in a file the change added or changed goes by
@@ -238,15 +243,26 @@ impl Checking<'_, '_> {
     }
 
     /// Every gate on one checkout; the test cases of all of them, and whether a gate that
-    /// wrote no report failed.
-    fn every_gate(&mut self, at: At) -> Result<(Vec<Case>, bool), Halt> {
+    /// wrote no report failed. A gate that already ran there is not run again (L17).
+    fn every_gate(&mut self, at: &At) -> Result<(Vec<Case>, bool), Halt> {
         let gates: Vec<Gate> = self.input.gates.iter().map(|d| d.gate.clone()).collect();
         let (mut cases, mut blind_failure) = (Vec::new(), false);
         for gate in gates {
-            let ran = self.gate(&gate, at)?;
-            match ran.cases {
+            let found = self
+                .seen
+                .iter()
+                .find(|(g, a, ..)| (g, a) == (&gate.id, at))
+                .map(|(_, _, cases, pass)| (cases.clone(), *pass));
+            let (found, pass) = match found {
+                Some(known) => known,
+                None => {
+                    let ran = self.gate(&gate, at)?;
+                    (ran.cases, ran.pass)
+                }
+            };
+            match found {
                 Some(found) => cases.extend(found),
-                None => blind_failure |= !ran.pass,
+                None => blind_failure |= !pass,
             }
         }
         Ok((cases, blind_failure))
@@ -254,7 +270,10 @@ impl Checking<'_, '_> {
 
     /// Which of the change's tests fail on the base, as new tests must.
     fn new_tests(&mut self, tests: &[TestName]) -> Result<JobResult, Halt> {
-        let (cases, blind_failure) = self.every_gate(At::BaseWithTests)?;
+        // A check made for a finding must fail on the code that had it, not on the base.
+        let named = self.input.criteria.iter().find_map(Criterion::fails_on);
+        let on = named.unwrap_or(&self.base).clone();
+        let (cases, blind_failure) = self.every_gate(&At::WithTests(on))?;
         let failing = tests
             .iter()
             .filter(|test| {
@@ -275,12 +294,17 @@ impl Checking<'_, '_> {
     }
 
     /// A test criterion is seen through the gates' test reports.
-    fn selected(&mut self, selector: &str, on: Side) -> Result<JobResult, Halt> {
+    fn selected(
+        &mut self,
+        selector: &str,
+        fails_on: Option<&CommitSha>,
+        on: Side,
+    ) -> Result<JobResult, Halt> {
         let at = match on {
             Side::Head => At::Head,
-            Side::Base => At::BaseWithTests,
+            Side::Base => At::WithTests(fails_on.unwrap_or(&self.base).clone()),
         };
-        let (cases, _) = self.every_gate(at)?;
+        let (cases, _) = self.every_gate(&at)?;
         let found: Vec<&Case> = cases.iter().filter(|c| c.matches(selector)).collect();
         let pass = !found.is_empty() && found.iter().all(|c| !c.failed && !c.skipped);
         let detail = if found.is_empty() {
@@ -293,6 +317,27 @@ impl Checking<'_, '_> {
         Ok(JobResult {
             pass,
             detail,
+            ..JobResult::default()
+        })
+    }
+
+    /// Which of these tests the gate reports on the base at all. A run there that failed and
+    /// reports none says nothing: the change is not blamed for it.
+    fn tests_on_base(&mut self, gate: &Gate, tests: &[TestName]) -> Result<JobResult, Halt> {
+        let ran = self.gate(gate, &At::Base)?;
+        let Some(cases) = ran.cases.filter(|c| ran.pass || !c.is_empty()) else {
+            return Err(Halt::engine(format!(
+                "the check reported no test on the older version: {}",
+                ran.tail
+            )));
+        };
+        Ok(JobResult {
+            pass: true,
+            found_tests: tests
+                .iter()
+                .filter(|t| cases.iter().any(|c| c.full() == t.as_str()))
+                .cloned()
+                .collect(),
             ..JobResult::default()
         })
     }
@@ -318,7 +363,9 @@ impl Checking<'_, '_> {
                     ..JobResult::default()
                 })
             }
-            Criterion::Test { selector, .. } => self.selected(selector, on),
+            Criterion::Test {
+                selector, fails_on, ..
+            } => self.selected(selector, fails_on.as_ref(), on),
             Criterion::Artifact { .. } | Criterion::Judgement { .. } => Ok(JobResult {
                 pass: true,
                 ..JobResult::default()
@@ -329,7 +376,7 @@ impl Checking<'_, '_> {
     fn coverage(&mut self) -> Result<JobResult, Halt> {
         // Gates whose results were already known were not run, so there is no report yet.
         if self.lcov.is_none() && !self.ran_head {
-            self.every_gate(At::Head)?;
+            self.every_gate(&At::Head)?;
         }
         let repos = self.job.shared.workspaces.repos();
         let patch = repos
@@ -339,7 +386,8 @@ impl Checking<'_, '_> {
         let percent = match &self.lcov {
             Some(lcov) => reports::coverage(lcov, &added).unwrap_or(100),
             None => {
-                checks::say(self.job, &format!("No check wrote {LCOV}."));
+                let lcov = &self.input.flags.lcov;
+                checks::say(self.job, &format!("No check wrote {lcov}."));
                 0
             }
         };
@@ -355,12 +403,15 @@ impl Checking<'_, '_> {
             Planned::Mechanical(MechanicalJob::Diff) => self.diff(),
             Planned::Mechanical(MechanicalJob::NewTestsOnBase { tests }) => self.new_tests(tests),
             Planned::Mechanical(MechanicalJob::Coverage) => self.coverage(),
+            Planned::Mechanical(MechanicalJob::TestsOnBase { gate, tests }) => {
+                self.tests_on_base(gate, tests)
+            }
             Planned::Gate(g) => {
                 let at = match g.on {
                     Side::Head => At::Head,
                     Side::Base => At::Base,
                 };
-                let ran = self.gate(&g.gate, at)?;
+                let ran = self.gate(&g.gate, &at)?;
                 let failing = self.failing(ran.cases.as_deref().unwrap_or_default());
                 Ok(JobResult {
                     pass: ran.pass,
@@ -409,11 +460,23 @@ fn checking<'a, 'b>(
         tests: Vec::new(),
         lcov: None,
         ran_head: false,
+        seen: Vec::new(),
     }
 }
 
 pub(crate) fn run(job: &Job<'_>, work: &VerifyWork) -> Result<Outcome, Halt> {
     let ticket = job.ticket()?;
+    let update = if work.workspace.merge_base_first {
+        Some(bring_up_to_date(job, work)?)
+    } else {
+        None
+    };
+    if update == Some(BaseUpdate::Conflict) {
+        return Ok(Outcome::of(Report::Verify(VerifyFacts {
+            update,
+            ..VerifyFacts::default()
+        })));
+    }
     let known = job
         .shared
         .workspaces
@@ -422,8 +485,24 @@ pub(crate) fn run(job: &Job<'_>, work: &VerifyWork) -> Result<Outcome, Halt> {
         .ok_or_else(|| Halt::engine("there is no change to check"))?;
     let head = work.workspace.checkout.clone().unwrap_or(known.sha);
     let base = work.workspace.base.clone();
-    let facts = checking(job, &work.env, &work.input, head, base, known.base).follow()?;
+    let mut facts = checking(job, &work.env, &work.input, head, base, known.base).follow()?;
+    facts.update = update;
     Ok(Outcome::of(Report::Verify(facts)))
+}
+
+/// Main goes into the ticket's branch, by the runner itself and with no agent, and the
+/// branch is handed over.
+fn bring_up_to_date(job: &Job<'_>, work: &VerifyWork) -> Result<BaseUpdate, Halt> {
+    checks::say(job, "Adding the newest version to the change.");
+    let prepared = checks::prepare(job, &work.workspace, false)?;
+    if prepared.merge == BaseMerge::Conflicted {
+        return Ok(BaseUpdate::Conflict);
+    }
+    match task::hand_over(job)? {
+        Handed::Over(Some(head)) => Ok(BaseUpdate::Merged(head)),
+        Handed::Over(None) => Err(Halt::engine("there is no change to check")),
+        Handed::Leaked(said) => Err(Halt::engine(said.join(" "))),
+    }
 }
 
 /// The change on top of current main, built in the project's repository and checked in the
@@ -444,10 +523,13 @@ pub(crate) fn merge(job: &Job<'_>, work: &MergeWork) -> Result<Outcome, Halt> {
         Candidate::Built { commit, tree } => (commit, tree),
     };
     let onto = work.onto.clone();
+    let mut input = work.input.clone();
+    let of_tree = work.known_trees.iter().filter(|(t, _)| t == &tree);
+    input.known.extend(of_tree.map(|(_, known)| known.clone()));
     let facts = checking(
         job,
         &work.env,
-        &work.input,
+        &input,
         commit.clone(),
         onto.clone(),
         onto.clone(),

@@ -1,11 +1,12 @@
 //! `mandalia doctor`: the same checks as setup, at any time, and with `--fix`
 //! only the fixes that change nothing a person chose.
 
-use crate::catalogue::run_probe;
 use crate::deps;
 use crate::host::{Host, name_collisions};
 use crate::manifest::{Entry, Manifest};
 use crate::model::{Answers, Check, Log, State, Verdict};
+use crate::probe::run_probe;
+use crate::programs;
 use crate::secrets::{SecretMeta, SecretStore};
 use crate::settings::{self, Standing};
 use crate::steps::{Tables, fail, outcome_check, update_record};
@@ -44,7 +45,11 @@ fn is_present(host: &Host, entry: &Entry) -> bool {
         }
         Entry::File { path } => host.is_file(Path::new(path)),
         Entry::PathEntry { dir } => host.path_contains(Path::new(dir)).unwrap_or(false),
-        Entry::ResumeAtLogin { .. } | Entry::Dependency { .. } | Entry::OsFeature { .. } => true,
+        // A program is listed before it is downloaded; `program_checks` says how the copy is.
+        Entry::ResumeAtLogin { .. }
+        | Entry::Dependency { .. }
+        | Entry::OsFeature { .. }
+        | Entry::Program { .. } => true,
     }
 }
 
@@ -185,10 +190,7 @@ fn missing_keys(host: &Host, dir: &Path, listed: &[SecretMeta]) -> Vec<Check> {
         return Vec::new();
     };
     let config = config::parse(&text).config;
-    let runtimes = config
-        .runtime_account
-        .iter()
-        .flat_map(|a| [&a.api_key, &a.credentials]);
+    let runtimes = config.runtime_account.iter().map(|a| &a.api_key);
     let named: BTreeSet<&str> = runtimes
         .chain(config.forge.iter().map(|f| &f.token))
         .flatten()
@@ -302,7 +304,24 @@ fn instance_checks(host: &Host, tables: &Tables, name: &str, fix: bool, log: &Lo
         checks.extend(project_checks(host, &config::parse(&text).config));
     }
     checks.extend(credential_checks(host, tables, &dir));
+    checks.extend(program_checks(host, tables, name));
     checks
+}
+
+/// The programs that are installed, or that an account of the saved answers needs.
+fn program_checks(host: &Host, tables: &Tables, name: &str) -> Vec<Check> {
+    let saved = State::load(host).ok().flatten();
+    let answers = saved.filter(|s| s.answers.instance.name == name);
+    let wanted = answers.map(|s| programs::needed(tables, &s.answers));
+    let wanted = wanted.unwrap_or_default();
+    let adapters = tables.catalogue.adapters.iter();
+    adapters
+        .filter_map(|adapter| adapter.program.as_ref())
+        .filter_map(|program| {
+            let asked = wanted.iter().any(|n| n.program.name == program.name);
+            programs::check(host, name, program, asked)
+        })
+        .collect()
 }
 
 /// Checks an existing install: the program, the PATH, the engine, the settings,

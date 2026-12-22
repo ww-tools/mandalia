@@ -7,10 +7,10 @@ use domain::time::{Span, Time};
 use domain::types::{AccountId, CommitSha, ForgeId, ProjectId, ServiceId, TicketId, TreeHash};
 use engine::{
     AdapterError, Adapters, AgentRuntime, Clock, Engine, EngineConfig, Forge, Host, MainSeen,
-    MergeAnswer,
+    MergeAnswer, RepoFile,
 };
+use providers::Catalogue;
 use serde_json::{Value, json};
-use setup::catalogue::Catalogue;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
@@ -37,11 +37,17 @@ fn sha(c: char) -> String {
 }
 
 impl Forge for Fake {
+    fn probe(&self) -> Result<bool, AdapterError> {
+        Ok(true)
+    }
     fn read_main(&self, _: &ProjectId) -> Result<MainSeen, AdapterError> {
         Ok(MainSeen {
             commit: CommitSha::parse(&sha('a')).unwrap(),
             tree: TreeHash::parse(&sha('b')).unwrap(),
         })
+    }
+    fn read_file(&self, _: &ProjectId, _: &CommitSha, _: &str) -> Result<RepoFile, AdapterError> {
+        Ok(RepoFile::Missing)
     }
     fn merge(&self, _: &MergeRequest) -> Result<MergeAnswer, AdapterError> {
         Ok(MergeAnswer::Merged)
@@ -54,6 +60,9 @@ impl Forge for Fake {
         _: &CommitSha,
         _: &str,
     ) -> Result<(), AdapterError> {
+        Ok(())
+    }
+    fn keep_commit(&self, _: &ProjectId, _: &CommitSha) -> Result<(), AdapterError> {
         Ok(())
     }
     fn close_change(&self, _: &ProjectId, _: &TicketId, _: &str) -> Result<(), AdapterError> {
@@ -186,27 +195,24 @@ pub fn restart_start(kit: &Kit) -> api::StartPlan {
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// Two rows that store a key of the scripted account and of a connection; `url` is where a
-/// test of the first one asks, and empty means it cannot be tried.
+/// Two options that store a key of the scripted account and of a connection; `url` is where
+/// a test of them asks, and empty means it cannot be tried.
 pub fn catalogue(url: &str) -> Catalogue {
     let probe = if url.is_empty() {
-        "type = \"unproven\"\nreason = \"This version cannot test it.\"".to_string()
+        "kind = \"program\"\nargv = [\"stand-in\"]".to_string()
     } else {
         format!(
-            "type = \"http\"\nurl = \"{url}\"\nauth_header = \"x-test-key\"\nidentity_pointer = \"/login\""
+            "kind = \"http\"\nurl = \"{url}\"\nauth_header = \"x-test-key\"\nidentity_pointer = \"/login\""
         )
     };
-    let row = |id: &str, kind: &str, part: &str, probe: &str| {
+    let file = |adapter: &str, kind: &str, part: &str| {
         format!(
-            "[[option]]\nid = \"{id}\"\nkind = \"{kind}\"\nadapter = \"scripted\"\nprovider = \"test\"\nmode = \"api_key\"\nlabel = \"Test\"\nsummary = \"Test\"\nfield_label = \"Key\"\nhow_to = \"Make one.\"\nsecret_name = \"{part}\"\nconfig_key = \"{part}\"\nenv_var = \"TEST_KEY\"\nrevoke_hint = \"The test page.\"\nexpiry = \"never\"\n[option.probe]\n{probe}\n"
+            "adapter = \"{adapter}\"\nkind = \"{kind}\"\nchecked = \"test\"\n[[option]]\nid = \"{adapter}.{part}\"\nprovider = \"test\"\nmode = \"api_key\"\nlabel = \"Test\"\nsummary = \"Test\"\nexpiry = \"none\"\n[option.login]\nkind = \"secret\"\nfields = [{{ name = \"{part}\", label = \"Key\" }}]\n[option.revoke_hint]\npage = \"https://example.com/keys\"\nmenu_path = \"The test page\"\n[option.probe]\nsays = \"Asks the stand-in.\"\n{probe}\n"
         )
     };
-    let text = format!(
-        "checked = \"2026-12-21\"\n{}{}",
-        row("scripted.api_key", "runtime", "api_key", &probe),
-        row("scripted.token", "forge", "token", &probe),
-    );
-    Catalogue::from_toml(&text).unwrap()
+    let runtime = file("scripted", "runtime", "api_key");
+    let forge = file("local", "forge", "token");
+    Catalogue::from_files(&[("runtime", &runtime), ("forge", &forge)]).unwrap()
 }
 
 fn config(dir: &std::path::Path, clock: Arc<FakeClock>, log: Arc<Mutex<Vec<String>>>) -> ApiConfig {
@@ -225,6 +231,7 @@ fn config(dir: &std::path::Path, clock: Arc<FakeClock>, log: Arc<Mutex<Vec<Strin
         folder_roots: vec![dir.join("folders")],
         forge: ForgeId::parse("local").unwrap(),
         copy_code: Arc::new(|_, _| Ok(())),
+        sign_ins: None,
         flags,
         clock,
         log: Arc::new(move |line| log.lock().unwrap().push(line.to_string())),
@@ -321,6 +328,14 @@ impl Kit {
         self.api.take().unwrap().stop();
         let mut config = config(&self.dir, self.clock.clone(), self.log.clone());
         config.catalogue = catalogue;
+        self.api = Some(api::start(self.engine.clone(), config).unwrap());
+    }
+
+    pub fn restart_api_signing_in(&mut self, catalogue: Catalogue, desk: Arc<dyn api::SignInDesk>) {
+        self.api.take().unwrap().stop();
+        let mut config = config(&self.dir, self.clock.clone(), self.log.clone());
+        config.catalogue = catalogue;
+        config.sign_ins = Some(desk);
         self.api = Some(api::start(self.engine.clone(), config).unwrap());
     }
 

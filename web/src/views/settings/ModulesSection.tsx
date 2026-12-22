@@ -1,4 +1,5 @@
 // Modules: turn on and off. With none, mandalia still works fully.
+import { useRef } from 'react';
 import { useAction, useResource } from '../../api/hooks.ts';
 import type { ModuleInfo } from '../../api/types.ts';
 import { StateSign } from '../../signs/index.tsx';
@@ -38,6 +39,12 @@ export function ModulesSection(): React.JSX.Element {
   const { t } = useWords();
   const { resource, reload } = useResource(async (c, signal) => (await c.call('GET /modules', { query: { limit: 200 }, signal })).items, [], { refreshOn: ['module.'] });
   const toggle = useAction((c, m: ModuleInfo) => (m.enabled ? c.call('POST /modules/{id}/disable', { params: { id: m.id } }) : c.call('POST /modules/{id}/enable', { params: { id: m.id } })));
+  const tried = useRef<ModuleInfo | null>(null);
+  const switchModule = (m: ModuleInfo): void => {
+    if (toggle.action.state === 'running') return;
+    tried.current = m;
+    void toggle.run(m).then(reload);
+  };
   let list: React.JSX.Element;
   if (resource.state === 'loading') list = <Loading />;
   else if (resource.state === 'error') list = <ErrorState error={resource.error} onRetry={reload} />;
@@ -49,9 +56,7 @@ export function ModulesSection(): React.JSX.Element {
           <ModuleEntry
             key={m.id}
             module={m}
-            onToggle={(x) => {
-              void toggle.run(x).then(reload);
-            }}
+            onToggle={switchModule}
           />
         ))}
       </RuledList>
@@ -59,7 +64,20 @@ export function ModulesSection(): React.JSX.Element {
   return (
     <>
       {list}
-      {toggle.action.state === 'failed' && <ErrorState error={toggle.action.error} onRetry={reload} />}
+      {toggle.action.state === 'failed' && (
+        <ErrorState
+          error={toggle.action.error}
+          onRetry={() => {
+            if (tried.current !== null) switchModule(tried.current);
+          }}
+          handlers={{
+            reload: () => {
+              toggle.reset();
+              reload();
+            },
+          }}
+        />
+      )}
       <SectionFields section="modules" />
     </>
   );

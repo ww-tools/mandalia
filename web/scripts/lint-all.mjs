@@ -3,11 +3,13 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { colourSources, jsxSources, lintJsxText, lintLiteralColours, lintReadingLevel, lintWordsAndFiles } from './lint-lib.mjs';
+import { someOf } from './read.ts';
 import { table } from '../src/words/table.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.join(root, 'src');
 const entries = Object.entries(table).map(([key, def]) => ({ key, text: def.text, level: def.level }));
+someOf(entries.filter((e) => e.level === 'simple'), 'Simple word', 'src/words/table.ts');
 
 const lints = {
   words: { title: 'words and files (U2, U3)', run: () => lintWordsAndFiles(entries) },

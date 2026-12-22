@@ -44,6 +44,7 @@
 //! assert_eq!(wait.on_timeout(), OnTimeout::Park);
 //! ```
 //!
+use crate::command::ProbeSubject;
 use crate::time::Time;
 use crate::types::{AccountId, ProjectId, StepId, TicketId, WaitId};
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,8 @@ pub enum WaitSubject {
     Approval(StepId),
     Account(AccountId),
     Project(ProjectId),
+    /// A refused sign-in: the hold ends when a probe passes.
+    Credential(ProbeSubject),
 }
 
 /// What happens when the deadline passes.

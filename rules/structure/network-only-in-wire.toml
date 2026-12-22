@@ -6,6 +6,6 @@
 # Wire re-exporting them (a `pub use`) is caught by `xtask stack`, which reads the sources
 # of every crate for a re-export of a crate that stack.toml confines.
 id = "network-only-in-wire"
-paths = ["crates/core", "crates/agents", "crates/config", "crates/store", "crates/engine", "crates/adapters", "crates/api", "crates/runner", "crates/setup", "crates/cli", "crates/shell", "crates/testkit", "crates/xtask", "crates/onefile"]
+paths = ["crates/core", "crates/agents", "crates/config", "crates/store", "crates/engine", "crates/adapters", "crates/api", "crates/runner", "crates/providers", "crates/setup", "crates/cli", "crates/shell", "crates/testkit", "crates/xtask", "crates/onefile"]
 extensions = [".rs", "Cargo.toml"]
 forbid = ["tokio", "rustls", "hyper::", "hyper =", "hyper=", "hyper.", "hyper-", "hyper_", "hyper]", "hyper\"", "use hyper", "extern crate hyper", "http_body_util", "http-body-util"]

@@ -8,6 +8,8 @@ interface ChoiceOptionView {
   /** What happens if this is chosen; read out with the button. */
   effect?: string;
   recommended?: boolean;
+  /** Listed with its effect, and cannot be picked. */
+  disabled?: boolean;
 }
 
 interface ChoiceProps {
@@ -20,10 +22,12 @@ interface ChoiceProps {
   /** Buttons in a column share one width. */
   stacked?: boolean;
   onNeed?: boolean;
+  /** For a choice that stays on screen: the one picked (null: none yet). */
+  chosen?: string | null;
 }
 
 /** A question answered with buttons (U5): the recommended one is a main button and says so in words. */
-export function Choice({ label, options, onPick, ifNothing = null, stacked = false, onNeed = false }: ChoiceProps): React.JSX.Element {
+export function Choice({ label, options, onPick, ifNothing = null, stacked = false, onNeed = false, chosen }: ChoiceProps): React.JSX.Element {
   const { t } = useWords();
   const uid = useId();
   return (
@@ -35,6 +39,8 @@ export function Choice({ label, options, onPick, ifNothing = null, stacked = fal
               variant={o.recommended === true ? 'main' : 'second'}
               onNeed={onNeed}
               block={stacked}
+              off={o.disabled}
+              aria-pressed={chosen === undefined ? undefined : chosen === o.id}
               aria-describedby={o.effect === undefined ? undefined : `${uid}-effect-${o.id}`}
               onClick={() => {
                 onPick(o.id);

@@ -16,6 +16,7 @@ mod tests {
     use crate::model::registry::{EvalCase, EvalOutcome};
     use crate::output::ReviewOutput;
     use crate::policy::{MAX_RETENTION, MIN_RETENTION, Policy};
+    use crate::sim::event_kinds;
     use crate::sim::*;
     use crate::state::{EntityRef, State};
     use crate::time::{Money, Span, Time};
@@ -30,15 +31,6 @@ mod tests {
 
     fn tree(n: u64) -> TreeHash {
         TreeHash::parse(&hex(n)).unwrap()
-    }
-
-    fn event_kinds(w: &mut World) -> Vec<String> {
-        w.state
-            .take_changes()
-            .events
-            .into_iter()
-            .map(|e| e.kind)
-            .collect()
     }
 
     // ------------------------------------------------------ manifest drops services
@@ -188,6 +180,7 @@ catch_up = "none"
 
     fn old_gate(n: u64, at: Time) -> GateResult {
         GateResult {
+            excused: false,
             key: GateKey {
                 tree: tree(n),
                 gate: GateId::parse("tests").unwrap(),
@@ -202,6 +195,7 @@ catch_up = "none"
 
     fn old_verdict(n: u64, at: Time) -> Verdict {
         Verdict::from_review(
+            TicketId::parse("APP-1").unwrap(),
             tree(n),
             PatchId::parse(&hex(n)).unwrap(),
             &ReviewOutput {
@@ -220,12 +214,13 @@ catch_up = "none"
             step_kind: "implement".into(),
             profile: None,
             account: Some(AccountId::scripted()),
-            brief_version: 1,
+            brief: String::new(),
             cost: Money::from_units(1),
             tokens_in: 1,
             tokens_out: 1,
             outcome: OutcomeClass::Ok,
             at,
+            cost_known: true,
         }
     }
 
@@ -312,7 +307,8 @@ catch_up = "none"
         assert!(gone.contains(&EntityRef::GateResult(old_gate(7_001, long_ago).key)));
         assert!(gone.contains(&EntityRef::Verdict(
             tree(7_002),
-            PatchId::parse(&hex(7_002)).unwrap()
+            PatchId::parse(&hex(7_002)).unwrap(),
+            TicketId::parse("APP-1").unwrap(),
         )));
         assert!(gone.contains(&EntityRef::Spend(AttemptId::new(7_003))));
         assert!(gone.contains(&EntityRef::EvalCase(closed, long_ago)));
@@ -697,5 +693,30 @@ catch_up = "none"
         w.runner("fits", 2);
         w.ticks(10);
         assert!(open_problems(&w).is_empty());
+    }
+
+    #[test]
+    fn a_project_is_stopped_only_when_its_work_is_finished_and_comes_back_with_its_history() {
+        let mut w = World::new();
+        let p = add_project(&mut w, "app", "APP", &format!("{WEB}{HOURLY}"));
+        let ticket = w.ticket(&p, "add a page");
+        let remove = Command::RemoveProject { project: p.clone() };
+        assert!(matches!(w.send(remove.clone()), Reply::Refused(_)));
+        w.send(Command::CancelTicket {
+            ticket: ticket.clone(),
+        });
+        assert_eq!(w.send(remove.clone()), Reply::Done);
+        assert!(w.state.active_project(&p).is_none());
+        assert!(w.state.services().is_empty() && w.state.schedules().is_empty());
+        assert!(w.state.ticket(&ticket).is_some(), "the history stays");
+        assert!(matches!(w.send(remove), Reply::Refused(_)));
+        let new = NewTicket::change(p.clone(), "more", vec![]);
+        assert!(matches!(
+            w.send(Command::CreateTicket(Box::new(new))),
+            Reply::Refused(_)
+        ));
+        add_project(&mut w, "app", "APP", "");
+        assert!(w.state.active_project(&p).is_some());
+        assert_ne!(w.ticket(&p, "after"), ticket);
     }
 }

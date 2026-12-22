@@ -3,16 +3,18 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 pub mod answers;
-pub mod catalogue;
 pub mod checks;
 pub mod deps;
 pub mod doctor;
+#[cfg(feature = "test-hooks")]
 pub mod fake;
 pub mod fetch;
 pub mod folders;
 pub mod host;
 pub mod manifest;
 pub mod model;
+pub mod probe;
+pub mod programs;
 pub mod real;
 pub mod record;
 pub mod render;

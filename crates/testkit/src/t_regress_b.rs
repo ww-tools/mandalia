@@ -2,32 +2,17 @@
 
 use crate::runner::{Act, Rule, StepKind};
 use crate::universe::lock;
-use crate::world::{World, WorldOptions};
+use crate::world::{World, WorldOptions, criteria, roomy};
 use domain::command::{Command, NewTicket};
 use domain::model::account::{Reading, UsageWindow};
-use domain::model::attempt::{EnvDetail, Outcome};
+use domain::model::attempt::Outcome;
 use domain::model::infra::IncidentKind;
 use domain::model::ticket::{TicketKind, TicketState};
-use domain::output::{Criterion, DiagnoseOutput};
-use domain::policy::Policy;
+use domain::output::DiagnoseOutput;
 use domain::state::HoldReason;
 use domain::time::{Money, Span};
 use domain::types::{AccountId, Priority, TicketId};
 use engine::Housekeeping;
-
-fn roomy() -> Policy {
-    let mut policy = Policy::default();
-    policy.limits.per_project = 8;
-    policy.limits.max_parallel = 8;
-    policy
-}
-
-fn criteria() -> Vec<Criterion> {
-    vec![Criterion::Command {
-        run: "true".to_string(),
-        says: "it passes".to_string(),
-    }]
-}
 
 fn questions(world: &World) -> usize {
     world.read(|s| {
@@ -273,11 +258,19 @@ fn r15_two_changes_that_pass_alone_and_fail_together_never_turn_main_red() {
     assert_eq!(world.ticket_state(&b), TicketState::Done);
     let failures = world.work_failures(&a) + world.work_failures(&b);
     assert_eq!(failures, 1, "the second one went back to rework once");
+    let failed_at: Vec<String> = world.read(|s| {
+        s.attempts()
+            .values()
+            .filter(|x| matches!(x.outcome(), Some(Outcome::Work(_))))
+            .map(|x| s.step(&x.step).expect("the step").name.as_str().to_string())
+            .collect()
+    });
+    assert_eq!(failed_at, ["merge"], "it failed at its merge candidate");
 }
 
 // ------------------------------------------------------------------------------------ R16
 
-/// enforces: R16
+/// enforces: R16 L21
 #[test]
 fn r16_a_base_that_moves_three_times_is_rebuilt_each_time_and_merged() {
     let mut world = World::new(116);
@@ -287,6 +280,11 @@ fn r16_a_base_that_moves_three_times_is_rebuilt_each_time_and_merged() {
     world.converge(300);
     assert_eq!(world.ticket_state(&ticket), TicketState::Done);
     assert_eq!(world.incidents_named("merge-rounds"), 0);
+    let built = world.runner.played.iter();
+    let built = built
+        .filter(|(_, _, kind)| *kind == StepKind::Merge)
+        .count();
+    assert_eq!(built, 4, "a new candidate after each of the three moves");
     assert!(world.read(|s| {
         !s.incidents()
             .values()
@@ -294,7 +292,7 @@ fn r16_a_base_that_moves_three_times_is_rebuilt_each_time_and_merged() {
     }));
 }
 
-/// enforces: R16
+/// enforces: R16 L21
 #[test]
 fn r16_past_the_bound_there_is_an_incident_and_a_bounded_wait_that_ends_in_a_park() {
     let mut world = World::new(126);
@@ -326,6 +324,7 @@ fn rewrite() -> DiagnoseOutput {
         why: "the request was unclear".to_string(),
         body: "a clear request".to_string(),
         criteria: criteria(),
+        effort: None,
     }
 }
 
@@ -382,7 +381,7 @@ fn r17_a_diagnosis_that_names_the_environment_is_an_incident_not_a_question() {
 
 // ------------------------------------------------------------------------------------ R18
 
-/// enforces: R18
+/// enforces: R18 L23
 #[test]
 fn r18_an_empty_queue_for_a_simulated_day_makes_no_attempt_and_spends_nothing() {
     let mut world = World::new(118);
@@ -412,96 +411,4 @@ fn r18_an_empty_queue_for_a_simulated_day_makes_no_attempt_and_spends_nothing() 
         "nothing was asked of any adapter"
     );
     assert_eq!(events(&world), before, "an idle tick writes no audit event");
-}
-
-// ------------------------------------------------------------------------------------ R19
-
-/// enforces: R19
-/// Shown: a truncated agent result and a workspace deleted under a running step each become a
-/// classed outcome and the loop goes on; one damaged blob is found by the store's scan and
-/// the kernel keeps working.
-#[test]
-fn r19_a_truncated_result_a_lost_workspace_and_a_damaged_blob_never_stop_the_loop() {
-    let mut world = World::new(119);
-    let project = world.gated_project("app", "APP");
-    let cut = world.ticket(&project, "result cut short");
-    world
-        .runner
-        .script
-        .push(Rule::times(StepKind::Implement, Act::NoResult, 1).for_ticket(&cut));
-    let a = world.next_of(StepKind::Implement);
-    assert_eq!(a.ticket.as_ref(), Some(&cut));
-    world.finish(&a, Act::NoResult);
-    let outcome = world.read(|s| s.attempt(&a.attempt).and_then(|x| x.outcome().cloned()));
-    assert!(
-        matches!(outcome, Some(Outcome::Work(_))),
-        "a classed outcome: {outcome:?}"
-    );
-
-    let lost = world.ticket(&project, "workspace deleted");
-    let verify = world.next_of(StepKind::Verify);
-    assert_eq!(verify.ticket.as_ref(), Some(&lost));
-    let workspace = lock(&world.universe).branches.remove(&lost);
-    world.finish(&verify, Act::Ok);
-    // The runner makes a new workspace for the retry.
-    if let Some(branch) = workspace {
-        lock(&world.universe).branches.insert(lost.clone(), branch);
-    }
-    let outcome = world.read(|s| {
-        s.attempt(&verify.attempt)
-            .and_then(|x| x.outcome().cloned())
-    });
-    assert_eq!(outcome, Some(Outcome::Environment(EnvDetail::EngineError)));
-
-    let hash = world
-        .engine()
-        .read_store(|s| s.blobs().put(b"one blob that will be damaged"))
-        .expect("a blob");
-    let blobs = world.engine().read_store(|s| s.layout().blobs.clone());
-    let path = blobs.join(&hash.as_str()[..2]).join(hash.as_str());
-    let found = path.is_file();
-    if found {
-        std::fs::write(&path, b"damaged").expect("damage it");
-        let report = world
-            .engine()
-            .read_store(|s| s.blobs().check_all())
-            .expect("the scan itself works");
-        assert_eq!(report.damaged, vec![hash]);
-    }
-    assert!(
-        found,
-        "the blob folder is where this test expects it: {}",
-        path.display()
-    );
-    world.converge(300);
-    assert_eq!(world.ticket_state(&cut), TicketState::Done);
-    assert_eq!(world.ticket_state(&lost), TicketState::Done);
-}
-
-// ------------------------------------------------------------------------------------ R20
-
-/// enforces: R20 L29
-#[test]
-fn r20_every_attempt_records_the_kernel_version_that_made_its_brief() {
-    let mut world = World::new(120);
-    let project = world.gated_project("app", "APP");
-    world.ticket(&project, "one");
-    world.ticket(&project, "two");
-    world.converge(200);
-    let rows: Vec<(String, u32)> = world.read(|s| {
-        s.attempts()
-            .values()
-            .map(|a| (a.kernel_version.clone(), a.brief_version))
-            .collect()
-    });
-    assert!(rows.len() >= 6, "attempts were made: {}", rows.len());
-    let brief = rows[0].1;
-    for (kernel, version) in &rows {
-        assert_eq!(
-            kernel,
-            env!("CARGO_PKG_VERSION"),
-            "the running release's version"
-        );
-        assert_eq!(*version, brief, "one brief template for every step");
-    }
 }

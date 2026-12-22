@@ -2,7 +2,10 @@
 // enforces: U4, U8
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { renderWithApi } from '../../test/render.tsx';
+import { handlerGroups } from '../../api/mock/handlers/registry.ts';
+import { route } from '../../api/mock/handlers/types.ts';
+import { renderApp, renderWithApi } from '../../test/render.tsx';
+import { routes } from './index.tsx';
 import { renderAdvanced } from './testing.tsx';
 import { LogPanel } from './LogPanel.tsx';
 import { buildTrace } from './Tickets.tsx';
@@ -80,11 +83,35 @@ describe('one ticket', () => {
   it('shows the change as files, and opens one diff with the keyboard', async () => {
     const { user } = renderAdvanced('/advanced/tickets/SHOP-12');
     expect(await screen.findByText('2 files changed.')).toBeInTheDocument();
-    expect(screen.getByText('6 added, 2 removed')).toBeInTheDocument();
-    const summary = screen.getByText('Show the diff of src/header.css');
+    expect(screen.getByText('8 added, 20 removed')).toBeInTheDocument();
+    const summary = screen.getByText('Show the diff of package.json');
     summary.focus();
     await user.keyboard('{Enter}');
-    expect(await screen.findByLabelText('Diff of src/header.css')).toHaveTextContent('border-bottom');
+    expect(await screen.findByLabelText('Diff of package.json')).toHaveTextContent('the new line of package.json');
+  });
+
+  it('says how many changed files are not shown', async () => {
+    const file = { path: 'a.txt', added: 1, removed: 0, patch: '+a', cut: false };
+    const answer = route('GET /tickets/{id}/diff', () => ({ ticket: 'SHOP-12', commit: null, files: [file], left_out: 3 }));
+    renderApp({ at: '/advanced/tickets/SHOP-12', routes, groups: [[answer], ...handlerGroups] });
+    expect(await screen.findByText('3 more changed files are not shown.')).toBeInTheDocument();
+  });
+
+  it('names an attempt no worker does, and one nobody has taken, without made-up words', async () => {
+    renderAdvanced('/advanced/tickets/SHOP-12', {
+      prepare: (k) => {
+        const t = k.state.tickets.find((x) => x.id === 'SHOP-12');
+        t?.attempts.forEach((a) => {
+          a.role = null;
+          a.started_at = null;
+        });
+      },
+    });
+    const trace = await screen.findByRole('list', { name: 'Trace' });
+    const last = within(trace).getAllByRole('listitem').at(-1);
+    expect(last).toHaveTextContent('Attempt 1');
+    expect(last).toHaveTextContent('Not yet');
+    expect(last).not.toHaveTextContent('by the');
   });
 
   it('says there is no change yet for a ticket nobody has worked on', async () => {

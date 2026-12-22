@@ -15,6 +15,8 @@ h1 { font-size: 1.75rem; }
 h2 { font-size: 1.35rem; }
 h3 { font-size: 1.1rem; }
 p { margin: 0 0 0.75rem; max-width: 62ch; }
+/* Words from an agent, a project or a provider can be one very long path or address: it wraps, it never pushes a page sideways. */
+p, li, dd, dt, h1, h2, h3, h4, summary, label { overflow-wrap: anywhere; }
 a { color: var(--ui-ink); text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
 code, kbd, samp, .mono { font-family: var(--ui-family-mono); }
 ol, ul { margin: 0; padding: 0; list-style: none; }
@@ -60,7 +62,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .banner--unreachable { font-weight: 700; }
 
 .greeting { font-family: var(--ui-family-heading); font-size: 1.5rem; margin: 0 0 1rem; }
-.view-stub { color: var(--ui-ink-muted); }
 
 .sign { vertical-align: -0.15em; }
 .margin-line { position: absolute; top: 0; bottom: 0; width: var(--ui-rule-width); background: var(--ui-margin); pointer-events: none; }

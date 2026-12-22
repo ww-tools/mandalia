@@ -19,7 +19,7 @@ The kernel (Rust) has to match these or say so. Each item names where it lives. 
    returns the starting places. Errors: `folder_missing`, `folder_not_allowed`.
 6. **`PUT /secrets/{name}` takes the raw value as `text/plain`**, not JSON, so it never passes through a JSON
    encoder or a log of bodies. The response is the secret's `SecretInfo` (never the value).
-7. **`ERROR_CODES` lists 26 codes** (`types.ts`). A code the interface does not know is shown as `unknown_error` and its
+7. **`ERROR_CODES` lists 29 codes** (`types.ts`). A code the interface does not know is shown as `unknown_error` and its
    own message goes under "Details". Every code has three-part text in `src/words/errors.ts`; a test fails without it.
 8. **Banners** (`Status.banners`) are: `restart_needed`, `config_undone`, `upgrade_ready`, `problem`. The
    "mandalia has not answered since" banner is not from the kernel: the interface draws it from the stream drop.
@@ -110,6 +110,18 @@ below (`src/views/setup/types.ts`). The interface already reads these fields whe
 Server texts (check titles, `plan_text`, error messages) are shown as they come, so they must pass the same reading-level and banned-word lint as the page (A21), or arrive as keys.
 Until the look is saved by the server, setup applies the person's choices in the browser only.
 
+## The AI connection (design of M6, sections 6.5a, 6.5b and 7)
+
+44. **`POST /setup/runtime`** takes `add_account { option, fields, accept_terms }`, `install_program { option, accept_terms }`,
+    `sign_in { option, accept_terms, account? }`, `sign_in_code { account, code }` and `cancel_sign_in { account }`; each answers
+    the new `SetupState`. A key that is not stored is 422 `key_refused` or
+    `no_model_access`, or 503 `no_connection`. `PUT /secrets/{name}` answers the same three. A program is installed only
+    with `accept_terms` true.
+45. **`GET /setup`** carries `programs` and `sign_ins`, and each account its `option`, `proposed`, `models_checked` and `standing`.
+    The page reads it again every second while a program is installing or a sign-in is starting, waiting or checking.
+46. **`GET /catalogue`** gives each option `summary`, `recommended`, `not_yet`, `terms_note`, `terms_link` and `program`
+    (`{ name, version, terms_link, size, blocked }`). What is always on, such as practice mode, is not listed.
+
 ## UI extensions (spec 05 section 2)
 
 37. **The entry of a module's UI** is read against `/modules/{id}/` on the kernel's origin: `entry: "ui/page.js"` is `/modules/<id>/ui/page.js`, which the kernel serves as `text/javascript`. An entry on another origin is refused and never imported.
@@ -136,6 +148,23 @@ Refused, with the reason:
 - A restart endpoint for one service, and `outcome` on an attempt, `evidence_blob` on a criterion: nothing in the interface needs them yet; the page says what the contract carries.
 - `DELETE /accounts/{id}`, a proposed model per effort on `ProbeResult`, `AboutInfo.signed`, `PATCH /projects/{id} { folder }` (re-point a moved folder), a served setup report, `dangerous.when` in the schema: each would need a view to use it; the Settings page today offers the nearest thing (remove the credential, a guess at the model, "Not signed" when the flag is not true, "Stop using", nothing, a danger that depends on the default).
 - Setup server items (above): they are the setup server's to add; the interface already reads them when present.
+
+## Asking for work and setting up a project (M6)
+
+- `Money.at_least: true` marks a figure with a part that is not known; the interface writes "at least" before it.
+- A draft with `duplicate_of` set may still carry `requests` (the parts that are not already on the board).
+- `OnboardProposal.ready.manifest` is the text that would be saved, in the kernel's format (`[[gate]]` with `id`, `stage`, `run`; `[brief] notes`, a path).
+  Changing the proposed checks does not use `accept`: the interface saves the changed text with `POST /projects/{id}/manifest`, with the version
+  that `GET /projects/{id}/manifest` answers for a project that has none yet.
+- `GET /blobs/{hash}` gives a run artifact's bytes; the interface shows them as text only.
+
+## What the pages use before the kernel has it
+
+`src/api/contract.test.ts` compares these types and the mock kernel with `crates/api/golden/openapi.json`. Its only
+exceptions are listed there with the milestone that brings each: the code host (M7), themes, modules and a starter
+(M9), upgrades (M10) and restart (M11). Two answers of the mock stay ahead of the kernel inside routes it has, so
+that those pages can be tried: connecting a code host and the test run of setup, which the kernel answers with
+`not_available_yet`.
 
 ## Every endpoint
 
@@ -277,8 +306,13 @@ export const ERROR_CODES = [
   'project_exists',
   'address_unreachable',
   'onboard_failed',
-  'provider_probe_failed',
-  'secret_rejected',
+  /** A key or token the provider or code host turns down, is let do nothing with, or cannot be asked about. */
+  'key_refused',
+  'no_model_access',
+  'no_connection',
+  'code_not_copied',
+  'not_available_yet',
+  'busy',
   'setup_step_failed',
   'upgrade_refused',
   'backup_failed',
@@ -317,6 +351,8 @@ export type Effort = 'small' | 'standard' | 'large';
 export interface Money {
   amount: number;
   currency: string;
+  /** Set when a part of the cost is not known (an attempt ended before its cost was said): the figure reads "at least". */
+  at_least?: boolean;
 }
 
 /** The actor of an activity line: one of the six workers by name, or the person, or mandalia itself. */
@@ -411,6 +447,8 @@ export interface Project {
   onboarding: 'none' | 'proposed' | 'accepted';
   /** Whether anything checks changes to this project yet. */
   has_checks: boolean;
+  /** What the project's settings file holds that was not understood. */
+  warnings: string[];
   counts: { requests_open: number; needs_you: number };
 }
 
@@ -436,11 +474,14 @@ export interface FolderListing {
 export type CheckResult =
   | { state: 'passes'; summary: string }
   | { state: 'fails'; summary: string }
-  | { state: 'not_found' };
+  /** With a `command`, the check was proposed but could not be tried; `reason` says why in a plain sentence. */
+  | { state: 'not_found'; reason?: string };
 
 export interface OnboardCheck {
   id: Id;
-  /** For example "Tests", "Lint", "Type check". */
+  /** Three rows always exist (tests, lint, types); any further check is `other`. */
+  kind: 'tests' | 'lint' | 'types' | 'other';
+  /** What the check is, in plain words; shown for the `other` kind. */
   label: string;
   result: CheckResult;
   /** The exact command behind it; shown under Details only. */
@@ -458,8 +499,10 @@ export type OnboardProposal =
       note: string | null;
       /** True when no check could be found at all. */
       nothing_checks: boolean;
-      /** The manifest as text, for Details. */
+      /** The manifest as text (`[[gate]]`, `[brief]`), for Details and for changing the checks before saving. */
       manifest: string;
+      /** The image the project names that is not on this computer, when that is so. */
+      missing_image?: string;
     };
 
 export interface Manifest {
@@ -487,8 +530,8 @@ export interface DraftRequest {
 export interface ChoiceOption {
   id: string;
   label: string;
-  /** What happens if this is chosen, in a sentence. */
-  effect: string;
+  /** What happens if this is chosen, in a sentence; absent when nothing is known about it. */
+  effect?: string;
 }
 
 export interface DraftQuestion {
@@ -507,7 +550,7 @@ interface DraftBase {
 
 export type Draft =
   | (DraftBase & { state: 'drafting' })
-  /** `duplicate_of` is set when the request matches an open one; `requests` is then empty. */
+  /** `duplicate_of` names the open request that a dropped part repeats; `requests` holds what is left, maybe nothing. */
   | (DraftBase & { state: 'ready'; requests: DraftRequest[]; duplicate_of: { ticket: Id; title: string } | null })
   | (DraftBase & { state: 'question'; questions: DraftQuestion[] })
   | (DraftBase & { state: 'failed'; error: ApiErrorBody });
@@ -521,6 +564,8 @@ export interface ReviseDraftBody {
 }
 export interface StartDraftResponse {
   tickets: TicketSummary[];
+  /** Open requests that parts of the draft turned out to repeat; nothing new was filed for them. */
+  duplicates: TicketSummary[];
 }
 
 // ------------------------------------------------------------------ requests (tickets)
@@ -561,13 +606,16 @@ export type AttemptState = 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 export interface AttemptSummary {
   id: Id;
-  ticket: Id;
+  /** Null for work on a project that no request asked for. */
+  ticket: Id | null;
   run: Id;
   step: Id;
   number: number;
-  role: RoleName;
+  /** Null for a step no worker's role does, such as running the checks. */
+  role: RoleName | null;
   state: AttemptState;
-  started_at: Iso;
+  /** Null until a worker has taken it. */
+  started_at: Iso | null;
   ended_at: Iso | null;
   cost: Money;
   /** One sentence from the step's own progress. */
@@ -720,8 +768,9 @@ export interface ActivityLine {
   actor: Actor | null;
   /** The sentence without the actor's name; the view puts the name in front. */
   sentence: string;
-  project: Id;
-  project_name: string;
+  /** Null for a line about the whole of mandalia, such as a change of settings. */
+  project: Id | null;
+  project_name: string | null;
   ticket: Id | null;
   /** The exact command, file or change; null where there is none. */
   detail: ActivityDetail | null;
@@ -768,13 +817,17 @@ export interface StartPipelineBody {
 
 export interface AttemptDetail extends AttemptSummary {
   step_name: string;
-  workspace: string;
+  workspace: string | null;
   exit: { code: number } | { signal: string } | null;
 }
 
 /** `GET /attempts/{id}/log?from=<byte>`: text, redacted. */
 export interface AttemptLogChunk {
   attempt: Id;
+  step: Id;
+  run: Id;
+  /** Null for work on a project that no request asked for. */
+  ticket: Id | null;
   from: number;
   next: number;
   text: string;
@@ -791,11 +844,13 @@ export type ServiceState =
 
 export interface ServiceInfo {
   id: Id;
-  project: Id;
+  /** Null for a service of mandalia's own. */
+  project: Id | null;
   name: string;
   enabled: boolean;
-  route: string;
-  port: number;
+  /** Null for a service with no page to open. */
+  route: string | null;
+  port: number | null;
   status: ServiceState;
 }
 
@@ -825,24 +880,38 @@ export interface UsageWindow {
 }
 
 export interface MetricRow {
-  /** A brief version or an effort. */
+  /** 'all', a role, a role and the mark of its brief, or an effort. */
   key: string;
-  first_pass_rate: number;
-  attempts_per_change: number;
-  cost_per_merge: Money;
+  attempts: number;
+  /** Rates and costs are null while there is nothing to divide by. */
+  work_failure_rate: number | null;
+  first_pass_rate: number | null;
+  attempts_per_request: number | null;
+  cost_per_request: Money | null;
+  /** A cost behind the figure is not known, so it reads "at least". */
+  cost_at_least: boolean;
+  /** Finished requests. */
   samples: number;
 }
 
+interface InputRow {
+  role: string;
+  name: string;
+  given: number;
+  opened: number;
+  unused: boolean;
+}
+
 export interface Metrics {
-  first_pass_rate: number;
-  attempts_per_change: number;
-  cost_per_merge: Money;
+  total: MetricRow;
   queue_age_seconds: number;
   flake_rate: number;
   self_work_share: number;
   usage_windows: UsageWindow[];
-  by_brief_version: MetricRow[];
-  by_effort: MetricRow[];
+  by_role: MetricRow[];
+  by_brief: MetricRow[];
+  by_profile: MetricRow[];
+  inputs: InputRow[];
 }
 
 export type IncidentState =
@@ -1054,21 +1123,67 @@ export interface SetupState {
   /** The step the person should be on. */
   current: SetupStepId | null;
   /** The accounts and code host connected so far. */
-  accounts: { id: Id; provider: string; mode: AuthMode; probe: ProbeResult | null }[];
+  accounts: AccountState[];
+  /** The programs an AI provider needs on this computer, one for each that an option names. */
+  programs: ProgramState[];
+  /** The sign-ins going on, or ended since mandalia last started: at most one for each account. */
+  sign_ins: SignInState[];
   prove: ProveState;
 }
+
+type ModelRole = Effort | 'reviewer';
+
+/** Whether an account can still be used. `ending` is within 14 days of its end. */
+type AccountStanding = { state: 'ok' } | { state: 'refused'; reason: string } | { state: 'ending'; ends_at: Iso };
+
+export interface AccountState {
+  id: Id;
+  option: Id;
+  provider: string;
+  mode: AuthMode;
+  probe: ProbeResult | null;
+  /** A model for each kind of work; null when none matched, so nothing is proposed. */
+  proposed: Record<ModelRole, string> | null;
+  /** False for a subscription: its models cannot be listed, so the proposal is not checked. */
+  models_checked: boolean;
+  standing: AccountStanding;
+}
+
+export type ProgramState = { name: string; version: string } & (
+  | { state: 'not_installed'; size_bytes: number }
+  | { state: 'installing'; size_bytes: number; done_bytes: number }
+  | { state: 'installed'; size_bytes: number }
+  | { state: 'failed'; size_bytes: number; reason: string }
+  /** This release has no checksum for the program on this computer, so it cannot be installed. */
+  | { state: 'unnamed' }
+);
+
+export type SignInState = { account: Id; option: Id } & (
+  | { state: 'starting' }
+  | { state: 'waiting'; link: string }
+  | { state: 'checking' }
+  | { state: 'done' }
+  | { state: 'cancelled' }
+  | { state: 'timed_out' }
+  | { state: 'failed'; reason: string }
+);
 
 export type ProveState =
   | { state: 'not_started' }
   | { state: 'running'; message: string }
-  | { state: 'passed'; summary: string; report_available: boolean }
+  | { state: 'passed'; summary: string }
   | { state: 'failed'; error: ApiErrorBody };
 
 export type SetupStepBody =
-  | { step: 'runtime'; action: 'add_account'; option: Id; fields: Record<string, string> }
+  | { step: 'runtime'; action: 'add_account'; option: Id; fields: Record<string, string>; accept_terms: boolean }
+  | { step: 'runtime'; action: 'install_program'; option: Id; accept_terms: boolean }
+  /** `account` signs an account in again; without it mandalia names a new one. */
+  | { step: 'runtime'; action: 'sign_in'; option: Id; accept_terms: boolean; account?: Id }
+  | { step: 'runtime'; action: 'sign_in_code'; account: Id; code: string }
+  | { step: 'runtime'; action: 'cancel_sign_in'; account: Id }
   | { step: 'runtime'; action: 'probe'; account: Id }
   | { step: 'runtime'; action: 'map_effort'; account: Id; mapping: Record<Effort | 'reviewer', string> }
-  | { step: 'forge'; action: 'add_connection'; option: Id; fields: Record<string, string> }
+  | { step: 'forge'; action: 'add_connection'; option: Id; fields: Record<string, string>; accept_terms: boolean }
   | { step: 'forge'; action: 'probe'; account: Id }
   | { step: 'runners'; action: 'confirm'; capacity: number }
   | { step: 'project'; action: 'add'; source: ProjectSource }
@@ -1100,7 +1215,16 @@ export interface AuthOption {
   /** The adapter's label for the provider. */
   provider: string;
   mode: AuthMode;
+  recommended: boolean;
+  /** Null when the option can be used; otherwise the plain reason why not yet. */
+  not_yet: string | null;
+  /** One line under the name. */
+  summary: string;
+  /** The vendor's terms, which the person reads and agrees to first: a paragraph, a page, or both. */
   terms_note: string | null;
+  terms_link: string | null;
+  /** The program this option needs on this computer. */
+  program: { name: string; version: string; terms_link: string; size: number | null; blocked: string | null } | null;
   login: AuthLogin;
   probe: { description: string };
   revoke_hint: { page: string; menu_path: string };
@@ -1124,7 +1248,8 @@ export interface RoleInfo {
   may: string[];
   account: Id | null;
   model: string | null;
-  doing: { first_pass_rate: number | null; attempts: number };
+  brief: string;
+  doing: Omit<MetricRow, 'key' | 'samples'>;
   numbers: { brief_budget_bytes: number; max_turns: number; timeout_minutes: number };
 }
 
@@ -1178,6 +1303,8 @@ export interface AboutInfo {
   flags: Record<string, boolean | string | number>;
   upgrade: UpgradeState;
   report_available: boolean;
+  /** What the installation checks found, as `GET /doctor` gives them. */
+  checks: DoctorCheck[];
   /** Kernel-side licences (the interface bundles its own: see about/licences.ts). */
   licences: { name: string; licence: string }[];
 }
@@ -1206,12 +1333,16 @@ export interface DiffFile {
   removed: number;
   /** A unified diff of this file, redacted like a log. */
   patch: string;
+  /** True when the patch is not the whole of it. */
+  cut: boolean;
 }
 export interface TicketDiff {
   ticket: Id;
   /** The commit it was published as, or null while it is a branch. */
   commit: string | null;
   files: DiffFile[];
+  /** Changed files that are not listed. */
+  left_out: number;
 }
 
 /** `GET /runs/{id}/artifacts` */
@@ -1224,6 +1355,8 @@ export interface RunArtifact {
 export interface RunArtifacts {
   run: Id;
   artifacts: RunArtifact[];
+  /** Files that are not listed, or are no longer kept. */
+  left_out: number;
 }
 
 /** `GET /heartbeat` */
@@ -1364,6 +1497,8 @@ This is `src/views/setup/types.ts`, word for word. Fields marked optional are pr
 // optional fields the new pages need (marked "proposed"; see "The setup server" in CONTRACT.md). A proposed field is
 // optional here, so the pages work against the server as it is.
 
+import type { AccountState, ProgramState, SignInState } from '../../api/types.ts';
+
 export const STEP_IDS = ['folders', 'preflight', 'dependencies', 'instance', 'runtime', 'forge', 'runners', 'look', 'project', 'prove'] as const;
 export type StepId = (typeof STEP_IDS)[number];
 
@@ -1408,11 +1543,14 @@ export interface DepReport {
 
 export type OptionKind = 'runtime' | 'forge';
 
+/** Why a key was not stored. Proposed; without it the server's own sentence is shown. */
+type ProbeFailure = 'wrong_key' | 'no_model_access' | 'no_connection';
+
 export type ProbeOutcome =
   | { result: 'proven'; identity: string; reach: string[]; note: string }
   | { result: 'unproven'; reason: string }
-  | { result: 'rejected'; reason: string }
-  | { result: 'unreachable'; reason: string };
+  | { result: 'rejected'; reason: string; why?: ProbeFailure }
+  | { result: 'unreachable'; reason: string; why?: ProbeFailure };
 
 export interface SecretMeta {
   name: string;
@@ -1442,6 +1580,12 @@ export interface AuthOption {
   expiry: string;
   /** Proposed: the one the page marks as recommended. */
   recommended?: boolean;
+  /** Proposed: where the vendor's terms are. */
+  terms_link?: string;
+  /** Proposed: the plain reason why this option cannot be used yet. */
+  unavailable?: string;
+  /** Proposed: the name of the program this option needs on this computer. */
+  program?: string;
 }
 
 interface Note {
@@ -1510,6 +1654,16 @@ export interface WizardView {
   credentials: SecretMeta[];
   changes: string[];
   job: JobView;
+  /**
+   * Proposed: the vendor's program and its sign-in, in the shapes of the kernel's `GET /setup`, with the addresses
+   * `/api/program/install`, `/api/signin`, `/api/signin/code` and `/api/signin/cancel`. Without it the page says that
+   * signing in comes after setup.
+   */
+  ai?: {
+    programs: ProgramState[];
+    sign_ins: SignInState[];
+    accounts: Pick<AccountState, 'id' | 'standing' | 'proposed' | 'models_checked'>[];
+  };
   /** Proposed: what this release is. */
   release?: { version: string; engine_digest: string };
   /** Proposed: the first name of this computer's account, for the suggested name. */

@@ -1,12 +1,12 @@
 // What mandalia needs on this computer (spec 10 section 3.2): found, missing or waiting for a restart, the exact
 // actions setup will take, the licence, live output while it runs, and the offer to restart.
 import { useRef, useState } from 'react';
-import { Button, Choice, Meter } from '../../../ui/index.ts';
+import { Button, Choice, Meter, Tick } from '../../../ui/index.ts';
 import { useWords } from '../../../words/index.ts';
 import type { Controller } from '../controller.ts';
 import { safeWebAddress } from '../folderCheck.ts';
 import { pageState } from '../model.ts';
-import { CheckList, ProgressLog, Tick } from '../Parts.tsx';
+import { CheckList, ProgressLog } from '../Parts.tsx';
 import { PageLayout } from '../PageLayout.tsx';
 import { problemFromJob } from '../problems.ts';
 import type { Action, DepReport, EngineState } from '../types.ts';

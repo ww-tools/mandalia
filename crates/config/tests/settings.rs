@@ -9,20 +9,6 @@ use proptest::prelude::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-fn golden(name: &str, actual: &str) {
-    let path = format!("{}/golden/{name}", env!("CARGO_MANIFEST_DIR"));
-    if std::env::var("UPDATE_GOLDEN").is_ok() {
-        std::fs::write(&path, actual).unwrap();
-    }
-    let want = std::fs::read_to_string(&path)
-        .unwrap_or_else(|_| panic!("golden file {path} is missing; run once with UPDATE_GOLDEN=1"));
-    assert_eq!(
-        actual,
-        want.replace("\r\n", "\n"),
-        "golden file {name} differs; if the change is meant, run with UPDATE_GOLDEN=1"
-    );
-}
-
 #[test]
 fn r28_golden_fingerprint_of_the_defaults() {
     let c = Config::defaults();
@@ -254,21 +240,15 @@ fn every_one_of_choice_is_accepted_by_the_parser() {
                 let mut j = to_json(&example());
                 *slot(&mut j, d, b) = Value::String((*choice).to_string());
                 let config = from_json(j);
-                assert_eq!(config.get_str(d, b), *choice);
+                assert_eq!(get_str(&config, d, b), *choice);
             }
         }
     }
 }
 
-trait GetStr {
-    fn get_str(&self, def: &Def, block: Option<&Block>) -> String;
-}
-
-impl GetStr for Config {
-    fn get_str(&self, def: &Def, block: Option<&Block>) -> String {
-        let mut j = to_json(self);
-        slot(&mut j, def, block).as_str().unwrap().to_string()
-    }
+fn get_str(config: &Config, def: &Def, block: Option<&Block>) -> String {
+    let mut j = to_json(config);
+    slot(&mut j, def, block).as_str().unwrap().to_string()
 }
 
 fn permutation() -> impl Strategy<Value = (Vec<String>, Vec<String>)> {
@@ -288,7 +268,7 @@ proptest! {
     ) {
         let build = |a: &[String], f: &[String], p: &[String], m: &[String]| {
             let mut c = example();
-            c.runtime_account = a.iter().map(|id| RuntimeAccount { id: id.clone(), runtime: RuntimeKind::Scripted, provider: None, auth: None, api_key: None, credentials: None }).collect();
+            c.runtime_account = a.iter().map(|id| RuntimeAccount { id: id.clone(), runtime: RuntimeKind::Scripted, provider: None, auth: None, api_key: None, parallel: None }).collect();
             c.forge = f.iter().map(|id| Forge { id: id.clone(), kind: ForgeKind::Local, token: None, api_url: None }).collect();
             c.project = p.iter().map(|id| ProjectFolder { id: id.clone(), path: format!("/p/{id}") }).collect();
             c.modules.enabled = m.to_vec();

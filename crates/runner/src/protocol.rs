@@ -1,5 +1,6 @@
 //! The runner's side of `/runner/v1`. Everything read from the kernel is parsed here.
 
+use adapters::runtime::Seen;
 use domain::command::Assignment;
 use domain::types::AttemptId;
 use serde::Deserialize;
@@ -35,6 +36,7 @@ pub(crate) struct Progress {
     pub log_bytes: u64,
     /// Milliseconds since 1970 of the newest change in the workspace.
     pub workspace_changed: Option<i64>,
+    pub seen: Seen,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -217,8 +219,16 @@ impl Kernel {
         self.call(Method::Post, path, body, "application/json", key)
     }
 
-    pub(crate) fn register(&self, labels: &[String], capacity: u32) -> Result<String, Fail> {
-        let body = json!({ "labels": labels, "capacity": capacity, "modes": ["container"] });
+    pub(crate) fn register(
+        &self,
+        labels: &[String],
+        capacity: u32,
+        holds_credentials: bool,
+    ) -> Result<String, Fail> {
+        let body = json!({
+            "labels": labels, "capacity": capacity, "modes": ["container"],
+            "version": env!("CARGO_PKG_VERSION"), "holds_credentials": holds_credentials,
+        });
         parse_registered(&self.post("/runner/v1/register", &body, None)?)
     }
 
@@ -267,6 +277,10 @@ impl Kernel {
                     "attempt": p.attempt.to_string(),
                     "log_bytes": p.log_bytes,
                     "workspace_changed": p.workspace_changed,
+                    "tokens_in": p.seen.tokens_in,
+                    "tokens_out": p.seen.tokens_out,
+                    "cost_micros": p.seen.cost.micros(),
+                    "cost_known": p.seen.cost_known,
                 })
             })
             .collect();

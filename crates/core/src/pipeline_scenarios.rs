@@ -4,51 +4,33 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::command::WorkspaceMode;
     use crate::command::{
-        AgentEnd, AgentReport, Assignment, Command, Head, MergeReport, MergeWork, ProbeSubject,
-        Report, Work,
+        AgentEnd, Assignment, Command, Head, MergeReport, MergeWork, ProbeOutcome, ProbeSubject,
+        Reply, Report, Work,
     };
     use crate::model::attempt::EnvDetail;
     use crate::model::effect::EffectResult;
+    use crate::model::event::EventKind;
     use crate::model::infra::IncidentKind;
     use crate::model::run::{StepSpec, StepState};
     use crate::model::ticket::{TicketKind, TicketState};
+    use crate::output::Criterion;
     use crate::output::{
         AgentClaim, AgentOutput, DiagnoseOutput, DraftRequest, ImplementOutput, Question,
     };
     use crate::policy::{MergeMode, Policy};
+    use crate::sim::rig;
     use crate::sim::*;
     use crate::time::{Money, Span};
     use crate::types::{
-        AccountId, CommitSha, PatchId, Profile, ProjectId, Role, RunnerId, TicketId, TreeHash,
+        AccountId, CommitSha, PatchId, Profile, Role, RunnerId, TicketId, TreeHash,
     };
-    use crate::verify_plan::VerifyFacts;
+    use crate::verify_plan::{BaseUpdate, CriterionFacts, JobFacts, VerifyFacts};
     use proptest::prelude::*;
-
-    fn rig() -> (World, ProjectId, RunnerId) {
-        let mut w = World::new();
-        let p = w.gated_project("app", "APP");
-        let r = w.runner("r1", 8);
-        (w, p, r)
-    }
 
     fn state_of(w: &World, t: &TicketId) -> TicketState {
         w.state.ticket(t).unwrap().state
-    }
-
-    fn ended(end: AgentEnd) -> Report {
-        Report::Agent(Box::new(AgentReport {
-            end,
-            result: None,
-            invalid: Vec::new(),
-            head: None,
-            cost: Money::ZERO,
-            tokens_in: 0,
-            tokens_out: 0,
-            inputs_opened: Vec::new(),
-            files: Vec::new(),
-            usage: Vec::new(),
-        }))
     }
 
     fn implemented(w: &mut World, a: &Assignment, tree: u64, patch: u64) -> Report {
@@ -203,7 +185,9 @@ mod tests {
                     false,
                     true,
                 ))),
-                Work::Agent(_) | Work::Command(_) | Work::MergeCandidate(_) => None,
+                Work::Agent(_) | Work::Command(_) | Work::MergeCandidate(_) | Work::Probe(_) => {
+                    None
+                }
             }
         });
         assert!(!kinds.contains(&"review"), "{kinds:?}");
@@ -212,6 +196,32 @@ mod tests {
         assert!(ticket.work_failures() >= 1);
         assert_eq!(w.state.change(&t).map(|c| c.verified), Some(false));
         assert!(!ticket.rework.is_empty(), "the findings go to the rework");
+    }
+
+    #[test]
+    fn l16_a_command_criterion_is_run_by_the_factory_and_a_failing_one_reaches_no_reviewer() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "criterion not met");
+        let mut kinds = Vec::new();
+        w.drive(&r, 80, |_, a| {
+            kinds.push(kind_of(a));
+            let Work::Verify(v) = &a.work else {
+                return None;
+            };
+            let mut facts = passing_facts_for(&v.input);
+            facts.criteria = vec![CriterionFacts {
+                index: 0,
+                on_head: Some(JobFacts {
+                    pass: false,
+                    detail: "exit 1".to_string(),
+                }),
+                on_base: None,
+            }];
+            Some(Report::Verify(facts))
+        });
+        assert!(kinds.contains(&"verify"), "{kinds:?}");
+        assert!(!kinds.contains(&"review"), "{kinds:?}");
+        assert!(w.state.ticket(&t).unwrap().work_failures() >= 1);
     }
 
     #[test]
@@ -231,6 +241,36 @@ mod tests {
     }
 
     // ------------------------------------------------------------------- verify sorting
+
+    #[test]
+    fn l08_work_that_held_a_key_is_a_work_failure_and_the_next_builder_is_told_where() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "leaked");
+        let said = "This work was not kept because the key was found in the file a.txt.";
+        let mut told = Vec::new();
+        w.drive(&r, 40, |_, a| match &a.work {
+            Work::Agent(agent) if agent.role == Role::Implement => {
+                told.push(agent.brief.previous_findings.clone());
+                (told.len() == 1).then(|| {
+                    let mut report = agent_report(None, None);
+                    if let Report::Agent(found) = &mut report {
+                        found.end = AgentEnd::LeakedSecret;
+                        found.invalid = vec![said.to_string()];
+                    }
+                    report
+                })
+            }
+            Work::Agent(_)
+            | Work::Command(_)
+            | Work::Verify(_)
+            | Work::MergeCandidate(_)
+            | Work::Probe(_) => None,
+        });
+        assert_eq!(state_of(&w, &t), TicketState::Done);
+        assert_eq!(told.len(), 2);
+        assert_eq!(told[1][0].claim, said);
+        assert_eq!(w.state.ticket(&t).map(|t| t.work_failures()), Some(1));
+    }
 
     #[test]
     fn a_gate_that_fails_for_the_work_is_a_work_failure_with_findings_for_the_rework() {
@@ -253,7 +293,11 @@ mod tests {
                 handed.push(agent.brief.previous_findings.len());
                 None
             }
-            Work::Agent(_) | Work::Command(_) | Work::Verify(_) | Work::MergeCandidate(_) => None,
+            Work::Agent(_)
+            | Work::Command(_)
+            | Work::Verify(_)
+            | Work::MergeCandidate(_)
+            | Work::Probe(_) => None,
         });
         assert_eq!(state_of(&w, &t), TicketState::Done);
         assert_eq!(handed.len(), 2);
@@ -270,7 +314,7 @@ mod tests {
         w.merge_script = vec![EffectResult::Failed("503".into())];
         w.drive(&r, 80, |_, a| {
             if let Work::MergeCandidate(m) = &a.work {
-                merges.push((m.input.gates.len(), m.input.known.len()));
+                merges.push((m.input.gates.len(), m.known_trees.len()));
             }
             None
         });
@@ -316,12 +360,18 @@ mod tests {
     }
 
     #[test]
-    fn l20_a_flaky_test_is_environment_not_work_and_a_ticket_is_filed_once_at_three_sightings() {
+    fn l18_a_flaky_test_is_environment_not_work_and_a_ticket_is_filed_once_at_three_sightings() {
         let (mut w, p, r) = rig();
         let t = w.ticket(&p, "flaky");
         let mut sightings = 0;
-        w.drive(&r, 200, |_, a| match &a.work {
+        let mut counted = (0, None);
+        w.drive(&r, 200, |w, a| match &a.work {
             Work::Verify(v) if sightings < 5 => {
+                if let Some(f) = w.state.flakes().first()
+                    && f.ticket.is_some()
+                {
+                    counted = (f.sightings.len(), f.ticket.clone());
+                }
                 sightings += 1;
                 Some(Report::Verify(failing_facts(
                     &v.input,
@@ -331,17 +381,14 @@ mod tests {
                     true,
                 )))
             }
-            Work::Agent(_) | Work::Command(_) | Work::Verify(_) | Work::MergeCandidate(_) => None,
+            Work::Agent(_)
+            | Work::Command(_)
+            | Work::Verify(_)
+            | Work::MergeCandidate(_)
+            | Work::Probe(_) => None,
         });
         assert_eq!(state_of(&w, &t), TicketState::Done);
         assert_eq!(w.state.ticket(&t).unwrap().work_failures(), 0);
-        let flake = w
-            .state
-            .flakes()
-            .iter()
-            .find(|f| f.test.as_str() == "suite::sometimes")
-            .unwrap();
-        assert_eq!(flake.sightings.len(), 5);
         let filed: Vec<_> = w
             .state
             .tickets()
@@ -349,11 +396,12 @@ mod tests {
             .filter(|x| x.title.contains("suite::sometimes"))
             .collect();
         assert_eq!(filed.len(), 1, "once per test");
-        assert_eq!(flake.ticket.as_ref(), Some(&filed[0].id));
+        assert!(counted.0 >= 3, "three sightings file it: {}", counted.0);
+        assert_eq!(counted.1.as_ref(), Some(&filed[0].id));
     }
 
     #[test]
-    fn l20_a_test_the_change_itself_added_is_not_a_flake() {
+    fn l18_a_test_the_change_itself_added_is_not_a_flake() {
         let (mut w, p, r) = rig();
         let t = w.ticket(&p, "new test");
         let mut once = true;
@@ -364,7 +412,11 @@ mod tests {
                 facts.diff = facts_with(Vec::new(), &["suite::mine"]).diff;
                 Some(Report::Verify(facts))
             }
-            Work::Agent(_) | Work::Command(_) | Work::Verify(_) | Work::MergeCandidate(_) => None,
+            Work::Agent(_)
+            | Work::Command(_)
+            | Work::Verify(_)
+            | Work::MergeCandidate(_)
+            | Work::Probe(_) => None,
         });
         assert_eq!(state_of(&w, &t), TicketState::Done);
         assert!(
@@ -376,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn l21_a_broken_base_stops_the_projects_change_work_and_files_one_p0_ticket_per_fingerprint() {
+    fn l18_a_broken_base_stops_the_projects_change_work_and_files_one_p0_ticket_per_fingerprint() {
         let (mut w, p, r) = rig();
         let a = w.ticket(&p, "first");
         let b = w.ticket(&p, "second");
@@ -405,9 +457,11 @@ mod tests {
                         false,
                     )))
                 }
-                Work::Agent(_) | Work::Command(_) | Work::Verify(_) | Work::MergeCandidate(_) => {
-                    None
-                }
+                Work::Agent(_)
+                | Work::Command(_)
+                | Work::Verify(_)
+                | Work::MergeCandidate(_)
+                | Work::Probe(_) => None,
             }
         });
         let fix = fix.expect("the base was marked broken");
@@ -441,10 +495,454 @@ mod tests {
         assert_eq!(state_of(&w, &b), TicketState::Done);
     }
 
+    // ------------------------------------------------------------------- a broken base
+
+    /// Gate facts that fail on the head twice and on the base too.
+    fn red_on_both(input: &crate::verify_plan::VerifyInput, gate: &str) -> VerifyFacts {
+        failing_facts(input, gate, &["suite::base"], false, false)
+    }
+
+    fn repairs(w: &World) -> Vec<TicketId> {
+        w.state
+            .tickets()
+            .values()
+            .filter(|t| t.repair)
+            .map(|t| t.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn l21_the_repair_of_a_broken_base_merges_ahead_of_the_change_that_found_it() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "finds it");
+        let mut found = false;
+        w.drive(&r, 150, |w, a| match &a.work {
+            Work::MergeCandidate(m) if !found => {
+                found = true;
+                Some(candidate(w, m, red_on_both(&m.input, "integration")))
+            }
+            Work::Agent(_)
+            | Work::Command(_)
+            | Work::Verify(_)
+            | Work::MergeCandidate(_)
+            | Work::Probe(_) => None,
+        });
+        let fix = repairs(&w).pop().expect("a repair was filed");
+        assert_eq!(state_of(&w, &fix), TicketState::Done, "the repair merged");
+        assert_eq!(state_of(&w, &t), TicketState::Done, "and then the change");
+        assert!(w.state.project(&p).unwrap().merge_queue.is_empty());
+    }
+
+    #[test]
+    fn l21_a_repair_that_still_fails_the_gate_goes_back_to_the_builder() {
+        let (mut w, p, r) = rig();
+        w.ticket(&p, "finds it");
+        let (mut found, mut failed, mut builds) = (false, false, 0);
+        w.drive(&r, 150, |w, a| {
+            let repair = a
+                .ticket
+                .as_ref()
+                .is_some_and(|t| w.state.ticket(t).unwrap().repair);
+            match &a.work {
+                Work::Verify(v) if !found => {
+                    found = true;
+                    Some(Report::Verify(red_on_both(&v.input, "tests")))
+                }
+                Work::Verify(v) if repair && !failed => {
+                    failed = true;
+                    Some(Report::Verify(red_on_both(&v.input, "tests")))
+                }
+                Work::Agent(agent) if repair && agent.role == Role::Implement => {
+                    builds += 1;
+                    None
+                }
+                Work::Agent(_)
+                | Work::Command(_)
+                | Work::Verify(_)
+                | Work::MergeCandidate(_)
+                | Work::Probe(_) => None,
+            }
+        });
+        let fix = repairs(&w).pop().expect("a repair was filed");
+        assert_eq!(w.state.ticket(&fix).unwrap().work_failures(), 1);
+        assert_eq!(builds, 2, "the builder gets it back");
+        assert_eq!(state_of(&w, &fix), TicketState::Done);
+    }
+
+    #[test]
+    fn l21_a_change_built_on_an_old_base_is_brought_up_to_date_and_not_blamed() {
+        let (mut w, p, r) = rig();
+        w.ticket(&p, "moves main");
+        kinds_seen(&mut w, &r, 20);
+        let t = w.ticket(&p, "built on the old base");
+        let (mut failed, mut updates) = (false, 0);
+        w.drive(&r, 60, |w, a| match &a.work {
+            Work::Agent(agent) if agent.role == Role::Implement => {
+                let mut report = implemented(w, a, 77, 78);
+                if let Report::Agent(report) = &mut report
+                    && let Some(head) = &mut report.head
+                {
+                    head.base = CommitSha::parse(&hex(4)).unwrap();
+                }
+                Some(report)
+            }
+            Work::Verify(v) if !failed => {
+                failed = true;
+                Some(Report::Verify(red_on_both(&v.input, "tests")))
+            }
+            Work::Verify(v) => {
+                updates += u32::from(v.workspace.merge_base_first);
+                // From a new copy: what a check left in the old one is not handed on.
+                assert_eq!(v.workspace.mode, crate::command::WorkspaceMode::ReadOnly);
+                None
+            }
+            Work::Agent(_) | Work::Command(_) | Work::MergeCandidate(_) | Work::Probe(_) => None,
+        });
+        assert!(repairs(&w).is_empty(), "main was never shown to be broken");
+        assert_eq!(updates, 1, "the kernel had the branch brought up to date");
+        assert_eq!(w.state.ticket(&t).unwrap().work_failures(), 0);
+        assert_eq!(state_of(&w, &t), TicketState::Done);
+    }
+
+    #[test]
+    fn l17_a_pass_that_rests_on_the_quarantine_is_marked_and_not_handed_on() {
+        let (mut w, p, r) = rig();
+        let manifest = &mut w.state.project_mut(&p).unwrap().manifest;
+        manifest.verify.quarantine_flaky = true;
+        let first = w.ticket(&p, "meets the flake");
+        let mut sightings = 0;
+        let test = ["suite::sometimes"];
+        w.drive(&r, 60, |_, a| {
+            // The ticket that fixes it never gets anywhere, so the test stays quarantined.
+            if a.ticket.as_ref() != Some(&first) {
+                return Some(Report::Infra(EnvDetail::EngineError));
+            }
+            match &a.work {
+                Work::Verify(v) if sightings < 3 => {
+                    sightings += 1;
+                    Some(Report::Verify(failing_facts(
+                        &v.input, "tests", &test, true, true,
+                    )))
+                }
+                Work::Agent(_)
+                | Work::Command(_)
+                | Work::Verify(_)
+                | Work::MergeCandidate(_)
+                | Work::Probe(_) => None,
+            }
+        });
+        let t = w.ticket(&p, "excused");
+        let mut tree = None;
+        w.drive(&r, 60, |w, a| {
+            if a.ticket.as_ref() != Some(&t) {
+                return Some(Report::Infra(EnvDetail::EngineError));
+            }
+            match &a.work {
+                Work::Verify(v) if tree.is_none() => {
+                    tree = w.state.change(&t).map(|c| c.tree.clone());
+                    Some(Report::Verify(failing_facts(
+                        &v.input, "tests", &test, false, true,
+                    )))
+                }
+                Work::Agent(_)
+                | Work::Command(_)
+                | Work::Verify(_)
+                | Work::MergeCandidate(_)
+                | Work::Probe(_) => None,
+            }
+        });
+        let tree = tree.expect("it was verified");
+        let stored = w
+            .state
+            .gate_results()
+            .iter()
+            .find(|g| g.key.tree == tree && g.key.gate.as_str() == "tests")
+            .expect("the pass is on record, for the merge");
+        assert!(stored.pass && stored.excused);
+        // A change with the very same tree has that check run for it, not taken from this.
+        let next = w.ticket(&p, "the same tree");
+        let mut handed = None;
+        w.drive(&r, 60, |w, a| {
+            if a.ticket.as_ref() != Some(&next) {
+                return Some(Report::Infra(EnvDetail::EngineError));
+            }
+            match &a.work {
+                Work::Agent(agent) if agent.role == Role::Implement => {
+                    let mut report = w.ok_report(&a.work, Money::ZERO);
+                    if let Report::Agent(done) = &mut report
+                        && let Some(head) = &mut done.head
+                    {
+                        head.tree = tree.clone();
+                    }
+                    Some(report)
+                }
+                Work::Verify(v) => {
+                    handed = Some(v.input.known.clone());
+                    None
+                }
+                Work::Agent(_) | Work::Command(_) | Work::MergeCandidate(_) | Work::Probe(_) => {
+                    None
+                }
+            }
+        });
+        let handed = handed.expect("it was verified");
+        assert!(
+            !handed
+                .iter()
+                .any(|k| k.gate.as_str() == "tests" && k.on == crate::verify_plan::Side::Head),
+            "{handed:?}"
+        );
+    }
+
+    #[test]
+    fn l20_the_flake_ticket_must_pass_the_test_twenty_times_and_a_later_return_is_filed_again() {
+        let (mut w, p, r) = rig();
+        let filed = |w: &World| {
+            w.state
+                .tickets()
+                .values()
+                .filter(|x| x.title.contains("suite::sometimes"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        for round in 1..=2 {
+            w.ticket(&p, &format!("meets the flake {round}"));
+            let mut sightings = 0;
+            w.drive(&r, 200, |w, a| match &a.work {
+                Work::Verify(v) if sightings < 3 => {
+                    // A test that comes back is counted afresh: three sightings again.
+                    assert_eq!(filed(w).len(), round - 1, "after {sightings}");
+                    sightings += 1;
+                    let test = ["suite::sometimes"];
+                    Some(Report::Verify(failing_facts(
+                        &v.input, "tests", &test, true, true,
+                    )))
+                }
+                Work::Agent(_)
+                | Work::Command(_)
+                | Work::Verify(_)
+                | Work::MergeCandidate(_)
+                | Work::Probe(_) => None,
+            });
+            let tickets = filed(&w);
+            assert_eq!(tickets.len(), round, "{tickets:?}");
+            assert!(tickets.iter().all(|t| t.state == TicketState::Done));
+            assert!(matches!(tickets[0].kind, TicketKind::Change));
+            assert!(tickets[0].criteria.iter().any(|c| matches!(
+                c,
+                crate::output::Criterion::Command { run, .. } if run.contains("20")
+            )));
+        }
+    }
+
+    #[test]
+    fn l21_an_update_nobody_asked_for_changes_nothing() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "x");
+        let a = w.play_until(&r, "verify");
+        let Work::Verify(v) = &a.work else {
+            panic!("not a check");
+        };
+        let before = w.state.change(&t).unwrap().clone();
+        for update in [
+            BaseUpdate::Conflict,
+            BaseUpdate::Merged(Head {
+                sha: CommitSha::parse(&hex(901)).unwrap(),
+                tree: TreeHash::parse(&hex(902)).unwrap(),
+                patch_id: PatchId::parse(&hex(903)).unwrap(),
+                base: before.base.clone(),
+            }),
+        ] {
+            let mut facts = passing_facts_for(&v.input);
+            facts.update = Some(update);
+            w.report(&r, a.attempt, Report::Verify(facts));
+        }
+        let change = w.state.change(&t).unwrap();
+        assert_eq!(change.head, before.head, "the head is the builder's");
+        assert!(change.verified, "and it passed as it was");
+    }
+
+    #[test]
+    fn l20_a_comment_at_the_end_of_a_check_does_not_break_the_twenty_runs() {
+        let (mut w, p, r) = rig();
+        let manifest = &mut w.state.project_mut(&p).unwrap().manifest;
+        for gate in &mut manifest.gates {
+            gate.run = format!("{} # all of it", gate.run);
+        }
+        w.ticket(&p, "meets the flake");
+        let mut sightings = 0;
+        w.drive(&r, 60, |_, a| match &a.work {
+            Work::Verify(v) if sightings < 3 => {
+                sightings += 1;
+                let test = ["suite::sometimes"];
+                Some(Report::Verify(failing_facts(
+                    &v.input, "tests", &test, true, true,
+                )))
+            }
+            Work::Agent(_)
+            | Work::Command(_)
+            | Work::Verify(_)
+            | Work::MergeCandidate(_)
+            | Work::Probe(_) => None,
+        });
+        let run = w
+            .state
+            .tickets()
+            .values()
+            .find(|t| t.title.contains("suite::sometimes"))
+            .and_then(|t| match t.criteria.first() {
+                Some(crate::output::Criterion::Command { run, .. }) => Some(run.clone()),
+                Some(_) | None => None,
+            })
+            .expect("the flake was filed");
+        assert!(
+            run.contains("# all of it\n)"),
+            "the bracket closes on its own line: {run}"
+        );
+    }
+
+    /// What a runner answers for a check when things go wrong, by `roll`.
+    fn chaos(w: &mut World, a: &Assignment, roll: u8) -> Report {
+        let test = ["suite::sometimes"];
+        match &a.work {
+            Work::Verify(v) => match roll {
+                0 => Report::Verify(red_on_both(&v.input, "tests")),
+                1 => Report::Verify(failing_facts(&v.input, "tests", &test, false, true)),
+                2 => Report::Verify(failing_facts(&v.input, "tests", &test, true, true)),
+                3 => Report::Infra(EnvDetail::EngineError),
+                _ => w.ok_report(&a.work, Money::ZERO),
+            },
+            Work::MergeCandidate(m) => match roll {
+                0 => candidate(w, m, red_on_both(&m.input, "integration")),
+                1 => Report::MergeCandidate(MergeReport::Conflict),
+                3 => Report::Infra(EnvDetail::EngineError),
+                _ => w.ok_report(&a.work, Money::ZERO),
+            },
+            Work::Agent(agent) if agent.role == Role::Implement && roll == 5 => {
+                // A change that started from an older version of main.
+                let mut report = w.ok_report(&a.work, Money::ZERO);
+                if let Report::Agent(done) = &mut report
+                    && let Some(head) = &mut done.head
+                {
+                    head.base = CommitSha::parse(&hex(4)).unwrap();
+                }
+                report
+            }
+            Work::Agent(_) | Work::Command(_) | Work::Probe(_) => w.ok_report(&a.work, Money::ZERO),
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(96))]
+        /// Reports in any order, main breaking and moving under them, the forge refusing: every
+        /// command keeps the invariants, and once things work again every change ends.
+        #[test]
+        fn l03_l21_the_queue_comes_to_an_end_after_any_mix_of_breakage(
+            changes in 2_u32..5,
+            steps in proptest::collection::vec((0_u8..10, 0_usize..8), 10..90),
+        ) {
+            let (mut w, p, r) = rig();
+            for n in 0..changes {
+                w.ticket(&p, &format!("change {n}"));
+            }
+            let mut held: Vec<Assignment> = Vec::new();
+            for (roll, pick) in steps {
+                w.pass(Span::from_secs(30));
+                w.tick();
+                held.extend(w.claim(&r));
+                let running: Vec<_> = held.iter().map(|a| a.attempt).collect();
+                w.heartbeat(&r, &running, &[]);
+                if !held.is_empty() {
+                    let a = held.remove(pick % held.len());
+                    let report = chaos(&mut w, &a, roll);
+                    w.report(&r, a.attempt, report);
+                }
+                if roll == 9 {
+                    let n = w.next_counter() + 9000;
+                    w.send(Command::MainMoved {
+                        project: p.clone(),
+                        sha: CommitSha::parse(&hex(n)).unwrap(),
+                        tree: TreeHash::parse(&hex(n + 1)).unwrap(),
+                    });
+                }
+                match roll {
+                    7 => w.merge_script.push(EffectResult::BaseMoved),
+                    8 => w.merge_script.push(EffectResult::Failed("503".into())),
+                    _ => {}
+                }
+                if pick != 7 {
+                    w.settle_effects();
+                }
+            }
+            for a in held {
+                let report = w.ok_report(&a.work, Money::ZERO);
+                w.report(&r, a.attempt, report);
+            }
+            w.merge_script.clear();
+            // Time passes, and the person starts again whatever waits for one.
+            for _ in 0..40 {
+                let parked: Vec<TicketId> = w
+                    .state
+                    .tickets()
+                    .values()
+                    .filter(|t| t.state == TicketState::Parked)
+                    .map(|t| t.id.clone())
+                    .collect();
+                for ticket in parked {
+                    let restart = Command::RestartTicket {
+                        ticket,
+                        body: None,
+                        criteria: None,
+                    };
+                    prop_assert!(!matches!(w.send(restart), Reply::Refused(_)));
+                }
+                w.pass(Span::from_secs(3600));
+                w.drive(&r, 30, |_, _| None);
+            }
+            let left: Vec<_> = w
+                .state
+                .tickets()
+                .values()
+                .filter(|t| matches!(t.kind, TicketKind::Change))
+                .filter(|t| !t.state.is_closed())
+                .map(|t| (t.id.clone(), t.state, t.repair, w.state.is_blocked(t)))
+                .collect();
+            prop_assert!(left.is_empty(), "never ended: {left:?}, queue {:?}, broken {:?}, holds {:?}",
+                w.state.project(&p).unwrap().merge_queue,
+                w.state.project(&p).unwrap().base_broken,
+                w.state.holds());
+        }
+    }
+
+    #[test]
+    fn l03_the_end_of_a_hold_is_set_once_when_it_starts() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "waits");
+        let fix = w.ticket(&p, "the repair");
+        w.state.project_mut(&p).unwrap().base_broken = Some(fix.clone());
+        w.state.ticket_mut(&fix).unwrap().deps = vec![t.clone()];
+        let ends = |w: &mut World| {
+            w.pass(Span::from_secs(30));
+            w.send(Command::Tick);
+            let found: Vec<_> = w.state.holds().values().map(|h| h.until).collect();
+            assert_eq!(found.len(), 1, "{:?}", w.state.holds());
+            found[0]
+        };
+        // With a worker there, the broken base holds it; with none, that does.
+        w.claim(&r);
+        let first = ends(&mut w);
+        w.claim(&r);
+        assert_eq!(ends(&mut w), first, "behind a broken base");
+        w.state.project_mut(&p).unwrap().base_broken = None;
+        w.pass(Span::from_secs(3600));
+        let first = ends(&mut w);
+        assert_eq!(ends(&mut w), first, "with no worker");
+    }
+
     // ------------------------------------------------------------------- review
 
     #[test]
-    fn l19_a_blocking_finding_needs_evidence_and_the_downgrades_are_counted() {
+    fn a_blocking_finding_needs_evidence_and_the_downgrades_are_counted() {
         let (mut w, p, r) = rig();
         let t = w.ticket(&p, "review it");
         let mut reviews = 0;
@@ -464,8 +962,10 @@ mod tests {
         assert_eq!(verdict.downgraded, 1);
     }
 
+    /// A conflict is resolved by another attempt that is not charged.
+    /// enforces: L22
     #[test]
-    fn l19_the_verdict_is_stored_against_tree_and_patch_id_and_carried_to_an_unchanged_patch() {
+    fn l17_the_verdict_is_stored_against_tree_and_patch_id_and_carried_to_an_unchanged_patch() {
         let (mut w, p, r) = rig();
         let t = w.ticket(&p, "conflict once");
         let mut conflicted = false;
@@ -485,7 +985,11 @@ mod tests {
                 conflicted = true;
                 Some(Report::MergeCandidate(MergeReport::Conflict))
             }
-            Work::Agent(_) | Work::Command(_) | Work::Verify(_) | Work::MergeCandidate(_) => None,
+            Work::Agent(_)
+            | Work::Command(_)
+            | Work::Verify(_)
+            | Work::MergeCandidate(_)
+            | Work::Probe(_) => None,
         });
         assert_eq!(state_of(&w, &t), TicketState::Done);
         assert_eq!(implements, 2, "a conflict-resolution implement ran");
@@ -507,7 +1011,7 @@ mod tests {
     }
 
     #[test]
-    fn l19_the_previous_blocking_findings_are_handed_to_the_next_review() {
+    fn the_previous_blocking_findings_are_handed_to_the_next_review() {
         let (mut w, p, r) = rig();
         let t = w.ticket(&p, "second look");
         let mut reviews = 0;
@@ -528,7 +1032,7 @@ mod tests {
     }
 
     #[test]
-    fn l22_the_second_sighting_of_a_finding_class_files_one_check_ticket_naming_the_first_tree() {
+    fn l24_the_second_sighting_of_a_finding_class_files_one_check_ticket_naming_the_first_tree() {
         let (mut w, p, r) = rig();
         let a = w.ticket(&p, "first change");
         let mut reviews = 0;
@@ -555,8 +1059,8 @@ mod tests {
             checks[0]
                 .criteria
                 .iter()
-                .any(|c| format!("{c:?}").contains(class.first_tree.as_str())),
-            "the criteria name the first tree"
+                .any(|c| format!("{c:?}").contains(class.first_commit.as_str())),
+            "the criteria name the first commit"
         );
         assert!(class.sightings.len() >= 2);
         // The check ticket ran as an ordinary change and closed: the class is decided by a tool.
@@ -565,7 +1069,7 @@ mod tests {
     }
 
     #[test]
-    fn l22_one_sighting_files_nothing_and_a_sighting_outside_the_window_does_not_count() {
+    fn l24_one_sighting_files_nothing_and_a_sighting_outside_the_window_does_not_count() {
         let (mut w, p, r) = rig();
         let a = w.ticket(&p, "one");
         let mut reviews = 0;
@@ -608,7 +1112,7 @@ mod tests {
     }
 
     #[test]
-    fn l22_a_change_that_failed_review_and_then_passed_is_kept_as_an_evaluation_case() {
+    fn a_change_that_failed_review_and_then_passed_is_kept_as_an_evaluation_case() {
         let (mut w, p, r) = rig();
         let t = w.ticket(&p, "learned");
         let mut reviews = 0;
@@ -643,6 +1147,7 @@ mod tests {
                     why: "the request was unclear".into(),
                     body: "a clear request".into(),
                     criteria: command_criterion(),
+                    effort: None,
                 }))
             }
             _ => None,
@@ -653,6 +1158,45 @@ mod tests {
         assert_eq!(ticket.body, "a clear request");
         assert_eq!(ticket.state, TicketState::Done);
         assert_eq!(ticket.diagnoses, 1);
+    }
+
+    #[test]
+    fn g3_a_diagnosis_may_keep_but_not_choose_the_commit_a_test_must_fail_on() {
+        let test_at = |fails_on: Option<CommitSha>| {
+            vec![Criterion::Test {
+                selector: "check".into(),
+                says: "The check holds.".into(),
+                fails_on,
+            }]
+        };
+        for already in [None, Some(CommitSha::zero())] {
+            let (mut w, p, r) = rig();
+            let t = w.ticket(&p, "checked");
+            if already.is_some() {
+                w.state.ticket_mut(&t).unwrap().criteria = test_at(already.clone());
+            }
+            let mut handed_back = Vec::new();
+            let mut asked = 0;
+            w.drive(&r, 40, |w, a| match kind_of(a) {
+                "implement" if asked == 0 => Some(ended(AgentEnd::Crashed)),
+                "diagnose" => {
+                    asked += 1;
+                    handed_back = w.state.step(&a.step).unwrap().handed_back.clone();
+                    let keep = asked == 1 || already.is_some();
+                    Some(diagnose_report(DiagnoseOutput::Rewrite {
+                        why: "the request was unclear".into(),
+                        body: "a clear request".into(),
+                        criteria: test_at(keep.then(CommitSha::zero)),
+                        effort: None,
+                    }))
+                }
+                _ => None,
+            });
+            let refused = handed_back.iter().any(|why| why.contains("fails_on"));
+            assert_eq!(refused, already.is_none(), "{handed_back:?}");
+            assert_eq!(asked, if already.is_none() { 2 } else { 1 });
+            assert_eq!(w.state.ticket(&t).unwrap().body, "a clear request");
+        }
     }
 
     #[test]
@@ -765,6 +1309,7 @@ mod tests {
                     options: vec!["a".into(), "b".into()],
                     recommended: 0,
                     reversible: true,
+                    effects: Vec::new(),
                 },
             })),
             _ => None,
@@ -816,6 +1361,7 @@ mod tests {
                             options: vec!["left".into(), "right".into()],
                             recommended: 0,
                             reversible: false,
+                            effects: Vec::new(),
                         }],
                         discovered: Vec::new(),
                     })),
@@ -831,6 +1377,44 @@ mod tests {
     }
 
     #[test]
+    fn a_troubleshooter_reads_every_attempt_and_looks_at_main() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "keeps failing");
+        w.send(Command::MainMoved {
+            project: p.clone(),
+            sha: CommitSha::parse(&hex(7)).unwrap(),
+            tree: TreeHash::parse(&hex(8)).unwrap(),
+        });
+        let mut seen = None;
+        w.drive(&r, 12, |w, a| {
+            let Work::Agent(agent) = &a.work else {
+                return None;
+            };
+            if agent.role == Role::Diagnose {
+                seen = Some(agent.clone());
+                return None;
+            }
+            let mut report = implemented(w, a, 11, 12);
+            if let Report::Agent(rep) = &mut report {
+                rep.result = None;
+                rep.notes_cut = true;
+            }
+            Some(report)
+        });
+        let agent = seen.expect("a troubleshooter was asked");
+        assert!(agent.brief.failures >= 3, "{}", agent.brief.failures);
+        assert!(agent.brief.history.len() >= 3);
+        assert!(agent.brief.history.iter().all(|h| h.outcome.is_some()));
+        let look = agent.workspace.expect("a checkout to read");
+        assert_eq!((look.branch, look.mode), (None, WorkspaceMode::ReadOnly));
+        assert_eq!(look.checkout, Some(look.base));
+        let warned = w.state.take_changes().events.iter().any(|e| {
+            e.kind == EventKind::BriefNotesCut.as_str() && e.stream == format!("ticket/{t}")
+        });
+        assert!(warned);
+    }
+
+    #[test]
     fn a_refused_result_is_handed_back_once_and_then_counted_as_no_result() {
         let (mut w, p, r) = rig();
         let t = w.ticket(&p, "silent");
@@ -840,13 +1424,112 @@ mod tests {
             let Work::Agent(agent) = &a.work else {
                 return None;
             };
-            notes.push(agent.brief.notes.clone());
+            notes.push(agent.brief.refused.clone());
             asked += 1;
             (asked <= 2).then(|| agent_report(None, None))
         });
+        // The step that replaces the failed one is told too.
+        assert_eq!(notes[2], notes[1]);
         assert!(notes[0].is_empty());
-        assert!(notes[1].contains("refused"), "{notes:?}");
+        assert!(!notes[1].is_empty(), "{notes:?}");
         assert_eq!(w.state.ticket(&t).unwrap().work_failures(), 1);
+    }
+
+    #[test]
+    fn a_reviewer_is_told_how_every_criterion_stands() {
+        use crate::command::Stood;
+        use crate::verify_plan::{CriterionFacts, JobFacts};
+        let (mut w, p, r) = rig();
+        let mut criteria = command_criterion();
+        criteria.push(Criterion::Judgement {
+            text: "easy to read".into(),
+        });
+        w.create(crate::command::NewTicket::change(p, "judged", criteria));
+        let mut seen = None;
+        w.drive(&r, 8, |_, a| {
+            if let Work::Verify(v) = &a.work {
+                let mut facts = passing_facts_for(&v.input);
+                facts.criteria = vec![CriterionFacts {
+                    index: 0,
+                    on_head: Some(JobFacts {
+                        pass: true,
+                        detail: String::new(),
+                    }),
+                    on_base: None,
+                }];
+                return Some(Report::Verify(facts));
+            }
+            if let Work::Agent(agent) = &a.work
+                && agent.role == Role::Review
+            {
+                seen = Some(agent.brief.clone());
+            }
+            None
+        });
+        let brief = seen.expect("a reviewer was asked");
+        assert_eq!(
+            brief.criteria_results,
+            [Stood::Passed, Stood::ForYouToJudge]
+        );
+        assert!(!brief.checks.is_empty(), "{brief:?}");
+    }
+
+    #[test]
+    fn a_second_refusal_keeps_its_own_reasons_and_the_next_step_is_told_those() {
+        let (mut w, p, r) = rig();
+        let t = w.ticket(&p, "refused twice");
+        let mut told = Vec::new();
+        w.drive(&r, 6, |_, a| {
+            let Work::Agent(agent) = &a.work else {
+                return None;
+            };
+            told.push(agent.brief.refused.clone());
+            let mut report = agent_report(None, None);
+            if let Report::Agent(rep) = &mut report {
+                rep.invalid = vec![format!("reason {}", told.len())];
+            }
+            (told.len() <= 2).then_some(report)
+        });
+        assert_eq!(told[1], ["reason 1"]);
+        assert_eq!(told[2], ["reason 2"], "{told:?}");
+        let kept: Vec<_> = w
+            .state
+            .attempts()
+            .values()
+            .filter(|a| a.ticket.as_ref() == Some(&t))
+            .map(|a| a.refused.clone())
+            .collect();
+        assert_eq!(kept[..2], [vec!["reason 1"], vec!["reason 2"]]);
+    }
+
+    #[test]
+    fn a_troubleshooter_asked_again_is_told_why_its_plan_was_not_usable() {
+        let (mut w, p, r) = rig();
+        w.ticket(&p, "keeps failing");
+        let mut told = Vec::new();
+        w.drive(&r, 14, |_, a| {
+            let Work::Agent(agent) = &a.work else {
+                return None;
+            };
+            if agent.role != Role::Diagnose {
+                return Some(agent_report(None, None));
+            }
+            told.push(agent.brief.refused.clone());
+            Some(diagnose_report(DiagnoseOutput::Split {
+                why: "two pieces".into(),
+                children: vec![DraftRequest {
+                    title: String::new(),
+                    plain_summary: "a piece".into(),
+                    body: "a piece".into(),
+                    criteria: command_criterion(),
+                    profile: Profile::Standard,
+                    after: Vec::new(),
+                }],
+            }))
+        });
+        assert!(told.len() >= 2, "{told:?}");
+        assert!(told[0].is_empty(), "{told:?}");
+        assert!(!told[1].is_empty(), "{told:?}");
     }
 
     #[test]
@@ -886,7 +1569,7 @@ mod tests {
     // ------------------------------------------------------------------- merge queue
 
     #[test]
-    fn r08_merges_are_serial_per_project_and_each_needs_a_permit() {
+    fn l21_merges_are_serial_per_project_and_each_needs_a_permit() {
         let (mut w, p, r) = rig();
         let ids: Vec<_> = (0..3)
             .map(|n| w.ticket(&p, &format!("change {n}")))
@@ -937,7 +1620,11 @@ mod tests {
                     failing_facts(&m.input, "integration", &["suite::together"], false, true);
                 Some(candidate(w, m, facts))
             }
-            Work::Agent(_) | Work::Command(_) | Work::Verify(_) | Work::MergeCandidate(_) => None,
+            Work::Agent(_)
+            | Work::Command(_)
+            | Work::Verify(_)
+            | Work::MergeCandidate(_)
+            | Work::Probe(_) => None,
         });
         let failed = failed.expect("the second change met the first one's main");
         assert_eq!(
@@ -1112,17 +1799,14 @@ mod tests {
             .collect();
         assert_eq!(credential.len(), 1);
         assert!(
-            !w.state
-                .account(&AccountId::scripted())
-                .unwrap()
-                .usage
-                .credential_ok
+            w.state
+                .is_refused(&ProbeSubject::Account(AccountId::scripted()))
         );
         // A passing probe lets the work resume where it was.
-        w.send(Command::CredentialProbe {
-            subject: ProbeSubject::Account(AccountId::scripted()),
-            ok: true,
-        });
+        w.probe(
+            ProbeSubject::Account(AccountId::scripted()),
+            ProbeOutcome::Passed,
+        );
         w.drive(&r, 30, |_, _| None);
         assert_eq!(state_of(&w, &t), TicketState::Done);
         assert_eq!(w.state.ticket(&t).unwrap().work_failures(), 0);
@@ -1147,9 +1831,10 @@ mod tests {
                     why: "tried again".into(),
                     body: "same thing".into(),
                     criteria: command_criterion(),
+                    effort: None,
                 }))
             }
-            Work::Agent(_) | Work::Command(_) | Work::MergeCandidate(_) => None,
+            Work::Agent(_) | Work::Command(_) | Work::MergeCandidate(_) | Work::Probe(_) => None,
         });
         let ticket = w.state.ticket(&t).unwrap();
         assert_eq!(ticket.state, TicketState::Parked);
@@ -1199,7 +1884,7 @@ mod tests {
                         2 => Some(review_report(vec![finding("a hunch", "")])),
                         _ => None,
                     },
-                    Work::Agent(_) | Work::Command(_) => None,
+                    Work::Agent(_) | Work::Command(_) | Work::Probe(_) => None,
                 }
             });
             // The invariant held after every command (World::send); say it again from outside.

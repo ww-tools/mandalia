@@ -52,8 +52,12 @@ const STATUS_OF: Record<ErrorCode, number> = {
   project_exists: 409,
   address_unreachable: 502,
   onboard_failed: 422,
-  provider_probe_failed: 422,
-  secret_rejected: 422,
+  key_refused: 422,
+  no_model_access: 422,
+  no_connection: 503,
+  code_not_copied: 422,
+  not_available_yet: 501,
+  busy: 503,
   setup_step_failed: 500,
   upgrade_refused: 422,
   backup_failed: 500,
@@ -106,6 +110,7 @@ export function applyScenario(k: MockKernel, name: ScenarioName): void {
       s.setup.current = 'runtime';
       s.setup.steps = s.setup.steps.map((x) => ({ ...x, status: { state: 'todo' } }));
       s.setup.accounts = [];
+      s.setup.programs = s.setup.programs.map(({ name, version }) => ({ name, version, size_bytes: 240_000_000, state: 'not_installed' }));
       s.setup.prove = { state: 'not_started' };
       s.projects = [];
       s.tickets = [];

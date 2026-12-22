@@ -3,13 +3,16 @@
 use crate::dispatch::{Answer, App, Call};
 use crate::error::ApiError;
 use crate::handlers::{newest_first, page};
+use crate::logs::redact;
 use crate::types::*;
 use crate::views::{self, detail, summary};
+use adapters::repos::Repos;
 use domain::command::{Command, NewKind, NewTicket, Reply};
 use domain::model::ticket::{Ticket, TicketState};
 use domain::output::Criterion;
 use domain::state::State;
 use domain::types::{Profile, ProjectId, TicketId};
+use std::time::Duration;
 
 const MAX_TITLE: usize = 200;
 const MAX_TEXT: usize = 32 * 1024;
@@ -111,6 +114,7 @@ fn criterion(body: CriterionBody) -> Result<Criterion, ApiError> {
         "test" => Criterion::Test {
             selector: given(body.selector, "criteria")?,
             says,
+            fails_on: None,
         },
         "artifact" => Criterion::Artifact {
             name: given(body.name, "criteria")?,
@@ -180,7 +184,7 @@ pub fn create(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
                     .with("ticket", id.to_string()),
             )
         }
-        Reply::Refused(refusal) => {
+        Reply::Refused(refusal) | Reply::Late(refusal) => {
             let mut error = ApiError::from(&refusal);
             if error.code == "validation_failed" && !problems.is_empty() {
                 error = ApiError::invalid(&problems);
@@ -189,6 +193,7 @@ pub fn create(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
         }
         Reply::Done
         | Reply::RunStarted(_)
+        | Reply::Drafted(_)
         | Reply::Imported { .. }
         | Reply::Assignments(_)
         | Reply::Cancellations(_) => Err(ApiError::server("The request was not filed.")),
@@ -280,12 +285,49 @@ pub fn undo(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
             Reply::Created(filed) | Reply::Duplicate(filed) => filed,
             Reply::Done
             | Reply::RunStarted(_)
+            | Reply::Drafted(_)
             | Reply::Imported { .. }
             | Reply::Assignments(_)
             | Reply::Cancellations(_)
+            | Reply::Late(_)
             | Reply::Refused(_) => return Err(ApiError::server("The request was not filed.")),
         }
     };
     let ticket = shown(app, call, &filed)?;
     Answer::json(&TicketOnly { ticket })
+}
+
+/// How long one request of git may take for this.
+const DIFF_LIMIT: Duration = Duration::from_secs(30);
+
+/// What the request changed: bounded, and cleaned of keys like a log.
+pub fn diff(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+    let id = call.id("id", "ticket", |t| TicketId::parse(t).ok())?;
+    let (project, merged) = {
+        let state = app.state();
+        let ticket = find(&state, &id)?;
+        (ticket.project.clone(), ticket.merged_commit.clone())
+    };
+    let secrets = app.logs.secrets();
+    let change = Repos::new(&app.config.root, DIFF_LIMIT)
+        .ticket_change(&project, &id, merged.as_ref(), &|bytes| {
+            redact(bytes, &secrets)
+        })
+        .map_err(|_| ApiError::server("The change could not be read."))?;
+    Answer::json(&TicketDiff {
+        ticket: id.to_string(),
+        commit: change.commit.map(|c| c.to_string()),
+        files: change
+            .files
+            .into_iter()
+            .map(|f| DiffFile {
+                path: f.path,
+                added: f.added,
+                removed: f.removed,
+                patch: f.patch,
+                cut: f.cut,
+            })
+            .collect(),
+        left_out: change.left_out,
+    })
 }

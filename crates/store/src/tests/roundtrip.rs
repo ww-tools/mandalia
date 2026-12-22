@@ -21,6 +21,9 @@ enum Op {
     Prune,
     Moved(u8),
     Restart(u8),
+    Credential(bool),
+    Probe(bool),
+    Terms(u8),
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -37,6 +40,9 @@ fn op() -> impl Strategy<Value = Op> {
         1 => Just(Op::Prune),
         1 => (0u8..5).prop_map(Op::Moved),
         1 => (0u8..8).prop_map(Op::Restart),
+        1 => any::<bool>().prop_map(Op::Credential),
+        2 => any::<bool>().prop_map(Op::Probe),
+        1 => (0u8..3).prop_map(Op::Terms),
     ]
 }
 
@@ -83,6 +89,14 @@ fn play(w: &mut World, steps: &[Op]) {
                     project: project.clone(),
                     sha,
                     tree,
+                });
+            }
+            Op::Credential(set) => w.credential(*set),
+            Op::Probe(ok) => w.probe(*ok),
+            Op::Terms(n) => {
+                w.send(Command::AcceptTerms {
+                    option: "acme.api_key".to_string(),
+                    digest: format!("c0ffe{n}"),
                 });
             }
             Op::Restart(n) => {
@@ -191,6 +205,12 @@ fn every_kind_of_row_round_trips() {
         w.task(&project, &format!("task {i}"));
     }
     w.usage("main", 40);
+    w.send(Command::AcceptTerms {
+        option: "acme.api_key".to_string(),
+        digest: "c0ffee".to_string(),
+    });
+    w.credential(true);
+    w.probe(false);
     for i in 0..60 {
         let how = if i % 7 == 3 {
             3
@@ -225,7 +245,9 @@ fn every_kind_of_row_round_trips() {
         class: Fingerprint::of(b"a class"),
         kind: domain::output::FindingKind::Defect,
         sightings: vec![Time::from_millis(5)],
-        first_tree: domain::types::TreeHash::parse(&super::world::hex(77)).unwrap(),
+        slug: Some("a-class".to_string()),
+        claim: "a claim".to_string(),
+        first_commit: domain::types::CommitSha::parse(&super::world::hex(77)).unwrap(),
         ticket: None,
         decided_by_tool: false,
     })));

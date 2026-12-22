@@ -344,17 +344,18 @@ const bodies = {
 };
 
 function credentialPage(kind) {
-  const options = S.options.filter((o) => o.kind === kind);
+  const all = S.options.filter((o) => o.kind === kind);
+  const options = all.filter((o) => o.mode !== 'none');
   const accounts = kind === 'runtime' ? S.state.answers.runtime_account : S.state.answers.forge;
   const d = draft[kind];
   const chosen = options.find((o) => o.id === d.option) || null;
   const parts = [];
 
-  parts.push(h('div', { class: 'card' },
-    h('strong', { text: kind === 'runtime' ? 'Scripted test runtime' : 'Local' }),
-    h('p', { class: 'hint', text: kind === 'runtime'
-      ? 'Always on. Calls no model and costs nothing. It is what the factory tests itself with.'
-      : 'Always on. Repositories stay on this machine.' })));
+  for (const option of all.filter((o) => o.mode === 'none')) {
+    parts.push(h('div', { class: 'card' },
+      h('strong', { text: option.label }),
+      h('p', { class: 'hint', text: option.summary })));
+  }
 
   for (const account of accounts) {
     const option = S.options.find((o) => o.id === account.option);
@@ -365,9 +366,11 @@ function credentialPage(kind) {
         h('button', { type: 'button', class: 'quiet', text: 'Remove',
           'aria-label': `Remove ${account.id}`,
           onclick: () => work('Removing', async () => { await api('/api/credential/remove', { kind, account: account.id }); }) })),
-      h('p', { class: 'hint', text: stored
-        ? `${probeSentence(stored.last_probe)} Fingerprint ${stored.fingerprint}.`
-        : 'Its credential is not in the store. Remove it and add it again.' })));
+      h('p', { class: 'hint', text: option && !secretOf(option)
+        ? 'You sign in after setup, in mandalia itself.'
+        : stored
+          ? `${probeSentence(stored.last_probe)} Fingerprint ${stored.fingerprint}.`
+          : 'Its credential is not in the store. Remove it and add it again.' })));
   }
 
   parts.push(h('h2', { text: kind === 'runtime' ? 'Add a provider' : 'Add a code host' }));
@@ -377,41 +380,55 @@ function credentialPage(kind) {
       h('input', { type: 'radio', name: `${kind}-option`, id: `opt-${o.id}`, checked: chosen === o,
         onchange: () => { d.option = o.id; d.accept = false; render(); $(`opt-${o.id}`).focus(); } }),
       h('div', {},
-        h('label', { for: `opt-${o.id}`, text: o.label }),
+        h('label', { for: `opt-${o.id}`, text: o.recommended ? `${o.label} (recommended)` : o.label }),
         h('p', { class: 'hint', text: o.summary }))))));
 
-  if (chosen) {
+  if (chosen && chosen.not_yet) {
+    parts.push(h('p', { text: chosen.not_yet }));
+  } else if (chosen) {
+    const secret = secretOf(chosen);
     if (chosen.how_to) parts.push(h('p', { text: chosen.how_to }));
-    if (chosen.terms_note) {
-      parts.push(h('p', { text: chosen.terms_note }));
-      parts.push(tick(`${kind}-accept`, 'I understand, and this is my decision.', !!d.accept,
-        (event) => { d.accept = event.target.checked; }));
+    if (chosen.terms) {
+      if (chosen.terms.note) parts.push(h('p', { text: chosen.terms.note }));
+      parts.push(h('p', { class: 'hint' }, 'The terms: ', h('code', { text: chosen.terms.link })));
+      if (chosen.terms.note) {
+        parts.push(tick(`${kind}-accept`, 'I understand, and this is my decision.', !!d.accept,
+          (event) => { d.accept = event.target.checked; }));
+      }
     }
     parts.push(field(`${kind}-account`, 'Name for this account',
       { type: 'text', value: d.account || (kind === 'runtime' ? 'main' : chosen.adapter), autocomplete: 'off', spellcheck: 'false',
         oninput: (event) => { d.account = event.target.value; } },
       'Lower-case letters, digits and hyphens.'));
-    parts.push(field(`${kind}-secret`, chosen.field_label,
-      { type: 'password', autocomplete: 'off', spellcheck: 'false' },
-      'Sent only to the setup program on this computer, which tests it with the provider. It is never shown again.'));
-    parts.push(h('button', { type: 'button', text: 'Test and save', onclick: () => saveCredential(kind, chosen) }));
+    if (secret) {
+      parts.push(field(`${kind}-secret`, secret.label,
+        { type: 'password', autocomplete: 'off', spellcheck: 'false' },
+        'Sent only to the setup program on this computer, which tests it with the provider. It is never shown again.'));
+    }
+    parts.push(h('button', { type: 'button', text: secret ? 'Test and save' : 'Add', onclick: () => saveCredential(kind, chosen) }));
   }
   for (const note of S.notes.filter((n) => n.kind === kind)) parts.push(h('p', { class: 'hint', text: note.text }));
   return parts;
 }
 
+// The one value a person pastes, or nothing where the program signs in itself.
+function secretOf(option) {
+  return option.login.kind === 'secret' ? option.login.fields[0] : null;
+}
+
 function saveCredential(kind, option) {
-  const secretField = $(`${kind}-secret`);
+  const secret = secretOf(option);
+  const secretField = secret && $(`${kind}-secret`);
   // Asked before the field is read, so a pasted value is not lost over a tick box.
-  if (option.terms_note && !draft[kind].accept) {
+  if (option.terms && option.terms.note && !draft[kind].accept) {
     setAlert('Read the note for this option and accept it first.');
     return;
   }
-  const value = secretField.value;
+  const value = secret ? secretField.value : '';
   const account = $(`${kind}-account`).value.trim();
-  secretField.value = '';
-  if (!value.trim()) { setAlert(`Enter the ${option.field_label.toLowerCase()} first.`); secretField.focus(); return; }
-  work('Testing with the provider', async () => {
+  if (secret) secretField.value = '';
+  if (secret && !value.trim()) { setAlert(`Enter the ${secret.label.toLowerCase()} first.`); secretField.focus(); return; }
+  work(secret ? 'Testing with the provider' : 'Adding the account', async () => {
     const result = await api('/api/credential', {
       kind, account, option: option.id, accept_terms: !!draft[kind].accept, value,
     });

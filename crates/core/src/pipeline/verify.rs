@@ -2,8 +2,11 @@
 //! reports (spec 04 sections 2 and 4; L15, L17, L18). The runner follows `VerifyPlan` and
 //! reports what it saw; `classify` sorts it here, in one place, for `verify` and for the
 //! merge candidate alike.
+//!
+//! Modelled, for the merge queue, in `models/merge_queue.rs` (ADR 0004).
 
 use super::{Facts, append, current_profile, escalate, review, succeed_step};
+use crate::apply::reports::base_is_main;
 use crate::apply::tickets::{Created, create_ticket};
 use crate::command::{CriterionResult, MergeReport, NewTicket, Report};
 use crate::model::attempt::{EnvDetail, WorkDetail};
@@ -15,14 +18,17 @@ use crate::output::{Criterion, Finding, FindingKind};
 use crate::state::State;
 use crate::time::Time;
 use crate::types::{
-    AttemptId, Fingerprint, GateId, Priority, ProjectId, RunId, StepId, TestName, TicketId,
-    TreeHash,
+    AttemptId, CommitSha, Fingerprint, GateId, Priority, ProjectId, RunId, StepId, TestName,
+    TicketId, TreeHash,
 };
 use crate::verify_plan::{GateFacts, VerifyClass, VerifyFacts, classify};
 use serde_json::json;
 
-/// How many times a repair of one broken base is filed again before the kernel gives up marking it.
-const REPAIR_ROUNDS: u32 = 50;
+/// How many times a ticket for one broken base or flaky test is filed again before the
+/// kernel gives up.
+const REFILE_ROUNDS: u32 = 50;
+/// How often a fixed flaky test must pass in a row.
+const FLAKE_PASSES: u32 = 20;
 
 /// The tree the facts are about: the head for `verify`, the candidate for the merge stage.
 fn tree_of(state: &State, step: &Step, ticket: &TicketId, facts: &Facts) -> Option<TreeHash> {
@@ -37,7 +43,8 @@ fn tree_of(state: &State, step: &Step, ticket: &TicketId, facts: &Facts) -> Opti
             | StepSpec::Review
             | StepSpec::Command { .. }
             | StepSpec::Approval { .. }
-            | StepSpec::Publish { .. },
+            | StepSpec::Publish { .. }
+            | StepSpec::Probe { .. },
             _,
         ) => state.change(ticket).map(|c| c.tree.clone()),
     }
@@ -55,12 +62,36 @@ fn head_result(gate: &GateFacts) -> Option<(bool, Vec<TestName>)> {
     }
 }
 
+/// The commit the base runs of a step were on: the candidate's base, or the one the change
+/// is built on.
+fn base_of(
+    state: &State,
+    step: &Step,
+    ticket: &TicketId,
+    report: Option<&Report>,
+) -> Option<CommitSha> {
+    match report {
+        Some(Report::MergeCandidate(MergeReport::Candidate { base, .. })) => Some(base.clone()),
+        Some(_) | None => match step.spec {
+            StepSpec::Merge | StepSpec::Probe { .. } => None,
+            StepSpec::Gates { .. }
+            | StepSpec::Agent { .. }
+            | StepSpec::Review
+            | StepSpec::Command { .. }
+            | StepSpec::Approval { .. }
+            | StepSpec::Publish { .. } => state.change(ticket).map(|c| c.base.clone()),
+        },
+    }
+}
+
 /// Stores every gate result the facts hold, keyed by (tree, gate, config) so the same tree
-/// is never checked twice (L17); a base run is stored against the base's tree.
+/// is never checked twice (L17). A base run is stored only when its base is still main, the
+/// one base whose tree the kernel knows.
 pub(super) fn record_results(
     state: &mut State,
     run_id: &RunId,
     tree: &TreeHash,
+    base: Option<&CommitSha>,
     facts: &VerifyFacts,
     attempt: Option<AttemptId>,
     now: Time,
@@ -69,14 +100,15 @@ pub(super) fn record_results(
         return;
     };
     let manifest = run.manifest.clone();
-    let main_tree = state
+    let base_tree = state
         .project(&run.project)
-        .and_then(|p| p.main_tree.clone());
+        .and_then(|p| p.main_tree.clone())
+        .filter(|_| base_is_main(state, run_id, base));
     for gate in &facts.gates {
         let Some(config) = manifest.config_hash(&gate.gate) else {
             continue;
         };
-        let mut store = |tree: &TreeHash, pass: bool, failing: Vec<TestName>| {
+        let mut store = |tree: &TreeHash, excused: bool, pass: bool, failing: Vec<TestName>| {
             state.put_gate_result(GateResult {
                 key: GateKey {
                     tree: tree.clone(),
@@ -87,15 +119,16 @@ pub(super) fn record_results(
                 failing_tests: failing,
                 at: now,
                 attempt,
+                excused,
             });
         };
         if let Some((pass, failing)) = head_result(gate) {
-            store(tree, pass, failing);
+            store(tree, gate.excused, pass, failing);
         }
-        if let (Some(base), Some(base_tree)) = (&gate.base, &main_tree)
+        if let (Some(base), Some(base_tree)) = (&gate.base, &base_tree)
             && !base.reused
         {
-            store(base_tree, base.pass, base.failing_tests.clone());
+            store(base_tree, false, base.pass, base.failing_tests.clone());
         }
         state.emit(
             &format!("run/{run_id}"),
@@ -128,13 +161,23 @@ fn criteria_results(facts: &VerifyFacts) -> Vec<CriterionResult> {
 pub(super) fn passed(state: &mut State, step: &Step, ticket: &TicketId, facts: &Facts, now: Time) {
     succeed_step(state, &step.id);
     if let (Some(vf), Some(tree)) = (facts.verification(), tree_of(state, step, ticket, facts)) {
-        record_results(state, &step.run, &tree, vf, facts.attempt, now);
+        let base = base_of(state, step, ticket, facts.report.as_ref());
+        record_results(
+            state,
+            &step.run,
+            &tree,
+            base.as_ref(),
+            vf,
+            facts.attempt,
+            now,
+        );
         if let Some(t) = state.ticket_mut(ticket) {
             t.criteria_results = criteria_results(vf);
         }
     }
     if let Some(change) = state.change_mut(ticket) {
         change.verified = true;
+        change.behind = false;
     }
     if carry_verdict(state, ticket) {
         review::after_review(state, &step.run, ticket, step.id, now);
@@ -160,7 +203,7 @@ fn carry_verdict(state: &mut State, ticket: &TicketId) -> bool {
     let found = state
         .verdicts()
         .iter()
-        .find(|v| v.pass && v.carries_to(&patch))
+        .find(|v| v.pass && &v.ticket == ticket && v.carries_to(&patch))
         .cloned();
     match found {
         Some(v) => {
@@ -186,6 +229,7 @@ fn finding_of(detail: WorkDetail, reason: String) -> Finding {
         line: None,
         claim: reason.clone(),
         evidence: reason,
+        class: None,
     }
 }
 
@@ -193,7 +237,16 @@ fn finding_of(detail: WorkDetail, reason: String) -> Finding {
 /// candidate it is sorted the same way, and the ticket returns to rework (R15).
 pub(super) fn failed(state: &mut State, step: &Step, ticket: &TicketId, facts: &Facts, now: Time) {
     if let (Some(vf), Some(tree)) = (facts.verification(), tree_of(state, step, ticket, facts)) {
-        record_results(state, &step.run, &tree, vf, facts.attempt, now);
+        let base = base_of(state, step, ticket, facts.report.as_ref());
+        record_results(
+            state,
+            &step.run,
+            &tree,
+            base.as_ref(),
+            vf,
+            facts.attempt,
+            now,
+        );
     }
     let findings = match facts.verification().map(classify) {
         Some(VerifyClass::Work { detail, findings }) => findings
@@ -235,11 +288,26 @@ pub(super) fn sort_environment(
         return;
     };
     if let Some(tree) = tree_of(state, &step, &ticket, facts) {
-        record_results(state, &step.run, &tree, vf, facts.attempt, now);
+        let base = base_of(state, &step, &ticket, facts.report.as_ref());
+        record_results(
+            state,
+            &step.run,
+            &tree,
+            base.as_ref(),
+            vf,
+            facts.attempt,
+            now,
+        );
     }
     let class = classify(vf);
-    if let (EnvDetail::Flaky, VerifyClass::Flaky { tests, .. }) = (detail, &class) {
-        flaky(state, &run.project, tests, vf, now);
+    if detail == EnvDetail::BaseMoved
+        && matches!(step.spec, StepSpec::Gates { .. })
+        && let Some(change) = state.change_mut(&ticket)
+    {
+        change.behind = true;
+    }
+    if let (EnvDetail::Flaky, VerifyClass::Flaky { gate, tests }) = (detail, &class) {
+        flaky(state, &run.project, gate, tests, vf, now);
     }
     if let (EnvDetail::BaseBroken, VerifyClass::BaseBroken { gate, tests }) = (detail, &class) {
         base_broken(state, &run.project, gate, tests, now);
@@ -251,6 +319,7 @@ pub(super) fn sort_environment(
 fn flaky(
     state: &mut State,
     project: &ProjectId,
+    gate: &GateId,
     tests: &[TestName],
     facts: &VerifyFacts,
     now: Time,
@@ -280,17 +349,17 @@ fn flaky(
         if !file {
             continue;
         }
-        let mut new = NewTicket::change(
-            project.clone(),
-            &format!("Fix the flaky test {test}"),
-            Vec::new(),
-        );
-        new.kind = crate::command::NewKind::Task {
-            review: false,
-            artifact: "plan".to_string(),
+        let criterion = Criterion::Command {
+            run: repeated(&gate_command(state, project, gate)),
+            says: format!("the test {test} passes {FLAKE_PASSES} times in a row"),
         };
-        new.body = format!("{test} failed and then passed {threshold} times within the window.");
-        let id = filed(state, new, now);
+        let make = |title: String| {
+            let mut new = NewTicket::change(project.clone(), &title, vec![criterion.clone()]);
+            new.body =
+                format!("{test} failed and then passed {threshold} times within the window.");
+            new
+        };
+        let id = filed_open(state, &format!("Fix the flaky test {test}"), make, now);
         let entry = state.flake_entry(project, test);
         entry.ticket = id;
         entry.quarantined = quarantine;
@@ -302,6 +371,44 @@ fn flaky(
             now,
         );
     }
+}
+
+fn gate_command(state: &State, project: &ProjectId, gate: &GateId) -> String {
+    state
+        .project(project)
+        .and_then(|p| p.manifest.gate(gate))
+        .map(|g| g.run.clone())
+        .unwrap_or_default()
+}
+
+/// The shell command that passes only when `command` passes every time of `FLAKE_PASSES`.
+fn repeated(command: &str) -> String {
+    // On lines of its own: a comment at the end of the command must not take the bracket.
+    format!("i=0; while [ $i -lt {FLAKE_PASSES} ]; do (\n{command}\n) || exit 1; i=$((i+1)); done")
+}
+
+/// Files a ticket that can still be worked on. An earlier one of the same title that is
+/// closed (done, or cancelled) did not hold: it is filed again under a new title, as often
+/// as it takes. `None` when no open one can be had.
+fn filed_open(
+    state: &mut State,
+    title: &str,
+    make: impl Fn(String) -> NewTicket,
+    now: Time,
+) -> Option<TicketId> {
+    let closed = |state: &State, id: &Option<TicketId>| {
+        id.as_ref()
+            .and_then(|i| state.ticket(i))
+            .is_some_and(|t: &Ticket| t.state.is_closed())
+    };
+    let mut id = filed(state, make(title.to_string()), now);
+    let mut round = 1_u32;
+    while closed(state, &id) && round < REFILE_ROUNDS {
+        round += 1;
+        id = filed(state, make(format!("{title} (again {round})")), now);
+    }
+    let unusable = closed(state, &id);
+    id.filter(|_| !unusable)
 }
 
 /// Files a ticket, or finds the one that already is: its id either way.
@@ -329,11 +436,7 @@ fn base_broken(
         .get(..8)
         .unwrap_or_default()
         .to_string();
-    let command = state
-        .project(project)
-        .and_then(|p| p.manifest.gate(gate))
-        .map(|g| g.run.clone())
-        .unwrap_or_default();
+    let command = gate_command(state, project, gate);
     let make = |title: String| {
         let criterion = Criterion::Command {
             run: command.clone(),
@@ -349,22 +452,8 @@ fn base_broken(
         new
     };
     let title = format!("Fix the broken base: {gate} fails on main [{short}]");
-    let mut id = filed(state, make(title.clone()), now);
-    // An earlier repair of the same fingerprint is closed (done, or cancelled) and did not
-    // hold: file it again under a new title, as often as it takes, so that the project is
-    // never marked broken for a ticket that can no longer close.
-    let closed = |state: &State, id: &Option<TicketId>| {
-        id.as_ref()
-            .and_then(|i| state.ticket(i))
-            .is_some_and(|t: &Ticket| t.state.is_closed())
-    };
-    let mut round = 1_u32;
-    while closed(state, &id) && round < REPAIR_ROUNDS {
-        round += 1;
-        id = filed(state, make(format!("{title} (again {round})")), now);
-    }
-    let unusable = closed(state, &id);
-    let Some(id) = id.filter(|_| !unusable) else {
+    // The project is never marked broken for a ticket that can no longer close.
+    let Some(id) = filed_open(state, &title, make, now) else {
         return;
     };
     if state

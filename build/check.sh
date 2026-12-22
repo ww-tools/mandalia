@@ -54,7 +54,9 @@ advisories_check() {
   # Only ids of the form the audit tool expects reach its command line (the Rust side checks
   # the form when it reads stack.toml; this is the second lock on the door).
   IGNORE=""
-  for id in $($X stack --accepted --today "$TODAY"); do
+  # Asked for on its own line: inside the `for` its failure would be lost.
+  ACCEPTED=$($X stack --accepted --today "$TODAY")
+  for id in $ACCEPTED; do
     case "$id" in
       RUSTSEC-[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]*) IGNORE="$IGNORE --ignore $id" ;;
     esac

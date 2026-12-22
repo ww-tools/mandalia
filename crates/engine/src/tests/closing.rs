@@ -4,14 +4,16 @@
 //! and backups after the clock went back.
 
 use super::fakes::{Mode, Rig, open_store};
+use super::incident_fingerprints;
 use super::submit::{add_project, new_change};
 use crate::config::{EngineConfig, Housekeeping};
 use crate::error::EngineError;
 use crate::executor::OutboxStep;
-use crate::record::{Input, Note, replay, same_bytes};
+use crate::record::{replay, same_bytes};
 use domain::command::{RefusalCode, Reply};
 use domain::model::effect::{EffectKind, StatusState};
 use domain::model::infra::IncidentKind;
+use domain::model::infra::IncidentState;
 use domain::model::ticket::TicketState;
 use domain::policy::Policy;
 use domain::state::{Changes, Entity, EntityRef, State};
@@ -20,15 +22,6 @@ use domain::types::{CommitSha, ProjectId, TicketId};
 
 fn commit(c: char) -> CommitSha {
     CommitSha::parse(&c.to_string().repeat(40)).unwrap()
-}
-
-fn incident_fingerprints(engine: &crate::Engine) -> Vec<String> {
-    engine.read(|s| {
-        s.incidents()
-            .values()
-            .map(|i| i.fingerprint.clone())
-            .collect()
-    })
 }
 
 // ------------------------------------------------------------------ incidents are commands
@@ -49,11 +42,6 @@ fn an_incident_is_written_through_the_command_and_replays_to_the_same_state() {
         rows.iter().any(|r| r.input.contains("record_incident")),
         "the incident is a recorded command"
     );
-    assert!(
-        rows.iter()
-            .all(|r| !r.input.contains("\"note\"") && !r.input.contains("\"capture\"")),
-        "no row of the old kind is written any more"
-    );
     let incident = engine.read(|s| s.incidents().values().next().cloned().unwrap());
     assert_eq!(incident.kind, IncidentKind::Phase);
     assert!(incident.replay.is_some());
@@ -64,27 +52,6 @@ fn an_incident_is_written_through_the_command_and_replays_to_the_same_state() {
     let live = engine.read(Clone::clone);
     let got = replay(State::new(Policy::default()), &rows).unwrap();
     assert!(same_bytes(&got, &live));
-}
-
-#[test]
-fn a_row_of_the_old_kind_still_replays_into_the_same_incident() {
-    let note = Note::Incident {
-        kind: IncidentKind::Phase,
-        fingerprint: "phase:advance".to_string(),
-        summary: "It failed.".to_string(),
-        subjects: vec!["phase/advance".to_string()],
-        ticks: Some((0, 0)),
-    };
-    let row = store::ReplayRow {
-        tick: 0,
-        at: domain::time::Time::from_millis(1_800_000_000_000),
-        input: serde_json::to_string(&Input::Note(note)).unwrap(),
-    };
-    assert!(row.input.starts_with("{\"note\""));
-    let state = replay(State::new(Policy::default()), &[row]).unwrap();
-    let incident = state.incidents().values().next().unwrap();
-    assert_eq!(incident.fingerprint, "phase:advance");
-    assert_eq!(incident.replay.map(|r| r.to_tick), Some(0));
 }
 
 // ------------------------------------------------------------------ replay rows after a restart
@@ -295,9 +262,25 @@ fn r09_an_outage_is_one_incident_after_five_minutes_even_with_fewer_than_six_tri
     rig.clock.advance(Span::from_minutes(20));
     engine.run_outbox_once();
     assert_eq!(incident_fingerprints(&engine).len(), 1);
+    // It ends by itself when the place answers, and stays in the history.
+    rig.fake.set(Mode::Works);
+    rig.clock.advance(Span::from_minutes(31));
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Executed);
+    assert_eq!(open_fingerprints(&engine), Vec::<String>::new());
+    assert_eq!(incident_fingerprints(&engine), vec!["outage:local"]);
 }
 
 // ------------------------------------------------------------------ main as the forge sees it
+
+fn open_fingerprints(engine: &crate::Engine) -> Vec<String> {
+    engine.read(|s| {
+        s.incidents()
+            .values()
+            .filter(|i| i.state == IncidentState::Open)
+            .map(|i| i.fingerprint.clone())
+            .collect()
+    })
+}
 
 fn polling() -> EngineConfig {
     EngineConfig {
@@ -313,6 +296,43 @@ fn main_of(engine: &crate::Engine) -> Option<CommitSha> {
             .main
             .clone()
     })
+}
+
+/// enforces: R9
+#[test]
+fn r09_an_outage_stays_open_while_an_action_still_gets_no_answer() {
+    let rig = Rig::new("outage-half");
+    seeded_status(&rig);
+    let engine = rig.start(polling());
+    rig.fake.set(Mode::ActionsDown);
+    for _ in 0..12 {
+        rig.clock.advance(Span::from_minutes(31));
+        assert_eq!(engine.run_outbox_once(), OutboxStep::Retrying);
+        // The same connection answers the question about `main`.
+        rig.clock.advance(Span::from_minutes(31));
+        let asked = rig.fake.count();
+        engine.tick();
+        assert!(rig.fake.count() > asked, "`main` was not asked");
+    }
+    assert_eq!(incident_fingerprints(&engine), vec!["outage:local"]);
+    assert_eq!(open_fingerprints(&engine), vec!["outage:local"]);
+    rig.fake.set(Mode::Works);
+    rig.clock.advance(Span::from_minutes(31));
+    assert_eq!(engine.run_outbox_once(), OutboxStep::Executed);
+    assert_eq!(open_fingerprints(&engine), Vec::<String>::new());
+}
+
+#[test]
+fn the_forge_is_not_asked_about_a_project_the_person_stopped_using() {
+    let rig = Rig::new("poll-stopped");
+    let engine = rig.start(polling());
+    engine.submit(add_project("app", "APP")).unwrap();
+    let project = ProjectId::parse("app").unwrap();
+    engine
+        .submit(domain::command::Command::RemoveProject { project })
+        .unwrap();
+    engine.tick();
+    assert_eq!(rig.fake.count(), 0);
 }
 
 #[test]
@@ -391,6 +411,7 @@ fn r09_a_forge_that_is_down_is_an_outage_like_any_call_and_recovers() {
     engine.tick();
     assert_eq!(main_of(&engine), Some(commit('a')), "it recovered");
     assert_eq!(incident_fingerprints(&engine).len(), 1);
+    assert_eq!(open_fingerprints(&engine), Vec::<String>::new());
 }
 
 #[test]
@@ -400,8 +421,12 @@ fn a_forge_that_says_no_about_main_is_an_incident_for_that_project_only() {
     engine.submit(add_project("app", "APP")).unwrap();
     rig.fake.set(Mode::SaysNo);
     engine.tick();
-    assert_eq!(incident_fingerprints(&engine), vec!["main-refused:app"]);
+    assert_eq!(open_fingerprints(&engine), vec!["main-refused:app"]);
     super::assert_plain_summaries(&engine);
+    rig.fake.set(Mode::Works);
+    engine.tick();
+    assert_eq!(open_fingerprints(&engine), Vec::<String>::new());
+    assert_eq!(incident_fingerprints(&engine), vec!["main-refused:app"]);
 }
 
 // ------------------------------------------------------------------ order of calls for a ticket
@@ -561,6 +586,37 @@ fn r09_a_connection_that_came_back_is_not_reported_by_the_clock_check() {
     rig.clock.advance(Span::from_minutes(20));
     engine.tick();
     assert!(incident_fingerprints(&engine).is_empty());
+}
+
+#[test]
+fn a_refused_reading_of_the_settings_file_is_one_incident_that_ends_and_is_not_asked_nonstop() {
+    let rig = Rig::new("file-refused");
+    let engine = rig.start(EngineConfig {
+        main_every: Some(Span::from_secs(30)),
+        ..EngineConfig::manual()
+    });
+    engine.submit(add_project("app", "APP")).unwrap();
+    *rig.fake.file_refused.lock().unwrap() = true;
+    let open = || {
+        engine.read(|s| {
+            s.incidents()
+                .values()
+                .filter(|i| i.state == IncidentState::Open)
+                .map(|i| i.fingerprint.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    let asked = || *rig.fake.files_asked.lock().unwrap();
+    engine.tick();
+    engine.tick();
+    assert_eq!(open(), vec!["manifest:app"]);
+    assert_eq!(asked(), 1, "asked again only after the interval");
+    super::assert_plain_summaries(&engine);
+    *rig.fake.file_refused.lock().unwrap() = false;
+    rig.clock.advance(Span::from_minutes(1));
+    engine.tick();
+    assert_eq!(asked(), 2);
+    assert_eq!(open(), Vec::<String>::new());
 }
 
 #[test]

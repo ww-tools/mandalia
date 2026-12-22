@@ -31,7 +31,7 @@ Keys marked place differ from machine to machine and are not part of the setting
 | `runtime_account.provider` | Which AI provider this account uses, as named in the list setup shows. | text of 1 to 64 characters | none | simple |
 | `runtime_account.auth` | How this account proves who it is, such as a key or a login. It must be stated for every account but the practice kind. | one of: api_key, subscription, cloud, app, token | none | simple; It must be stated, except on the scripted account. |
 | `runtime_account.api_key` | A reference to where the key is stored. The key itself is never written here. | a reference: `secret:<name>`, `env:<NAME>` or `file:<path>` | none | simple |
-| `runtime_account.credentials` | A reference to the stored login folder, for accounts that sign in with a login instead of a key. | a reference: `secret:<name>`, `env:<NAME>` or `file:<path>` | none | simple |
+| `runtime_account.parallel` | The most agent steps using this account at once. Left out, a subscription takes one. | a whole number from 1 to 16 | none | simple |
 
 ## Agents
 
@@ -40,6 +40,7 @@ Keys marked place differ from machine to machine and are not part of the setting
 | `policy.work_failures_escalate_at` | After this many failed tries on a job, the next try uses the next stronger effort. | a whole number from 1 to 50 | 2 | advanced |
 | `policy.work_failures_diagnose_at` | After this many failed tries on a job, mandalia asks for a diagnosis of why it keeps failing. | a whole number from 1 to 50 | 3 | advanced |
 | `policy.work_failures_park_at` | After this many failed tries on a job, it is set aside for you to look at. | a whole number from 1 to 50 | 6 | advanced |
+| `telemetry.unopened_after` | A file that no agent opened in this many tries is listed; for mandalia itself, a request to look at it is made. | a whole number from 1 to 1000 | 20 | advanced |
 | `profiles.account` | The AI account that does the work at this effort. | a short name (lowercase letters, digits, `-`, `_`) | `scripted` | simple |
 | `profiles.model` | The model the account uses at this effort. | text of 1 to 128 characters | `scripted` | simple |
 | `profiles.max_turns` | The most back-and-forth turns one step may take at this effort. | a whole number from 1 to 10000 | 300 | advanced |
@@ -74,6 +75,7 @@ Keys marked place differ from machine to machine and are not part of the setting
 | `upgrade.mode` | What to do with a release package you opened: install it, ask first, or leave it. Nothing is fetched unasked. | one of: auto, approval, off | `auto` | simple |
 | `upgrade.canary_minutes` | How long a new version runs on trial before the old one is let go. | minutes, from 1 to 1440 | 15 | advanced |
 | `upgrade.require_approval_for` | Kinds of upgrade that wait for your approval even when upgrades are automatic. | a list of up to 2 of: schema, module_api | schema, module_api | advanced; careful: A kind of upgrade you take out of the list will install without asking you. |
+| `questions.default_after_hours` | A question whose answer can be changed later takes the recommended choice after this long. 0 means it always waits for you. | a whole number from 0 to 9600 | 24 | simple |
 
 ## Workers
 

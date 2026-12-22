@@ -2,8 +2,11 @@
 //! Fields are private so that every change goes through a method that records which
 //! entity it touched; the store persists exactly that set (`take_changes`).
 
+use crate::command::ProbeSubject;
 use crate::model::account::{Account, SpendRow, Usage};
 use crate::model::attempt::{Attempt, Outcome, OutcomeClass};
+use crate::model::credential::{Credential, CredentialCheck, TermsAccepted};
+use crate::model::draft::{Draft, Onboarding};
 use crate::model::effect::{Effect, EffectKind};
 use crate::model::event::{Actor, Event, EventKind};
 use crate::model::gate::{Change, GateKey, GateResult, Verdict};
@@ -16,13 +19,15 @@ use crate::model::wait::{OnTimeout, Wait, WaitSubject};
 use crate::policy::Policy;
 use crate::time::Time;
 use crate::types::{
-    AccountId, ArtifactId, AttemptId, EffectId, Fingerprint, IncidentId, PatchId, ProjectId, RunId,
-    RunnerId, ScheduleId, ServiceId, StepId, TestName, TicketId, TreeHash, WaitId,
+    AccountId, ArtifactId, AttemptId, DraftId, EffectId, Fingerprint, IncidentId, PatchId,
+    ProjectId, RunId, RunnerId, ScheduleId, ServiceId, StepId, TestName, TicketId, TreeHash,
+    WaitId,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod entity;
+mod signin;
 pub use entity::{Entity, MetaBody};
 
 /// One stored thing, named, so the store can upsert it.
@@ -37,6 +42,10 @@ pub enum EntityRef {
     Attempt(AttemptId),
     Runner(RunnerId),
     Account(AccountId),
+    Credential(String),
+    /// `option@digest`.
+    Terms(String),
+    Check(ProbeSubject),
     Wait(WaitId),
     Incident(IncidentId),
     Effect(EffectId),
@@ -44,12 +53,14 @@ pub enum EntityRef {
     Schedule(ScheduleId),
     Artifact(ArtifactId),
     GateResult(GateKey),
-    Verdict(TreeHash, PatchId),
+    Verdict(TreeHash, PatchId, TicketId),
     Flake(ProjectId, TestName),
     FindingClass(ProjectId, Fingerprint),
     EvalCase(TicketId, Time),
     Spend(AttemptId),
     Change(TicketId),
+    Draft(DraftId),
+    Onboarding(ProjectId),
 }
 
 /// What one or more commands changed, for the store.
@@ -108,11 +119,17 @@ pub enum HoldReason {
     Paused,
     /// The runtime account is at its reserve, rejected our credential, or hit its limit.
     Budget(AccountId),
+    /// A sign-in that is refused, or not yet looked at today.
+    SignIn(ProbeSubject),
     SelfWorkShare,
     GlobalLimit,
     ProjectLimit,
+    /// The account's sign-in takes only so many steps at a time.
+    AccountBusy(AccountId),
     BaseBroken,
     NoRunner,
+    /// The step's account needs a credential and no connected runner with the labels holds any.
+    NoRunnerWithCredential,
     /// A matching runner exists and has no free capacity.
     NoCapacity,
     /// Path hints overlap running work in the same project; held once.
@@ -152,6 +169,8 @@ pub struct Counters {
     wait: u64,
     incident: u64,
     artifact: u64,
+    check: u64,
+    draft: u64,
 }
 
 macro_rules! take_id {
@@ -171,6 +190,12 @@ impl Counters {
     take_id!(take_wait, wait, WaitId);
     take_id!(take_incident, incident, IncidentId);
     take_id!(take_artifact, artifact, ArtifactId);
+
+    pub(crate) fn take_check(&mut self) -> u64 {
+        self.check = self.check.saturating_add(1);
+        self.check
+    }
+    take_id!(take_draft, draft, DraftId);
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,7 +205,8 @@ pub struct Meta {
     pub tick: u64,
     /// The latest time any command carried.
     pub clock: Time,
-    /// Consecutive ticks in which a dispatchable item stayed undispatched.
+    /// Consecutive ticks in which a dispatchable item stayed undispatched and nothing else was
+    /// dispatched either.
     pub stall_streak: u32,
     pub holds: BTreeMap<StepId, Hold>,
     pub counters: Counters,
@@ -188,6 +214,9 @@ pub struct Meta {
     pub cancelled_at: BTreeMap<TicketId, u64>,
     /// The workspaces a runner was asked to make, until one is removed (spec 03 section 6).
     pub workspaces: BTreeMap<TicketId, Workspace>,
+    /// Why the last install of a program failed, by program name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub program_failures: BTreeMap<String, String>,
 }
 
 /// What the kernel knows of a ticket's workspace on a runner.
@@ -213,6 +242,9 @@ pub struct State {
     attempts: BTreeMap<AttemptId, Attempt>,
     runners: BTreeMap<RunnerId, Runner>,
     accounts: BTreeMap<AccountId, Account>,
+    credentials: BTreeMap<String, Credential>,
+    terms: BTreeMap<String, TermsAccepted>,
+    checks: BTreeMap<ProbeSubject, CredentialCheck>,
     waits: BTreeMap<WaitId, Wait>,
     incidents: BTreeMap<IncidentId, Incident>,
     effects: BTreeMap<EffectId, Effect>,
@@ -220,6 +252,8 @@ pub struct State {
     schedules: BTreeMap<ScheduleId, Schedule>,
     artifacts: BTreeMap<ArtifactId, Artifact>,
     changes: BTreeMap<TicketId, Change>,
+    drafts: BTreeMap<DraftId, Draft>,
+    onboardings: BTreeMap<ProjectId, Onboarding>,
     gate_results: Vec<GateResult>,
     verdicts: Vec<Verdict>,
     flakes: Vec<Flake>,
@@ -351,6 +385,36 @@ impl State {
         Account
     );
     collection!(
+        credentials,
+        credential,
+        credentials,
+        credential_mut,
+        put_credential,
+        remove_credential,
+        String,
+        Credential,
+        Credential
+    );
+    collection!(
+        checks,
+        check,
+        checks,
+        check_mut,
+        put_check,
+        remove_check,
+        ProbeSubject,
+        CredentialCheck,
+        Check
+    );
+    /// Accepted terms, by `option@digest`.
+    pub fn terms(&self) -> &BTreeMap<String, TermsAccepted> {
+        &self.terms
+    }
+    pub(crate) fn put_terms(&mut self, key: String, value: TermsAccepted) {
+        self.tracker.0.touch(EntityRef::Terms(key.clone()));
+        self.terms.insert(key, value);
+    }
+    collection!(
         waits,
         wait,
         waits,
@@ -427,6 +491,28 @@ impl State {
         Change,
         Change
     );
+    collection!(
+        drafts,
+        draft,
+        drafts,
+        draft_mut,
+        put_draft,
+        remove_draft,
+        DraftId,
+        Draft,
+        Draft
+    );
+    collection!(
+        onboardings,
+        onboarding,
+        onboardings,
+        onboarding_mut,
+        put_onboarding,
+        remove_onboarding,
+        ProjectId,
+        Onboarding,
+        Onboarding
+    );
 
     pub fn policy(&self) -> &Policy {
         &self.policy
@@ -499,8 +585,11 @@ impl State {
         self.tracker.0.touch(EntityRef::Verdict(
             verdict.tree.clone(),
             verdict.patch_id.clone(),
+            verdict.ticket.clone(),
         ));
-        let same = |v: &Verdict| v.tree == verdict.tree && v.patch_id == verdict.patch_id;
+        let same = |v: &Verdict| {
+            v.ticket == verdict.ticket && v.tree == verdict.tree && v.patch_id == verdict.patch_id
+        };
         match self.verdicts.iter_mut().find(|v| same(v)) {
             Some(slot) => *slot = verdict,
             None => self.verdicts.push(verdict),
@@ -548,6 +637,17 @@ impl State {
     pub(crate) fn push_spend(&mut self, row: SpendRow) {
         self.tracker.0.touch(EntityRef::Spend(row.attempt));
         self.spend.push(row);
+    }
+
+    /// The row of an attempt, to be written again with what is now known. None once pruned.
+    pub(crate) fn spend_mut(&mut self, attempt: &AttemptId) -> Option<&mut SpendRow> {
+        let row = self
+            .spend
+            .iter_mut()
+            .rev()
+            .find(|r| r.attempt == *attempt)?;
+        self.tracker.0.touch(EntityRef::Spend(*attempt));
+        Some(row)
     }
 
     /// Removes rows of the kept-in-order collections and records each as removed, for the
@@ -779,6 +879,11 @@ impl State {
             .values()
             .filter(|a| a.run.as_ref() == Some(run) && a.name == name)
             .max_by_key(|a| a.id)
+    }
+
+    /// The project, unless the person stopped using it.
+    pub fn active_project(&self, id: &ProjectId) -> Option<&Project> {
+        self.project(id).filter(|p| !p.removed)
     }
 
     /// The artifacts of a run, one per name.

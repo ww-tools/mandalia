@@ -6,7 +6,7 @@
 mod tests {
     use crate::command::{
         AccountReading, AgentEnd, AgentReport, Command, NewIncident, NewKind, NewProject,
-        NewTicket, ProbeSubject, RefusalCode, Reply, Report, Work,
+        NewRunner, NewTicket, ProbeOutcome, ProbeSubject, RefusalCode, Reply, Report, Work,
     };
     use crate::model::account::Reading;
     use crate::model::attempt::{EnvDetail, Markers, Outcome, OutcomeClass, WorkDetail};
@@ -18,7 +18,7 @@ mod tests {
     use crate::model::wait::WaitSubject;
     use crate::output::{AgentClaim, AgentOutput, Discovered, ImplementOutput, Question, WorkKind};
     use crate::policy::Policy;
-    use crate::sim::{World, command_criterion, pass_facts};
+    use crate::sim::{World, command_criterion, pass_facts, refusal};
     use crate::state::{EntityRef, HoldReason, State};
     use crate::time::{Money, Span};
     use crate::types::{
@@ -36,16 +36,12 @@ mod tests {
             tokens_in: 0,
             tokens_out: 0,
             inputs_opened: Vec::new(),
+            inputs_offered: Vec::new(),
+            notes_cut: false,
             files: Vec::new(),
             usage: Vec::new(),
+            cost_known: true,
         }))
-    }
-
-    fn refusal(reply: &Reply) -> RefusalCode {
-        let Reply::Refused(r) = reply else {
-            panic!("expected a refusal, got {reply:?}");
-        };
-        r.code
     }
 
     fn started() -> (World, ProjectId, RunnerId) {
@@ -59,6 +55,7 @@ mod tests {
         Markers {
             log_bytes: n,
             workspace_changed: None,
+            ..Markers::default()
         }
     }
 
@@ -83,7 +80,7 @@ mod tests {
     }
 
     #[test]
-    fn the_definition_of_ready_is_enforced_at_creation() {
+    fn l20_the_definition_of_ready_is_enforced_at_creation() {
         let (mut w, p, _) = started();
         let no_criterion = NewTicket::change(p.clone(), "fix it", Vec::new());
         assert_eq!(
@@ -300,6 +297,49 @@ mod tests {
     }
 
     #[test]
+    fn out_of_room_is_work_not_handed_back_and_a_failing_provider_is_not_work() {
+        let (mut w, p, r) = started();
+        let t = w.ticket(&p, "long work");
+        w.tick();
+        let a = w.claim(&r).remove(0);
+        w.report(&r, a.attempt, agent_failure(AgentEnd::OutOfRoom));
+        assert_eq!(w.state.ticket(&t).unwrap().work_failures(), 1);
+        assert!(w.state.step(&a.step).unwrap().handed_back.is_empty());
+        w.pass(Span::from_minutes(40));
+        w.tick();
+        let a = w.claim(&r).remove(0);
+        w.report(&r, a.attempt, agent_failure(AgentEnd::ProviderFailed));
+        assert_eq!(w.state.ticket(&t).unwrap().work_failures(), 1);
+    }
+
+    #[test]
+    fn l27_a_reset_far_ahead_holds_an_account_for_days_and_not_for_ever() {
+        let (mut w, p, r) = started();
+        w.ticket(&p, "limited");
+        w.tick();
+        let a = w.claim(&r).remove(0);
+        let resets = Some(w.now.plus(Span::from_days(100_000)));
+        w.report(
+            &r,
+            a.attempt,
+            agent_failure(AgentEnd::UsageLimited { resets }),
+        );
+        let held = w.state.accounts()[&AccountId::scripted()].usage.hold_until;
+        assert!(
+            held.is_some_and(|t| t <= w.now.plus(Span::from_days(8))),
+            "{held:?}"
+        );
+        let far = w.now.plus(Span::from_days(100_000));
+        w.state.usage_mut(&AccountId::scripted()).hold_until = None;
+        w.usage("scripted", 100, far);
+        let held = w.state.accounts()[&AccountId::scripted()].usage.hold_until;
+        assert!(
+            held.is_some_and(|t| t <= w.now.plus(Span::from_days(8))),
+            "{held:?}"
+        );
+    }
+
+    #[test]
     fn l06_attempts_are_counted_by_outcome_class_not_by_how_many_started() {
         let (mut w, p, r) = started();
         let t = w.ticket(&p, "many attempts");
@@ -435,6 +475,36 @@ mod tests {
             w.state.holds().get(&step).unwrap().reason,
             HoldReason::NoRunner
         );
+    }
+
+    #[test]
+    fn a_step_whose_account_needs_a_credential_waits_for_a_runner_that_holds_one() {
+        let mut policy = Policy::default();
+        policy
+            .accounts_with_credential
+            .insert(AccountId::scripted());
+        let mut w = World::with_policy(policy);
+        let p = w.project("app", "APP", false);
+        let without = w.runner("r1", 8);
+        w.ticket(&p, "needs a sign-in");
+        w.tick();
+        let step = w.state.steps().keys().next().copied().unwrap();
+        assert!(w.claim(&without).is_empty());
+        w.tick();
+        let hold = w.state.holds().get(&step).unwrap();
+        assert_eq!(hold.reason, HoldReason::NoRunnerWithCredential);
+        assert!(hold.until.is_some());
+        let with = RunnerId::parse("r2").unwrap();
+        let reply = w.send(Command::RunnerRegister(NewRunner {
+            id: with.clone(),
+            labels: vec!["linux".to_string()],
+            capacity: 8,
+            modes: Vec::new(),
+            holds_credentials: true,
+        }));
+        assert_eq!(reply, Reply::Done);
+        assert!(w.claim(&without).is_empty(), "still not for the first");
+        assert_eq!(w.claim(&with).len(), 1);
     }
 
     #[test]
@@ -625,7 +695,7 @@ mod tests {
         let a = w.claim(&r).remove(0);
         w.report(&r, a.attempt, agent_failure(AgentEnd::CredentialRejected));
         let scripted = AccountId::scripted();
-        assert!(!w.state.account(&scripted).unwrap().usage.credential_ok);
+        assert!(w.state.is_refused(&ProbeSubject::Account(scripted.clone())));
         assert_eq!(
             w.state.step(&a.step).unwrap().not_before,
             None,
@@ -637,10 +707,7 @@ mod tests {
             w.state.holds().values().next().unwrap().reason,
             HoldReason::Budget(_)
         ));
-        w.send(Command::CredentialProbe {
-            subject: ProbeSubject::Account(scripted),
-            ok: true,
-        });
+        w.probe(ProbeSubject::Account(scripted), ProbeOutcome::Passed);
         w.tick();
         assert_eq!(w.claim(&r).len(), 1);
         assert!(w.state.waits().is_empty());
@@ -713,6 +780,7 @@ mod tests {
         assert_eq!(again[0].step, a.step);
     }
 
+    /// enforces: L27
     #[test]
     fn an_unknown_reading_holds_nothing_and_non_agent_steps_run_during_a_hold() {
         let (mut w, p, r) = started();
@@ -781,6 +849,24 @@ mod tests {
         assert!(!held.is_empty() && held.iter().all(|h| h.until.is_some()));
     }
 
+    #[test]
+    fn r14_an_attempt_in_flight_counts_against_the_share_before_it_has_cost_anything() {
+        let (mut w, kernel, _product, r) = kernel_world();
+        w.ticket(&kernel, "one");
+        w.ticket(&kernel, "two");
+        w.tick();
+        assert_eq!(w.claim(&r).len(), 1);
+    }
+
+    #[test]
+    fn l27_a_later_reading_that_resets_sooner_does_not_shorten_a_hold() {
+        let (mut w, _p, _r) = started();
+        let long = w.now.plus(Span::from_hours(5));
+        w.usage("scripted", 95, long);
+        w.usage("scripted", 95, w.now.plus(Span::from_hours(1)));
+        let account = &w.state.accounts()[&AccountId::scripted()];
+        assert_eq!(account.usage.hold_until, Some(long));
+    }
     #[test]
     fn r14_a_sprint_lifts_the_share_until_its_date_passes() {
         let (mut w, kernel, _product, r) = kernel_world();
@@ -941,7 +1027,28 @@ mod tests {
     }
 
     #[test]
-    fn a_step_with_overlapping_path_hints_is_passed_over_once() {
+    fn an_account_with_a_limit_runs_one_step_at_a_time_and_says_why_the_next_waits() {
+        let (mut w, p, r) = started();
+        let account = AccountId::scripted();
+        let mut policy = w.state.policy().clone();
+        policy.account_parallel.insert(account.clone(), 1);
+        w.send(Command::SetPolicy(Box::new(policy)));
+        for n in 0..2 {
+            w.ticket(&p, &format!("alone {n}"));
+        }
+        w.tick();
+        assert_eq!(w.claim(&r).len(), 1);
+        w.tick();
+        assert!(
+            w.state
+                .holds()
+                .values()
+                .any(|h| h.reason == HoldReason::AccountBusy(account.clone()) && h.until.is_some())
+        );
+    }
+
+    #[test]
+    fn l22_a_step_with_overlapping_path_hints_is_passed_over_once() {
         let (mut w, p, r) = started();
         let mut a = NewTicket::change(p.clone(), "a", command_criterion());
         a.path_hints = vec!["src/lib.rs".into()];
@@ -1002,7 +1109,8 @@ mod tests {
             text: "which database?".into(),
             options: vec!["sqlite".into(), "postgres".into()],
             recommended: 0,
-            reversible: true,
+            reversible: false,
+            effects: Vec::new(),
         };
         Report::Agent(Box::new(AgentReport {
             end: AgentEnd::Finished,
@@ -1020,8 +1128,11 @@ mod tests {
             tokens_in: 0,
             tokens_out: 0,
             inputs_opened: Vec::new(),
+            inputs_offered: Vec::new(),
+            notes_cut: false,
             files: Vec::new(),
             usage: Vec::new(),
+            cost_known: true,
         }))
     }
 
@@ -1167,6 +1278,24 @@ mod tests {
                 .values()
                 .all(|t| !matches!(t.kind, TicketKind::Question(_)))
         );
+    }
+
+    #[test]
+    fn g3_the_kernel_runs_the_result_rules_again_on_what_a_runner_passes_on() {
+        let (mut w, p, r) = started();
+        let t = w.ticket(&p, "trusting runner");
+        w.tick();
+        let a = w.claim(&r).remove(0);
+        let mut report = w.ok_report(&a.work, Money::ZERO);
+        if let Report::Agent(agent) = &mut report
+            && let Some(AgentOutput::Implement(o)) = &mut agent.result
+        {
+            o.plain_summary = "Run `make` to see it.".into();
+        }
+        w.report(&r, a.attempt, report);
+        let handed_back = &w.state.step(&a.step).unwrap().handed_back;
+        assert!(handed_back[0].contains("plain words"), "{handed_back:?}");
+        assert_eq!(w.state.ticket(&t).unwrap().work_failures(), 0);
     }
 
     #[test]
@@ -1434,7 +1563,7 @@ mod tests {
                         w.report(&r, a.attempt, ok);
                     }
                     Work::Verify(_) => gates.push(a),
-                    Work::Command(_) | Work::MergeCandidate(_) => {}
+                    Work::Command(_) | Work::MergeCandidate(_) | Work::Probe(_) => {}
                 }
             }
         }
@@ -1485,10 +1614,11 @@ mod tests {
         let finding = crate::output::Finding {
             kind: crate::output::FindingKind::Defect,
             blocking: true,
-            file: None,
-            line: None,
+            file: Some("src/a.rs".into()),
+            line: Some(1),
             claim: "it breaks".into(),
             evidence: "cargo test: 1 failed".into(),
+            class: None,
         };
         Report::Agent(Box::new(AgentReport {
             end: AgentEnd::Finished,
@@ -1501,8 +1631,11 @@ mod tests {
             tokens_in: 1,
             tokens_out: 1,
             inputs_opened: Vec::new(),
+            inputs_offered: Vec::new(),
+            notes_cut: false,
             files: Vec::new(),
             usage: Vec::new(),
+            cost_known: true,
         }))
     }
 
@@ -1522,7 +1655,8 @@ mod tests {
                     Work::Agent(_)
                     | Work::Command(_)
                     | Work::Verify(_)
-                    | Work::MergeCandidate(_) => w.ok_report(&a.work, cost),
+                    | Work::MergeCandidate(_)
+                    | Work::Probe(_) => w.ok_report(&a.work, cost),
                 };
                 w.report(&r, a.attempt, report);
             }

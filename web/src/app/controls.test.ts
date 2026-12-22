@@ -1,20 +1,15 @@
 // The parity seed (spec 11-app U1) agrees with the calls the interface really makes.
 // enforces: U1
-import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CONTROLS, NO_CONTROL, SETUP_CONTROLS } from './controls.ts';
+import { listFiles, readText, someOf } from '../../scripts/read.ts';
 
 const SRC = join(import.meta.dirname, '..');
 
 function sources(dir: string): string[] {
-  const out: string[] = [];
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) out.push(...sources(path));
-    else if (/\.(ts|tsx)$/.test(name)) out.push(path);
-  }
-  return out;
+  const code = listFiles(dir).filter((name) => /\.(ts|tsx)$/.test(name));
+  return someOf(code, 'source file', dir).map((name) => join(dir, name));
 }
 
 /** Files that make calls for the interface: not tests, not the mock kernel, not the types, not this table. */
@@ -25,9 +20,9 @@ const callers = sources(SRC).filter((f) => {
 
 const KEY = /'((?:GET|POST|PUT|PATCH|DELETE) \/[^']*)'/g;
 const used = new Set<string>();
-for (const f of callers) for (const m of readFileSync(f, 'utf8').matchAll(KEY)) used.add(m[1] ?? '');
+for (const f of callers) for (const m of readText(f).matchAll(KEY)) used.add(m[1] ?? '');
 
-const types = readFileSync(join(SRC, 'api', 'types.ts'), 'utf8');
+const types = readText(join(SRC, 'api', 'types.ts'));
 const endpoints = [...types.slice(types.indexOf('export interface Endpoints')).matchAll(/^ {2}'((?:GET|POST|PUT|PATCH|DELETE) \/[^']*)':/gm)].map((m) => m[1] ?? '');
 const writes = endpoints.filter((k) => !k.startsWith('GET '));
 
@@ -78,7 +73,7 @@ describe('the control table (parity seed)', () => {
 
 describe('the setup controls', () => {
   it('match the setup server addresses the pages call', () => {
-    const client = readFileSync(join(SRC, 'views', 'setup', 'client.ts'), 'utf8');
+    const client = readText(join(SRC, 'views', 'setup', 'client.ts'));
     const calls = new Set([...client.matchAll(/call\('(\/api\/[a-z/]+)'/g)].map((m) => m[1] ?? ''));
     calls.delete('/api/state');
     const listed = new Set(SETUP_CONTROLS.flatMap((x) => x.calls));

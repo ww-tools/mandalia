@@ -7,10 +7,14 @@
 //! and, unless the step asked for it, no network.
 
 mod logs;
+mod relayed;
 mod spec;
+mod terminal;
 
 pub use logs::{LogPiece, LogStream};
+pub use relayed::{ListedNetwork, RelayFor, Relayed};
 pub use spec::{ContainerSpec, DataRoot, Mount, Owner, STEP_GROUP, STEP_USER, SubPath};
+pub use terminal::{Terminal, TerminalInput, TerminalOutput};
 
 use domain::names::PRODUCT;
 use domain::types::{AttemptId, TicketId};
@@ -40,6 +44,8 @@ pub enum ContainerError {
     Cut(String),
     /// What was asked for is not allowed, so the engine was not asked.
     NotAllowed(String),
+    /// A step cannot be given its connection to the AI provider, or lost it.
+    NoRelay(String),
 }
 
 impl fmt::Display for ContainerError {
@@ -67,6 +73,7 @@ impl fmt::Display for ContainerError {
             ),
             Self::Cut(why) => write!(f, "The record of the step stopped early: {why}"),
             Self::NotAllowed(why) => write!(f, "This step cannot be started: {why}"),
+            Self::NoRelay(why) => f.write_str(why),
         }
     }
 }
@@ -184,13 +191,14 @@ struct Waited {
     error: Option<WaitError>,
 }
 
-#[cfg(all(test, unix))]
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Image {
     id: String,
+    #[cfg(all(test, unix))]
     #[serde(default)]
     os: String,
+    #[cfg(all(test, unix))]
     #[serde(default)]
     architecture: String,
 }
@@ -395,6 +403,30 @@ impl ContainerEngine {
             os: found.os,
             architecture: found.architecture,
         })
+    }
+
+    /// The id of the image a name stands for, when that image is on this computer. Nothing
+    /// is fetched: a name the engine does not know is `None`.
+    pub fn image_named(&self, name: &str) -> Result<Option<ImageId>, ContainerError> {
+        let plain = |c: char| c.is_ascii_alphanumeric() || "._-/:@".contains(c);
+        let fits = !name.is_empty()
+            && name.len() <= 255
+            && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && !name.contains("..")
+            && name.chars().all(plain);
+        if !fits {
+            return Ok(None);
+        }
+        let path = format!("/images/{name}/json");
+        // 400: the engine does not take it for a name, so it has no image by it.
+        let (status, body) = self.call(Method::Get, &path, None, &[200, 400, 404])?;
+        if status != 200 {
+            return Ok(None);
+        }
+        let found: Image = decode(&body, "an image")?;
+        ImageId::parse(&found.id)
+            .map(Some)
+            .map_err(|_| unreadable("an image id"))
     }
 
     /// Makes a container; it does not start. An image that is not there is `Missing`: it is

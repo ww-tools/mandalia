@@ -2,6 +2,7 @@
 //! the offset the kernel says it has, so it arrives whole and only once. A finished report
 //! is written to disk before it is sent and removed when the kernel has answered.
 
+use crate::credential::Redaction;
 use crate::protocol::Fail;
 use crate::task::Task;
 use crate::{Shared, lock, note, pause};
@@ -96,14 +97,19 @@ pub(crate) fn follow(shared: &Arc<Shared>, task: &Arc<Task>) -> JoinHandle<()> {
 pub(crate) fn keep(task: &Task, outcome: &Outcome) -> std::io::Result<()> {
     let dir = &task.spool;
     fs::create_dir_all(dir.join("files"))?;
+    let plain = Redaction::default();
+    let redaction = task.redaction.get().unwrap_or(&plain);
     let mut names = Vec::new();
     for (at, (name, bytes)) in outcome.files.iter().enumerate() {
-        fs::write(dir.join("files").join(at.to_string()), bytes)?;
+        fs::write(
+            dir.join("files").join(at.to_string()),
+            redaction.clean(bytes),
+        )?;
         names.push(name);
     }
-    let body = serde_json::json!({
+    let body = redaction.value(serde_json::json!({
         "about": task.about, "report": outcome.report, "files": names
-    });
+    }));
     let new = dir.join("report.new");
     fs::write(&new, body.to_string())?;
     fs::rename(new, dir.join(REPORT))

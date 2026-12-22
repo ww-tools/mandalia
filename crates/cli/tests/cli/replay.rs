@@ -69,6 +69,7 @@ fn with_a_stall(kit: &Kit) {
         labels: vec!["linux".to_string()],
         capacity: 4,
         modes: vec![ExecMode::Container],
+        holds_credentials: false,
     }));
     let project = ProjectId::parse("app").unwrap();
     send(Command::AddProject(Box::new(NewProject {

@@ -151,7 +151,7 @@ describe('project setup', () => {
     const a = await client.call('POST /projects/{id}/onboard', { params: { id: 'my-site' } });
     expect(a.state).toBe('ready');
     if (a.state === 'ready') {
-      expect(a.checks.find((c) => c.id === 'tests')?.result).toEqual({ state: 'passes', summary: 'found, 212 pass' });
+      expect(a.checks.find((c) => c.id === 'tests')?.result).toEqual({ state: 'passes', summary: 'It ran and passed.' });
       expect(a.nothing_checks).toBe(false);
     }
     const b = await client.call('POST /projects/{id}/onboard', { params: { id: 'docs' } });
@@ -264,5 +264,81 @@ describe('scenarios', () => {
     const { client, kernel } = mk();
     kernel.setScenario('empty');
     expect((await client.call('GET /projects')).items).toEqual([]);
+  });
+});
+
+describe('the AI connection refuses what the kernel refuses', () => {
+  type Body = Record<string, unknown>;
+  async function setup(client: ApiClient, body: Body): Promise<string> {
+    try {
+      await client.call('POST /setup/{step}', { params: { step: 'runtime' }, body: { step: 'runtime', ...body } as never });
+      return 'ok';
+    } catch (e) {
+      return `${(e as ApiRequestError).status} ${(e as ApiRequestError).code}`;
+    }
+  }
+  const signIn = { action: 'sign_in', option: 'claude-code.subscription', accept_terms: true };
+  const addKey = (option: string, key: string): Body => ({ action: 'add_account', option, fields: { api_key: key }, accept_terms: true });
+
+  it('takes no empty key, and no key for a way that signs in', async () => {
+    const { client, kernel } = mk('firstRun');
+    expect(await setup(client, addKey('claude-code.api_key', '  '))).toBe('422 validation_failed');
+    expect(await setup(client, addKey('claude-code.subscription', 'a-made-up-key'))).toBe('400 bad_request');
+    expect(kernel.state.setup.accounts).toEqual([]);
+  });
+
+  it('says what the kernel says of a provider that gives no usable answer', async () => {
+    const { client } = mk('firstRun');
+    const kernelSays =
+      'The provider did not give a usable answer, so the key could not be tried. Check the internet connection and try again in a little while. Nothing was stored.';
+    const added = client.call('POST /setup/{step}', { params: { step: 'runtime' }, body: { step: 'runtime', ...addKey('claude-code.api_key', 'offline-key') } as never });
+    await expect(added).rejects.toThrow(kernelSays);
+    const stored = mk().client.call('PUT /secrets/{name}', { params: { name: 'forge.github.token' }, body: 'offline-key' });
+    await expect(stored).rejects.toThrow(kernelSays);
+  });
+
+  it('signs in only with a way that does, once the program is here, one at a time', async () => {
+    const { client, kernel } = mk('firstRun');
+    expect(await setup(client, { ...signIn, option: 'claude-code.api_key' })).toBe('400 bad_request');
+    expect(await setup(client, signIn)).toBe('409 conflict');
+    await setup(client, { ...signIn, action: 'install_program' });
+    await client.call('GET /setup');
+    await client.call('GET /setup');
+    expect(await setup(client, { ...signIn, account: 'nobody' })).toBe('404 not_found');
+    expect(await setup(client, signIn)).toBe('ok');
+    expect(await setup(client, signIn)).toBe('409 conflict');
+    // The account is there from the start, and says it is not signed in.
+    expect(kernel.state.setup.accounts.map((a) => [a.id, a.standing.state])).toEqual([['main', 'refused']]);
+  });
+
+  it('takes a code only while one is waited for, and a cancel does not undo a sign-in that is done', async () => {
+    const { client, kernel } = mk();
+    const state = (): string | undefined => kernel.state.setup.sign_ins[0]?.state;
+    expect(await setup(client, signIn)).toBe('ok');
+    const account = kernel.state.setup.sign_ins[0]?.account ?? '';
+    await client.call('GET /setup');
+    expect(await setup(client, { action: 'sign_in_code', account, code: ' ' })).toBe('409 conflict');
+    expect(await setup(client, { action: 'sign_in_code', account, code: 'abc' })).toBe('ok');
+    await client.call('GET /setup');
+    expect(state()).toBe('done');
+    expect(kernel.state.setup.accounts.find((a) => a.id === account)?.standing.state).toBe('ok');
+    expect(await setup(client, { action: 'sign_in_code', account, code: 'abc' })).toBe('409 conflict');
+    expect(await setup(client, { action: 'cancel_sign_in', account })).toBe('ok');
+    expect(state()).toBe('done');
+    expect(await setup(client, { action: 'sign_in_code', account: 'nobody', code: 'abc' })).toBe('404 not_found');
+  });
+
+  it('knows no account it was never given', async () => {
+    const { client } = mk();
+    expect(await setup(client, { action: 'probe', account: 'nobody' })).toBe('404 not_found');
+    expect(await setup(client, { action: 'map_effort', account: 'nobody', mapping: { small: 'm' } })).toBe('404 not_found');
+  });
+
+  it('does not take a setup file under another key', async () => {
+    const { client } = mk();
+    const saved = await client.call('GET /projects/{id}/manifest', { params: { id: 'my-site' } });
+    const text = saved.text.replace('key = "SITE"', 'key = "OTHER"');
+    const err = await client.call('POST /projects/{id}/manifest', { params: { id: 'my-site' }, body: { text, version: saved.version } }).catch((e: unknown) => e);
+    expect((err as ApiRequestError).code).toBe('validation_failed');
   });
 });

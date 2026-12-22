@@ -1,14 +1,20 @@
-# {{request_id}}: {{title}}
+# [[request]]{{request_id}}: [[/request]]{{title}}
 
 {{body}}
 
-## Produces
+[[artifact]]## Produces
 {{artifact}}. Write it under /out.
 
-## How to work here
+[[/artifact]][[criteria]]## Done means
+{{criteria}}
+
+[[/criteria]]## How to work here
 - /workspace holds the project for reference, read-only. Nothing you do is published to it.
-- Named tasks you may run: {{tasks}}
-{{project_notes}}
+{{tasks}}{{project_notes}}[[rework]]
+## Previous findings
+Fix these.
+{{previous_findings}}
+[[/rework]]
 ## Return
 Write /out/result.json:
 { "outcome": "done" | "blocked" | "failed", "summary", "plain_summary", "artifacts": [...], "questions": [...], "discovered": [ { "kind", "title", "body" } ] }

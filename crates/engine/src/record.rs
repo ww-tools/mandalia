@@ -7,10 +7,8 @@
 use crate::phases::Phase;
 use domain::apply;
 use domain::command::{Command, Reply};
-use domain::model::infra::{Incident, IncidentKind, ReplayRange};
-use domain::state::{Entity, EntityRef, MetaBody, State};
+use domain::state::{EntityRef, State};
 use domain::time::Time;
-use domain::types::IncidentId;
 use serde::{Deserialize, Serialize};
 use store::ReplayRow;
 
@@ -22,31 +20,6 @@ pub enum Input {
     Command(Command),
     /// A tick phase that works on the state and the time alone.
     Phase(Phase),
-    /// A fact the engine recorded about its own running before incidents were commands. Only
-    /// read, never written any more: logs and saved scenarios from earlier runs still replay.
-    Note(Note),
-}
-
-/// The engine's own records of an earlier release, now `Command::RecordIncident` and
-/// `Command::CaptureReplay`. A replay plays them as the old release did (`legacy_note`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Note {
-    /// An incident, or one more sighting of an open one with the same fingerprint.
-    Incident {
-        kind: IncidentKind,
-        fingerprint: String,
-        summary: String,
-        subjects: Vec<String>,
-        /// The ticks whose inputs were captured with it.
-        ticks: Option<(u64, u64)>,
-    },
-    /// The ticks whose recorded inputs an incident that the domain opened has captured.
-    Capture {
-        incident: IncidentId,
-        from_tick: u64,
-        to_tick: u64,
-    },
 }
 
 /// The one function that changes a state, live and in replay.
@@ -58,58 +31,6 @@ pub(crate) fn apply_input(state: &mut State, input: Input, at: Time) -> Reply {
             let now = at.max(state.clock());
             run_phase(state, phase, now);
             Reply::Done
-        }
-        Input::Note(note) => {
-            legacy_note(state, note, at);
-            Reply::Done
-        }
-    }
-}
-
-/// Plays a row of the old kind exactly as the release that wrote it did, so that a saved run
-/// (a scenario, a log) still ends in the state it was saved with: the old rows did not move the
-/// state's clock or count an event, and the new commands do. Nothing writes such a row any more.
-fn legacy_note(state: &mut State, note: Note, at: Time) {
-    match note {
-        Note::Incident {
-            kind,
-            fingerprint,
-            summary,
-            subjects,
-            ticks,
-        } => {
-            let existing = state
-                .incidents()
-                .values()
-                .find(|i| i.fingerprint == fingerprint)
-                .cloned();
-            if let Some(mut incident) = existing {
-                incident.seen_again(at);
-                incident.subjects = subjects;
-                state.restore(Entity::Incident(Box::new(incident)));
-                return;
-            }
-            let mut body = MetaBody {
-                policy: state.policy().clone(),
-                meta: state.meta().clone(),
-            };
-            let id = body.meta.counters.take_incident();
-            state.restore(Entity::Meta(Box::new(body)));
-            let mut incident = Incident::open(id, kind, &fingerprint, &summary, subjects, at);
-            incident.replay = ticks.map(|(from_tick, to_tick)| ReplayRange { from_tick, to_tick });
-            state.restore(Entity::Incident(Box::new(incident)));
-        }
-        Note::Capture {
-            incident,
-            from_tick,
-            to_tick,
-        } => {
-            if let Some(mut found) = state.incident(&incident).cloned()
-                && found.replay.is_none()
-            {
-                found.replay = Some(ReplayRange { from_tick, to_tick });
-                state.restore(Entity::Incident(Box::new(found)));
-            }
         }
     }
 }

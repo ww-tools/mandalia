@@ -54,6 +54,26 @@ const NAMES: [&str; 3] = [
 ];
 
 #[test]
+fn the_catalogue_offers_only_what_can_be_signed_in_to() {
+    let mut kit = Kit::new();
+    let all = providers::Catalogue::load().unwrap();
+    kit.restart_api_using(providers::Catalogue::load().unwrap());
+    let found = kit.get("/api/v1/catalogue").ok();
+    for kind in ["runtime", "forge"] {
+        let addable: Vec<&str> = all
+            .options()
+            .filter(|o| o.kind.as_str() == kind && !o.always_on())
+            .map(|o| o.id.as_str())
+            .collect();
+        let offered = found[kind].as_array().unwrap();
+        let ids: Vec<&str> = offered.iter().filter_map(|o| o["id"].as_str()).collect();
+        assert!(!ids.is_empty(), "{kind}");
+        assert_eq!(ids, addable, "{kind}");
+        assert!(offered.iter().all(|o| o["mode"] != "none"), "{kind}");
+    }
+}
+
+#[test]
 fn secrets_are_listed_tested_and_removed_without_their_value() {
     let mut kit = Kit::new();
     let (_provider, url) = provider();
@@ -79,13 +99,19 @@ fn secrets_are_listed_tested_and_removed_without_their_value() {
         listed(&kit, "runtime.scripted.api_key")["last_tested"]["ok"],
         true
     );
-    // A new value forgets what was found about the old one, and a wrong one is refused.
-    put(&kit, "runtime.scripted.api_key", "wrong-value-123").ok();
+    // A wrong value is refused before it is stored, and the old one stays.
+    let refused = put(&kit, "runtime.scripted.api_key", "wrong-value-123");
+    assert_eq!(
+        (refused.status, refused.code().as_str()),
+        (422, "key_refused")
+    );
+    assert_eq!(
+        listed(&kit, "runtime.scripted.api_key")["fingerprint"],
+        stored["fingerprint"]
+    );
+    // A new value forgets what was found about the old one.
+    put(&kit, "runtime.scripted.api_key", "canary-key-another").ok();
     assert!(listed(&kit, "runtime.scripted.api_key")["last_tested"].is_null());
-    let refused = kit
-        .post("/api/v1/secrets/runtime.scripted.api_key/test", &json!({}))
-        .ok();
-    assert_eq!(refused["ok"], false);
     let remove = |kit: &Kit| {
         kit.request(
             "DELETE",
@@ -144,7 +170,8 @@ fn worker_sends(kit: &Kit, answers: &mut Vec<u8>) -> String {
         answers.extend(&got.body);
         got
     };
-    let join = json!({ "labels": ["linux", "docker"], "capacity": 4, "modes": ["container"] });
+    let join = json!({ "labels": ["linux", "docker"], "capacity": 4, "modes": ["container"],
+        "version": env!("CARGO_PKG_VERSION"), "holds_credentials": false });
     let runner = send("POST", "/runner/v1/register", join.to_string().as_bytes()).ok()["runner"]
         .as_str()
         .unwrap()
@@ -192,7 +219,7 @@ fn secrets_a_canary_in_every_key_is_found_nowhere_but_the_store() {
     let (_provider, url) = provider();
     std::fs::write(
         kit.dir.join("data/config.toml"),
-        "[instance]\nname = \"test\"\n\n[[runtime_account]]\nid = \"scripted\"\nruntime = \"scripted\"\nauth = \"api_key\"\napi_key = \"secret:runtime.scripted.api_key\"\ncredentials = \"secret:runtime.scripted.token\"\n\n[[forge]]\nid = \"local\"\nkind = \"local\"\ntoken = \"secret:forge.local.token\"\n",
+        "[instance]\nname = \"test\"\n\n[[runtime_account]]\nid = \"scripted\"\nruntime = \"scripted\"\nauth = \"api_key\"\napi_key = \"secret:runtime.scripted.api_key\"\n\n[[forge]]\nid = \"local\"\nkind = \"local\"\ntoken = \"secret:forge.local.token\"\n",
     )
     .unwrap();
     kit.restart_api_using(catalogue(&url));
@@ -224,6 +251,28 @@ fn secrets_a_canary_in_every_key_is_found_nowhere_but_the_store() {
     answers.extend(kit.post("/api/v1/backups", &json!({})).body);
     let ids = [("{id}", ticket["id"].as_str().unwrap()), ("{step}", "s-1")];
     every_read(&kit, &ids, &mut answers);
+    let new = json!({ "project": project, "text": "Add a search box" });
+    let draft = kit.post("/api/v1/drafts", &new).ok();
+    answers.extend(
+        kit.get(&format!("/api/v1/drafts/{}", draft["id"].as_str().unwrap()))
+            .body,
+    );
+    let onboard = format!("/api/v1/projects/{project}/onboard");
+    answers.extend(kit.post(&onboard, &json!({})).body);
+    answers.extend(kit.get(&onboard).body);
+    let drafted = format!("/api/v1/drafts/{}", draft["id"].as_str().unwrap());
+    let change = json!({ "text": "Put it on every page" });
+    answers.extend(kit.post(&format!("{drafted}/revise"), &change).body);
+    answers.extend(kit.post(&format!("{drafted}/start"), &json!({})).body);
+    let accept = format!("{onboard}/accept");
+    answers.extend(kit.post(&accept, &json!({})).body);
+    let gone = kit.request("DELETE", &drafted, &As::Admin, &[], b"");
+    assert_eq!(gone.status, 200);
+    answers.extend(gone.body);
+    for run in kit.get("/api/v1/runs").ok()["items"].as_array().unwrap() {
+        let path = format!("/api/v1/runs/{}/artifacts", run["id"].as_str().unwrap());
+        answers.extend(kit.get(&path).body);
+    }
     let log = format!("/api/v1/attempts/{attempt}/log");
     let kept = kit.get(&log).ok().to_string();
     assert!(kept.contains("[removed]"), "{kept}");

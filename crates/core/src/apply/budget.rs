@@ -1,33 +1,44 @@
 //! Budget (spec 04 section 9, L26, L27): usage readings and the reserve hold with its
-//! self-release, the self-work share, credential probes.
+//! self-release, the self-work share.
 
-use super::{Handled, refuse};
-use crate::command::{AccountReading, ProbeSubject, RefusalCode, Reply};
+use super::Handled;
+use crate::command::{AccountReading, Reply};
 use crate::model::attempt::Attempt;
 use crate::model::event::{Actor, EventKind};
 
 use crate::model::wait::{OnTimeout, WaitSubject};
 use crate::state::State;
-use crate::time::{Money, Time};
+use crate::time::{Money, Span, Time};
 use crate::types::{AccountId, Priority};
 use serde_json::json;
 
+/// The longest a claimed reset time holds an account. The longest window a provider counts
+/// is a week, and the time comes from the agent's stream, which is not trusted.
+const MOST_HOLD: Span = Span::from_days(8);
+
 pub(super) fn reading(state: &mut State, reading: AccountReading, now: Time) -> Handled {
-    store_reading(state, reading, now);
+    store_reading(state, reading, now, now);
     Ok(Reply::Done)
 }
 
 /// Stores a reading. The hold lasts until the latest reset of a window at or above the
 /// reserve; a hold already in force (a limit was hit) is kept until its own reset, and an
-/// unknown reading holds nothing new.
-pub(crate) fn store_reading(state: &mut State, reading: AccountReading, now: Time) {
+/// unknown reading holds nothing new. A reading `taken` before the one that is stored still
+/// holds, and does not replace it.
+pub(crate) fn store_reading(state: &mut State, reading: AccountReading, taken: Time, now: Time) {
     let reserve = state.policy().budget.reserve_for_human_percent;
-    let computed = reading.reading.hold_until(reserve, now);
+    let latest = now.plus(MOST_HOLD);
+    let computed = reading
+        .reading
+        .hold_until(reserve, now)
+        .map(|t| t.min(latest));
     let usage = state.usage_mut(&reading.account);
     let before = usage.hold_until.filter(|t| *t > now);
     let held = [before, computed].into_iter().flatten().max();
-    usage.reading = reading.reading;
-    usage.read_at = Some(now);
+    if usage.read_at.is_none_or(|t| t <= taken) {
+        usage.reading = reading.reading;
+        usage.read_at = Some(taken);
+    }
     usage.hold_until = held;
     let account = reading.account;
     state.emit(
@@ -58,6 +69,7 @@ pub(crate) fn hold_until_reset(
 ) -> Time {
     let until = resets
         .filter(|t| *t > now)
+        .map(|t| t.min(now.plus(MOST_HOLD)))
         .unwrap_or_else(|| now.plus(state.policy().timeouts.incident_wait));
     let usage = state.usage_mut(account);
     usage.hold_until = Some(usage.hold_until.filter(|t| *t > until).unwrap_or(until));
@@ -98,37 +110,6 @@ pub(crate) fn release_due_holds(state: &mut State, now: Time) {
             now,
         );
     }
-}
-
-pub(super) fn probe(state: &mut State, subject: &ProbeSubject, ok: bool, now: Time) -> Handled {
-    match subject {
-        ProbeSubject::Account(id) => {
-            if state.account(id).is_none() {
-                return refuse(RefusalCode::InvalidRequest, format!("no account {id}"));
-            }
-            state.usage_mut(id).credential_ok = ok;
-            if ok {
-                state.clear_waits(&WaitSubject::Account(id.clone()));
-            }
-            state.emit(
-                &format!("account/{id}"),
-                EventKind::CredentialProbe,
-                json!({ "ok": ok }),
-                Actor::Adapter,
-                now,
-            );
-        }
-        ProbeSubject::Forge(id) => {
-            state.emit(
-                &format!("forge/{id}"),
-                EventKind::CredentialProbe,
-                json!({ "ok": ok }),
-                Actor::Adapter,
-                now,
-            );
-        }
-    }
-    Ok(Reply::Done)
 }
 
 /// Agent spend (rows with a runtime account) in the trailing window.

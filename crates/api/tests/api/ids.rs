@@ -71,6 +71,20 @@ fn nobody_gets_a_body_read_before_they_are_let_in() {
         (workers, "POST", "/runner/v1/nothing", "", 401),
         (workers, "POST", "/runner/v1/nothing", worker.as_str(), 404),
         (main, "POST", "/api/v1/tickets", "", 401),
+        (main, "POST", "/api/v1/drafts", "", 401),
+        (main, "POST", "/api/v1/drafts", worker.as_str(), 403),
+        (main, "POST", "/api/v1/drafts", admin.as_str(), 413),
+        (main, "POST", "/api/v1/drafts/d-1/revise", "", 401),
+        (main, "POST", "/api/v1/drafts/d-1/start", "", 401),
+        (main, "DELETE", "/api/v1/drafts/d-1", "", 401),
+        (main, "POST", "/api/v1/projects/demo/onboard", "", 401),
+        (
+            main,
+            "POST",
+            "/api/v1/projects/demo/onboard/accept",
+            "",
+            401,
+        ),
         (main, "POST", "/api/v1/tickets", worker.as_str(), 403),
         (main, "POST", "/api/v1/tickets", admin.as_str(), 413),
         (main, "PUT", "/api/v1/tickets", "", 401),
@@ -243,6 +257,8 @@ impl Work {
         match (method, path) {
             ("GET", "/api/v1/tickets/{id}") => get(&self.ticket, &["ticket"]),
             ("GET", "/api/v1/runs/{id}") => get(&self.run, &["ticket", "run"]),
+            ("GET", "/api/v1/tickets/{id}/diff") => get(&self.ticket, &["ticket"]),
+            ("GET", "/api/v1/runs/{id}/artifacts") => get(&self.run, &["run"]),
             ("GET", _) => get(&self.attempt, &["ticket", "run", "step", "attempt"]),
             (_, "/api/v1/approvals/{step}/decide") => Ask(
                 admin(&path.replace("{step}", &self.step), br#"{"approved":true}"#),
@@ -274,21 +290,29 @@ const ABOUT_THE_ATTEMPT: &[(&str, &str)] = &[
     ("POST", "/api/v1/approvals/{step}/decide"),
     ("POST", "/api/v1/questions/{id}/answer"),
     ("POST", "/api/v1/tickets/{id}/cancel"),
+    ("GET", "/api/v1/tickets/{id}/diff"),
+    ("GET", "/api/v1/runs/{id}/artifacts"),
     ("POST", "/api/v1/tickets/{id}/restart"),
     ("POST", "/api/v1/tickets/{id}/undo"),
 ];
 
 /// Routes about no one piece of work.
 const ABOUT_NOTHING: &[&str] = &[
+    "/api/v1/drafts",
+    "/api/v1/drafts/{id}",
+    "/api/v1/drafts/{id}/revise",
+    "/api/v1/projects/{id}/onboard",
     "/api/v1/about",
     "/api/v1/backups",
     "/api/v1/backups/{id}/restore",
     "/api/v1/blobs/{hash}",
+    "/api/v1/catalogue",
     "/api/v1/config",
     "/api/v1/config/history",
     "/api/v1/config/history/{version}/restore",
     "/api/v1/config/schema",
     "/api/v1/doctor",
+    "/api/v1/heartbeat",
     "/api/v1/doctor/{id}/repair",
     "/api/v1/folders",
     "/api/v1/metrics",
@@ -325,6 +349,9 @@ const ABOUT_NOTHING: &[&str] = &[
 /// Routes about work that `the_rest_about_work` checks; a claim, which names all four of every
 /// assignment, is checked in `worker.rs`.
 const ABOUT_OTHER_WORK: &[&str] = &[
+    // These two file requests; `drafts.rs` walks through them.
+    "/api/v1/drafts/{id}/start",
+    "/api/v1/projects/{id}/onboard/accept",
     "/runner/v1/claim",
     "/api/v1/activity",
     "/api/v1/tickets",

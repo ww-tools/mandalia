@@ -5,7 +5,7 @@
 //! A check claims an id by naming it: a test function `r07_…`, `l05_…`, `inv3_…`,
 //! or a line `enforces: L5 R7` in a rule file, a test or a model.
 
-use crate::{Check, read};
+use crate::{Check, look};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -28,39 +28,27 @@ fn ids(table: &toml::Table) -> Vec<String> {
     all
 }
 
-fn files(root: &Path) -> Vec<PathBuf> {
+fn files(root: &Path) -> Result<Vec<PathBuf>, Vec<String>> {
     let mut found = Vec::new();
-    let mut stack = vec![
-        root.join("crates"),
-        root.join("rules"),
-        root.join("models"),
-        root.join("web/src"),
-        root.join("tests"),
-    ];
-    while let Some(next) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&next) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            if path.is_dir() {
-                if name != "node_modules" && name != "target" && name != "dist" {
-                    stack.push(path);
-                }
-            } else if [".rs", ".toml", ".ts", ".tsx", ".sh"]
+    for top in ["crates", "rules", "models", "web/src", "tests"] {
+        let inside = look::files_below(&root.join(top), &|dir| {
+            !["node_modules", "target", "dist"].contains(&dir.name.as_str())
+        })?;
+        let claiming = inside.into_iter().filter(|path| {
+            let name = path.to_string_lossy();
+            [".rs", ".toml", ".ts", ".tsx", ".sh"]
                 .iter()
                 .any(|e| name.ends_with(e))
-            {
-                found.push(path);
-            }
-        }
+        });
+        // Each folder by itself: one that is empty would be hidden by the others.
+        found.extend(look::not_empty(
+            claiming.collect(),
+            &root.join(top),
+            "file that can claim a rule",
+        )?);
     }
     found.sort();
-    found
+    Ok(found)
 }
 
 /// The ids one line claims.
@@ -92,11 +80,11 @@ fn claims(line: &str) -> Vec<String> {
 }
 
 pub(crate) fn run(root: &Path) -> Check {
-    let text = read(&root.join("rules/trace.toml"))?;
+    let text = look::text(&root.join("rules/trace.toml"))?;
     let table: toml::Table = text
         .parse()
         .map_err(|e| vec![format!("rules/trace.toml: {e}")])?;
-    let wanted = ids(&table);
+    let wanted = look::not_empty(ids(&table), &root.join("rules/trace.toml"), "rule")?;
     let empty = toml::Table::new();
     let prose = table
         .get("prose")
@@ -111,16 +99,17 @@ pub(crate) fn run(root: &Path) -> Check {
         .and_then(toml::Value::as_table)
         .unwrap_or(&empty);
     let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for file in files(root) {
+    for file in files(root)? {
         let shown = file
             .to_string_lossy()
             .replace('\\', "/")
             .trim_start_matches("./")
             .to_string();
-        if shown == "rules/trace.toml" {
+        // The list itself, and this file's examples of a claim, claim nothing.
+        if shown.ends_with("rules/trace.toml") || shown.ends_with("xtask/src/trace.rs") {
             continue;
         }
-        for line in read(&file)?.lines() {
+        for line in look::text(&file)?.lines() {
             for id in claims(line) {
                 found.entry(id).or_default().insert(shown.clone());
             }
@@ -153,7 +142,7 @@ pub(crate) fn run(root: &Path) -> Check {
         let _ = writeln!(out, "| {id} | {line} |");
     }
     let target = root.join("docs/trace.md");
-    if fs::read_to_string(&target).unwrap_or_default() != out {
+    if look::text_if_there(&target)?.as_ref() != Some(&out) {
         fs::write(&target, out).map_err(|e| vec![format!("docs/trace.md: {e}")])?;
     }
     if problems.is_empty() {
@@ -178,7 +167,58 @@ mod tests {
     }
 
     #[test]
+    fn one_empty_folder_is_not_hidden_by_the_others() {
+        let root = std::env::temp_dir().join(format!("trace-empty-{}", std::process::id()));
+        for folder in ["crates", "rules", "models", "web/src", "tests", "docs"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for file in ["crates/a.rs", "web/src/a.ts", "tests/a.rs"] {
+            fs::write(root.join(file), "").unwrap();
+        }
+        fs::write(
+            root.join("rules/trace.toml"),
+            "lessons = 1\n[prose]\nL1 = \"why\"\n",
+        )
+        .unwrap();
+        let empty = run(&root);
+        fs::write(root.join("models/a.rs"), "").unwrap();
+        let whole = run(&root);
+        fs::remove_dir_all(&root).unwrap();
+        let said = empty.unwrap_err().join("");
+        assert!(said.contains("models: no file that can claim"), "{said}");
+        assert_eq!(whole, Ok(()));
+    }
+
+    #[test]
     fn an_enforces_line_claims_each_id() {
         assert_eq!(claims("# enforces: L5 r7, inv8"), vec!["L5", "R7", "INV8"]);
+    }
+
+    #[test]
+    fn neither_the_list_nor_this_scan_claims_anything() {
+        let root = std::env::temp_dir().join(format!("xtask-trace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for folder in [
+            "rules",
+            "docs",
+            "crates/xtask/src",
+            "models",
+            "web/src",
+            "tests",
+        ] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        fs::write(
+            root.join("rules/trace.toml"),
+            "lessons = 1\n# enforces: L1\n",
+        )
+        .unwrap();
+        fs::write(root.join("crates/xtask/src/trace.rs"), "// enforces: L1\n").unwrap();
+        for file in ["models/a.rs", "web/src/a.ts", "tests/a.rs"] {
+            fs::write(root.join(file), "").unwrap();
+        }
+        let told = run(&root).unwrap_err();
+        assert_eq!(told, ["rule L1 has neither a check nor a recorded reason"]);
+        let _ = fs::remove_dir_all(&root);
     }
 }

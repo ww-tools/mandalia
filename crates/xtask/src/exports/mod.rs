@@ -25,14 +25,13 @@
 //! without being written there and without appearing in a public signature;
 //! the compiler then refuses the narrowing, and the item gets an exception.
 
-mod lex;
-mod parse;
+pub(crate) mod lex;
+pub(crate) mod parse;
 
-use crate::Check;
+use crate::{Check, look};
 use lex::Tok;
 use parse::Parsed;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
 
 const KEEP_FILE: &str = "rules/unused-exports.toml";
@@ -147,6 +146,82 @@ fn used_names(tokens: &[(Tok, usize)]) -> Vec<String> {
     out
 }
 
+/// The files the `mod` lines of one file may mean: (path, whether it looks for
+/// its own modules beside itself, whether the line is for tests only).
+fn children(file: &str, is_root: bool, parsed: &Parsed) -> Vec<(String, bool, bool)> {
+    let name = file.rsplit('/').next();
+    let own = is_root || matches!(name, Some("lib.rs" | "main.rs" | "mod.rs"));
+    let base = if own {
+        folder(file).to_string()
+    } else {
+        file.trim_end_matches(".rs").to_string()
+    };
+    let mut found = Vec::new();
+    for module in &parsed.modules {
+        let mut dir = base.clone();
+        for name in &module.inside {
+            dir = format!("{dir}/{name}");
+        }
+        for path in &module.paths {
+            // A file named by its path looks for its own modules beside it.
+            let from = folder(file);
+            found.push((normal(&format!("{from}/{path}")), true, module.test));
+        }
+        if module.default {
+            let flat = normal(&format!("{dir}/{}.rs", module.name));
+            let nested = normal(&format!("{dir}/{}/mod.rs", module.name));
+            found.push((flat, false, module.test));
+            found.push((nested, false, module.test));
+        }
+    }
+    found
+}
+
+/// The files that are reached only through a `mod` line for tests.
+pub(crate) fn test_only_files(files: &BTreeMap<String, String>) -> BTreeSet<String> {
+    let parsed: BTreeMap<&String, Parsed> = files
+        .iter()
+        .filter(|(file, _)| file.ends_with(".rs"))
+        .map(|(file, text)| (file, parse::parse(&lex::lex(text), false)))
+        .collect();
+    // A file named by a `#[path]` looks for its own modules beside it.
+    let by_path: BTreeSet<String> = parsed
+        .iter()
+        .flat_map(|(file, of)| children(file, false, of))
+        .filter(|(_, beside, _)| *beside)
+        .map(|(child, _, _)| child)
+        .collect();
+    let named: BTreeSet<String> = parsed
+        .iter()
+        .flat_map(|(file, of)| children(file, by_path.contains(*file), of))
+        .map(|(child, _, _)| child)
+        .collect();
+    let mut queue: Vec<(String, bool, bool)> = parsed
+        .keys()
+        .filter(|file| !named.contains(**file))
+        .map(|file| ((*file).clone(), true, false))
+        .collect();
+    let mut seen = BTreeSet::new();
+    let (mut shipped, mut tested) = (BTreeSet::new(), BTreeSet::new());
+    while let Some((file, is_root, test)) = queue.pop() {
+        let Some(of) = parsed.get(&file) else {
+            continue;
+        };
+        if !seen.insert((file.clone(), test)) {
+            continue;
+        }
+        for (child, named, in_test) in children(&file, is_root, of) {
+            queue.push((child, named, test || in_test));
+        }
+        if test {
+            tested.insert(file);
+        } else {
+            shipped.insert(file);
+        }
+    }
+    &tested - &shipped
+}
+
 /// Reads a target from its root through every `mod` line.
 fn walk(
     package: usize,
@@ -166,29 +241,8 @@ fn walk(
         }
         let lexed = lex::lex(text);
         let parsed = parse::parse(&lexed, test);
-        let own = is_root || file.ends_with("/mod.rs") || file == "mod.rs";
-        let base = if own {
-            folder(&file).to_string()
-        } else {
-            file.trim_end_matches(".rs").to_string()
-        };
-        for module in &parsed.modules {
-            let mut dir = base.clone();
-            for name in &module.inside {
-                dir = format!("{dir}/{name}");
-            }
-            let test = test || module.test;
-            for path in &module.paths {
-                // A file named by its path looks for its own modules beside it.
-                let from = folder(&file);
-                queue.push((normal(&format!("{from}/{path}")), true, test));
-            }
-            if module.default {
-                let flat = normal(&format!("{dir}/{}.rs", module.name));
-                let nested = normal(&format!("{dir}/{}/mod.rs", module.name));
-                queue.push((flat, false, test));
-                queue.push((nested, false, test));
-            }
+        for (child, named, in_test) in children(&file, is_root, &parsed) {
+            queue.push((child, named, test || in_test));
         }
         let uses = used_names(&lexed.tokens);
         units.push(Unit {
@@ -459,35 +513,29 @@ fn package(
 
 /// Every Rust file and manifest below `dir`, by its path from the root. A folder that cannot
 /// be read stops the check: with a part of the tree missing, what only that part uses would
-/// be reported as used by nobody.
-fn gather(root: &Path, dir: &str, files: &mut BTreeMap<String, String>) -> Result<(), String> {
-    let unread = |e: std::io::Error| format!("{dir}: {e}");
-    let entries = match fs::read_dir(root.join(dir)) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(unread(e)),
-    };
-    for entry in entries {
-        let entry = entry.map_err(unread)?;
-        let name = entry.file_name().to_string_lossy().to_string();
-        let path = format!("{dir}/{name}");
-        if entry.file_type().map_err(unread)?.is_dir() {
-            if name != "target" && !name.starts_with('.') {
+/// be reported as used by nobody. A missing `dir` holds none; `run` judges the whole.
+fn gather(root: &Path, dir: &str, files: &mut BTreeMap<String, String>) -> Result<(), Vec<String>> {
+    for entry in look::folder_if_there(&root.join(dir))? {
+        let path = format!("{dir}/{}", entry.name);
+        if entry.is_dir {
+            if entry.name != "target" && !entry.name.starts_with('.') {
                 gather(root, &path, files)?;
             }
-        } else if name.ends_with(".rs") || name == "Cargo.toml" {
-            let text = fs::read_to_string(entry.path()).map_err(|e| format!("{path}: {e}"))?;
-            files.insert(path, text);
+        } else if entry.name.ends_with(".rs") || entry.name == "Cargo.toml" {
+            files.insert(path, look::text(&entry.path)?);
         }
     }
     Ok(())
 }
 
-fn keep_list(root: &Path) -> Result<BTreeMap<String, String>, String> {
-    let Ok(text) = fs::read_to_string(root.join(KEEP_FILE)) else {
+fn keep_list(root: &Path) -> Result<BTreeMap<String, String>, Vec<String>> {
+    // With no file there are no exceptions.
+    let Some(text) = look::text_if_there(&root.join(KEEP_FILE))? else {
         return Ok(BTreeMap::new());
     };
-    let table: toml::Table = text.parse().map_err(|e| format!("{KEEP_FILE}: {e}"))?;
+    let table: toml::Table = text
+        .parse()
+        .map_err(|e| vec![format!("{KEEP_FILE}: {e}")])?;
     let listed = table.get("keep").and_then(toml::Value::as_table);
     Ok(listed
         .into_iter()
@@ -515,10 +563,19 @@ fn check(files: &BTreeMap<String, String>, keep: &BTreeMap<String, String>) -> C
 
 pub(crate) fn run(root: &Path) -> Check {
     let mut files = BTreeMap::new();
+    // A tree need not have test crates or models; one without crates fails below.
     for dir in ["crates", "tests", "models"] {
-        gather(root, dir, &mut files).map_err(|e| vec![e])?;
+        gather(root, dir, &mut files)?;
     }
-    check(&files, &keep_list(root).map_err(|e| vec![e])?)
+    for (ending, what) in [(".rs", "Rust file"), ("/Cargo.toml", "crate")] {
+        // The test crates and models would hide an empty or missing `crates`.
+        let found = files
+            .keys()
+            .filter(|f| f.starts_with("crates/") && f.ends_with(ending))
+            .collect();
+        look::not_empty::<&String>(found, &root.join("crates"), what)?;
+    }
+    check(&files, &keep_list(root)?)
 }
 
 #[cfg(test)]

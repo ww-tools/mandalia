@@ -123,9 +123,6 @@ pub struct SysInfo {
 /// Held for the whole setup run. Dropping it lets another setup start.
 pub type Lock = Box<dyn Send>;
 
-/// The message of the error a fake gives once it has been "killed".
-pub(crate) const KILLED: &str = "the program was stopped here (test)";
-
 /// Everything setup does to a machine. Methods marked (effect) change it.
 pub trait Machine: Send + Sync + fmt::Debug {
     // ------------------------------------------------------------ what the machine says

@@ -148,7 +148,7 @@ export const advanced: HandlerGroup = [
     const shown = a.state === 'running' ? Math.min(LOG_LINES.length, 1 + reads) : 3;
     const text = LOG_LINES.slice(0, shown).map((l) => `${l}\n`).join('');
     const done = a.state !== 'running' || shown >= LOG_LINES.length;
-    return { attempt: a.id, from, next: text.length, text: text.slice(from), done };
+    return { attempt: a.id, step: a.step, run: a.run, ticket: a.ticket, from, next: text.length, text: text.slice(from), done };
   }),
   route('GET /services', (r, k) => {
     return paginate(k.state.services, r.query);
@@ -185,25 +185,24 @@ export const advanced: HandlerGroup = [
     return summarise(run);
   }),
   route('GET /metrics', (_r, k) => {
+    const currency = k.state.spending.currency;
+    const row = (key: string, rate: number, attempts: number, cost: number, samples: number) => ({ key, attempts: Math.round(attempts * samples), work_failure_rate: (1 - rate) / 2, first_pass_rate: rate, attempts_per_request: attempts, cost_per_request: { amount: cost, currency }, cost_at_least: false, samples });
     if (k.scenario === 'empty') {
-      return { first_pass_rate: 0, attempts_per_change: 0, cost_per_merge: { amount: 0, currency: k.state.spending.currency }, queue_age_seconds: 0, flake_rate: 0, self_work_share: 0, usage_windows: [], by_brief_version: [], by_effort: [] };
+      const total = { key: 'all', attempts: 0, work_failure_rate: null, first_pass_rate: null, attempts_per_request: null, cost_per_request: null, cost_at_least: false, samples: 0 };
+      return { total, queue_age_seconds: 0, flake_rate: 0, self_work_share: 0, usage_windows: [], by_role: [], by_brief: [], by_profile: [], inputs: [] };
     }
     return {
-      first_pass_rate: 0.74,
-      attempts_per_change: 1.6,
-      cost_per_merge: { amount: 1.12, currency: k.state.spending.currency },
+      total: row('all', 0.74, 1.6, 1.12, 41),
       queue_age_seconds: 1380,
       flake_rate: 0.02,
       self_work_share: 0.12,
       usage_windows: [{ account: 'main', label: 'AI provider, this week', used_percent: 62, resets_at: '2026-12-25T00:00:00.000Z', hold_at_percent: 80 }],
-      by_brief_version: [
-        { key: 'v12', first_pass_rate: 0.74, attempts_per_change: 1.6, cost_per_merge: { amount: 1.12, currency: 'USD' }, samples: 41 },
-        { key: 'v11', first_pass_rate: 0.66, attempts_per_change: 1.9, cost_per_merge: { amount: 1.4, currency: 'USD' }, samples: 63 },
-      ],
-      by_effort: [
-        { key: 'small', first_pass_rate: 0.85, attempts_per_change: 1.2, cost_per_merge: { amount: 0.4, currency: 'USD' }, samples: 18 },
-        { key: 'standard', first_pass_rate: 0.72, attempts_per_change: 1.7, cost_per_merge: { amount: 1.2, currency: 'USD' }, samples: 19 },
-        { key: 'large', first_pass_rate: 0.6, attempts_per_change: 2.4, cost_per_merge: { amount: 3.1, currency: 'USD' }, samples: 4 },
+      by_role: [row('implement', 0.74, 1.6, 0.9, 41), row('review', 0.8, 1.1, 0.2, 39)],
+      by_brief: [row('implement 3f2a9c01b7de', 0.74, 1.6, 1.12, 41), row('implement 9b10e4d2a6c3', 0.66, 1.9, 1.4, 63)],
+      by_profile: [row('small', 0.85, 1.2, 0.4, 18), row('standard', 0.72, 1.7, 1.2, 19), { ...row('large', 0.6, 2.4, 3.1, 4), cost_at_least: true }],
+      inputs: [
+        { role: 'implement', name: 'brief.md', given: 24, opened: 22, unused: false },
+        { role: 'implement', name: 'findings.json', given: 24, opened: 0, unused: true },
       ],
     };
   }),
@@ -240,13 +239,19 @@ export const advanced: HandlerGroup = [
   route('GET /tickets/{id}/diff', (r, k) => {
     const ticket = k.state.tickets.find((t) => t.id === r.params['id']);
     if (ticket === undefined) return fail(404, 'not_found', 'There is no such ticket.');
-    if (ticket.attempts.length === 0) return { ticket: ticket.id, commit: null, files: [] };
+    // the files the Activity line of the change names, when there is one
+    const change = k.state.activity.map((l) => (l.ticket === ticket.id ? l.detail : null)).find((d) => d?.kind === 'change');
+    if (change?.kind === 'change') {
+      return { ticket: ticket.id, commit: ticket.merged_commit, left_out: 0, files: change.files.map((f) => ({ ...f, cut: false, patch: `@@ -1 +1 @@\n-the old line of ${f.path}\n+the new line of ${f.path}\n` })) };
+    }
+    if (ticket.attempts.length === 0) return { ticket: ticket.id, commit: null, files: [], left_out: 0 };
     return {
       ticket: ticket.id,
       commit: ticket.merged_commit,
+      left_out: 0,
       files: [
-        { path: 'src/header.css', added: 6, removed: 2, patch: '@@ -10,4 +10,8 @@\n-  color: #333;\n-  background: #fff;\n+  color: var(--ink);\n+  background: var(--paper);\n+  border-bottom: 1px solid var(--rule);\n' },
-        { path: 'src/header.html', added: 1, removed: 1, patch: '@@ -3,1 +3,1 @@\n-<header class="top">\n+<header class="top top--warm">\n' },
+        { path: 'src/header.css', added: 6, removed: 2, cut: false, patch: '@@ -10,4 +10,8 @@\n-  color: #333;\n-  background: #fff;\n+  color: var(--ink);\n+  background: var(--paper);\n+  border-bottom: 1px solid var(--rule);\n' },
+        { path: 'src/header.html', added: 1, removed: 1, cut: false, patch: '@@ -3,1 +3,1 @@\n-<header class="top">\n+<header class="top top--warm">\n' },
       ],
     };
   }),
@@ -254,17 +259,17 @@ export const advanced: HandlerGroup = [
     const run = k.state.runs.find((x) => x.id === r.params['id']);
     if (run === undefined) return fail(404, 'not_found', 'There is no such run.');
     const first = run.steps[0];
-    if (first === undefined || first.attempts.length === 0) return { run: run.id, artifacts: [] };
-    return { run: run.id, artifacts: [{ step: first.id, name: 'test-report.txt', hash: 'sha256:9f2c41', size_bytes: 2048 }, { step: first.id, name: 'change.patch', hash: 'sha256:51ab07', size_bytes: 10240 }] };
+    if (first === undefined || first.attempts.length === 0) return { run: run.id, artifacts: [], left_out: 0 };
+    return { run: run.id, left_out: 0, artifacts: [{ step: first.id, name: 'test-report.txt', hash: 'sha256:9f2c41', size_bytes: 2048 }, { step: first.id, name: 'change.patch', hash: 'sha256:51ab07', size_bytes: 10240 }] };
   }),
   route('GET /heartbeat', (_r, k) => ({
     last_tick_at: iso(k.state, 0),
     tick_seconds: 5,
     phases: [
-      { name: 'read the store', last_ms: 4, state: 'ok', last_at: iso(k.state, 0) },
-      { name: 'lease steps to workers', last_ms: 12, state: 'ok', last_at: iso(k.state, 0) },
-      { name: 'check the clock for schedules', last_ms: 2, state: 'ok', last_at: iso(k.state, 0) },
-      { name: 'keep services running', last_ms: 380, state: 'slow', last_at: iso(k.state, 0) },
+      { name: 'Starting the regular check', last_ms: 4, state: 'ok', last_at: iso(k.state, 0) },
+      { name: 'Choosing what to start next', last_ms: 12, state: 'ok', last_at: iso(k.state, 0) },
+      { name: 'Ending work that ran out of time', last_ms: 2, state: 'ok', last_at: iso(k.state, 0) },
+      { name: 'Keeping services and timed jobs on schedule', last_ms: 380, state: 'slow', last_at: iso(k.state, 0) },
     ],
   })),
   route('GET /doctor', (_r, k) => {

@@ -26,6 +26,11 @@ if (found === null || typeof found !== "object" || Array.isArray(found)) {
   console.error("npm audit: the answer has no list of findings; the interface was not checked");
   process.exit(1);
 }
+// An audit of nothing (an empty lock file, the wrong folder) finds nothing.
+if (!(report.metadata?.dependencies?.total > 0)) {
+  console.error("npm audit: the answer covers no package; the interface was not checked");
+  process.exit(1);
+}
 const failing = new Map();
 for (const [name, v] of Object.entries(found)) {
   for (const via of v.via ?? []) {

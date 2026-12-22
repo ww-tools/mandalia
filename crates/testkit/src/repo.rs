@@ -87,6 +87,11 @@ impl Repo {
         sha
     }
 
+    /// The files of every commit ever made.
+    pub fn all_files(&self) -> impl Iterator<Item = &Files> {
+        self.commits.values().map(|c| &c.files)
+    }
+
     pub fn has(&self, sha: &CommitSha) -> bool {
         self.commits.contains_key(sha)
     }

@@ -5,29 +5,9 @@ mod common;
 
 use common::*;
 use config::*;
+use domain::time::Money;
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
-
-fn golden(name: &str, actual: &str) {
-    let path = format!("{}/golden/{name}", env!("CARGO_MANIFEST_DIR"));
-    if std::env::var("UPDATE_GOLDEN").is_ok() {
-        std::fs::write(&path, actual).unwrap();
-    }
-    let want = std::fs::read_to_string(&path)
-        .unwrap_or_else(|_| panic!("golden file {path} is missing; run once with UPDATE_GOLDEN=1"));
-    assert_eq!(
-        actual,
-        want.replace("\r\n", "\n"),
-        "golden file {name} differs; if the change is meant, run with UPDATE_GOLDEN=1"
-    );
-}
-
-fn set(path: &str, value: Value) -> Change {
-    Change::Set {
-        path: path.to_string(),
-        value,
-    }
-}
 
 #[test]
 fn the_spec_example_parses_clean() {
@@ -222,7 +202,7 @@ fn explain_is_generated_from_the_definitions() {
 fn a_credential_key_accepts_only_a_reference() {
     for (d, b) in all_keys().into_iter().filter(|(d, _)| d.ty == Ty::Secret) {
         let path = written_path(d, b);
-        let err = patch(EXAMPLE, &[set(&path, json!("sk-ant-realvalue-123"))]).unwrap_err();
+        let err = patch(EXAMPLE, &[set(&path, json!("sk-canary-ant-realvalue-123"))]).unwrap_err();
         assert_eq!(err.len(), 1, "{path}");
         assert_eq!(err[0].path, path);
         assert!(
@@ -275,7 +255,10 @@ fn patch_sets_keys_in_blocks_by_id_and_creates_what_is_missing() {
     .unwrap();
     let c = parse(&from_nothing);
     assert_eq!(c.problems, vec![]);
-    assert_eq!(c.config.budget.ticket_cost_ceiling.small, Money::units(4));
+    assert_eq!(
+        c.config.budget.ticket_cost_ceiling.small,
+        Money::from_units(4)
+    );
     assert_eq!(c.config.limits.max_parallel, 2);
 }
 

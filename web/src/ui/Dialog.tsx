@@ -11,7 +11,7 @@ interface DialogProps {
   actions?: ReactNode;
 }
 
-const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 /** A modal box. Focus moves in, Tab stays inside, Escape closes, and focus goes back where it came from. */
 export function Dialog({ title, onClose, children, actions }: DialogProps): React.JSX.Element {

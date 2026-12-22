@@ -6,10 +6,12 @@
 use crate::error::{Result, StoreError};
 use crate::store::Layout;
 use domain::types::BlobHash;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// A temporary file untouched for this long is no write in progress, whoever made it.
 const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
@@ -19,6 +21,8 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Debug)]
 pub struct Blobs {
     dir: PathBuf,
+    /// Files a read found damaged and nobody has been told of yet; shared by every copy.
+    damaged: Arc<Mutex<BTreeSet<BlobHash>>>,
 }
 
 /// What a scan of every blob found.
@@ -35,6 +39,7 @@ impl Blobs {
     pub(crate) fn new(layout: &Layout) -> Blobs {
         Blobs {
             dir: layout.blobs.clone(),
+            damaged: Arc::default(),
         }
     }
 
@@ -87,8 +92,23 @@ impl Blobs {
         if BlobHash::of(&bytes) == *hash {
             Ok(bytes)
         } else {
+            self.found().insert(hash.clone());
             Err(StoreError::BlobCorrupt(hash.clone()))
         }
+    }
+
+    /// The size of a blob in bytes; `None` when there is none.
+    pub fn size(&self, hash: &BlobHash) -> Option<u64> {
+        std::fs::metadata(self.path_of(hash)).ok().map(|m| m.len())
+    }
+
+    fn found(&self) -> MutexGuard<'_, BTreeSet<BlobHash>> {
+        self.damaged.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The files found damaged since this was last asked, by any read or scan.
+    pub fn take_damaged(&self) -> Vec<BlobHash> {
+        std::mem::take(&mut *self.found()).into_iter().collect()
     }
 
     pub fn has(&self, hash: &BlobHash) -> bool {

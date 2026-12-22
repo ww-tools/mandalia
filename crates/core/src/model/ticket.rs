@@ -107,6 +107,8 @@ impl KindName {
 pub struct ParkInfo {
     pub why: String,
     pub tried: Vec<String>,
+    /// What the troubleshooter asks, with its choices, when it was the one that parked it.
+    pub question: Option<crate::output::Question>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +132,8 @@ pub struct Ticket {
     /// Environment-repair tickets rank above their priority peers.
     pub repair: bool,
     pub cost: Money,
+    /// Attempts whose cost nobody said: while there is one, `cost` reads "at least".
+    pub cost_unknown: u32,
     /// The cost when a person last restarted it: the ceiling counts from here.
     pub cost_at_restart: Money,
     pub run: Option<RunId>,
@@ -144,6 +148,8 @@ pub struct Ticket {
     pub children: Vec<TicketId>,
     /// What the next `implement` must fix: the findings of the last failed verify or review.
     pub rework: Vec<Finding>,
+    /// The blocking findings of every review round, kept for the evaluation case.
+    pub review_history: Vec<Finding>,
     /// The blocking findings of the last review, handed to the next one to check first.
     pub review_findings: Vec<Finding>,
     /// How each criterion stood after the last passing `verify`, for the reviewer.
@@ -154,6 +160,14 @@ pub struct Ticket {
 }
 
 impl Ticket {
+    /// The cost in words: "at least" when part of it was never said.
+    pub(crate) fn spent(&self) -> String {
+        match self.cost_unknown {
+            0 => self.cost.to_string(),
+            _ => format!("at least {}", self.cost),
+        }
+    }
+
     /// A new open ticket with every optional part empty.
     pub fn new(
         id: TicketId,
@@ -182,6 +196,7 @@ impl Ticket {
             plain_summary: String::new(),
             repair: false,
             cost: Money::ZERO,
+            cost_unknown: 0,
             cost_at_restart: Money::ZERO,
             run: None,
             merged_commit: None,
@@ -191,6 +206,7 @@ impl Ticket {
             diagnoses: 0,
             children: Vec::new(),
             rework: Vec::new(),
+            review_history: Vec::new(),
             review_findings: Vec::new(),
             criteria_results: Vec::new(),
             created,

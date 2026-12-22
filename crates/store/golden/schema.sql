@@ -47,6 +47,33 @@ CREATE TABLE counters (
   value INTEGER NOT NULL
 ) STRICT;
 
+-- table credential_checks
+CREATE TABLE credential_checks (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  schema INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  refused INTEGER
+) STRICT;
+
+-- table credentials
+CREATE TABLE credentials (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  schema INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  subject TEXT
+) STRICT;
+
+-- table drafts
+CREATE TABLE drafts (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  schema INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  project TEXT
+) STRICT;
+
 -- table eval_cases
 CREATE TABLE eval_cases (
   seq INTEGER PRIMARY KEY,
@@ -127,6 +154,15 @@ CREATE TABLE meta (
   id TEXT NOT NULL UNIQUE,
   schema INTEGER NOT NULL,
   body TEXT NOT NULL
+) STRICT;
+
+-- table onboardings
+CREATE TABLE onboardings (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  schema INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  project TEXT
 ) STRICT;
 
 -- table outbox
@@ -226,12 +262,13 @@ CREATE TABLE spend_log (
   ticket TEXT,
   account TEXT,
   profile TEXT,
-  brief_version INTEGER,
+  brief TEXT,
   step_kind TEXT,
   outcome TEXT,
   cost INTEGER NOT NULL,
   tokens_in INTEGER NOT NULL,
-  tokens_out INTEGER NOT NULL
+  tokens_out INTEGER NOT NULL,
+  cost_known INTEGER NOT NULL
 ) STRICT;
 
 -- table steps
@@ -243,6 +280,15 @@ CREATE TABLE steps (
   run TEXT,
   state TEXT,
   name TEXT
+) STRICT;
+
+-- table terms_accepted
+CREATE TABLE terms_accepted (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  schema INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  option TEXT
 ) STRICT;
 
 -- table tickets

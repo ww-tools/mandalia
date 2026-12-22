@@ -14,6 +14,7 @@
 
 use super::Handled;
 use crate::command::Reply;
+use crate::model::draft::DraftState;
 use crate::model::effect::{EffectKind, EffectState};
 use crate::model::event::{Actor, EventKind};
 use crate::state::{EntityRef, State};
@@ -94,7 +95,7 @@ fn old_verdicts(state: &State, need: &Needed, now: Time) -> Vec<EntityRef> {
         .iter()
         .filter(|v| !young(v.at, now, span))
         .filter(|v| !need.trees.contains(&v.tree) && !need.patches.contains(&v.patch_id))
-        .map(|v| EntityRef::Verdict(v.tree.clone(), v.patch_id.clone()))
+        .map(|v| EntityRef::Verdict(v.tree.clone(), v.patch_id.clone(), v.ticket.clone()))
         .collect()
 }
 
@@ -120,19 +121,40 @@ fn old_eval_cases(state: &State, now: Time) -> Vec<EntityRef> {
         .collect()
 }
 
+/// How long a draft that was started or dropped is kept, and any other one.
+const OVER_DRAFTS: Span = Span::from_hours(7 * 24);
+const OTHER_DRAFTS: Span = Span::from_hours(30 * 24);
+
+/// A draft still being worked on is kept however old.
+fn old_drafts(state: &State, now: Time) -> Vec<EntityRef> {
+    state
+        .drafts()
+        .values()
+        .filter(|d| !d.is_drafting())
+        .filter(|d| {
+            let over = matches!(d.state, DraftState::Started { .. } | DraftState::Dropped);
+            let span = if over { OVER_DRAFTS } else { OTHER_DRAFTS };
+            !young(d.changed_at, now, span)
+        })
+        .map(|d| EntityRef::Draft(d.id))
+        .collect()
+}
+
 pub(super) fn prune(state: &mut State, now: Time) -> Handled {
     let need = needed(state);
     let spend = old_spend(state, now);
     let verdicts = old_verdicts(state, &need, now);
     let gate_results = old_gate_results(state, &need, now);
     let eval_cases = old_eval_cases(state, now);
+    let drafts = old_drafts(state, now);
     let counts = json!({
+        "drafts": drafts.len(),
         "spend": spend.len(),
         "verdicts": verdicts.len(),
         "gate_results": gate_results.len(),
         "eval_cases": eval_cases.len(),
     });
-    let all: Vec<EntityRef> = [spend, verdicts, gate_results, eval_cases].concat();
+    let all: Vec<EntityRef> = [spend, verdicts, gate_results, eval_cases, drafts].concat();
     if all.is_empty() {
         return Ok(Reply::Done);
     }

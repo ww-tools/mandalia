@@ -5,7 +5,7 @@
 
 use crate::runner::{Act, Rule, StepKind};
 use crate::universe::lock;
-use crate::world::{World, WorldOptions, gated_manifest};
+use crate::world::{World, WorldOptions, gated_manifest, roomy};
 use domain::command::{AgentEnd, AgentReport, Command, Reply, Report};
 use domain::manifest::Manifest;
 use domain::model::attempt::{EnvDetail, Outcome, WorkDetail};
@@ -15,13 +15,6 @@ use domain::output::{AgentClaim, AgentOutput, ImplementOutput, Question};
 use domain::policy::Policy;
 use domain::time::{Money, Span};
 use domain::types::TicketId;
-
-fn roomy() -> Policy {
-    let mut policy = Policy::default();
-    policy.limits.per_project = 8;
-    policy.limits.max_parallel = 8;
-    policy
-}
 
 fn world_with(seed: u64, policy: Policy, capacity: u32) -> World {
     World::with(
@@ -154,6 +147,19 @@ fn r03_a_ready_ticket_held_with_no_reason_makes_a_stall_incident_within_three_ti
     assert!(world.claim().is_empty(), "the stuck ticket really is held");
 }
 
+/// enforces: R3 L3
+/// Work that is taken just after each tick is moving, though every tick finds a new step ready.
+#[test]
+fn r03_a_step_ready_at_every_tick_and_taken_each_time_is_no_stall() {
+    let mut world = World::new(133);
+    let project = world.gated_project("app", "APP");
+    let ticket = world.ticket(&project, "one step after another");
+    world.until(60, "merged", |w| {
+        w.ticket_state(&ticket) == TicketState::Done
+    });
+    assert_eq!(world.incidents_named("stall"), 0);
+}
+
 // ------------------------------------------------------------------------------------- R4
 
 /// enforces: R4
@@ -199,7 +205,8 @@ fn waiting_report(question: bool) -> Report {
         text: "which database?".to_string(),
         options: vec!["sqlite".to_string(), "postgres".to_string()],
         recommended: 0,
-        reversible: true,
+        reversible: false,
+        effects: Vec::new(),
     };
     Report::Agent(Box::new(AgentReport {
         end: AgentEnd::Finished,
@@ -217,8 +224,11 @@ fn waiting_report(question: bool) -> Report {
         tokens_in: 0,
         tokens_out: 0,
         inputs_opened: Vec::new(),
+        inputs_offered: Vec::new(),
+        notes_cut: false,
         files: Vec::new(),
         usage: Vec::new(),
+        cost_known: true,
     }))
 }
 
@@ -267,10 +277,11 @@ fn r06_a_change_that_always_fails_review_parks_at_the_cap_with_its_cost_under_th
             Act::Findings(vec![domain::output::Finding {
                 kind: domain::output::FindingKind::Defect,
                 blocking: true,
-                file: None,
-                line: None,
+                file: Some("src/a.rs".to_string()),
+                line: Some(1),
                 claim: "it breaks".to_string(),
                 evidence: "cargo test: 1 failed".to_string(),
+                class: None,
             }]),
         )
         .for_ticket(&ticket),

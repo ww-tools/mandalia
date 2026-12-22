@@ -38,7 +38,7 @@ runtime = "claude-code"
 provider = "anthropic"
 auth = "api_key"
 api_key = "secret:runtime.main.api_key"
-credentials = "secret:runtime.main.login"
+parallel = 2
 
 [[runtime_account]]
 id = "scripted"
@@ -107,6 +107,9 @@ require_approval_for = ["schema", "module_api"]
 every_hours = 6
 keep = 14
 verify_restore = "weekly"
+
+[questions]
+default_after_hours = 24             # 0 = a question always waits for you
 
 [modules]
 enabled = []                       # module ids; empty means kernel only

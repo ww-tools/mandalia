@@ -4,7 +4,7 @@
 //! not yet applied), it runs again, kills the engine there, starts it again on the same
 //! folder, and must come to the same end. A second sweep kills the engine after each step of
 //! the world, at any point of the run.
-//! enforces: M3 INV7 INV8
+//! enforces: M3 INV7 INV8 L5
 
 use crate::world::{CrashPlan, Outcome, World};
 use domain::command::Command;

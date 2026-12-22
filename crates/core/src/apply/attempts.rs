@@ -1,22 +1,22 @@
 //! Runners, leases and attempts: register, claim, heartbeat, and the one way an attempt
 //! ends (spec 03 section 6; spec 04 section 3).
 
-use super::{Handled, budget, refuse, scheduling, work};
-use crate::command::{AgentEnd, Assignment, NewRunner, RefusalCode, Reply, Report};
+use super::{Handled, budget, refuse, scheduling, telemetry, work};
+use crate::brief::brief_of;
+use crate::command::{AgentEnd, AgentReport, Assignment, NewRunner, RefusalCode, Reply, Report};
 use crate::model::account::SpendRow;
-use crate::model::attempt::{Attempt, BlockedDetail, Markers, NewAttempt, Outcome, WorkDetail};
+use crate::model::attempt::{
+    Attempt, AttemptState, BlockedDetail, Markers, NewAttempt, Outcome, WorkDetail,
+};
 use crate::model::event::{Actor, EventKind};
 use crate::model::infra::{IncidentKind, Runner};
 use crate::model::run::{Executor, StepState};
-use crate::model::ticket::{TicketKind, TicketState};
+use crate::model::ticket::{Ticket, TicketKind, TicketState};
 use crate::pipeline::{self, Facts};
 use crate::state::State;
 use crate::time::{Money, Time};
-use crate::types::{AttemptId, RunnerId, StepId, TicketId};
+use crate::types::{AttemptId, Profile, RunnerId, StepId, TicketId};
 use serde_json::json;
-
-/// The version of the brief templates assignments carry, for the spend ledger.
-const BRIEF_VERSION: u32 = 1;
 
 /// The most steps one claim leases (or ends as unbuildable).
 const CLAIM_LIMIT: usize = 64;
@@ -33,6 +33,7 @@ pub(super) fn register(state: &mut State, new: NewRunner, now: Time) -> Handled 
         labels: new.labels,
         capacity: new.capacity,
         modes: new.modes,
+        holds_credentials: new.holds_credentials,
         last_seen: now,
     };
     state.put_runner(new.id.clone(), runner);
@@ -61,11 +62,19 @@ pub(super) fn claim(state: &mut State, runner: &RunnerId, now: Time) -> Handled 
             break;
         };
         match lease_attempt(state, runner, &step, now) {
-            Ok(assignment) => assignments.push(assignment),
+            Ok(assignment) => {
+                // Something was dispatched: the ticks without a dispatch start again (L3).
+                state.meta_mut().stall_streak = 0;
+                assignments.push(assignment);
+            }
             // A step that cannot be built into work would head the queue for ever: it ends
             // here, with an incident, and the claim goes on to the next one (L3).
             Err(refusal) => fail_unbuildable(state, &step, &refusal.message, now),
         }
+    }
+    // Something was dispatched: the stall check counts ticks in which nothing was (L3).
+    if !assignments.is_empty() {
+        state.meta_mut().stall_streak = 0;
     }
     Ok(Reply::Assignments(assignments))
 }
@@ -142,7 +151,11 @@ pub(crate) fn lease_attempt(
         runner: runner.clone(),
         account: settings.as_ref().map(|(account, _)| account.clone()),
         profile: settings.as_ref().map(|(_, profile)| *profile),
-        brief_version: BRIEF_VERSION,
+        role: built.agent.as_ref().map(|(role, _)| *role),
+        brief: built
+            .agent
+            .as_ref()
+            .map_or_else(String::new, |(role, _)| brief_of(*role)),
         kernel_version: env!("CARGO_PKG_VERSION").to_string(),
         now,
         lease_ttl: state.policy().timeouts.lease_ttl,
@@ -198,13 +211,8 @@ pub(super) fn heartbeat(
     };
     r.last_seen = now;
     let until = now.plus(state.policy().timeouts.lease_ttl);
-    let mut stop = Vec::new();
     for id in running {
-        let wanted = state
-            .attempt(id)
-            .is_some_and(|a| &a.runner == runner && a.is_live() && !a.cancel);
-        if !wanted {
-            stop.push(*id);
+        if !wanted(state, runner, id) {
             continue;
         }
         if let Some(a) = state.attempt_mut(id) {
@@ -228,7 +236,32 @@ pub(super) fn heartbeat(
             let _ = a.observe(*markers, now);
         }
     }
+    // The ceiling holds at any time, not only when an attempt ends.
+    for (id, _) in progress {
+        let Some(ticket) = state
+            .attempt(id)
+            .filter(|a| &a.runner == runner && a.is_live())
+            .and_then(|a| a.ticket.clone())
+        else {
+            continue;
+        };
+        if over_cost_ceiling(state, &ticket) {
+            park_over_ceiling(state, &ticket, now);
+        }
+    }
+    let stop = running
+        .iter()
+        .filter(|id| !wanted(state, runner, id))
+        .copied()
+        .collect();
     Ok(Reply::Cancellations(stop))
+}
+
+/// True while the runner holds the attempt and the kernel wants it to go on.
+fn wanted(state: &State, runner: &RunnerId, id: &AttemptId) -> bool {
+    state
+        .attempt(id)
+        .is_some_and(|a| &a.runner == runner && a.is_live() && !a.cancel)
 }
 
 /// Ends an attempt and records everything that is the same for every outcome: its cost, its
@@ -244,15 +277,23 @@ fn record_finish(
     let Some(attempt) = state.attempt_mut(id) else {
         return false;
     };
+    let ran = matches!(attempt.state, AttemptState::Running(_));
+    // Read before the end: a finished attempt shows nothing any more.
+    let seen = attempt.seen();
     if attempt.finish(now, outcome).is_err() {
         return false;
     }
+    // Without the agent's report it is charged what was seen.
+    attempt.cost = seen.cost.max(Money::ZERO);
+    attempt.tokens_in = seen.tokens_in;
+    attempt.tokens_out = seen.tokens_out;
+    // A step that never ran cost nothing; one that ran without saying is not known.
+    attempt.cost_known = !(ran && attempt.role.is_some()) || seen.cost_known;
     let mut readings = Vec::new();
     if let Some(Report::Agent(agent)) = report {
-        attempt.cost = agent.cost;
-        attempt.tokens_in = agent.tokens_in;
-        attempt.tokens_out = agent.tokens_out;
-        attempt.inputs_opened = agent.inputs_opened.clone();
+        bill(attempt, agent);
+        attempt.inputs_opened = agent.inputs_opened.iter().map(|n| in_name(n)).collect();
+        attempt.inputs_offered = agent.inputs_offered.clone();
         readings = agent.usage.clone();
     }
     let row_source = attempt.clone();
@@ -267,18 +308,20 @@ fn record_finish(
         step_kind,
         profile: row_source.profile,
         account: row_source.account.clone(),
-        brief_version: row_source.brief_version,
+        brief: row_source.brief.clone(),
         cost: row_source.cost,
         tokens_in: row_source.tokens_in,
         tokens_out: row_source.tokens_out,
+        cost_known: row_source.cost_known,
         outcome: outcome.class(),
         at: now,
     });
     if let Some(t) = row_source.ticket.as_ref().and_then(|t| state.ticket_mut(t)) {
         t.cost = t.cost.plus(row_source.cost);
+        t.cost_unknown += u32::from(!row_source.cost_known);
     }
     for reading in readings {
-        budget::store_reading(state, reading, now);
+        budget::store_reading(state, reading, now, now);
     }
     state.emit(
         &format!("attempt/{id}"),
@@ -287,7 +330,94 @@ fn record_finish(
         Actor::Attempt(*id),
         now,
     );
+    telemetry::unopened(state, &row_source, now);
     true
+}
+
+/// A file under `/in` by its name alone, however the runtime spelled the path.
+fn in_name(path: &str) -> String {
+    path.strip_prefix("/in/").unwrap_or(path).to_string()
+}
+
+/// Takes the agent's own figures. When it could not say its cost, what was seen stands
+/// where it is more.
+fn bill(attempt: &mut Attempt, agent: &AgentReport) {
+    let cost = agent.cost.max(Money::ZERO);
+    if agent.cost_known {
+        attempt.cost = cost;
+        attempt.tokens_in = agent.tokens_in;
+        attempt.tokens_out = agent.tokens_out;
+    } else {
+        attempt.cost = attempt.cost.max(cost);
+        attempt.tokens_in = attempt.tokens_in.max(agent.tokens_in);
+        attempt.tokens_out = attempt.tokens_out.max(agent.tokens_out);
+    }
+    attempt.cost_known = agent.cost_known;
+    attempt.billed = true;
+}
+
+/// A report for an attempt that has ended changes its spend and what is known of its
+/// account's use, and nothing else; only the first one does. The ceiling and the holds still
+/// apply to what it adds. False when there was nothing to take.
+pub(super) fn late_spend(
+    state: &mut State,
+    id: &AttemptId,
+    agent: &AgentReport,
+    now: Time,
+) -> bool {
+    let Some(before) = state.attempt(id).cloned() else {
+        return false;
+    };
+    if before.billed || before.account.is_none() {
+        return false;
+    }
+    let Some(attempt) = state.attempt_mut(id) else {
+        return false;
+    };
+    bill(attempt, agent);
+    let after = attempt.clone();
+    late_usage(state, &after, agent, now);
+    if let Some(row) = state.spend_mut(id) {
+        row.cost = after.cost;
+        row.tokens_in = after.tokens_in;
+        row.tokens_out = after.tokens_out;
+        row.cost_known = after.cost_known;
+    }
+    if let Some(t) = after.ticket.as_ref().and_then(|t| state.ticket_mut(t)) {
+        t.cost = t.cost.minus(before.cost).plus(after.cost);
+        if after.before_restart {
+            t.cost_at_restart = t.cost_at_restart.plus(after.cost).minus(before.cost);
+        }
+        t.cost_unknown = t.cost_unknown.saturating_sub(u32::from(!before.cost_known))
+            + u32::from(!after.cost_known);
+    }
+    if let Some(ticket) = &after.ticket
+        && over_cost_ceiling(state, ticket)
+    {
+        park_over_ceiling(state, ticket, now);
+    }
+    true
+}
+
+/// The readings and the limit a late report carries hold the account as a timely one's do.
+/// They were taken no later than the attempt ended, so they replace only what is older.
+fn late_usage(state: &mut State, attempt: &Attempt, agent: &AgentReport, now: Time) {
+    let AttemptState::Finished(ended) = attempt.state else {
+        return;
+    };
+    for reading in agent.usage.clone() {
+        budget::store_reading(state, reading, ended.at, now);
+    }
+    // A limit that has reset meanwhile holds nothing; one that names no time is as old as
+    // the attempt.
+    if let AgentEnd::UsageLimited { resets } = agent.end
+        && let Some(account) = &attempt.account
+    {
+        let until = resets.unwrap_or_else(|| ended.at.plus(state.policy().timeouts.incident_wait));
+        if until > now {
+            budget::hold_until_reset(state, account, Some(until), now);
+        }
+    }
 }
 
 /// The one way an attempt ends with a decided outcome: record it, count it against the
@@ -307,7 +437,31 @@ pub(crate) fn finish_attempt(
     };
     let step_id = attempt.step;
     // A refused result is handed back once, and that attempt is not counted (spec 12 section 2).
-    let hand_back = refused_first_time(state, &step_id, &outcome, report.as_ref());
+    if let Some(Report::Agent(agent)) = &report
+        && agent.notes_cut
+    {
+        let about = match &attempt.ticket {
+            Some(t) => format!("ticket/{t}"),
+            None => format!("run/{}", attempt.run),
+        };
+        state.emit(
+            &about,
+            EventKind::BriefNotesCut,
+            json!({ "warning": "The project notes are longer than 2 KiB. The agent was given only their start." }),
+            Actor::Kernel,
+            now,
+        );
+    }
+    let refused = refusal(state, &step_id, &outcome, report.as_ref());
+    // Kept on every refused attempt: the history and a replacement step are told its own.
+    if let (Some(reasons), Some(attempt)) = (&refused, state.attempt_mut(id)) {
+        attempt.refused = reasons.clone();
+    }
+    let hand_back = refused.filter(|_| {
+        state
+            .step(&step_id)
+            .is_some_and(|s| s.handed_back.is_empty())
+    });
     if let (Some(ticket), None) = (&attempt.ticket, &hand_back) {
         state.count_outcome(ticket, &outcome);
     }
@@ -319,19 +473,13 @@ pub(crate) fn finish_attempt(
     if let Some(ticket) = &attempt.ticket
         && over_cost_ceiling(state, ticket)
     {
-        super::park_ticket(
-            state,
-            ticket,
-            "the ticket reached its cost ceiling",
-            vec![format!(
-                "spent {}",
-                state.ticket(ticket).map(|t| t.cost).unwrap_or(Money::ZERO)
-            )],
-            now,
-        );
+        park_over_ceiling(state, ticket, now);
         return;
     }
     if let Some(reasons) = hand_back {
+        if let Some(a) = state.attempt_mut(id) {
+            a.handed_back = true;
+        }
         if let Some(step) = state.step_mut(&step_id) {
             step.handed_back = reasons;
         }
@@ -340,8 +488,8 @@ pub(crate) fn finish_attempt(
     pipeline::advance(state, &step_id, &outcome, &Facts::of(*id, report), now);
 }
 
-/// The reasons a finished agent run was refused, when this is the first refusal of its step.
-fn refused_first_time(
+/// The reasons a finished agent run was refused; `None` when it was not.
+fn refusal(
     state: &State,
     step_id: &StepId,
     outcome: &Outcome,
@@ -352,11 +500,45 @@ fn refused_first_time(
         return None;
     };
     let step = state.step(step_id)?;
-    if agent.end != AgentEnd::Finished || !step.handed_back.is_empty() {
+    if agent.end != AgentEnd::Finished {
         return None;
     }
     let reasons = super::reports::refusal_reasons(state, step, agent);
     (!reasons.is_empty()).then_some(reasons)
+}
+
+fn park_over_ceiling(state: &mut State, ticket: &TicketId, now: Time) {
+    // Parking ends the live attempts, which are then charged what was seen of them.
+    super::park_ticket(
+        state,
+        ticket,
+        "the ticket reached its cost ceiling",
+        Vec::new(),
+        now,
+    );
+    let spent = state.ticket(ticket).map(|t| format!("spent {}", t.spent()));
+    if let Some(park) = state.ticket_mut(ticket).and_then(|t| t.park.as_mut()) {
+        park.tried.extend(spent);
+    }
+}
+
+/// What the ticket has spent since its last restart, the running attempts included.
+fn spent_so_far(state: &State, ticket: &Ticket) -> Money {
+    let running = state
+        .attempts()
+        .values()
+        .filter(|a| a.ticket.as_ref() == Some(&ticket.id))
+        .fold(Money::ZERO, |sum, a| sum.plus(a.seen().cost));
+    ticket.cost.minus(ticket.cost_at_restart).plus(running)
+}
+
+/// What an attempt may still spend: what is left of its ticket's ceiling.
+pub(super) fn cost_cap(state: &State, ticket: Option<&TicketId>, profile: Profile) -> Money {
+    let Some(t) = ticket.and_then(|t| state.ticket(t)) else {
+        return state.policy().ceiling(profile);
+    };
+    let ceiling = state.policy().ceiling(t.plan_profile.unwrap_or(t.profile));
+    ceiling.minus(spent_so_far(state, t)).max(Money::ZERO)
 }
 
 fn over_cost_ceiling(state: &State, ticket: &TicketId) -> bool {
@@ -367,7 +549,7 @@ fn over_cost_ceiling(state: &State, ticket: &TicketId) -> bool {
         && t.state == TicketState::Active;
     active
         && crate::escalation::over_ceiling(
-            t.cost.minus(t.cost_at_restart),
+            spent_so_far(state, t),
             t.plan_profile.unwrap_or(t.profile),
             state.policy(),
         )
@@ -405,6 +587,7 @@ pub(crate) fn is_kernel_side(executor: Executor) -> bool {
         | Executor::Command
         | Executor::Gates
         | Executor::Review
-        | Executor::Merge => false,
+        | Executor::Merge
+        | Executor::Probe => false,
     }
 }

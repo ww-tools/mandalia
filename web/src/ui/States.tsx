@@ -31,7 +31,7 @@ type FixHandlers = Partial<Record<FixAction, () => void>>;
 interface ErrorStateProps {
   /** An ApiRequestError, or anything thrown: unknown things are shown as "unexpected". */
   error: unknown;
-  /** The fix for `retry` and `reload` when no specific handler is given. */
+  /** The fix for `retry` and `reload` when no specific handler is given, and the way on where the fix has no button here. */
   onRetry?: () => void;
   handlers?: FixHandlers;
 }
@@ -50,10 +50,16 @@ export function ErrorState({ error, onRetry, handlers = {} }: ErrorStateProps): 
     <section className="ui-error" role="alert">
       <h2 className="ui-error__happened">{view.happened}</h2>
       <p className="ui-error__means">{view.means}</p>
-      {view.fix !== null && onFix !== undefined && (
+      {view.fix !== null && onFix !== undefined ? (
         <Button variant="main" onClick={onFix}>
           {view.fix.label}
         </Button>
+      ) : (
+        onRetry !== undefined && (
+          <Button variant="main" onClick={onRetry}>
+            {t('ui.try_again')}
+          </Button>
+        )
       )}
       {api.message !== '' && (
         <details className="ui-error__details">

@@ -107,6 +107,10 @@ eval_cases_days = 365
 [modules]
 enabled = []
 
+# What happens to a question you have not answered.
+[questions]
+default_after_hours = 24
+
 # How long to wait before a silent step is stopped and a finished work folder is cleared.
 [timeouts]
 agent_silence_seconds = 600

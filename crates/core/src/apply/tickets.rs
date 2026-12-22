@@ -13,6 +13,7 @@ use crate::model::ticket::{
 use crate::model::wait::{OnTimeout, WaitSubject};
 use crate::output::{Criterion, Discovered, Question, WorkKind};
 use crate::state::State;
+use crate::time::Span;
 use crate::time::Time;
 use crate::types::{ProjectId, TicketId};
 use serde_json::json;
@@ -67,7 +68,7 @@ pub(crate) fn create_ticket(
     new: NewTicket,
     now: Time,
 ) -> Result<Created, crate::command::Refusal> {
-    if state.project(&new.project).is_none() {
+    if state.active_project(&new.project).is_none() {
         return refuse(
             RefusalCode::UnknownProject,
             format!("no project {}", new.project),
@@ -118,8 +119,16 @@ pub(crate) fn create_ticket(
         );
     }
     let kind = kind_of(&new.kind);
-    let fingerprint =
-        crate::model::ticket::ticket_fingerprint(&new.title, &new.project, kind.name());
+    // The same words with other choices, or with no way back, are another question: an
+    // answer, or a default, given to the one must never serve the other.
+    let asked = match &kind {
+        TicketKind::Question(q) => {
+            let choices = q.options.join(" | ");
+            format!("{} | {choices} | {}", new.title, q.reversible)
+        }
+        TicketKind::Change | TicketKind::Task { .. } | TicketKind::Todo => new.title.clone(),
+    };
+    let fingerprint = crate::model::ticket::ticket_fingerprint(&asked, &new.project, kind.name());
     if let Some(existing) = find_duplicate(state, &new.project, &fingerprint, now) {
         state.emit(
             &format!("ticket/{existing}"),
@@ -143,6 +152,7 @@ pub(crate) fn create_ticket(
     };
     let human = matches!(kind, TicketKind::Question(_) | TicketKind::Todo);
     let mut ticket = Ticket::new(id.clone(), new.project, kind, &new.title, now);
+    ticket.fingerprint = fingerprint;
     ticket.body = new.body;
     ticket.criteria = new.criteria;
     ticket.priority = new.priority;
@@ -232,29 +242,52 @@ fn set_run_waiting(state: &mut State, ticket: &TicketId) {
     }
 }
 
-/// Files the questions an agent asked as tickets that block only the asking ticket.
+/// Files the questions an agent asked as tickets that block only the asking ticket. True
+/// when one was answered lately: the asker is given that answer and goes on.
 pub(crate) fn file_questions(
     state: &mut State,
     asker: &TicketId,
     questions: &[Question],
     now: Time,
-) {
+) -> bool {
     let Some(project) = state.ticket(asker).map(|t| t.project.clone()) else {
-        return;
+        return false;
     };
-    for q in questions.iter().filter(|q| q.is_well_formed()) {
+    let after = state.policy().question_default_after;
+    let mut reused = false;
+    for q in questions {
         let mut new = NewTicket::change(project.clone(), &q.text, Vec::new());
         new.kind = NewKind::Question {
             options: q.options.clone(),
             recommended: q.recommended,
-            deadline: None,
+            deadline: (q.reversible && after > Span::ZERO).then(|| now.plus(after)),
             reversible: q.reversible,
             asked_by: Some(asker.clone()),
         };
-        // A duplicate question is already being waited for.
         if let Ok(Created::Duplicate(existing)) = create_ticket(state, new, now) {
-            link_question(state, asker, &existing, now);
+            reused |= join_question(state, asker, &existing, now);
         }
+    }
+    reused
+}
+
+/// A question that was asked before. While it is open the asker waits for it too. Once it is
+/// answered the asker gets the answer, but only once: asking it again needs a person.
+fn join_question(state: &mut State, asker: &TicketId, question: &TicketId, now: Time) -> bool {
+    let Some(q) = state.ticket(question) else {
+        return false;
+    };
+    if !q.state.is_closed() {
+        link_question(state, asker, question, now);
+        return false;
+    }
+    let answered = matches!(&q.kind, TicketKind::Question(data) if data.answer.is_some());
+    match state.ticket_mut(asker) {
+        Some(t) if answered && !t.deps.contains(question) => {
+            t.deps.push(question.clone());
+            true
+        }
+        Some(_) | None => false,
     }
 }
 
@@ -435,6 +468,7 @@ pub(crate) fn park_ticket(
         ticket.title.clone(),
         ticket.body.clone(),
     );
+    let findings = ticket.review_history.clone();
     if let Some(run) = run {
         cancel_run(state, &run, now);
     }
@@ -445,6 +479,7 @@ pub(crate) fn park_ticket(
         t.park = Some(ParkInfo {
             why: why.to_string(),
             tried,
+            question: None,
         });
     }
     state.clear_waits(&WaitSubject::Ticket(id.clone()));
@@ -456,7 +491,7 @@ pub(crate) fn park_ticket(
         title,
         body,
         criteria,
-        findings: Vec::new(),
+        findings,
         outcome: EvalOutcome::Parked,
         at: now,
     });
@@ -569,6 +604,17 @@ pub(super) fn restart(
         }
     }
     state.reset_failures(id);
+    let before: Vec<_> = state
+        .attempts()
+        .values()
+        .filter(|a| a.ticket.as_ref() == Some(id))
+        .map(|a| a.id)
+        .collect();
+    for attempt in before {
+        if let Some(a) = state.attempt_mut(&attempt) {
+            a.before_restart = true;
+        }
+    }
     if let Some(t) = state.ticket_mut(id) {
         t.state = TicketState::Open;
         t.park = None;

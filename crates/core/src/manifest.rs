@@ -228,6 +228,11 @@ pub struct Manifest {
 }
 
 pub const SCHEMA: u32 = 1;
+/// The largest a manifest file may be, in bytes.
+pub const MANIFEST_MAX: u64 = 64 * 1024;
+/// How many warnings and problems of one file are kept, and how long each may be.
+const NOTES_KEPT: usize = 20;
+const NOTE_BYTES: usize = 300;
 const DEFAULT_GATE_MINUTES: i64 = 20;
 /// The longest a timeout or deadline may be written: 400 days, as long as any wait may last.
 const MAX_MINUTES: u64 = 400 * 24 * 60;
@@ -302,6 +307,59 @@ impl Manifest {
     pub fn config_hash(&self, id: &GateId) -> Option<ConfigHash> {
         self.gate(id).map(|gate| gate.config_hash(&self.env))
     }
+}
+
+/// What reading the manifest file of a project's `main` gave (`Command::ManifestRead`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManifestFound {
+    /// `main` has no such file.
+    Missing,
+    Read {
+        manifest: Box<Manifest>,
+        warnings: Vec<String>,
+    },
+    /// There is something in its place that cannot be used, and why, in plain words.
+    Unusable { problems: Vec<String> },
+}
+
+impl ManifestFound {
+    /// The content of the file, parsed here, once.
+    pub fn parse(content: &[u8]) -> ManifestFound {
+        let Ok(text) = std::str::from_utf8(content) else {
+            return ManifestFound::unusable("The file is not readable text.");
+        };
+        match Manifest::parse_with_warnings(text) {
+            Ok(parsed) => ManifestFound::Read {
+                manifest: Box::new(parsed.manifest),
+                warnings: notes(&parsed.warnings),
+            },
+            Err(problems) => ManifestFound::Unusable {
+                problems: notes(&problems),
+            },
+        }
+    }
+
+    pub fn unusable(why: &str) -> ManifestFound {
+        ManifestFound::Unusable {
+            problems: vec![why.to_string()],
+        }
+    }
+}
+
+fn notes(all: &[Problem]) -> Vec<String> {
+    all.iter()
+        .take(NOTES_KEPT)
+        .map(|problem| {
+            let mut text = problem.to_string();
+            let mut end = text.len().min(NOTE_BYTES);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+            text
+        })
+        .collect()
 }
 
 fn default_verify() -> VerifySettings {
@@ -871,7 +929,7 @@ fn read_pipelines(root: &mut Tbl<'_>, ctx: &mut Ctx) -> Vec<PipelineDef> {
     for mut t in root.tables(ctx, "pipeline") {
         let id = t.required(ctx, "id").and_then(|id| {
             if PipelineRef::is_reserved(&id) {
-                ctx.problem(&t.at("id"), "change and task are built in");
+                ctx.problem(&t.at("id"), "change, task and probe are built in");
                 return None;
             }
             ctx.id(&t.at("id"), PipelineId::parse(&id))

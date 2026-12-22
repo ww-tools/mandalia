@@ -5,6 +5,8 @@
 #   .\build.ps1 test     tests only
 param([ValidateSet('all', 'check', 'test')][string]$Mode = 'all')
 $repo = $PSScriptRoot -replace '\\', '/'
+# A missing program is not an error to PowerShell by itself, and would end in exit code 0.
+if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { Write-Host 'docker is not installed or not on the path'; exit 1 }
 
 docker build -q -t mandalia-toolchain "$PSScriptRoot\build"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

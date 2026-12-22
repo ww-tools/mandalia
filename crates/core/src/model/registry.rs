@@ -3,7 +3,7 @@
 
 use crate::output::{Criterion, Finding, FindingKind};
 use crate::time::{Span, Time};
-use crate::types::{CommitSha, Fingerprint, ProjectId, TestName, TicketId, TreeHash};
+use crate::types::{CommitSha, Fingerprint, ProjectId, TestName, TicketId};
 use serde::{Deserialize, Serialize};
 
 /// Sightings of one test failing intermittently on the base.
@@ -49,8 +49,12 @@ pub struct FindingClass {
     pub class: Fingerprint,
     pub kind: FindingKind,
     pub sightings: Vec<Time>,
-    /// The tree of the first sighting: the new check must fail on it.
-    pub first_tree: TreeHash,
+    /// The name the reviewer gave it, when it gave one.
+    pub slug: Option<String>,
+    /// The words of the first sighting.
+    pub claim: String,
+    /// The commit of the first sighting: the new check must fail on it.
+    pub first_commit: CommitSha,
     /// The "Add a check for <class>" ticket, filed once per class.
     pub ticket: Option<TicketId>,
     /// Set when that ticket closes: the reviewer is told not to report it.
@@ -62,14 +66,17 @@ impl FindingClass {
         project: ProjectId,
         class: Fingerprint,
         kind: FindingKind,
-        first_tree: TreeHash,
+        first: &Finding,
+        first_commit: CommitSha,
     ) -> FindingClass {
         FindingClass {
             project,
             class,
             kind,
             sightings: Vec::new(),
-            first_tree,
+            slug: first.class.clone(),
+            claim: first.claim.clone(),
+            first_commit,
             ticket: None,
             decided_by_tool: false,
         }
@@ -87,27 +94,54 @@ impl FindingClass {
     }
 }
 
-/// A finding's class: its kind plus a normalised description of the defect shape. Digits,
-/// quoted text and paths are dropped so two sightings of one shape agree.
+/// A finding's class: its kind plus the name the reviewer gave it, or without one its claim
+/// in a normal form.
 pub(crate) fn finding_class(finding: &Finding) -> Fingerprint {
-    let mut shape = String::new();
-    let mut quote: Option<char> = None;
-    for c in finding.claim.chars() {
-        match quote {
-            Some(q) if c == q => quote = None,
-            Some(_) => {}
-            None if c == '`' || c == '"' || c == '\'' => quote = Some(c),
-            None if c.is_ascii_digit() => {}
-            None if c.is_alphabetic() => shape.push(c.to_ascii_lowercase()),
-            None => shape.push(' '),
+    let shape = match &finding.class {
+        Some(slug) => format!("name {slug}"),
+        None => normalised(&finding.claim),
+    };
+    Fingerprint::of(format!("{:?}\n{shape}", finding.kind).as_bytes())
+}
+
+/// The words of a claim without digits, quoted text and paths, so that two sightings of one
+/// shape agree. An apostrophe inside a word opens no quote, and nor does a mark that has no
+/// partner.
+fn normalised(claim: &str) -> String {
+    let chars: Vec<char> = claim.chars().collect();
+    let in_word = |i: usize| chars.get(i).is_some_and(|c| c.is_alphanumeric());
+    let closes = |from: usize, q: char| {
+        (from..chars.len()).find(|&i| chars.get(i) == Some(&q) && !(q == '\'' && in_word(i + 1)))
+    };
+    let mut plain = String::new();
+    let mut at = 0;
+    while let Some(&c) = chars.get(at) {
+        let opens =
+            matches!(c, '`' | '"') || (c == '\'' && !at.checked_sub(1).is_some_and(in_word));
+        match opens.then(|| closes(at + 1, c)).flatten() {
+            Some(end) => {
+                plain.push(' ');
+                at = end;
+            }
+            None if c == '\'' => {}
+            None => plain.push(c),
         }
+        at += 1;
     }
-    let words: Vec<&str> = shape
+    let words: Vec<String> = plain
         .split_whitespace()
-        .filter(|w| !w.contains('/'))
+        .filter(|w| !w.contains(['/', '\\']))
+        .flat_map(|w| {
+            w.split(|c: char| !c.is_alphabetic())
+                .filter(|part| !part.is_empty())
+                .map(str::to_ascii_lowercase)
+        })
         .collect();
-    let text = format!("{:?}\n{}", finding.kind, words.join(" "));
-    Fingerprint::of(text.as_bytes())
+    if words.is_empty() {
+        // Nothing but names and numbers: they are all there is to tell two claims apart.
+        return format!("claim {claim}");
+    }
+    words.join(" ")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +178,7 @@ mod tests {
             line: None,
             claim: claim.into(),
             evidence: "e".into(),
+            class: None,
         }
     }
 
@@ -170,7 +205,8 @@ mod tests {
             ProjectId::parse("app").unwrap(),
             finding_class(&finding("x")),
             FindingKind::Defect,
-            TreeHash::parse(&"a".repeat(40)).unwrap(),
+            &finding("x"),
+            CommitSha::zero(),
         );
         let now = Time::EPOCH.plus(Span::from_days(100));
         c.sightings = vec![now.minus(Span::from_days(29))];
@@ -199,6 +235,29 @@ mod tests {
             finding_class(&finding("Unchecked call at line 1")),
             finding_class(&other_kind)
         );
+    }
+
+    #[test]
+    fn l24_an_apostrophe_and_a_path_do_not_make_or_break_a_class() {
+        let class = |claim: &str| finding_class(&finding(claim));
+        assert_ne!(class("It doesn't close"), class("It doesn't retry"));
+        assert_eq!(
+            class("src/a.rs leaks a handle"),
+            class("lib/b.rs leaks a handle")
+        );
+        assert_ne!(class("a ` alone, then one"), class("a ` alone, then two"));
+        let mut named = finding("one wording");
+        named.class = Some("leak".into());
+        let mut other = finding("another wording");
+        other.class = Some("leak".into());
+        assert_eq!(finding_class(&named), finding_class(&other));
+    }
+
+    #[test]
+    fn l24_claims_made_only_of_names_and_numbers_stay_apart() {
+        let class = |claim: &str| finding_class(&finding(claim));
+        assert_ne!(class("`open()`: 1"), class("`close()`: 2"));
+        assert_ne!(class("src/a.rs:3"), class("src/b.rs:9"));
     }
 
     #[test]

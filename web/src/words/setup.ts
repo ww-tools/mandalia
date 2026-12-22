@@ -189,6 +189,7 @@ export const setupWords = {
   'setup.forge.add': s('Add a code host'),
   'setup.accounts.name': s('{label} ({id})'),
   'setup.accounts.remove': s('Remove {id}'),
+  'setup.accounts.signed_in': s('Signed in with your subscription.'),
   'setup.accounts.missing': s('Its key is not stored. Remove it and add it again.'),
   'setup.accounts.fingerprint': s('Key fingerprint {fingerprint}.'),
   'setup.connect.no_options': s('This version has nothing to add here yet.'),

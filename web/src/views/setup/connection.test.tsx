@@ -3,9 +3,8 @@
 // to the same page. Section 9: a closed window.
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { renderSetup } from './test-harness.tsx';
+import { renderSetup, h1 } from './test-harness.tsx';
 
-const h1 = (name: string | RegExp): Promise<HTMLElement> => screen.findByRole('heading', { level: 1, name });
 const INSTALLED = ['folders', 'preflight', 'dependencies'] as const;
 
 describe('When setup cannot be reached', () => {

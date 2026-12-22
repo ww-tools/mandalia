@@ -1,8 +1,9 @@
 // One thing that waits for the person: a question, a thing only they can do, an approval, or a stuck request.
 // It is an entry on a ruled line, never a card. Used on the Needs you page and on a request's own page.
-import { useState } from 'react';
-import { useAction } from '../../api/hooks.ts';
-import type { ApiClient } from '../../api/client.ts';
+import { useEffect, useRef, useState } from 'react';
+import { useApi } from '../../api/context.tsx';
+import { toApiError } from '../../api/errors.ts';
+import type { ApiRequestError } from '../../api/errors.ts';
 import type { NeedsYouItem } from '../../api/types.ts';
 import { useNavigate, Link } from '../../app/router.tsx';
 import { StateSign } from '../../signs/index.tsx';
@@ -20,35 +21,90 @@ interface NeedItemProps {
   onOwnPage?: boolean;
 }
 
+/**
+ * Sends one change at a time. A failure keeps what was sent, so "Try again" sends exactly that again. When the
+ * kernel says it was already answered or decided, the list is read again at once.
+ */
+function useSend(onResolved: () => void): { busy: boolean; failure: { error: ApiRequestError; retry: () => void } | null; forget: () => void; run: (work: () => Promise<unknown>) => void } {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<{ error: ApiRequestError; retry: () => void } | null>(null);
+  const working = useRef(false);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  const send = async (work: () => Promise<unknown>): Promise<void> => {
+    // A second press while the first is still answering would answer twice.
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    setFailure(null);
+    try {
+      await work();
+      if (live.current) onResolved();
+    } catch (e) {
+      if (!live.current) return;
+      const error = toApiError(e);
+      setFailure({
+        error,
+        retry: () => {
+          void send(work);
+        },
+      });
+      if (error.code === 'conflict') onResolved();
+    } finally {
+      working.current = false;
+      if (live.current) setBusy(false);
+    }
+  };
+  return {
+    busy,
+    failure,
+    forget: () => {
+      setFailure(null);
+    },
+    run: (work) => {
+      void send(work);
+    },
+  };
+}
+
 export function NeedItem({ item, onResolved, onOwnPage = false }: NeedItemProps): React.JSX.Element {
   const { t } = useWords();
   const { since, date } = useFormat();
   const navigate = useNavigate();
   const [mode, setMode] = useState<Mode>('choices');
   const [text, setText] = useState('');
-
-  const answer = useAction((c: ApiClient, option: string) => c.call('POST /questions/{id}/answer', { params: { id: item.id }, body: { option } }));
-  const step = item.kind === 'approval' ? item.step : '';
-  const decide = useAction((c: ApiClient, approved: boolean, note: string) =>
-    c.call('POST /approvals/{step}/decide', { params: { step }, body: note === '' ? { approved } : { approved, note } }),
-  );
-  const restart = useAction((c: ApiClient, change: string) =>
-    c.call('POST /tickets/{id}/restart', { params: { id: item.ticket ?? item.id }, body: change === '' ? {} : { change } }),
-  );
-  const cancel = useAction((c: ApiClient) => c.call('POST /tickets/{id}/cancel', { params: { id: item.ticket ?? item.id } }));
-
-  const failed = [answer, decide, restart, cancel].find((a) => a.action.state === 'failed');
-  const failure = failed?.action.state === 'failed' ? failed.action.error : null;
-  const busy = [answer, decide, restart, cancel].some((a) => a.action.state === 'running');
-
-  const resolved = async (p: Promise<unknown>): Promise<void> => {
-    if ((await p) !== null) onResolved();
+  const { busy, failure, forget, run } = useSend(onResolved);
+  const api = useApi();
+  const request = item.ticket ?? item.id;
+  const answer = (option: string): void => {
+    run(() => api.call('POST /questions/{id}/answer', { params: { id: item.id }, body: { option } }));
   };
-  const clearFailure = (): void => {
-    answer.reset();
-    decide.reset();
-    restart.reset();
-    cancel.reset();
+  const decide = (approved: boolean, note: string): void => {
+    const step = item.kind === 'approval' ? item.step : '';
+    run(() => api.call('POST /approvals/{step}/decide', { params: { step }, body: note === '' ? { approved } : { approved, note } }));
+  };
+  const restart = (change: string): void => {
+    run(() => api.call('POST /tickets/{id}/restart', { params: { id: request }, body: change === '' ? {} : { change } }));
+  };
+  const cancel = (): void => {
+    run(() => api.call('POST /tickets/{id}/cancel', { params: { id: request } }));
+  };
+  // Doing something else withdraws what failed: "Try again" must not repeat it afterwards. Nothing else can be
+  // chosen while a send is on its way: its failure would arrive with a "Try again" for what was already left.
+  const turn = (next: Mode): void => {
+    if (busy) return;
+    forget();
+    setMode(next);
+  };
+  const type = (value: string): void => {
+    if (busy) return;
+    forget();
+    setText(value);
   };
 
   const lead =
@@ -76,7 +132,7 @@ export function NeedItem({ item, onResolved, onOwnPage = false }: NeedItemProps)
             options={item.buttons.map((b) => ({ id: b.option, label: b.label, effect: b.effect, recommended: b.recommended }))}
             ifNothing={item.if_nothing === null ? null : { label: item.if_nothing.label, on: date(item.if_nothing.on) }}
             onPick={(option) => {
-              void resolved(answer.run(option));
+              answer(option);
             }}
           />
         </>
@@ -91,7 +147,7 @@ export function NeedItem({ item, onResolved, onOwnPage = false }: NeedItemProps)
             options={item.buttons.map((b) => ({ id: b.action, label: b.label, recommended: b.recommended }))}
             onPick={(picked) => {
               const id = picked;
-              void resolved(answer.run(id === 'todo_skip' ? 'skip' : 'done'));
+              answer(id === 'todo_skip' ? 'skip' : 'done');
             }}
           />
         </>
@@ -104,15 +160,15 @@ export function NeedItem({ item, onResolved, onOwnPage = false }: NeedItemProps)
             className="need__form"
             onSubmit={(e) => {
               e.preventDefault();
-              void resolved(decide.run(false, text.trim()));
+              decide(false, text.trim());
             }}
           >
-            <Field multiline label={t('request.approval.note_label')} help={t('request.approval.note_help')} value={text} onChange={(e) => { setText(e.target.value); }} />
+            <Field multiline label={t('request.approval.note_label')} help={t('request.approval.note_help')} value={text} readOnly={busy} onChange={(e) => { type(e.target.value); }} />
             <div className="need__row">
-              <Button type="submit" disabled={busy}>
+              <Button type="submit" off={busy}>
                 {t('request.approval.note_send')}
               </Button>
-              <Button variant="second" onClick={() => { setMode('choices'); }}>
+              <Button variant="second" off={busy} onClick={() => { turn('choices'); }}>
                 {t('request.approval.note_back')}
               </Button>
             </div>
@@ -125,8 +181,8 @@ export function NeedItem({ item, onResolved, onOwnPage = false }: NeedItemProps)
               options={item.buttons.map((b) => ({ id: b.action, label: b.label, recommended: b.recommended }))}
               onPick={(picked) => {
                 const id = picked;
-                if (id === 'approve') void resolved(decide.run(true, ''));
-                else if (id === 'ask_for_changes') setMode('approval_note');
+                if (id === 'approve') decide(true, '');
+                else if (id === 'ask_for_changes') turn('approval_note');
                 else if (item.ticket !== null) navigate(`/requests/${item.ticket}?change=1`);
               }}
             />
@@ -144,15 +200,15 @@ export function NeedItem({ item, onResolved, onOwnPage = false }: NeedItemProps)
               className="need__form"
               onSubmit={(e) => {
                 e.preventDefault();
-                void resolved(restart.run(text.trim()));
+                restart(text.trim());
               }}
             >
-              <Field multiline label={t('request.stuck.change_label')} help={t('request.stuck.change_help')} value={text} onChange={(e) => { setText(e.target.value); }} />
+              <Field multiline label={t('request.stuck.change_label')} help={t('request.stuck.change_help')} value={text} readOnly={busy} onChange={(e) => { type(e.target.value); }} />
               <div className="need__row">
-                <Button type="submit" disabled={busy || text.trim() === ''}>
+                <Button type="submit" off={busy || text.trim() === ''}>
                   {t('request.stuck.change_send')}
                 </Button>
-                <Button variant="second" onClick={() => { setMode('choices'); }}>
+                <Button variant="second" off={busy} onClick={() => { turn('choices'); }}>
                   {t('request.stuck.change_back')}
                 </Button>
               </div>
@@ -163,9 +219,9 @@ export function NeedItem({ item, onResolved, onOwnPage = false }: NeedItemProps)
               options={item.buttons.map((b) => ({ id: b.action, label: b.label, recommended: b.recommended }))}
               onPick={(picked) => {
                 const id = picked;
-                if (id === 'try_again') void resolved(restart.run(''));
-                else if (id === 'change_request') setMode('stuck_change');
-                else setMode('stuck_cancel');
+                if (id === 'try_again') restart('');
+                else if (id === 'change_request') turn('stuck_change');
+                else turn('stuck_cancel');
               }}
             />
           )}
@@ -178,7 +234,7 @@ export function NeedItem({ item, onResolved, onOwnPage = false }: NeedItemProps)
               onCancel={() => { setMode('choices'); }}
               onConfirm={() => {
                 setMode('choices');
-                void resolved(cancel.run());
+                cancel();
               }}
             />
           )}
@@ -213,7 +269,22 @@ export function NeedItem({ item, onResolved, onOwnPage = false }: NeedItemProps)
           {t('request.need.working')}
         </p>
       )}
-      {failure !== null && <ErrorState error={failure} onRetry={clearFailure} handlers={{ dismiss: clearFailure, go_home: () => { navigate('/'); } }} />}
+      {failure !== null && (
+        <ErrorState
+          error={failure.error}
+          onRetry={failure.retry}
+          handlers={{
+            dismiss: forget,
+            go_home: () => {
+              navigate('/');
+            },
+            reload: () => {
+              forget();
+              onResolved();
+            },
+          }}
+        />
+      )}
     </li>
   );
 }

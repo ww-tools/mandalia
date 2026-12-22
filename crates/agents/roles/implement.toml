@@ -9,4 +9,5 @@ may = ["commit", "run_named_tasks", "ask_questions", "report_discovered_work"]
 inputs = ["brief.md", "findings.json"]
 vars = ["request_id", "title", "body", "criteria", "branch", "checks", "tasks", "project_notes", "previous_findings"]
 result = "implement"
-brief_budget_bytes = 1200
+# Raised for the parts said only when they apply: a conflict with main, and rework.
+brief_budget_bytes = 1450

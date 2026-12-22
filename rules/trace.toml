@@ -3,21 +3,27 @@ lessons = 32
 scenarios = 30
 invariants = 10
 
-# Claimed by a test or rule, but the claim covers only part of the rule.
+# Claimed by a test or rule, but the claim covers only part of the rule. What a later
+# milestone builds is named with it.
 [partial]
 R4 = "the config crate warns on an unknown key; the kernel half (a bad value is refused, the old one kept) is shown in simulation; the warning is not shown there"
-R12 = "the missed-backup incident and the restore-and-compare are shown; the weekly restore job and the scheduled backup of a real instance are not built"
-R19 = "a truncated result and a lost workspace are shown; a damaged blob is found only by the store's own scan, which the engine does not run while ticking"
-R22 = "checked on the fake host; the container test of the spec is not built"
-R26 = "setup installs and proves the engine on the fake host; the smoke run merged needs the kernel, not built"
-L9 = "a worker of its own keeps its key out of the step container, the worker's files and the logs, against the practice forge; the GitHub forge and its credentials are M7"
-L28 = "the store restores a backup into a scratch root and compares it; the weekly job that runs it is not built"
-L29 = "every attempt records duration, outcome class, cost and usage (shown in simulation); the dashboard that shows first-pass rate, cost per merge and the rest is not built"
+R5 = "an older and a newer schema are refused with one sentence; the supervisor's approved upgrade path is M10"
+R12 = "the missed-backup incident and the restore-and-compare are shown; the weekly restore job and the scheduled backup of a real instance are not built (M8, M10)"
+R21 = "shown on the fake host; a real computer is M11"
+R22 = "checked on the fake host; the container test of the spec is not built (M11)"
+R23 = "the uninstaller's result lists each credential and where to revoke it, on the fake host; what the real uninstaller prints is M11"
+R25 = "shown on the fake host; a real computer is M11"
+R26 = "setup installs and proves the engine on the fake host; the smoke run merged is not built (M11)"
+R27 = "shown on the fake host; a real restart is M11"
+R29 = "shown in simulation and on the fake host; the installer's smoke run is M11"
+L1 = "the engine is shown to be the only writer of the records, and a second opener to be refused; nothing looks for pid files or for state kept in a home folder"
+L9 = "shown against the local forge; the GitHub forge and its credentials are M7"
+L11 = "the names check refuses vendor names and the retired suite's name and keeps the product name in one place; a person's or a machine's name in a source file is not looked for"
+L16 = "a change's command and test criteria are run and the reviewer judges only the rest; a command or test criterion on a task is accepted and run by nothing"
+L25 = "unknown config keys are shown to be ignored and a newer schema to be refused; promotion through backup, self-test, canary and rollback is not claimed by a test (M10)"
+L28 = "the store restores a backup into a scratch root and compares it; the weekly job that runs it is not built (M8, M10)"
+L32 = "a credential's name, fingerprint, expiry note and place to revoke it are recorded and listed; a working one is asked about once a day and a rejected one holds only its account; the credential of a code host is M7"
 
 # Not claimed by any test or rule yet. The reason names the milestone that builds it.
 [pending]
-L1 = "no test or rule claims it: the one owner of state is the engine, but nothing yet proves no other crate writes state"
-L2 = "no test or rule claims it: the tick reconciles, but nothing yet shows each case is handled by reconciling rather than patching"
-L13 = "everything external is an adapter: the local forge, container engine and practice runtime are adapters behind traits, the GitHub forge and the Claude Code runtime are not built (M6, M7), and no test claims the rule"
-L16 = "acceptance is executable: the acceptance run needs the whole product (M12)"
 R30 = "two installations running different kernels: needs the release pipeline and the supervisor (M10)"

@@ -2,12 +2,13 @@
 // (spec 05 section 2, "The host context type is generated into a small published types file").
 // It is src/extensions/host-context.ts, word for word, under a header.
 // `--check` fails when the file differs from what this would write now.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readText, readTextIfThere } from './read.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const source = readFileSync(join(root, 'src', 'extensions', 'host-context.ts'), 'utf8').replace(/\r\n/g, '\n');
+const source = readText(join(root, 'src', 'extensions', 'host-context.ts')).replace(/\r\n/g, '\n');
 const out = join(root, 'extension-types', 'mandalia-extension.d.ts');
 const text = `// Generated from src/extensions/host-context.ts by \`npm run gen\`. Do not edit.
 // Types for mandalia UI extensions: a custom element in an ES module, placed by the dashboard in a slot.
@@ -19,7 +20,7 @@ const text = `// Generated from src/extensions/host-context.ts by \`npm run gen\
 ${source}`;
 
 if (process.argv.includes('--check')) {
-  if (!existsSync(out) || readFileSync(out, 'utf8') !== text) {
+  if (readTextIfThere(out) !== text) {
     console.error(`stale: ${out} (run: npm run gen)`);
     process.exit(1);
   }

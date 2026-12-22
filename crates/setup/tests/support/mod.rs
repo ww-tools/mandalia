@@ -34,3 +34,37 @@ pub fn provider(good_key: &'static str) -> String {
     });
     format!("http://{address}/v1/models")
 }
+
+/// One declared option: a key for the stub provider at `url`.
+#[allow(dead_code)]
+pub fn catalogue(url: &str) -> providers::Catalogue {
+    let text = format!(
+        r#"
+adapter = "claude-code"
+kind = "runtime"
+checked = "test"
+[[option]]
+id = "claude-code.test_key"
+provider = "test-provider"
+mode = "api_key"
+label = "Test key"
+summary = "A key for the stub provider."
+expiry = "none"
+env = "TEST_KEY"
+[option.login]
+kind = "secret"
+fields = [{{ name = "api_key", label = "API key" }}]
+[option.revoke_hint]
+page = "https://example.com/keys"
+menu_path = "The stub provider's key page"
+[option.probe]
+kind = "http"
+says = "Asks the stand-in."
+url = "{url}"
+auth_header = "x-api-key"
+list_pointer = "/data"
+list_key = "id"
+"#
+    );
+    providers::Catalogue::from_files(&[("test.toml", &text)]).unwrap()
+}

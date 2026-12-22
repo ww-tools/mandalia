@@ -28,6 +28,8 @@
 .done-when__how { font-size: var(--ui-fs-small); color: var(--ui-ink-muted); font-family: var(--ui-family-mono); overflow-wrap: anywhere; }
 .change__files { list-style: none; margin: 0.5rem 0 0; padding: 0; border-top: var(--ui-rule-width) solid var(--ui-rule); }
 .change__files li { padding: 0.4rem 0; border-bottom: var(--ui-rule-width) solid var(--ui-rule); font-family: var(--ui-family-mono); overflow-wrap: anywhere; }
+.change__files summary { display: flex; align-items: center; min-height: var(--ui-control-h); cursor: pointer; font-family: var(--ui-family-ui); text-decoration: underline; }
+.change__patch { margin: 0.25rem 0 0; padding: 0.75rem; max-height: 22rem; overflow: auto; white-space: pre-wrap; font-size: var(--ui-fs-small); background: var(--ui-surface-panel); }
 
 .needs-list { list-style: none; margin: 0; padding: 0; border-top: var(--ui-rule-width) solid var(--ui-rule); }
 .need { padding: 1rem 0 1.25rem; border-bottom: var(--ui-rule-width) solid var(--ui-rule); }

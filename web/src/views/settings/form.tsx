@@ -43,6 +43,9 @@ interface SettingsForm {
   isDirty: (key: string) => boolean;
   dirtyKeys: string[];
   discard: () => void;
+  /** There are discarded changes that can still be brought back. */
+  canUndoDiscard: boolean;
+  undoDiscard: () => void;
   problems: Record<string, string>;
   saveState: SaveState;
   /** Keys that changed and need a restart, from the last save. */
@@ -72,6 +75,8 @@ export function SettingsFormProvider({ schema, initial, children }: { schema: Co
   const [read, setRead] = useState<ConfigValues>(initial);
   const [draft, setDraft] = useState<Record<string, ConfigValue>>({});
   const [saveState, setSaveState] = useState<SaveState>({ state: 'idle' });
+  // What "Discard" put away, until the person edits, saves or leaves Settings.
+  const [discarded, setDiscarded] = useState<Record<string, ConfigValue> | null>(null);
   const [restartKeys, setRestartKeys] = useState<string[]>([]);
   const sending = useRef(false);
   const [confirming, setConfirming] = useState<{ label: string; consequence: string }[] | null>(null);
@@ -91,6 +96,7 @@ export function SettingsFormProvider({ schema, initial, children }: { schema: Co
   const set = useCallback(
     (key: string, value: ConfigValue) => {
       const field = fieldOf(key);
+      setDiscarded(null);
       setDraft((prev) => {
         const others = Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key));
         if (field !== undefined && same(normalise(field, value), savedValueOf(key))) return others;
@@ -115,6 +121,7 @@ export function SettingsFormProvider({ schema, initial, children }: { schema: Co
     setSaveState({ state: 'saving' });
     try {
       const res = await api.call('PATCH /config', { body: { version: read.version, changes } });
+      setDiscarded(null);
       setRead({ version: res.version, values: res.values, locked: res.locked, fingerprint: res.fingerprint });
       // Only what was sent is forgotten: a change typed while the save was running stays.
       const sent = draft;
@@ -169,6 +176,7 @@ export function SettingsFormProvider({ schema, initial, children }: { schema: Co
   const adopt = useCallback((values: ConfigValues) => {
     setRead(values);
     setDraft({});
+    setDiscarded(null);
     setSaveState({ state: 'idle' });
   }, []);
 
@@ -191,8 +199,14 @@ export function SettingsFormProvider({ schema, initial, children }: { schema: Co
     isDirty,
     dirtyKeys,
     discard: () => {
+      if (dirtyKeys.length > 0) setDiscarded(draft);
       setDraft({});
       setSaveState({ state: 'idle' });
+    },
+    canUndoDiscard: discarded !== null,
+    undoDiscard: () => {
+      if (discarded !== null) setDraft(discarded);
+      setDiscarded(null);
     },
     problems,
     saveState,

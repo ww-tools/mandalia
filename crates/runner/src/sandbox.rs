@@ -2,6 +2,7 @@
 //! longer wants the attempt, when it runs past the hard deadline, or when it shows no sign
 //! of progress for too long (output or a change in the workspace; being alive is not one).
 
+use crate::credential::Redaction;
 use crate::task::{Job, Task};
 use crate::{lock, note};
 use adapters::containers::{
@@ -19,8 +20,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The most of one attempt's output that is kept.
 const LOG_KEPT: u64 = 16 * 1024 * 1024;
+/// The start of the output that stays in memory when the middle of a long one is dropped.
+const HEAD_KEPT: usize = 64 * 1024;
 /// The end of the output kept in memory, for a short explanation.
 const TAIL: usize = 4 * 1024;
+/// The answer for an image the engine does not have.
+const NOT_THERE: &str =
+    "the container image is not on this computer, and it is never downloaded by itself";
 /// The most files looked at to see whether a workspace changed.
 const MOST_FILES: u32 = 100_000;
 
@@ -40,7 +46,9 @@ impl Halt {
 
     pub(crate) fn adapter(error: AdapterError) -> Halt {
         match error {
-            AdapterError::Unavailable(why) | AdapterError::Refused(why) => Halt::engine(why),
+            AdapterError::Unavailable(why)
+            | AdapterError::Refused(why)
+            | AdapterError::CredentialRefused(why) => Halt::engine(why),
         }
     }
 
@@ -48,6 +56,9 @@ impl Halt {
         Halt::engine(error.to_string())
     }
 }
+
+/// The words for a step that something else ended.
+pub(crate) const FROM_OUTSIDE: &str = "the step was stopped from outside";
 
 /// How the container ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +68,8 @@ pub(crate) enum How {
     Silent,
     /// Stopped by the runner: out of time.
     Overtime,
+    /// Stopped by neither the runner nor for want of memory.
+    FromOutside,
 }
 
 #[derive(Debug)]
@@ -142,6 +155,9 @@ fn read_output(job: &Job<'_>, id: &ContainerId, quiet: Duration) -> Result<Reade
         let mut stream: Option<LogStream> = Some(stream);
         let mut seen = 0_usize;
         let mut skip = 0_usize;
+        let plain = Redaction::default();
+        let redaction = task.redaction.get().unwrap_or(&plain);
+        let mut held = Vec::new();
         while let Some(open) = stream.as_mut() {
             match open.next_piece() {
                 Ok(Some(piece)) => {
@@ -150,7 +166,7 @@ fn read_output(job: &Job<'_>, id: &ContainerId, quiet: Duration) -> Result<Reade
                     if new > 0 {
                         let bytes = &piece.bytes[piece.bytes.len() - new..];
                         seen += new;
-                        keep(&task, bytes, &shared_kept);
+                        keep(&task, &redaction.feed(&mut held, bytes), &shared_kept);
                     }
                 }
                 Ok(None) => stream = None,
@@ -165,19 +181,32 @@ fn read_output(job: &Job<'_>, id: &ContainerId, quiet: Duration) -> Result<Reade
                 }
             }
         }
+        keep(&task, &redaction.clean(&held), &shared_kept);
         let _ = tell.send(());
     });
     Ok(Reader { done, kept, ended })
 }
 
 fn keep(task: &Task, bytes: &[u8], kept: &Mutex<Vec<u8>>) {
+    if bytes.is_empty() {
+        return;
+    }
     {
         let mut kept = lock(kept);
-        if (kept.len() as u64) < LOG_KEPT {
-            kept.extend_from_slice(bytes);
-        }
+        kept.extend_from_slice(bytes);
+        drop_middle(&mut kept, HEAD_KEPT, LOG_KEPT as usize);
     }
     append(task, bytes);
+}
+
+/// Keeps a long output within `most` by dropping from its middle: a program says what it did
+/// last at the end. It drops a quarter at once, so that this is rare.
+fn drop_middle(kept: &mut Vec<u8>, head: usize, most: usize) {
+    if kept.len() > most {
+        let excess = kept.len() - (most - most / 4);
+        let from = head.min(kept.len() - excess);
+        kept.drain(from..from + excess);
+    }
 }
 
 /// What a helper thread needs to speak to the engine about one container.
@@ -285,7 +314,7 @@ pub(crate) fn run(job: &Job<'_>, spec: &ContainerSpec) -> Result<End, Halt> {
     let engine = job.shared.engine().map_err(Halt::engine)?;
     let id = engine.create(spec).map_err(|e| {
         if matches!(e, ContainerError::Missing(_)) {
-            Halt::Infra(EnvDetail::ImageError, e.to_string())
+            Halt::Infra(EnvDetail::ImageError, NOT_THERE.to_string())
         } else {
             Halt::container(e)
         }
@@ -297,8 +326,20 @@ pub(crate) fn run(job: &Job<'_>, spec: &ContainerSpec) -> Result<End, Halt> {
     result
 }
 
+/// A container that could not start. One whose image lacks the program it is to run will
+/// never start, so that is told apart from a failure of the engine.
+fn not_started(error: ContainerError) -> Halt {
+    if let ContainerError::Refused { message, .. } = &error
+        && message.contains("executable file not found")
+    {
+        let why = "the container image has no shell to run commands with";
+        return Halt::Infra(EnvDetail::ImageError, why.to_string());
+    }
+    Halt::container(error)
+}
+
 fn run_made(job: &Job<'_>, engine: &ContainerEngine, id: &ContainerId) -> Result<End, Halt> {
-    engine.start(id).map_err(Halt::container)?;
+    engine.start(id).map_err(not_started)?;
     let quiet = job.deadline.saturating_duration_since(Instant::now()) + Duration::from_secs(60);
     let reader = read_output(job, id, quiet)?;
     let watched = watch(job, id);
@@ -316,10 +357,9 @@ fn run_made(job: &Job<'_>, engine: &ContainerEngine, id: &ContainerId) -> Result
     let about = engine.inspect(id).map_err(Halt::container)?;
     // The stream ends with the container; one that does not is left to the removal.
     let _ = reader.done.recv_timeout(Duration::from_secs(10));
-    // Stopped from outside: not by the runner, and not for want of memory.
-    if how == How::Exited && matches!(code, 137 | 143) && !about.out_of_memory {
-        return Err(Halt::engine("the step was stopped from outside"));
-    }
+    // Not by the runner, and not for want of memory.
+    let outside = how == How::Exited && matches!(code, 137 | 143) && !about.out_of_memory;
+    let how = if outside { How::FromOutside } else { how };
     if about.out_of_memory {
         crate::checks::say(job, "The step ran out of memory.");
     }
@@ -336,6 +376,18 @@ fn run_made(job: &Job<'_>, engine: &ContainerEngine, id: &ContainerId) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_output_keeps_its_start_and_its_end() {
+        let mut kept = b"first ".to_vec();
+        for _ in 0..100 {
+            kept.extend_from_slice(b"middle ");
+            drop_middle(&mut kept, 6, 80);
+        }
+        kept.extend_from_slice(b"last");
+        assert!(kept.len() <= 84);
+        assert!(kept.starts_with(b"first ") && kept.ends_with(b"middle last"));
+    }
 
     #[test]
     fn l30_a_change_in_a_folder_is_seen_and_an_untouched_one_is_not() {

@@ -90,13 +90,16 @@ accept_terms = true          # you accept Docker's licence; setup never does it 
 
 [[runtime_account]]
 id = "main"
-option = "claude-code.api_key"
-secret = "env:ANTHROPIC_API_KEY"   # a reference: env:NAME, file:PATH or secret:NAME
+runtime = "claude-code"
+provider = "anthropic-api"
+auth = "api_key"
+api_key = "env:ANTHROPIC_API_KEY"   # a reference: env:NAME, file:PATH or secret:NAME
 
 [[forge]]
 id = "gh"
-option = "github.token"
-secret = "env:GH_TOKEN"
+kind = "github"
+auth = "token"
+token = "env:GH_TOKEN"
 ```
 
 A credential value written directly into this file is refused.
@@ -126,13 +129,29 @@ A credential value written directly into this file is refused.
   after a restart. They could not be exercised on the build machine, which
   already has Docker Desktop. The plan they follow is unit-tested; the actions
   are not.
-- **A subscription token cannot be tested** by this version. It is stored and
-  marked unproven.
+- **Signing in with a Claude subscription is not finished.** Setup can note the
+  account; the sign-in itself happens in the running application, not here.
 - **A good API key was never tried.** A made-up key is refused by both
   providers as expected; the accepted path is tested only against a stand-in.
 - Not included: cloud routes (Amazon Bedrock, Google Cloud), a GitHub app, a
   terminal-prompt wizard, an in-page terminal for vendor sign-in, a proxy or a
   custom certificate authority, `doctor --fix`.
+
+## Check
+
+`./check` (`.\check.ps1` from PowerShell) is the single definition of green. It
+needs Git and Docker. Both run the same stages, `build/stages.sh`, in the `sh`
+that comes with Git.
+
+| Run | Stages, those on one line beside each other |
+|---|---|
+| `./check --fast` (`-Fast`) | `rust-fetch`, `interface-fetch`<br>`rust` (format, structure, lint, tests), `interface-check` (type check, lint, tests, build) |
+| `./check` | `rust-fetch`, `interface-fetch`, `browser-image`<br>`rust` (with the slow suites, the Windows lint and the advisories), `interface-check`<br>`audit`<br>`end-to-end`<br>`browser` |
+
+The fetch stages need the network, so a fresh clone needs nothing done by hand.
+Each stage's output is printed whole when it ends. After a line with a failure
+nothing more is started, and the last line names the failed stages and those not
+run. Ctrl-C stops what was started.
 
 ## Build
 
@@ -174,6 +193,7 @@ docker volume rm mandalia-build-target-run mandalia-build-target-setup
 | `crates/onefile` | The one file to double-click. Outside the workspace; built last, from the other programs. |
 | `crates/mandalia` | The command line. |
 | `crates/agents` | The agent roles as data: `roles/` (what each may touch), `briefs/` (what each is told, with a byte budget), `examples/` (one valid result each), and `src` (the result types the kernel will parse, and the checker that refuses a persona, a vendor name, a second writer or a seventh role). The reasons are in the rebuild package, `spec/12-agents.md`. |
-| `crates/setup/src` | Setup: `steps` (the ten steps), `folders` (the folder rules and the folder list), `deps` (dependency plan), `checks` (system check), `catalogue` (provider options and their tests), `secrets`, `manifest`, `uninstall`, `wizard` (the local page), `host` and `windows` (everything that touches the machine). |
-| `crates/setup/data` | The dependency table and the provider catalogue. Vendor facts live here, not in code. |
+| `crates/setup/src` | Setup: `steps` (the ten steps), `folders` (the folder rules and the folder list), `deps` (dependency plan), `checks` (system check), `probe` (tests a credential), `secrets`, `manifest`, `uninstall`, `wizard` (the local page), `host` and `windows` (everything that touches the machine). |
+| `crates/setup/data` | The dependency table. |
+| `crates/providers` | What each adapter offers to sign in to, one file each in `data/`. Vendor facts live here, not in code. |
 | `crates/setup/tests` | Whole-install tests in a test root. |

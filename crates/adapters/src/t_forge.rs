@@ -130,7 +130,7 @@ fn a_change_goes_from_a_workspace_to_main() {
     let ticket = TicketId::parse("APP-1").unwrap();
     let base = forge.read_main(&project()).unwrap().commit;
     let spec = WorkspaceSpec {
-        branch: "t/APP-1".into(),
+        branch: Some("t/APP-1".into()),
         base: base.clone(),
         checkout: None,
         mode: WorkspaceMode::ReadWrite,
@@ -140,7 +140,13 @@ fn a_change_goes_from_a_workspace_to_main() {
     crate::testutil::commit(&ready.dir, "new.txt", "work");
     let head = spaces.hand_over(&project(), &ticket).unwrap().unwrap();
     forge
-        .open_change(&project(), &ticket, &spec.branch, &head.sha, "New")
+        .open_change(
+            &project(),
+            &ticket,
+            spec.branch.as_deref().unwrap(),
+            &head.sha,
+            "New",
+        )
         .unwrap();
     let built = repos.candidate(&project(), &ticket, &base).unwrap();
     let Candidate::Built { commit, tree } = built else {
@@ -162,7 +168,7 @@ fn a_change_built_in_a_workers_copy_is_built_again_here_and_merged() {
     let ticket = TicketId::parse("APP-1").unwrap();
     let base = repos.main(&project()).unwrap().commit;
     let spec = WorkspaceSpec {
-        branch: "t/APP-1".into(),
+        branch: Some("t/APP-1".into()),
         base: base.clone(),
         checkout: None,
         mode: WorkspaceMode::ReadWrite,
@@ -199,4 +205,58 @@ fn a_change_built_in_a_workers_copy_is_built_again_here_and_merged() {
     let answer = forge.merge(&merge_request(&commit, &base)).unwrap();
     assert_eq!(answer, MergeAnswer::Merged);
     assert_eq!(repos.main(&project()).unwrap().commit, commit);
+}
+
+/// Every `.rs` file under a folder, as name and text.
+fn sources(folder: &std::path::Path, out: &mut Vec<(String, String)>) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            sources(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            out.push((name, std::fs::read_to_string(&path).unwrap()));
+        }
+    }
+}
+
+/// Every implementation of one of the outside seams is made and run through its checks by
+/// one test function.
+fn every_one_is_checked(seam: &str, checks: &str, known: &str) {
+    let mut files = Vec::new();
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    sources(&here, &mut files);
+    let made_here: Vec<&str> = files
+        .iter()
+        .flat_map(|(_, text)| text.lines())
+        .filter(|line| line.starts_with("impl"))
+        .filter_map(|line| line.split_once(seam).map(|(_, rest)| rest))
+        .filter_map(|rest| rest.split([' ', '<']).next())
+        .collect();
+    assert!(made_here.contains(&known), "{made_here:?}");
+    // One test function that both makes one and calls the checks on it. A mention of
+    // the two somewhere in a file is not enough: a test of this rule mentions both.
+    let tests: Vec<&str> = files
+        .iter()
+        .filter(|(name, _)| name.starts_with("t_"))
+        .flat_map(|(_, text)| text.split("#[test]"))
+        .filter(|body| body.lines().any(|l| l.trim_start().starts_with(checks)))
+        .collect();
+    for one in made_here {
+        let made = ["::new(", "::default()", " {"].map(|how| format!("{one}{how}"));
+        let checked = tests
+            .iter()
+            .any(|body| made.iter().any(|m| body.contains(m)));
+        assert!(checked, "{one} is not run through its checks");
+    }
+}
+
+#[test]
+fn l13_every_forge_here_is_run_through_the_forge_checks() {
+    every_one_is_checked(" Forge for ", "check_forge(", "LocalForge");
+}
+
+#[test]
+fn l13_every_agent_runtime_here_is_run_through_the_runtime_checks() {
+    every_one_is_checked(" Runtime for ", "check_runtime(", "ClaudeCode");
 }

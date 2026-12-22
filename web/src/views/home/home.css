@@ -22,7 +22,10 @@
 .home-ask__select { min-height: var(--ui-control-h); padding: 0 0.75rem; background: var(--ui-surface-ground); color: var(--ui-ink); border: var(--ui-rule-width) solid var(--ui-line); border-radius: var(--ui-radius-field); }
 
 /* The draft */
-.home-draft { border-top: var(--ui-rule-heavy) solid var(--ui-line); border-bottom: var(--ui-rule-width) solid var(--ui-rule); padding: 0.75rem 0 1rem; display: grid; gap: 0.75rem; max-height: 60vh; overflow-y: auto; }
+.home-draft { border-top: var(--ui-rule-heavy) solid var(--ui-line); border-bottom: var(--ui-rule-width) solid var(--ui-rule); padding: 0.75rem 0 1rem; display: grid; gap: 0.75rem; overflow-wrap: anywhere; }
+/* A plan can be longer than the window: the column then scrolls as one, and nothing is squeezed under anything. */
+.home__main:has(.home-draft) { overflow-y: auto; }
+.home__main:has(.home-draft) > * { flex: none; }
 .home-draft__heading { font-size: 1.25rem; }
 .home-draft__heading:focus { outline: none; }
 .home-draft__heading:focus-visible { outline: var(--ui-focus-width) solid var(--ui-focus); outline-offset: var(--ui-focus-offset); }
@@ -40,7 +43,7 @@
 .home-draft__dl dd { margin: 0; padding: 0.25rem 0.5rem; background: var(--ui-surface-raised); overflow-wrap: anywhere; }
 .home-draft__effort, .home-draft__nothing { color: var(--ui-ink-muted); margin: 0; }
 .home-draft__actions { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
-.home-draft__status { margin: 0; font-weight: 700; }
+.home-draft__status { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
 
 /* Needs you: set larger than the rest, with a hand-cut edge */
 .home-need { display: flex; gap: 2rem; flex-wrap: wrap; padding: 1rem 1.4rem 1.1rem; background: var(--ui-need); clip-path: polygon(0 3px, 21% 0, 47% 2px, 74% 0, 100% 2px, 100% calc(100% - 3px), 68% 100%, 39% calc(100% - 2px), 12% 100%, 0 calc(100% - 2px)); flex: none; }

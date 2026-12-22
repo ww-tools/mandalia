@@ -56,6 +56,8 @@ const DEFS: Def[] = [
   { key: 'retention.verdicts_days', section: 'backups', label: 'Days to keep review results', help: 'How long the answers of the Reviewer on finished changes are kept.', type: int(1, 3650, 'days'), default: 30, level: 'advanced' },
   { key: 'retention.gate_results_days', section: 'backups', label: 'Days to keep check results', help: 'How long the results of the automatic checks are kept.', type: int(1, 3650, 'days'), default: 30, level: 'advanced' },
   { key: 'retention.eval_cases_days', section: 'backups', label: 'Days to keep saved examples', help: 'How long the cases kept to test the workers are kept.', type: int(1, 3650, 'days'), default: 365, level: 'advanced' },
+  { key: 'questions.default_after_hours', section: 'automation', label: 'Hours before a question answers itself', help: 'A question whose answer can be changed later takes the recommended choice after this long. 0 means it always waits for you.', type: int(0, 9600, 'hours'), default: 24 },
+  { key: 'telemetry.unopened_after', section: 'automation', label: 'Tries before an unread input is reported', help: 'When no worker opened something it was given this many times in a row, mandalia reports it.', type: int(1, 1000, 'attempts'), default: 20, level: 'advanced' },
   { key: 'modules.enabled', section: 'modules', label: 'Modules in use', help: 'Modules add pages and panels. With none, mandalia still works fully.', type: { kind: 'list', item: 'text', choices: null }, default: [], restart: true },
   // personal.toml: Look, and the name mandalia calls the person
   { key: 'you.name', section: 'look', file: 'personal', label: 'What mandalia calls you', help: 'Used only to greet you. Never sent anywhere.', type: text(40), default: '' },

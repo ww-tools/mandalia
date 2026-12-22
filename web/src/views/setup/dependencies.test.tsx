@@ -2,9 +2,8 @@
 // spec 10 section 1 (administrator rights, restarts, live output) and section 9 (a refused elevation, a restart in the middle).
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { renderSetup } from './test-harness.tsx';
+import { renderSetup, h1 } from './test-harness.tsx';
 
-const h1 = (name: string | RegExp): Promise<HTMLElement> => screen.findByRole('heading', { level: 1, name });
 
 describe('What mandalia needs', () => {
   it('finds the engine running, and says so', async () => {

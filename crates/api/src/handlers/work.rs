@@ -11,6 +11,7 @@ use domain::model::run::Run;
 use domain::state::State;
 use domain::types::{AttemptId, BlobHash, PipelineId, PipelineRef, ProjectId, RunId, TicketId};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use store::{EventQuery, Order, StoreError, StoredEvent};
 
 const LOG_CHUNK: usize = 64 * 1024;
@@ -58,6 +59,43 @@ pub fn run(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     Answer::json(&run_detail(&state, run))
 }
 
+/// The most files of one run that are listed.
+const ARTIFACTS: usize = 500;
+
+/// What the run produced; the bytes of each are read with the route for files.
+pub fn artifacts(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+    let id = call.id("id", "run", |t| RunId::parse(t).ok())?;
+    let blobs = app.engine.read_store(|s| s.blobs().clone());
+    let state = app.state();
+    let run = state
+        .run(&id)
+        .ok_or_else(|| ApiError::not_found("There is no such piece of work."))?;
+    if let Some(ticket) = &run.ticket {
+        call.concerns("ticket", ticket);
+    }
+    // In the order they were made; of one that was made again, only the latest.
+    let mine = state.artifacts().values().filter(|a| a.run == Some(id));
+    let latest: BTreeMap<_, _> = mine.map(|a| ((a.step, &a.name), a)).collect();
+    let mut artifacts = Vec::new();
+    let mut left_out = 0;
+    for ((step, name), artifact) in latest {
+        match blobs.size(&artifact.blob) {
+            Some(size_bytes) if artifacts.len() < ARTIFACTS => artifacts.push(RunArtifact {
+                step: step.map_or_else(String::new, |s| s.to_string()),
+                name: name.clone(),
+                hash: artifact.blob.as_str().to_string(),
+                size_bytes,
+            }),
+            Some(_) | None => left_out += 1,
+        }
+    }
+    Answer::json(&RunArtifacts {
+        run: id.to_string(),
+        artifacts,
+        left_out,
+    })
+}
+
 /// Submits a `StartRun` and shows the run it made.
 pub(crate) fn start_run(
     app: &App,
@@ -81,9 +119,11 @@ pub(crate) fn start_run(
         Reply::Done
         | Reply::Created(_)
         | Reply::Duplicate(_)
+        | Reply::Drafted(_)
         | Reply::Imported { .. }
         | Reply::Assignments(_)
         | Reply::Cancellations(_)
+        | Reply::Late(_)
         | Reply::Refused(_) => Err(ApiError::server("The steps were not started.")),
     }
 }

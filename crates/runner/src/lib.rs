@@ -13,7 +13,9 @@
 
 mod agent;
 mod checks;
+mod credential;
 mod deliver;
+mod probe;
 mod protocol;
 mod reports;
 mod sandbox;
@@ -22,14 +24,17 @@ mod verify;
 
 pub use adapters::containers::{DataRoot, ImageId};
 pub use adapters::runtime_scripted::ScriptedRuntime;
+pub use credential::{Credentials, Held, given_credential};
 
 use adapters::containers::ContainerEngine;
 use adapters::remote::Remote;
 use adapters::repos::Repos;
+use adapters::runtime::{Runtime, Seen};
 use adapters::workspace::Workspaces;
 use domain::command::Assignment;
-use domain::types::AttemptId;
+use domain::types::{AccountId, AttemptId};
 use protocol::{Kernel, Progress};
+use sandbox::Halt;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,6 +81,9 @@ pub struct Config {
     pub retry_most: Duration,
     /// The longest one run of git may take.
     pub git_limit: Duration,
+    /// How to look up the credential of an account. A runner without it is offered no step
+    /// whose account needs one.
+    pub credentials: Option<Credentials>,
 }
 
 /// Where the kernel at `target` serves git to its workers.
@@ -95,6 +103,52 @@ fn git_address(target: &wire::Target) -> Option<String> {
         wire::Target::Unix(_) => None,
         #[cfg(windows)]
         wire::Target::Pipe(_) => None,
+    }
+}
+
+/// How the agent steps of one AI account are run.
+pub enum AccountRuntime {
+    Practice,
+    /// An agent program.
+    Program(Box<dyn Runtime>),
+}
+
+/// The agent runtimes of a worker; the account of a step picks one.
+pub struct Runtimes {
+    pub practice: ScriptedRuntime,
+    /// The accounts this worker knows. `None`: every account is a practice account.
+    pub accounts: Option<BTreeMap<AccountId, AccountRuntime>>,
+    /// The programs this release declares, for the runtimes that need one.
+    pub programs: Vec<providers::Program>,
+}
+
+impl From<ScriptedRuntime> for Runtimes {
+    fn from(practice: ScriptedRuntime) -> Runtimes {
+        Runtimes {
+            practice,
+            accounts: None,
+            programs: Vec::new(),
+        }
+    }
+}
+
+impl Runtimes {
+    /// What a running step of this account has said it used.
+    fn seen(&self, account: &AccountId, output: &std::path::Path) -> Seen {
+        self.pick(account)
+            .map_or_else(|_| Seen::default(), |runtime| runtime.seen(output))
+    }
+
+    fn pick(&self, account: &AccountId) -> Result<&dyn Runtime, Halt> {
+        let Some(accounts) = &self.accounts else {
+            return Ok(&self.practice);
+        };
+        match accounts.get(account) {
+            Some(AccountRuntime::Practice) => Ok(&self.practice),
+            Some(AccountRuntime::Program(runtime)) => Ok(runtime.as_ref()),
+            // Never played by the practice agent: that would make up work.
+            None => Err(Halt::engine("This worker does not know that AI account.")),
+        }
     }
 }
 
@@ -165,7 +219,7 @@ pub(crate) struct Shared {
     pub workspaces: Workspaces,
     /// The kernel's saved code, for a runner with a data root of its own.
     pub remote: Option<Remote>,
-    pub runtime: ScriptedRuntime,
+    pub runtimes: Runtimes,
     pub roles: Vec<agents::Role>,
     engine: OnceLock<ContainerEngine>,
     /// The name the kernel gave this runner.
@@ -175,6 +229,11 @@ pub(crate) struct Shared {
     done: Mutex<BTreeSet<AttemptId>>,
     pub tickets: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
     stopping: AtomicBool,
+    /// Every credential value handed to a step since this process started, with the name a
+    /// person knows it by.
+    pub handed: Arc<Mutex<BTreeMap<String, String>>>,
+    /// How the secrets of the sign-ins that were given to steps begin.
+    pub shapes: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl Shared {
@@ -216,8 +275,8 @@ pub struct Runner {
 }
 
 impl Runner {
-    /// `runtime` plays the agent steps.
-    pub fn new(config: Config, runtime: ScriptedRuntime) -> Result<Runner, StartError> {
+    /// `runtimes` run the agent steps.
+    pub fn new(config: Config, runtimes: impl Into<Runtimes>) -> Result<Runner, StartError> {
         let kernel = Kernel::new(config.kernel.clone(), &config.token, config.claim_wait)
             .map_err(StartError)?;
         let roles = agents::roles().map_err(StartError)?;
@@ -229,12 +288,23 @@ impl Runner {
         } else {
             None
         };
+        let runtimes: Runtimes = runtimes.into();
+        let accounts = runtimes.accounts.iter().flatten();
+        let handed: Arc<Mutex<BTreeMap<String, String>>> = Arc::default();
+        let shapes: Arc<Mutex<BTreeSet<String>>> = Arc::default();
+        let secrets = credential::sought(
+            Arc::clone(&handed),
+            Arc::clone(&shapes),
+            config.credentials.clone(),
+            accounts.map(|(id, _)| id.clone()).collect(),
+            config.data_root.clone(),
+        );
         Ok(Runner {
             shared: Arc::new(Shared {
                 kernel,
-                workspaces: Workspaces::new(repos),
+                workspaces: Workspaces::new(repos).looking_for(secrets),
                 remote,
-                runtime,
+                runtimes,
                 roles,
                 engine: OnceLock::new(),
                 name: Mutex::new(String::new()),
@@ -242,6 +312,8 @@ impl Runner {
                 done: Mutex::new(BTreeSet::new()),
                 tickets: Mutex::new(BTreeMap::new()),
                 stopping: AtomicBool::new(false),
+                handed,
+                shapes,
                 config,
             }),
         })
@@ -252,6 +324,8 @@ impl Runner {
     pub fn run(&self, stop: &Arc<AtomicBool>) {
         let shared = &self.shared;
         shared.stopping.store(false, Ordering::SeqCst);
+        // Before anything that may have to wait: no step is running yet.
+        credential::clear_left_over(&shared.config.data_root);
         let watch = {
             let (shared, stop) = (Arc::clone(shared), Arc::clone(stop));
             thread::spawn(move || {
@@ -284,7 +358,11 @@ fn register(shared: &Shared) -> bool {
     let mut wait = shared.backoff();
     while !shared.stopping() {
         let config = &shared.config;
-        match shared.kernel.register(&config.labels, config.capacity) {
+        match shared.kernel.register(
+            &config.labels,
+            config.capacity,
+            config.credentials.is_some(),
+        ) {
             Ok(name) => {
                 *lock(&shared.name) = name;
                 return true;
@@ -317,8 +395,19 @@ fn sweep(shared: &Shared) {
         for one in engine.list(None).map_err(|e| e.to_string())? {
             engine.remove(&one.id).map_err(|e| e.to_string())?;
         }
+        // After the containers: a network with one on it cannot be removed.
+        for one in engine.networks().map_err(|e| e.to_string())? {
+            engine
+                .remove_network(&one.name)
+                .map_err(|e| e.to_string())?;
+        }
         Ok(())
     });
+    // A look at main belongs to one attempt, and none is running now. A check of new work
+    // that was cut off may hold what it was looking for.
+    for name in ["look", "quarantine"] {
+        let _ = std::fs::remove_dir_all(shared.config.data_root.join(name));
+    }
     if let Err(why) = removed {
         // The regular search for leftovers tries again.
         note(&why);
@@ -413,7 +502,10 @@ fn beat(shared: &Shared) -> bool {
     let (progress, running): (Vec<Progress>, Vec<AttemptId>) = {
         let tasks = lock(&shared.tasks);
         (
-            tasks.values().map(|t| t.progress()).collect(),
+            tasks
+                .values()
+                .map(|t| t.progress(&shared.runtimes))
+                .collect(),
             tasks.keys().copied().collect(),
         )
     };
@@ -434,36 +526,54 @@ fn beat(shared: &Shared) -> bool {
     }
 }
 
-/// Removes containers of this installation that no task here owns and that the kernel does
-/// not want. A container without this installation's labels is never listed, so never
-/// touched. False when it could not be done.
+/// Removes containers and private networks of this installation that no task here owns and
+/// that the kernel does not want. One without this installation's labels is never listed, so
+/// never touched. False when it could not be done.
 fn collect(shared: &Shared) -> bool {
     let Ok(engine) = shared.engine() else {
         return false;
     };
-    // The containers first, then the tasks: a task is noted before it makes a container.
-    let Ok(listed) = engine.list(None) else {
+    // What is there first, then the tasks: a task is noted before it makes anything.
+    let (Ok(listed), Ok(networks)) = (engine.list(None), engine.networks()) else {
         return false;
     };
-    let orphans: Vec<_> = {
+    let (containers, networks): (Vec<_>, Vec<_>) = {
         let tasks = lock(&shared.tasks);
-        listed
-            .into_iter()
-            .filter_map(|c| c.attempt.map(|a| (a, c.id)))
-            .filter(|(a, _)| !tasks.contains_key(a))
-            .collect()
+        let orphan = |a: &AttemptId| !tasks.contains_key(a);
+        (
+            listed
+                .into_iter()
+                .filter_map(|c| c.attempt.filter(orphan).map(|a| (a, c.id)))
+                .collect(),
+            networks
+                .into_iter()
+                .filter_map(|n| n.attempt.filter(orphan).map(|a| (a, n.name)))
+                .collect(),
+        )
     };
-    if orphans.is_empty() {
+    let asked: BTreeSet<AttemptId> = containers
+        .iter()
+        .map(|(a, _)| *a)
+        .chain(networks.iter().map(|(a, _)| *a))
+        .collect();
+    if asked.is_empty() {
         return true;
     }
-    let asked: BTreeSet<AttemptId> = orphans.iter().map(|(a, _)| *a).collect();
     let asked: Vec<AttemptId> = asked.into_iter().collect();
     let Ok(stop) = shared.kernel.heartbeat(&shared.name(), &[], &asked) else {
         return false;
     };
-    for (attempt, id) in orphans {
-        if (stop.cancel.contains(&attempt) || stop.unwanted.contains(&attempt))
+    let unwanted = |a: &AttemptId| stop.cancel.contains(a) || stop.unwanted.contains(a);
+    for (attempt, id) in containers {
+        if unwanted(&attempt)
             && let Err(why) = engine.remove(&id)
+        {
+            note(&format!("{why} attempt={attempt}"));
+        }
+    }
+    for (attempt, name) in networks {
+        if unwanted(&attempt)
+            && let Err(why) = engine.remove_network(&name)
         {
             note(&format!("{why} attempt={attempt}"));
         }
@@ -481,6 +591,24 @@ mod t_kernel;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_account_picks_the_runtime_and_an_unknown_one_is_not_made_up() {
+        let main = AccountId::parse("main").unwrap();
+        let other = AccountId::parse("other").unwrap();
+        let runtimes = Runtimes {
+            practice: ScriptedRuntime::default(),
+            accounts: Some(BTreeMap::from([(
+                main.clone(),
+                AccountRuntime::Program(Box::new(ScriptedRuntime::default())),
+            )])),
+            programs: Vec::new(),
+        };
+        assert!(runtimes.pick(&main).is_ok());
+        assert!(runtimes.pick(&other).is_err());
+        let all_practice = Runtimes::from(ScriptedRuntime::default());
+        assert!(all_practice.pick(&other).is_ok());
+    }
 
     #[test]
     fn the_address_of_git_is_on_the_workers_listener() {

@@ -228,7 +228,7 @@ mod tests {
         );
         assert_eq!(r.problems, vec![]);
         assert_eq!(r.config.runner.builtin.labels, vec!["linux", "gpu"]);
-        assert_eq!(r.config.budget.weekly_floor.0, 12_500_000);
+        assert_eq!(r.config.budget.weekly_floor.micros(), 12_500_000);
         assert!(!r.config.runner.builtin.enabled);
     }
 

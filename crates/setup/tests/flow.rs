@@ -9,7 +9,6 @@
     clippy::result_large_err
 )]
 
-use setup::catalogue::Catalogue;
 use setup::folders;
 use setup::host::Host;
 use setup::manifest::Manifest;
@@ -86,33 +85,7 @@ fn fixture(name: &str) -> Fixture {
     tables.deps.network_url = url.clone();
     // The id of the stand-in engine's step image. It is never pulled.
     tables.step_image = Some("sha256:stand-in-step-image".to_string());
-    tables.catalogue = Catalogue::from_toml(&format!(
-        r#"
-checked = "test"
-[[option]]
-id = "test.api_key"
-kind = "runtime"
-adapter = "claude-code"
-provider = "test-provider"
-mode = "api_key"
-label = "Test key"
-summary = "A key for the stub provider."
-field_label = "API key"
-how_to = ""
-secret_name = "api_key"
-config_key = "api_key"
-env_var = "TEST_KEY"
-revoke_hint = "The stub provider's key page."
-expiry = "none"
-[option.probe]
-type = "http"
-url = "{url}"
-auth_header = "x-api-key"
-list_pointer = "/data"
-list_key = "id"
-"#
-    ))
-    .unwrap();
+    tables.catalogue = support::catalogue(&url);
 
     Fixture {
         tools: base.clone(),
@@ -151,7 +124,7 @@ fn in_child_with(test: &str, vars: &[(&str, &str)]) -> bool {
 fn with_account(mut answers: Answers, env_name: &str) -> Answers {
     answers.runtime_account.push(AccountAnswers {
         id: "main".to_string(),
-        option: "test.api_key".to_string(),
+        option: "claude-code.test_key".to_string(),
         accept_terms: false,
         secret: format!("env:{env_name}"),
     });
@@ -169,11 +142,10 @@ fn run(fx: &Fixture, state: &mut State, log: &Log) -> Result<(), StepId> {
 
 fn files_under(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    let Ok(entries) = fs::read_dir(dir) else {
-        return found;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
+    // A folder that cannot be read fails the test: what it holds was not looked at.
+    let unread = |e: std::io::Error| -> ! { panic!("{}: {e}", dir.display()) };
+    for entry in fs::read_dir(dir).unwrap_or_else(|e| unread(e)) {
+        let path = entry.unwrap_or_else(|e| unread(e)).path();
         if path.is_dir() {
             found.extend(files_under(&path));
         } else {
@@ -194,9 +166,125 @@ fn outside_setup_folder(fx: &Fixture) -> Vec<PathBuf> {
         .collect()
 }
 
+/// What this release declares, on the stand-in computer of `fx`.
+fn release_tables(fx: &Fixture) -> Tables {
+    Tables {
+        catalogue: Tables::load().unwrap().catalogue,
+        deps: fx.tables.deps.clone(),
+        step_image: fx.tables.step_image.clone(),
+    }
+}
+
 fn config(fx: &Fixture, state: &State) -> String {
     let dir = fx.host.instance_dir(&state.answers.instance.name);
     fs::read_to_string(dir.join("config.toml")).unwrap()
+}
+
+/// The program's own sign-in is noted and nothing of it is taken: no value is
+/// asked for, stored or referred to. Every option of the release can be drawn.
+#[test]
+fn a_sign_in_with_the_program_is_added_without_any_value() {
+    let fx = fixture("signin");
+    let mut state = State::new(answers());
+    let log = Log::default();
+    run(&fx, &mut state, &log).unwrap();
+    let release = release_tables(&fx);
+    let page = include_str!("../src/wizard.js");
+    for option in release.catalogue.options() {
+        if let Some(field) = option.secret_field() {
+            assert!(!field.label.is_empty() && page.contains("secret.label"));
+        } else if !option.always_on() {
+            assert!(page.contains("secretOf(option)"), "{}", option.id);
+        }
+    }
+    let mut ctx = Ctx {
+        host: &fx.host,
+        tables: &release,
+        state: &mut state,
+        log: &log,
+    };
+    let mut request = steps::CredentialRequest {
+        kind: setup::model::OptionKind::Runtime,
+        account: "main".to_string(),
+        option: "claude-code.subscription".to_string(),
+        accept_terms: false,
+    };
+    let nothing = setup::model::SecretValue::new(String::new());
+    let refused = steps::add_credential(&mut ctx, &request, &nothing).unwrap_err();
+    assert!(refused.contains("accept"), "{refused}");
+    request.accept_terms = true;
+    let outcome = steps::add_credential(&mut ctx, &request, &nothing).unwrap();
+    assert!(outcome.sentence().contains("sign in after setup"));
+    assert_eq!(state.answers.runtime_account[0].secret, "");
+    let written = config(&fx, &state);
+    assert!(written.contains("auth = \"subscription\""), "{written}");
+    assert!(!written.contains("api_key = \""), "{written}");
+    assert!(
+        SecretStore::at(&fx.host, &fx.host.instance_dir("home"))
+            .list()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_sign_in_under_a_second_name_is_written_by_its_own_step() {
+    let fx = fixture("signin-again");
+    let mut state = State::new(answers());
+    let log = Log::default();
+    run(&fx, &mut state, &log).unwrap();
+    let release = release_tables(&fx);
+    let mut ctx = Ctx {
+        host: &fx.host,
+        tables: &release,
+        state: &mut state,
+        log: &log,
+    };
+    let mut account = AccountAnswers {
+        id: "first".to_string(),
+        option: "claude-code.subscription".to_string(),
+        accept_terms: true,
+        secret: String::new(),
+    };
+    ctx.state.answers.runtime_account = vec![account.clone()];
+    steps::run_step(&mut ctx, StepId::Runtime);
+    account.id = "second".to_string();
+    ctx.state.answers.runtime_account = vec![account];
+    steps::run_step(&mut ctx, StepId::Runtime);
+    let written = config(&fx, &state);
+    assert!(written.contains("id = \"second\""), "{written}");
+}
+
+#[test]
+fn a_sign_in_in_place_of_a_key_leaves_no_key_behind() {
+    let fx = fixture("signin-replaces");
+    let mut state = State::new(answers());
+    let log = Log::default();
+    run(&fx, &mut state, &log).unwrap();
+    let mut request = steps::CredentialRequest {
+        kind: setup::model::OptionKind::Runtime,
+        account: "main".to_string(),
+        option: "claude-code.test_key".to_string(),
+        accept_terms: true,
+    };
+    let key = setup::model::SecretValue::new(CANARY.to_string());
+    let mut ctx = Ctx {
+        host: &fx.host,
+        tables: &fx.tables,
+        state: &mut state,
+        log: &log,
+    };
+    steps::add_credential(&mut ctx, &request, &key).unwrap();
+    let store = SecretStore::at(&fx.host, &fx.host.instance_dir("home"));
+    assert_eq!(store.list().len(), 1);
+    let release = release_tables(&fx);
+    ctx.tables = &release;
+    request.option = "claude-code.subscription".to_string();
+    let nothing = setup::model::SecretValue::new(String::new());
+    steps::add_credential(&mut ctx, &request, &nothing).unwrap();
+    assert!(store.list().is_empty(), "{:?}", store.list());
+    assert!(store.read("runtime.main.api_key").is_err());
+    let written = config(&fx, &state);
+    assert!(!written.contains("runtime.main.api_key"), "{written}");
 }
 
 #[test]
@@ -358,12 +446,18 @@ fn a_refused_credential_is_not_stored_and_stops_setup_there() {
     );
     assert_eq!(state.status(StepId::Runtime), StepStatus::Failed);
     assert_eq!(state.status(StepId::Forge), StepStatus::Pending);
-    let everything = files_under(&fx.root)
-        .iter()
-        .filter(|path| *path != &fx.host.binary_path())
-        .map(|path| fs::read_to_string(path).unwrap_or_default())
-        .collect::<String>();
-    assert!(!everything.contains(wrong));
+    let mut files = files_under(&fx.root);
+    files.retain(|path| path != &fx.host.binary_path());
+    assert!(!files.is_empty(), "no file was looked at");
+    for path in files {
+        // Bytes, so a file that is not text is looked at too.
+        let bytes = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert!(
+            !bytes.windows(wrong.len()).any(|w| w == wrong.as_bytes()),
+            "{} holds the refused key",
+            path.display()
+        );
+    }
     assert!(!log.snapshot().join("\n").contains(wrong));
 }
 
@@ -778,9 +872,24 @@ fn the_wizard_guards_its_door_and_never_returns_a_secret() {
         .call();
     assert_eq!(status_of(wrong_host), 403);
 
+    // The page is given every declared option, and draws each from what it declares.
+    let listed: Vec<String> = browser.state()["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["id"].as_str().unwrap().to_string())
+        .collect();
+    let declared: Vec<&str> = fx
+        .tables
+        .catalogue
+        .options()
+        .map(|o| o.id.as_str())
+        .collect();
+    assert_eq!(listed, declared);
+
     // A credential cannot be stored before there is an instance to hold it.
     let credential = serde_json::json!({
-        "kind": "runtime", "account": "main", "option": "test.api_key", "value": CANARY,
+        "kind": "runtime", "account": "main", "option": "claude-code.test_key", "value": CANARY,
     });
     assert_eq!(
         status_of(browser.post("/api/credential", credential.clone())),

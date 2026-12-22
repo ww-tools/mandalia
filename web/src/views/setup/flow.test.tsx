@@ -3,9 +3,8 @@
 // Spec 10 section 9, Wizard: the pages from Welcome to Finish against a mock of the setup server.
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { renderSetup } from './test-harness.tsx';
+import { renderSetup, h1 } from './test-harness.tsx';
 
-const h1 = (name: string | RegExp): Promise<HTMLElement> => screen.findByRole('heading', { level: 1, name });
 
 describe('Setup, from Welcome to Finish', () => {
   it('opens on Welcome, which says what will happen and has one button for the first step', async () => {

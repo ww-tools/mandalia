@@ -3,26 +3,39 @@
 // `GET /projects/{id}/manifest` text; see contract-requests/projects.md for the shape assumed here.
 
 export interface CheckEntry {
+  /** The gate's `id`. */
   name: string;
+  /** The gate's `run`. */
   command: string;
-  enabled: boolean;
+  /** `fast`, `full` or `merge`; the page keeps it, and a new check is `full`. */
+  stage: string;
   /** Lines of this check that the page does not edit (other keys, comments, sub-tables), kept as they were. */
   extra: string;
 }
 
 export interface ManifestModel {
   checks: CheckEntry[];
+  /** `[brief] notes`: the file in the project whose text is added to every brief. */
   notes: string;
-  /** Lines of the agents block other than the notes, kept as they were. */
-  agentsExtra: string;
+  /** Lines of the brief block other than the notes, kept as they were. */
+  briefExtra: string;
 }
 
 const HEADER = /^\s*(\[\[?)\s*([A-Za-z0-9_.-]+)\s*\]\]?\s*(?:#.*)?$/;
 const KEY_VALUE = /^\s*([A-Za-z0-9_-]+)\s*=\s*([\s\S]*)$/;
 const BASIC_STRING = /^"((?:[^"\\]|\\.)*)"/;
 
-function countTriple(line: string): number {
-  return line.split('"""').length - 1;
+const LITERAL_STRING = /^'([^']*)'/;
+const TRIPLE = /"""|'''/g;
+
+/** The three-quote mark that is still open after this line, or null. */
+function openMark(line: string, open: string | null): string | null {
+  let mark = open;
+  for (const found of line.match(TRIPLE) ?? []) {
+    if (mark === null) mark = found;
+    else if (mark === found) mark = null;
+  }
+  return mark;
 }
 
 function unquote(raw: string): string {
@@ -33,31 +46,29 @@ function unquote(raw: string): string {
   }
 }
 
-type Scalar = string | boolean | null;
+type Scalar = string | null;
 
 function scalar(raw: string): Scalar {
   const text = raw.trim();
   const m = BASIC_STRING.exec(text);
   if (m !== null) return unquote(m[1] ?? '');
-  if (text.startsWith('true')) return true;
-  if (text.startsWith('false')) return false;
-  return null;
+  return LITERAL_STRING.exec(text)?.[1] ?? null;
 }
 
 /**
- * Splits the text into the model and the rest. The rest is the text without the `[[checks]]` blocks and the
- * `[agents]` block, so that writing the model back keeps every other line.
+ * Splits the text into the model and the rest. The rest is the text without the `[[gate]]` blocks and the
+ * `[brief]` block, so that writing the model back keeps every other line.
  */
 export function parseManifest(text: string): { model: ManifestModel; rest: string } {
   const lines = text.split(/\r?\n/);
   const rest: string[] = [];
   const checks: CheckEntry[] = [];
   let notes = '';
-  const agentsExtra: string[] = [];
+  const briefExtra: string[] = [];
   const extras = new Map<CheckEntry, string[]>();
-  // after a sub-table header inside a check or the agents block, every line belongs to that block's extra lines
+  // after a sub-table header inside a check or the brief block, every line belongs to that block's extra lines
   let sub = false;
-  let mode: 'rest' | 'check' | 'agents' = 'rest';
+  let mode: 'rest' | 'check' | 'brief' = 'rest';
   let current: CheckEntry | null = null;
   let i = 0;
   while (i < lines.length) {
@@ -66,27 +77,27 @@ export function parseManifest(text: string): { model: ManifestModel; rest: strin
     const header = HEADER.exec(line);
     if (header !== null) {
       const name = header[2] ?? '';
-      if (header[1] === '[[' && name === 'checks') {
-        current = { name: '', command: '', enabled: true, extra: '' };
+      if (header[1] === '[[' && name === 'gate') {
+        current = { name: '', command: '', stage: 'full', extra: '' };
         checks.push(current);
         extras.set(current, []);
         mode = 'check';
         sub = false;
         continue;
       }
-      if (header[1] === '[' && name === 'agents') {
+      if (header[1] === '[' && name === 'brief') {
         current = null;
-        mode = 'agents';
+        mode = 'brief';
         sub = false;
         continue;
       }
-      if (header[1] === '[' && mode === 'check' && current !== null && name.startsWith('checks.')) {
+      if (header[1] === '[' && mode === 'check' && current !== null && name.startsWith('gate.')) {
         extras.get(current)?.push(line);
         sub = true;
         continue;
       }
-      if (header[1] === '[' && mode === 'agents' && name.startsWith('agents.')) {
-        agentsExtra.push(line);
+      if (header[1] === '[' && mode === 'brief' && name.startsWith('brief.')) {
+        briefExtra.push(line);
         sub = true;
         continue;
       }
@@ -98,13 +109,12 @@ export function parseManifest(text: string): { model: ManifestModel; rest: strin
     }
     // a multi-line string: gather its lines whole, so a line inside it is never mistaken for a header
     let whole = line;
-    if (countTriple(line) % 2 === 1) {
-      while (i < lines.length) {
-        const more = lines[i] ?? '';
-        i += 1;
-        whole += `\n${more}`;
-        if (countTriple(more) % 2 === 1) break;
-      }
+    let open = openMark(line, null);
+    while (open !== null && i < lines.length) {
+      const more = lines[i] ?? '';
+      i += 1;
+      whole += `\n${more}`;
+      open = openMark(more, open);
     }
     if (mode === 'rest') {
       rest.push(whole);
@@ -112,14 +122,14 @@ export function parseManifest(text: string): { model: ManifestModel; rest: strin
     }
     if (sub) {
       if (mode === 'check' && current !== null) extras.get(current)?.push(whole);
-      else agentsExtra.push(whole);
+      else briefExtra.push(whole);
       continue;
     }
     const kv = KEY_VALUE.exec(whole);
     const keep = (): void => {
       if (whole.trim() === '') return;
       if (mode === 'check' && current !== null) extras.get(current)?.push(whole);
-      else if (mode === 'agents') agentsExtra.push(whole);
+      else if (mode === 'brief') briefExtra.push(whole);
     };
     if (kv === null) {
       keep();
@@ -128,26 +138,27 @@ export function parseManifest(text: string): { model: ManifestModel; rest: strin
     const key = kv[1] ?? '';
     const raw = kv[2] ?? '';
     let value: Scalar;
-    if (raw.startsWith('"""')) {
+    const mark = raw.startsWith('"""') ? '"""' : raw.startsWith("'''") ? "'''" : null;
+    if (mark !== null) {
       const body = raw.slice(3);
-      const end = body.lastIndexOf('"""');
+      const end = body.lastIndexOf(mark);
       value = (end >= 0 ? body.slice(0, end) : body).replace(/^\r?\n/, '');
     } else {
       value = scalar(raw);
     }
     if (mode === 'check' && current !== null) {
-      if (key === 'name' && typeof value === 'string') current.name = value;
-      else if (key === 'command' && typeof value === 'string') current.command = value;
-      else if (key === 'enabled' && typeof value === 'boolean') current.enabled = value;
+      if (key === 'id' && typeof value === 'string') current.name = value;
+      else if (key === 'run' && typeof value === 'string') current.command = value;
+      else if (key === 'stage' && typeof value === 'string') current.stage = value;
       else keep();
-    } else if (mode === 'agents' && key === 'notes' && typeof value === 'string') {
+    } else if (mode === 'brief' && key === 'notes' && typeof value === 'string') {
       notes = value;
     } else {
       keep();
     }
   }
   for (const c of checks) c.extra = (extras.get(c) ?? []).join('\n');
-  return { model: { checks, notes, agentsExtra: agentsExtra.join('\n') }, rest: rest.join('\n') };
+  return { model: { checks, notes, briefExtra: briefExtra.join('\n') }, rest: rest.join('\n') };
 }
 
 function quote(value: string): string {
@@ -160,16 +171,25 @@ export function writeManifest(rest: string, model: ManifestModel): string {
   const kept = rest.trim();
   if (kept !== '') parts.push(kept);
   for (const c of model.checks) {
-    const lines = ['[[checks]]', `name = ${quote(c.name)}`, `command = ${quote(c.command)}`];
-    if (!c.enabled) lines.push('enabled = false');
+    const lines = ['[[gate]]', `id = ${quote(c.name)}`, `stage = ${quote(c.stage)}`, `run = ${quote(c.command)}`];
     if (c.extra.trim() !== '') lines.push(c.extra);
     parts.push(lines.join('\n'));
   }
-  const agents: string[] = [];
-  if (model.notes.trim() !== '') agents.push(`notes = ${quote(model.notes)}`);
-  if (model.agentsExtra.trim() !== '') agents.push(model.agentsExtra);
-  if (agents.length > 0) parts.push(`[agents]\n${agents.join('\n')}`);
+  const brief: string[] = [];
+  if (model.notes.trim() !== '') brief.push(`notes = ${quote(model.notes.trim())}`);
+  if (model.briefExtra.trim() !== '') brief.push(model.briefExtra);
+  if (brief.length > 0) parts.push(`[brief]\n${brief.join('\n')}`);
   return `${parts.join('\n\n')}\n`;
+}
+
+/** A name as the kernel takes it for a check's id: small letters, digits and dashes. */
+export function checkId(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 64)
+    .replace(/-+$/, '');
 }
 
 export function sameModel(a: ManifestModel, b: ManifestModel): boolean {

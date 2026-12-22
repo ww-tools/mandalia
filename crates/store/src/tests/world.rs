@@ -6,8 +6,9 @@ use crate::persist::{Idempotency, ReplayRow};
 use crate::store::{Durability, Options, Store};
 use domain::apply::apply;
 use domain::command::{
-    AccountReading, AgentEnd, AgentReport, Assignment, Command, Head, MergeReport, NewKind,
-    NewProject, NewRunner, NewTicket, OutputFile, Reply, Report, Work,
+    AccountReading, AgentEnd, AgentReport, Assignment, Command, Head, MergeReport, NewCredential,
+    NewKind, NewProject, NewRunner, NewTicket, OutputFile, ProbeOutcome, ProbeSubject, Reply,
+    Report, Work,
 };
 use domain::invariants;
 use domain::manifest::{Gate, GateNetwork, Manifest};
@@ -115,6 +116,8 @@ pub(crate) fn facts_for(input: &VerifyInput, failing_gate: Option<&str>) -> Veri
                     first: gate_run(!bad),
                     rerun: bad.then(|| gate_run(false)),
                     base: bad.then(|| gate_run(true)),
+                    on_base: None,
+                    excused: false,
                 }
             })
             .collect(),
@@ -194,6 +197,7 @@ impl World {
             labels: vec!["linux".to_string()],
             capacity,
             modes: vec![ExecMode::Container],
+            holds_credentials: false,
         }));
         runner
     }
@@ -204,7 +208,9 @@ impl World {
             Reply::Created(id) => Some(id),
             Reply::Done
             | Reply::Duplicate(_)
+            | Reply::Late(_)
             | Reply::RunStarted(_)
+            | Reply::Drafted(_)
             | Reply::Imported { .. }
             | Reply::Assignments(_)
             | Reply::Cancellations(_)
@@ -222,12 +228,45 @@ impl World {
             Reply::Created(id) => Some(id),
             Reply::Done
             | Reply::Duplicate(_)
+            | Reply::Late(_)
             | Reply::RunStarted(_)
+            | Reply::Drafted(_)
             | Reply::Imported { .. }
             | Reply::Assignments(_)
             | Reply::Cancellations(_)
             | Reply::Refused(_) => None,
         }
+    }
+
+    /// Stores or removes the credential of the account `main`.
+    pub fn credential(&mut self, set: bool) {
+        let name = "runtime.main.api_key".to_string();
+        self.send(if set {
+            Command::CredentialSet(Box::new(NewCredential {
+                name,
+                kind: "api_key".to_string(),
+                subject: ProbeSubject::Account(AccountId::parse("main").unwrap()),
+                fingerprint: "c0ffee".to_string(),
+                expires_at: None,
+                revoke_hint: "the keys page".to_string(),
+            }))
+        } else {
+            Command::CredentialRemoved { name }
+        });
+    }
+
+    pub fn probe(&mut self, ok: bool) {
+        let subject = ProbeSubject::Account(AccountId::parse("main").unwrap());
+        let epoch = self.state.probe_epoch(&subject);
+        self.send(Command::CredentialProbe {
+            subject,
+            epoch,
+            outcome: if ok {
+                ProbeOutcome::Passed
+            } else {
+                ProbeOutcome::Rejected
+            },
+        });
     }
 
     pub fn usage(&mut self, account: &str, percent: u32) {
@@ -255,7 +294,9 @@ impl World {
             Reply::Done
             | Reply::Created(_)
             | Reply::Duplicate(_)
+            | Reply::Late(_)
             | Reply::RunStarted(_)
+            | Reply::Drafted(_)
             | Reply::Imported { .. }
             | Reply::Cancellations(_)
             | Reply::Refused(_) => Vec::new(),
@@ -301,6 +342,7 @@ impl World {
                         why: "the request was unclear".to_string(),
                         body: "a clearer request".to_string(),
                         criteria: command_criterion(),
+                        effort: None,
                     }),
                     Role::Review | Role::Intake | Role::Onboard => {
                         let findings = if how == 2 {
@@ -311,6 +353,7 @@ impl World {
                                 line: None,
                                 claim: "it breaks".to_string(),
                                 evidence: "it did".to_string(),
+                                class: None,
                             }]
                         } else {
                             Vec::new()
@@ -337,11 +380,14 @@ impl World {
                     tokens_in: 10 + n,
                     tokens_out: 20,
                     inputs_opened: Vec::new(),
+                    inputs_offered: Vec::new(),
+                    notes_cut: false,
                     files: vec![OutputFile {
                         blob,
                         name: artifact,
                     }],
                     usage: Vec::new(),
+                    cost_known: true,
                 }))
             }
             Work::Command(c) => Report::Command {
@@ -359,6 +405,7 @@ impl World {
                 let bad = (how == 3).then_some("tests");
                 Report::Verify(facts_for(&v.input, bad))
             }
+            Work::Probe(_) => Report::Probe(Vec::new()),
             Work::MergeCandidate(m) => Report::MergeCandidate(MergeReport::Candidate {
                 commit: CommitSha::parse(&hex(n + 3000)).unwrap(),
                 tree: TreeHash::parse(&hex(n + 4000)).unwrap(),

@@ -7,8 +7,10 @@ use crate::handlers::{newest_first, page};
 use crate::types::*;
 use crate::views::time;
 use crate::{auth, start};
+use engine::PhaseOutcome;
 use setup::model::{Check, Verdict};
 use std::collections::BTreeSet;
+use std::time::Duration;
 use store::BackupInfo;
 
 /// The names of the backups that were restored into a scratch folder and matched.
@@ -147,6 +149,43 @@ pub(crate) fn doctor_report(app: &App, _: &mut Call) -> Result<Answer, ApiError>
     })
 }
 
+/// What the last regular check did. A part that took longer than the time between two checks
+/// is slow.
+pub(crate) fn heartbeat(app: &App, _: &mut Call) -> Result<Answer, ApiError> {
+    let tick_seconds = app.engine.read(|s| s.policy().limits.tick_seconds);
+    let tick_seconds = u64::from(tick_seconds);
+    let last = app.engine.last_tick();
+    let phases = last.iter().flat_map(|report| {
+        report.phases.iter().map(|part| TickPhase {
+            name: sentence_case(part.phase.plain()),
+            last_ms: u64::try_from(part.took.as_millis()).unwrap_or(u64::MAX),
+            state: part_state(&part.outcome, part.took, tick_seconds).to_string(),
+            last_at: time(report.at),
+        })
+    });
+    let phases = phases.collect();
+    Answer::json(&Heartbeat {
+        last_tick_at: last.as_ref().map(|report| time(report.at)),
+        tick_seconds,
+        phases,
+    })
+}
+
+fn part_state(outcome: &PhaseOutcome, took: Duration, tick_seconds: u64) -> &'static str {
+    match outcome {
+        PhaseOutcome::Failed(_) => "failed",
+        PhaseOutcome::Ok if took.as_secs() >= tick_seconds => "slow",
+        PhaseOutcome::Ok => "ok",
+    }
+}
+
+fn sentence_case(words: &str) -> String {
+    let mut rest = words.chars();
+    rest.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(rest).collect()
+    })
+}
+
 pub fn repair(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     let id = call.param("id").to_string();
     let _held = app.files();
@@ -156,4 +195,18 @@ pub fn repair(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     call.concerns("check", &id);
     app.wake();
     Answer::json(&shown_check(check))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_that_takes_the_time_between_two_checks_is_slow() {
+        let ok = PhaseOutcome::Ok;
+        assert_eq!(part_state(&ok, Duration::from_millis(4999), 5), "ok");
+        assert_eq!(part_state(&ok, Duration::from_secs(5), 5), "slow");
+        let failed = PhaseOutcome::Failed(String::new());
+        assert_eq!(part_state(&failed, Duration::ZERO, 5), "failed");
+    }
 }

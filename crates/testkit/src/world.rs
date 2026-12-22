@@ -13,7 +13,8 @@ use domain::command::{Assignment, Command, NewProject, NewTicket, Reply, Report}
 use domain::invariants;
 use domain::manifest::{Gate, GateNetwork, Manifest};
 use domain::model::effect::EffectState;
-use domain::model::ticket::{TicketKind, TicketState};
+use domain::model::ticket::{Ticket, TicketKind, TicketState};
+use domain::output::Criterion;
 use domain::policy::Policy;
 use domain::state::State;
 use domain::time::{Span, Time};
@@ -381,12 +382,17 @@ impl World {
     }
 
     fn events_of(&self, kind: &str) -> Vec<domain::model::event::Event> {
+        self.events(vec![kind.to_string()])
+    }
+
+    /// The audit events of these kinds; of every kind when none is named.
+    pub fn events(&self, kinds: Vec<String>) -> Vec<domain::model::event::Event> {
         let mut found = Vec::new();
         let mut after = None;
         loop {
             let page = self.engine().read_store(|s| {
                 let query = EventQuery {
-                    kinds: vec![kind.to_string()],
+                    kinds: kinds.clone(),
                     ..EventQuery::default()
                 };
                 s.events(&query, after, 1000)
@@ -556,6 +562,21 @@ impl World {
 
     // ------------------------------------------------------------------ the runner
 
+    /// Hands in the reports kept back by `Act::Late` whose attempts have ended since, and
+    /// returns what the kernel answered to each.
+    pub fn deliver_late(&mut self) -> Vec<(AttemptId, Reply)> {
+        let mut replies = Vec::new();
+        for (a, report) in std::mem::take(&mut self.runner.late) {
+            if self.read(|s| s.attempt(&a.attempt).is_some_and(|x| x.is_live())) {
+                self.runner.late.push((a, report));
+            } else {
+                let reply = self.report(&a, report);
+                replies.push((a.attempt, reply));
+            }
+        }
+        replies
+    }
+
     /// The runner asks for work. When the answer could not be saved nothing was given.
     pub fn claim(&mut self) -> Vec<Assignment> {
         let command = self.runner.claim();
@@ -676,6 +697,12 @@ impl World {
                 reports.push((a.clone(), report));
             }
         }
+        if self.runner.died {
+            // What it had in hand goes with it.
+            reports.clear();
+            let register = self.runner.start_again();
+            self.send(register);
+        }
         if how.reversed {
             reports.reverse();
         }
@@ -727,6 +754,11 @@ impl World {
     pub fn round(&mut self) -> Vec<Assignment> {
         self.advance(Span::from_secs(30));
         self.tick_now();
+        // A tick that finds a probe due wakes the engine's meters; here they are read by hand.
+        let now = self.now();
+        if self.read(|s| !s.probes_due(now).is_empty()) {
+            self.poll_meters();
+        }
         self.play()
     }
 
@@ -745,7 +777,8 @@ impl World {
         );
     }
 
-    /// True when nothing is running, nothing waits for the outside and no ticket is open.
+    /// True when nothing is running, nothing waits for the outside and every ticket is over,
+    /// parked for a person, or behind one that is.
     pub fn quiet(&self) -> bool {
         self.read(|s| {
             s.attempts().values().all(|a| !a.is_live())
@@ -753,9 +786,9 @@ impl World {
                 && s.effects()
                     .values()
                     .all(|e| e.state == EffectState::Applied)
-                && s.tickets()
-                    .values()
-                    .all(|t| t.state.is_closed() || t.state == TicketState::Parked)
+                && s.tickets().values().all(|t| {
+                    t.state.is_closed() || t.state == TicketState::Parked || behind_parked(s, t)
+                })
         })
     }
 
@@ -785,9 +818,13 @@ impl World {
             u.runtime_mode = None;
             u.lag_base_moved = 0;
             u.credential_ok.clear();
+            u.forge_refused.clear();
             u.readings.clear();
         }
         self.runner.script.clear();
+        if self.read(|s| s.is_paused()) {
+            self.send(Command::Resume);
+        }
     }
 
     /// Moves `main` of a project without the kernel's help, and tells the kernel.
@@ -844,9 +881,25 @@ impl World {
     }
 }
 
+/// Open and `blocked` (spec 04 section 1) with every dependency it lacks parked, or behind
+/// one that is: the person is asked about that one, and this one goes on after it.
+fn behind_parked(s: &State, t: &Ticket) -> bool {
+    let mut lacking = t
+        .deps
+        .iter()
+        .filter_map(|d| s.ticket(d))
+        .filter(|d| d.state != TicketState::Done)
+        .peekable();
+    // A split whole does not stay open behind a parked part: the next tick parks it.
+    t.state == TicketState::Open
+        && t.children.is_empty()
+        && lacking.peek().is_some()
+        && lacking.all(|d| d.state == TicketState::Parked || behind_parked(s, d))
+}
+
 /// A call that only reads (where `main` is, a meter): it carries out no action.
 fn is_reading(call: &str) -> bool {
-    ["main ", "usage ", "probe "]
+    ["main ", "manifest ", "usage ", "probe "]
         .iter()
         .any(|p| call.starts_with(p))
 }
@@ -865,6 +918,22 @@ pub fn gated_manifest(key: &str) -> Manifest {
         });
     }
     manifest
+}
+
+/// One command criterion that any run passes.
+pub(crate) fn criteria() -> Vec<Criterion> {
+    vec![Criterion::Command {
+        run: "true".to_string(),
+        says: "it passes".to_string(),
+    }]
+}
+
+/// Limits that never make a ticket of these tests wait.
+pub(crate) fn roomy() -> Policy {
+    let mut policy = Policy::default();
+    policy.limits.per_project = 8;
+    policy.limits.max_parallel = 8;
+    policy
 }
 
 /// What a finished run looks like from outside (invariant 8 compares two of these).

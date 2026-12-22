@@ -3,9 +3,9 @@
 //! two fixtures: one it must flag and one it must accept. A rule without both
 //! does not load.
 
-use crate::{Check, production_code, read, rust_files};
-use std::fs;
-use std::path::Path;
+use crate::source::{production_code, test_files};
+use crate::{Check, look, rust_files};
+use std::path::{Path, PathBuf};
 
 struct Rule {
     id: String,
@@ -52,15 +52,11 @@ fn hits(rule: &Rule, text: &str) -> Vec<String> {
 pub(crate) fn run(root: &Path) -> Check {
     let dir = root.join("rules/structure");
     let mut problems = Vec::new();
-    let mut entries: Vec<_> = fs::read_dir(&dir)
-        .map_err(|e| vec![format!("{}: {e}", dir.display())])?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "toml"))
-        .collect();
-    entries.sort();
-    for path in entries {
-        let text = read(&path)?;
+    let tests = test_files(root)?;
+    let mut entries: Vec<_> = look::folder(&dir)?.into_iter().map(|e| e.path).collect();
+    entries.retain(|p| look::ends_in(p, "toml"));
+    for path in look::not_empty(entries, &dir, "rule")? {
+        let text = look::text(&path)?;
         let table: toml::Table = text
             .parse()
             .map_err(|e| vec![format!("{}: {e}", path.display())])?;
@@ -86,7 +82,8 @@ pub(crate) fn run(root: &Path) -> Check {
         }
         let bad = dir.join(format!("fixtures/{id}.bad.txt"));
         let good = dir.join(format!("fixtures/{id}.good.txt"));
-        let (Ok(bad_text), Ok(good_text)) = (fs::read_to_string(&bad), fs::read_to_string(&good))
+        let (Some(bad_text), Some(good_text)) =
+            (look::text_if_there(&bad)?, look::text_if_there(&good)?)
         else {
             problems.push(format!("rule `{id}` does not load: it needs fixtures/{id}.bad.txt and fixtures/{id}.good.txt"));
             continue;
@@ -98,16 +95,18 @@ pub(crate) fn run(root: &Path) -> Check {
             problems.push(format!("rule `{id}` flags its own passing fixture"));
         }
         for folder in &rule.paths {
-            for file in files_under(&root.join(folder), &rule.files) {
+            for file in files_under(&root.join(folder), &rule.files)? {
                 let shown = file
                     .to_string_lossy()
                     .replace('\\', "/")
                     .trim_start_matches("./")
                     .to_string();
-                if rule.allow_files.iter().any(|a| shown.ends_with(a.as_str())) {
+                if tests.contains(&file)
+                    || rule.allow_files.iter().any(|a| shown.ends_with(a.as_str()))
+                {
                     continue;
                 }
-                for hit in hits(&rule, &read(&file)?) {
+                for hit in hits(&rule, &look::text(&file)?) {
                     problems.push(format!("rule `{id}`: {shown} {hit}"));
                 }
             }
@@ -120,31 +119,15 @@ pub(crate) fn run(root: &Path) -> Check {
     }
 }
 
-fn files_under(dir: &Path, extensions: &[String]) -> Vec<std::path::PathBuf> {
+/// The files a rule reads below one of its folders. None at all is a failure.
+fn files_under(dir: &Path, extensions: &[String]) -> Result<Vec<PathBuf>, Vec<String>> {
     if extensions.is_empty() {
         return rust_files(dir);
     }
-    let mut found = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(next) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&next) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            if path.is_dir() {
-                if name != "node_modules" && name != "dist" {
-                    stack.push(path);
-                }
-            } else if extensions.iter().any(|e| name.ends_with(e.as_str())) {
-                found.push(path);
-            }
-        }
-    }
-    found.sort();
-    found
+    let mut found = look::files_below(dir, &|d| d.name != "node_modules" && d.name != "dist")?;
+    found.retain(|file| {
+        let name = file.to_string_lossy();
+        extensions.iter().any(|e| name.ends_with(e.as_str()))
+    });
+    look::not_empty(found, dir, "file the rule reads")
 }

@@ -116,6 +116,9 @@ pub(crate) const TABLES: &[Table] = &[
     ),
     table("runner", "runners", &[n("last_seen", "last_seen")]),
     table("account", "accounts", &[]),
+    table("credential", "credentials", &[t("subject", "subject")]),
+    table("terms", "terms_accepted", &[t("option", "option")]),
+    table("check", "credential_checks", &[n("refused", "refused")]),
     table("wait", "waits", &[n("deadline", "deadline")]),
     table(
         "incident",
@@ -202,6 +205,8 @@ pub(crate) const TABLES: &[Table] = &[
         ],
     ),
     table("change", "changes", &[n("verified", "verified")]),
+    table("draft", "drafts", &[t("project", "project")]),
+    table("onboarding", "onboardings", &[t("project", "project")]),
 ];
 
 /// The columns of the permanent spend log, taken from a spend row's JSON.
@@ -211,12 +216,13 @@ pub(crate) const SPEND_LOG: &[Col] = &[
     t("ticket", "ticket"),
     t("account", "account"),
     t("profile", "profile"),
-    n("brief_version", "brief_version"),
+    t("brief", "brief"),
     t("step_kind", "step_kind"),
     t("outcome", "outcome"),
     n("cost", "cost"),
     n("tokens_in", "tokens_in"),
     n("tokens_out", "tokens_out"),
+    n("cost_known", "cost_known"),
 ];
 
 pub(crate) fn by_kind(kind: &str) -> Option<&'static Table> {
@@ -234,6 +240,9 @@ pub(crate) fn kind_of_ref(what: &EntityRef) -> &'static str {
         EntityRef::Attempt(_) => "attempt",
         EntityRef::Runner(_) => "runner",
         EntityRef::Account(_) => "account",
+        EntityRef::Credential(_) => "credential",
+        EntityRef::Terms(_) => "terms",
+        EntityRef::Check(_) => "check",
         EntityRef::Wait(_) => "wait",
         EntityRef::Incident(_) => "incident",
         EntityRef::Effect(_) => "effect",
@@ -247,6 +256,8 @@ pub(crate) fn kind_of_ref(what: &EntityRef) -> &'static str {
         EntityRef::EvalCase(..) => "eval_case",
         EntityRef::Spend(_) => "spend",
         EntityRef::Change(_) => "change",
+        EntityRef::Draft(_) => "draft",
+        EntityRef::Onboarding(_) => "onboarding",
     }
 }
 

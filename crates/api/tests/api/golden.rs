@@ -20,7 +20,7 @@ fn the_openapi_document_matches_the_kept_file() {
         std::fs::write(&path, text()).unwrap();
     }
     let kept = std::fs::read_to_string(&path)
-        .unwrap_or_default()
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
         .replace("\r\n", "\n");
     assert!(
         kept == text(),

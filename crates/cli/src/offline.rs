@@ -6,7 +6,7 @@ use config::Config;
 use domain::model::account::Reading;
 use domain::model::effect::{MergeRequest, StatusState};
 use domain::types::{AccountId, CommitSha, ForgeId, ProjectId, ServiceId, TicketId};
-use engine::{AdapterError, Adapters, AgentRuntime, Forge, Host, MainSeen, MergeAnswer};
+use engine::{AdapterError, Adapters, AgentRuntime, Forge, Host, MainSeen, MergeAnswer, RepoFile};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -23,7 +23,14 @@ fn not_connected<T>(what: &str) -> Result<T, AdapterError> {
 }
 
 impl Forge for NotConnected {
+    fn probe(&self) -> Result<bool, AdapterError> {
+        not_connected("The code host")
+    }
+
     fn read_main(&self, _: &ProjectId) -> Result<MainSeen, AdapterError> {
+        not_connected("The code host")
+    }
+    fn read_file(&self, _: &ProjectId, _: &CommitSha, _: &str) -> Result<RepoFile, AdapterError> {
         not_connected("The code host")
     }
     fn merge(&self, _: &MergeRequest) -> Result<MergeAnswer, AdapterError> {
@@ -37,6 +44,9 @@ impl Forge for NotConnected {
         _: &CommitSha,
         _: &str,
     ) -> Result<(), AdapterError> {
+        not_connected("The code host")
+    }
+    fn keep_commit(&self, _: &ProjectId, _: &CommitSha) -> Result<(), AdapterError> {
         not_connected("The code host")
     }
     fn close_change(&self, _: &ProjectId, _: &TicketId, _: &str) -> Result<(), AdapterError> {

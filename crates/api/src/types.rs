@@ -41,7 +41,12 @@ answer! {
     struct Health { ok: bool }
     struct Grant { url: String }
 
-    struct Money { amount: f64, currency: String }
+    /// `at_least` is there, and true, when part of the cost was never said.
+    struct Money {
+        amount: f64, currency: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        at_least: Option<bool>
+    }
     /// Who did something: kind `role` (with `role` and `name`), `you`, or the product itself.
     struct Actor { kind: String, role: Option<String>, name: Option<String> }
 
@@ -71,11 +76,18 @@ answer! {
     struct Project {
         id: String, name: String, key: String, source: ProjectSourceView, folder: String,
         existing_folder: bool, default_branch: String, onboarding: String, has_checks: bool,
-        counts: ProjectCounts
+        warnings: Vec<String>, counts: ProjectCounts
     }
     struct FolderEntry { name: String, path: String }
     struct FolderListing { path: String, parent: Option<String>, roots: Vec<FolderEntry>, folders: Vec<FolderEntry> }
     struct ManifestView { project: String, text: String, version: u64 }
+
+    struct DiffFile { path: String, added: u64, removed: u64, patch: String, cut: bool }
+    /// What a request changed; `left_out` counts the files that are not listed.
+    struct TicketDiff { ticket: String, commit: Option<String>, files: Vec<DiffFile>, left_out: u64 }
+    struct RunArtifact { step: String, name: String, hash: String, size_bytes: u64 }
+    /// The files a run produced; `left_out` counts those that are not listed or are gone.
+    struct RunArtifacts { run: String, artifacts: Vec<RunArtifact>, left_out: u64 }
 
     struct TicketSummary {
         id: String, project: String, project_name: String, kind: String, title: String,
@@ -171,11 +183,20 @@ answer! {
         account: String, label: String, used_percent: u32, resets_at: Option<String>,
         hold_at_percent: u32
     }
-    struct MetricRow { key: String, first_pass_rate: f64, attempts_per_change: f64, cost_per_merge: Money, samples: u64 }
+    /// Rates and costs are absent while there is nothing to divide by. `samples` counts finished
+    /// requests; `cost_at_least` says that a cost behind the figure is not known.
+    struct MetricRow {
+        key: String, attempts: u64, work_failure_rate: Option<f64>, first_pass_rate: Option<f64>,
+        attempts_per_request: Option<f64>, cost_per_request: Option<Money>, cost_at_least: bool,
+        samples: u64
+    }
+    /// A file given to agents: how many tries had it and how many opened it.
+    struct InputRow { role: String, name: String, given: u64, opened: u64, unused: bool }
     struct Metrics {
-        first_pass_rate: f64, attempts_per_change: f64, cost_per_merge: Money,
+        total: MetricRow,
         queue_age_seconds: u64, flake_rate: f64, self_work_share: f64,
-        usage_windows: Vec<UsageWindow>, by_brief_version: Vec<MetricRow>, by_effort: Vec<MetricRow>
+        usage_windows: Vec<UsageWindow>, by_role: Vec<MetricRow>, by_brief: Vec<MetricRow>,
+        by_profile: Vec<MetricRow>, inputs: Vec<InputRow>
     }
     struct IncidentStatus { state: String, opened_at: String, cleared_at: Option<String>, by: Option<String> }
     struct Incident {
@@ -189,12 +210,15 @@ answer! {
         state: String, last_seen: String
     }
     struct WorkerToken { token: String, expires_at: String }
-    struct Doing { first_pass_rate: Option<f64>, attempts: u64 }
+    struct Doing {
+        attempts: u64, work_failure_rate: Option<f64>, first_pass_rate: Option<f64>,
+        attempts_per_request: Option<f64>, cost_per_request: Option<Money>, cost_at_least: bool
+    }
     struct RoleNumbers { brief_budget_bytes: u64, max_turns: u32, timeout_minutes: u64 }
     struct RoleInfo {
         id: String, name: String, does: String, effort: String, workspace: String,
         network: String, may: Vec<String>, account: Option<String>, model: Option<String>,
-        doing: Doing, numbers: RoleNumbers
+        brief: String, doing: Doing, numbers: RoleNumbers
     }
     struct Upgrade { state: String, checked_at: Option<String> }
     struct Licence { name: String, licence: String }
@@ -205,6 +229,45 @@ answer! {
     }
     struct ParityRow { command: String, surface: String, control: Option<String>, automation_only: Option<String> }
     struct ParityTable { rows: Vec<ParityRow> }
+
+    // Drafts and project setup. A field is left out in the states that do not have it.
+    struct CheckDetail { kind: String, text: String }
+    struct DoneWhen { sentence: String, detail: CheckDetail }
+    struct DraftRequestView {
+        order: u64, title: String, summary: String, done_when: Vec<DoneWhen>, effort: String
+    }
+    struct ChoiceView {
+        id: String, label: String,
+        #[serde(skip_serializing_if = "Option::is_none")] effect: Option<String>
+    }
+    struct DraftQuestionView { id: String, text: String, options: Vec<ChoiceView>, recommended: String }
+    struct RepeatedView { ticket: String, title: String }
+    struct DraftView {
+        id: String, project: String, text: String, created_at: String, state: String,
+        #[serde(skip_serializing_if = "Option::is_none")] requests: Option<Vec<DraftRequestView>>,
+        #[serde(skip_serializing_if = "Option::is_none")] duplicate_of: Option<Option<RepeatedView>>,
+        #[serde(skip_serializing_if = "Option::is_none")] questions: Option<Vec<DraftQuestionView>>,
+        #[serde(skip_serializing_if = "Option::is_none")] error: Option<ErrorBody>
+    }
+    /// `duplicates` are the open requests that parts of the draft turned out to repeat.
+    struct StartDraftResponse { tickets: Vec<TicketSummary>, duplicates: Vec<TicketSummary> }
+    struct CheckResultView {
+        state: String,
+        #[serde(skip_serializing_if = "Option::is_none")] summary: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")] reason: Option<String>
+    }
+    struct OnboardCheckView {
+        id: String, kind: String, label: String, result: CheckResultView, command: Option<String>
+    }
+    struct OnboardView {
+        state: String, project: String,
+        #[serde(skip_serializing_if = "Option::is_none")] error: Option<ErrorBody>,
+        #[serde(skip_serializing_if = "Option::is_none")] checks: Option<Vec<OnboardCheckView>>,
+        #[serde(skip_serializing_if = "Option::is_none")] note: Option<Option<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")] nothing_checks: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")] manifest: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")] missing_image: Option<String>
+    }
 
     // The runner protocol.
     struct Registered { runner: String }
@@ -250,14 +313,60 @@ answer! {
     struct SecretTestResult { name: String, ok: bool, message: String, at: String }
     struct Removed { removed: String }
 
+    struct ProbeDescription { description: String }
+    /// The program that has to be installed first; `blocked` says why it cannot be yet.
+    struct ProgramView {
+        name: String, version: String, terms_link: String, size: Option<u64>,
+        blocked: Option<String>
+    }
+    /// One way to sign in, as an adapter declares it.
+    struct AuthOption {
+        id: String, adapter: String, provider: String, mode: String, summary: String,
+        recommended: bool, not_yet: Option<String>, terms_note: Option<String>,
+        terms_link: Option<String>, login: Value, probe: ProbeDescription,
+        revoke_hint: RevokeHint, expiry: Value, program: Option<ProgramView>
+    }
+    struct Catalogue { runtime: Vec<AuthOption>, forge: Vec<AuthOption> }
+
     struct SetupStatus {
         state: String, message: Option<String>, summary: Option<String>, error: Option<ErrorBody>
     }
     struct SetupStep { id: String, optional: bool, status: SetupStatus }
-    struct SetupAccount { id: String, provider: String, mode: String, probe: Option<Value> }
+    /// What the last test of an account found.
+    #[derive(serde::Deserialize)]
+    struct ProbeResult {
+        ok: bool, identity: Option<String>, models: Vec<String>, meter: String,
+        missing: Vec<String>, message: String
+    }
+    /// `ok`, `refused` with a reason, or `ending` with the time.
+    struct AccountStanding {
+        state: String,
+        #[serde(skip_serializing_if = "Option::is_none")] reason: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")] ends_at: Option<String>
+    }
+    struct AccountState {
+        id: String, option: String, provider: String, mode: String, probe: Option<ProbeResult>,
+        proposed: Option<BTreeMap<String, String>>, models_checked: bool,
+        standing: AccountStanding
+    }
+    /// `not_installed`, `installing`, `installed`, `failed` or `unnamed`.
+    struct ProgramState {
+        name: String, version: String, state: String,
+        #[serde(skip_serializing_if = "Option::is_none")] size_bytes: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")] done_bytes: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")] reason: Option<String>
+    }
+    /// `starting`, `waiting` with the link, `checking`, `done`, `cancelled`, `timed_out` or
+    /// `failed` with a reason.
+    struct SignInState {
+        account: String, option: String, state: String,
+        #[serde(skip_serializing_if = "Option::is_none")] link: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")] reason: Option<String>
+    }
     struct SetupState {
         first_run: bool, steps: Vec<SetupStep>, current: Option<String>,
-        accounts: Vec<SetupAccount>, prove: SetupStatus
+        accounts: Vec<AccountState>, programs: Vec<ProgramState>, sign_ins: Vec<SignInState>,
+        prove: SetupStatus
     }
 
     struct BackupView { id: String, at: String, size_bytes: u64, kind: String, verified: bool }
@@ -267,6 +376,9 @@ answer! {
         id: String, label: String, state: String, message: String, repair: Option<Repair>
     }
     struct DoctorReport { checked_at: String, checks: Vec<DoctorCheck> }
+    /// One part of the regular check: `state` is `ok`, `slow` or `failed`.
+    struct TickPhase { name: String, last_ms: u64, state: String, last_at: String }
+    struct Heartbeat { last_tick_at: Option<String>, tick_seconds: u64, phases: Vec<TickPhase> }
 }
 
 request! {
@@ -274,6 +386,8 @@ request! {
     struct SourceBody { kind: String, path: Option<String>, url: Option<String>, starter: Option<String>, repo: Option<String> }
     struct CreateProjectBody { source: SourceBody, name: Option<String> }
     struct ManifestBody { text: String, version: u64 }
+    struct CreateDraftBody { project: String, text: String }
+    struct ReviseDraftBody { text: String }
     struct CriterionBody {
         kind: String, run: Option<String>, selector: Option<String>, name: Option<String>,
         says: Option<String>
@@ -290,20 +404,25 @@ request! {
         you: Option<Value>, look: Option<Value>, notice: Option<Value>,
         activity: Option<Value>, home: Option<Value>, formats: Option<Value>
     }
-    /// The fields of the steps that wait for adapters are read but not used yet.
+    /// The fields of every action of every step; each action says which it needs. `fields`
+    /// and `code` are secrets: they are never logged or sent back.
     #[allow(dead_code)]
     struct SetupStepBody {
         action: String, step: Option<String>, option: Option<String>, account: Option<String>,
+        accept_terms: Option<bool>, code: Option<String>,
         fields: Option<BTreeMap<String, String>>, mapping: Option<BTreeMap<String, String>>,
         capacity: Option<u32>, source: Option<SourceBody>
     }
     struct DecideBody { approved: bool, note: Option<String> }
     struct StartPipelineBody { inputs: Option<BTreeMap<String, String>> }
 
-    struct RegisterBody { labels: Vec<String>, capacity: u32, modes: Vec<String> }
+    struct RegisterBody { labels: Vec<String>, capacity: u32, modes: Vec<String>, version: String, holds_credentials: bool }
     struct ClaimBody { runner: String, wait_ms: Option<u64> }
     struct ReportFile { name: String, blob: String }
-    struct ProgressBody { attempt: String, log_bytes: u64, workspace_changed: Option<i64> }
+    struct ProgressBody {
+        attempt: String, log_bytes: u64, workspace_changed: Option<i64>,
+        tokens_in: u64, tokens_out: u64, cost_micros: i64, cost_known: bool
+    }
     struct HeartbeatBody { runner: String, progress: Vec<ProgressBody>, running: Vec<String> }
     /// `report` is the domain's `Report` as JSON; a field it does not have is refused.
     struct ReportBody { runner: String, attempt: String, report: Value, files: Option<Vec<ReportFile>> }

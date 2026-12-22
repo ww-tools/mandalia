@@ -1,6 +1,7 @@
 // Settings: configuration, personal, secrets, roles, themes, modules, backups, about, upgrades, parity.
 // Owned by the settings view.
-import type { BackupInfo, ConfigHistoryEntry, ConfigPatchResponse, ConfigValue, Personal, PersonalPatch, RoleInfo, ThemeInfo } from '../../types.ts';
+import { mergePersonal } from '../../personal.ts';
+import type { BackupInfo, ConfigHistoryEntry, ConfigPatchResponse, ConfigValue, RoleInfo, ThemeInfo } from '../../types.ts';
 import type { MockKernel } from '../kernel.ts';
 import { validateChanges } from '../schema.ts';
 import { iso, nextId } from '../state.ts';
@@ -17,24 +18,13 @@ function valuesOf(k: MockKernel): ConfigPatchResponse {
   return { version: c.version, values: { ...c.values }, locked: { ...c.locked }, fingerprint: `f${c.version.toString(16).padStart(11, '3')}`, restart_needed: [...restartKeys(k)] };
 }
 
-function mergePersonalPatch(base: Personal, patch: PersonalPatch): Personal {
-  return {
-    you: { ...base.you, ...patch.you },
-    look: { ...base.look, ...patch.look },
-    notice: { ...base.notice, ...patch.notice },
-    activity: { ...base.activity, ...patch.activity },
-    home: { ...base.home, ...patch.home },
-    formats: { ...base.formats, ...patch.formats },
-  };
-}
-
 const ROLES: RoleInfo[] = [
-  { id: 'intake', name: 'Planner', does: 'Turns what you type into a request, with what it is done when.', effort: 'request', workspace: 'read_only', network: 'none', may: ['ask_questions'], account: 'main', model: 'scripted-large', doing: { first_pass_rate: 0.92, attempts: 41 }, numbers: { brief_budget_bytes: 1200, max_turns: 100, timeout_minutes: 20 } },
-  { id: 'onboard', name: 'Project setup', does: 'Reads a new project and proposes how to check it.', effort: 'standard', workspace: 'read_only', network: 'none', may: [], account: 'main', model: 'scripted-large', doing: { first_pass_rate: 0.88, attempts: 8 }, numbers: { brief_budget_bytes: 1100, max_turns: 100, timeout_minutes: 20 } },
-  { id: 'implement', name: 'Builder', does: 'Writes the change on its own branch and runs the tests.', effort: 'request', workspace: 'read_write', network: 'open', may: ['commit', 'run_named_tasks', 'ask_questions', 'report_discovered_work'], account: 'main', model: 'scripted-large', doing: { first_pass_rate: 0.74, attempts: 96 }, numbers: { brief_budget_bytes: 1400, max_turns: 300, timeout_minutes: 60 } },
-  { id: 'review', name: 'Reviewer', does: 'Checks a finished change against what was asked, and shows its proof.', effort: 'reviewer', workspace: 'read_only', network: 'none', may: [], account: 'main', model: 'scripted-large', doing: { first_pass_rate: null, attempts: 63 }, numbers: { brief_budget_bytes: 1050, max_turns: 100, timeout_minutes: 20 } },
-  { id: 'diagnose', name: 'Troubleshooter', does: 'Reads what went wrong after a third failed try.', effort: 'large', workspace: 'read_only', network: 'none', may: [], account: 'main', model: 'scripted-large', doing: { first_pass_rate: null, attempts: 5 }, numbers: { brief_budget_bytes: 1000, max_turns: 100, timeout_minutes: 30 } },
-  { id: 'perform', name: 'Task worker', does: 'Does work that ends in a file, such as research or a draft.', effort: 'request', workspace: 'read_only', network: 'open', may: [], account: 'main', model: 'scripted-large', doing: { first_pass_rate: 0.8, attempts: 12 }, numbers: { brief_budget_bytes: 900, max_turns: 200, timeout_minutes: 45 } },
+  { id: 'intake', name: 'Planner', does: 'Turns what you type into a request, with what it is done when.', effort: 'request', workspace: 'read_only', network: 'none', may: ['ask_questions'], account: 'main', model: 'scripted-large', brief: '3f2a9c01b7de', doing: { first_pass_rate: 0.92, attempts: 41, work_failure_rate: 0.1, attempts_per_request: 1.2, cost_per_request: null, cost_at_least: false }, numbers: { brief_budget_bytes: 1200, max_turns: 100, timeout_minutes: 20 } },
+  { id: 'onboard', name: 'Project setup', does: 'Reads a new project and proposes how to check it.', effort: 'standard', workspace: 'read_only', network: 'none', may: [], account: 'main', model: 'scripted-large', brief: '3f2a9c01b7de', doing: { first_pass_rate: 0.88, attempts: 8, work_failure_rate: 0.1, attempts_per_request: 1.2, cost_per_request: null, cost_at_least: false }, numbers: { brief_budget_bytes: 1100, max_turns: 100, timeout_minutes: 20 } },
+  { id: 'implement', name: 'Builder', does: 'Writes the change on its own branch and runs the tests.', effort: 'request', workspace: 'read_write', network: 'open', may: ['commit', 'run_named_tasks', 'ask_questions', 'report_discovered_work'], account: 'main', model: 'scripted-large', brief: '3f2a9c01b7de', doing: { first_pass_rate: 0.74, attempts: 96, work_failure_rate: 0.1, attempts_per_request: 1.2, cost_per_request: { amount: 0.9, currency: 'USD' }, cost_at_least: true }, numbers: { brief_budget_bytes: 1400, max_turns: 300, timeout_minutes: 60 } },
+  { id: 'review', name: 'Reviewer', does: 'Checks a finished change against what was asked, and shows its proof.', effort: 'reviewer', workspace: 'read_only', network: 'none', may: [], account: 'main', model: 'scripted-large', brief: '3f2a9c01b7de', doing: { first_pass_rate: null, attempts: 63, work_failure_rate: 0.1, attempts_per_request: 1.2, cost_per_request: null, cost_at_least: false }, numbers: { brief_budget_bytes: 1050, max_turns: 100, timeout_minutes: 20 } },
+  { id: 'diagnose', name: 'Troubleshooter', does: 'Reads what went wrong after a third failed try.', effort: 'large', workspace: 'read_only', network: 'none', may: [], account: 'main', model: 'scripted-large', brief: '3f2a9c01b7de', doing: { first_pass_rate: null, attempts: 5, work_failure_rate: 0.1, attempts_per_request: 1.2, cost_per_request: null, cost_at_least: false }, numbers: { brief_budget_bytes: 1000, max_turns: 100, timeout_minutes: 30 } },
+  { id: 'perform', name: 'Task worker', does: 'Does work that ends in a file, such as research or a draft.', effort: 'request', workspace: 'read_only', network: 'open', may: [], account: 'main', model: 'scripted-large', brief: '3f2a9c01b7de', doing: { first_pass_rate: 0.8, attempts: 12, work_failure_rate: 0.1, attempts_per_request: 1.2, cost_per_request: null, cost_at_least: false }, numbers: { brief_budget_bytes: 900, max_turns: 200, timeout_minutes: 45 } },
 ];
 
 const SETS: [string, string][] = [
@@ -103,7 +93,7 @@ const base: HandlerGroup = [
   }),
   route('GET /personal', (_r, k) => k.state.personal),
   route('PATCH /personal', (r, k) => {
-    k.state.personal = mergePersonalPatch(k.state.personal, r.body);
+    k.state.personal = mergePersonal(k.state.personal, r.body);
     k.audit('personal.changed', 'personal', 'Your look and name were changed.');
     return k.state.personal;
   }),
@@ -111,9 +101,12 @@ const base: HandlerGroup = [
   route('PUT /secrets/{name}', (r, k) => {
     const s = k.state.secrets.find((x) => x.name === r.params['name']);
     if (s === undefined) return fail(404, 'not_found', 'There is no such credential.');
-    if (typeof r.body !== 'string' || r.body.trim() === '') return fail(422, 'secret_rejected', 'The value was empty.');
-    if (r.body.includes('bad')) k.state.badSecrets.add(s.name);
-    else k.state.badSecrets.delete(s.name);
+    // As the kernel does, the value is tried first: one the provider turns down is not stored.
+    if (typeof r.body !== 'string' || r.body.trim() === '') return fail(422, 'validation_failed', 'The value was empty.');
+    if (r.body.includes('bad')) return fail(422, 'key_refused', 'The provider refused this key. Nothing was stored.');
+    if (r.body.includes('nomodel')) return fail(422, 'no_model_access', 'The key reaches no model. Nothing was stored.');
+    if (r.body.includes('offline')) return fail(503, 'no_connection', 'The provider did not give a usable answer, so the key could not be tried. Check the internet connection and try again in a little while. Nothing was stored.');
+    k.state.badSecrets.delete(s.name);
     s.set = true;
     s.last_tested = null;
     k.audit('secret.set', s.name, `The credential ${s.label} was replaced.`);
@@ -122,7 +115,7 @@ const base: HandlerGroup = [
   route('POST /secrets/{name}/test', (r, k) => {
     const s = k.state.secrets.find((x) => x.name === r.params['name']);
     if (s === undefined) return fail(404, 'not_found', 'There is no such credential.');
-    if (!s.set) return fail(409, 'secret_rejected', 'Nothing is stored yet.');
+    if (!s.set) return fail(404, 'not_found', 'There is no such credential.');
     const ok = !k.state.badSecrets.has(s.name);
     const at = iso(k.state, 0);
     const message = ok ? 'The provider accepted it.' : 'The provider did not accept it.';
@@ -174,6 +167,7 @@ const base: HandlerGroup = [
     flags: { scripted_runtime: true, local_code_host: true, upgrades_fetched: false, signed: false },
     upgrade: k.state.upgrade,
     report_available: true,
+    checks: [],
     licences: [{ name: 'mandalia', licence: 'All rights reserved' }],
   })),
   route('POST /upgrade/check', (r, k) => {

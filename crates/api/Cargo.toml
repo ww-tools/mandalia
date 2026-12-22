@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true
@@ -15,6 +16,7 @@ config = { workspace = true }
 domain = { workspace = true }
 engine = { workspace = true }
 getrandom = { workspace = true }
+providers = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 setup = { workspace = true }

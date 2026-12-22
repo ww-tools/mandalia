@@ -19,14 +19,14 @@ mod verify;
 use crate::apply::retry;
 use crate::apply::runs::{self, NewStep};
 use crate::apply::tickets::{file_discovered, park_ticket};
-use crate::command::{AgentReport, MergeReport, Report};
+use crate::command::{AgentEnd, AgentReport, MergeReport, Report};
 use crate::model::attempt::{Outcome, WorkDetail};
 use crate::model::event::{Actor, EventKind};
 use crate::model::gate::Change;
 use crate::model::run::{RunState, Step, StepSpec, StepState};
 use crate::model::ticket::{TicketKind, TicketState};
 use crate::model::wait::WaitSubject;
-use crate::output::AgentOutput;
+use crate::output::{AgentOutput, Finding, FindingKind};
 use crate::state::State;
 use crate::time::Time;
 use crate::types::{
@@ -68,10 +68,13 @@ impl Facts {
             | Some(Report::Agent(_))
             | Some(Report::Command { .. })
             | Some(Report::Infra(_))
+            | Some(Report::Probe(_))
             | None => None,
         }
     }
 }
+
+pub(crate) use escalate::still_split;
 
 /// The stages a change's `verify` step runs.
 pub(crate) const VERIFY_STAGES: [GateStage; 2] = [GateStage::Fast, GateStage::Full];
@@ -79,10 +82,13 @@ pub(crate) const VERIFY_STAGES: [GateStage; 2] = [GateStage::Fast, GateStage::Fu
 /// Decides what follows a step that ended with `outcome`.
 pub fn advance(state: &mut State, step: &StepId, outcome: &Outcome, facts: &Facts, now: Time) {
     file_discovered_work(state, step, facts, now);
+    keep_summary(state, step, facts);
     match outcome {
         Outcome::Environment(detail) => {
             verify::sort_environment(state, step, *detail, facts, now);
             retry::environment(state, step, *detail, facts, now);
+            // A base just found broken makes the head of a queue step aside.
+            merge::pump_all(state, now);
         }
         Outcome::Budget => retry::budget_limit(state, step, facts, now),
         Outcome::Blocked(detail) => retry::blocked(state, step, *detail, facts, now),
@@ -91,6 +97,21 @@ pub fn advance(state: &mut State, step: &StepId, outcome: &Outcome, facts: &Fact
         }
     }
 }
+
+/// The step keeps what its agent said it did.
+fn keep_summary(state: &mut State, step: &StepId, facts: &Facts) {
+    let said = match facts.agent().and_then(|a| a.result.as_ref()) {
+        Some(AgentOutput::Implement(o)) => &o.summary,
+        Some(AgentOutput::Perform(o)) => &o.summary,
+        Some(_) | None => return,
+    };
+    let said: String = said.chars().take(SUMMARY_KEPT).collect();
+    if let Some(step) = state.step_mut(step) {
+        step.summary = said;
+    }
+}
+
+const SUMMARY_KEPT: usize = 2000;
 
 /// The tick's share of the pipeline: split parents settle, and every merge queue has a
 /// candidate being built for its head. Both are safe to repeat.
@@ -176,6 +197,7 @@ fn name_of(spec: &StepSpec) -> &'static str {
         StepSpec::Merge => "merge",
         StepSpec::Approval { .. } => "approve",
         StepSpec::Publish { .. } => "publish",
+        StepSpec::Probe { .. } => "probe",
     }
 }
 
@@ -219,7 +241,9 @@ fn decide(state: &mut State, step_id: &StepId, outcome: &Outcome, facts: &Facts,
         return;
     };
     let Some(ticket) = ticket_of(state, step_id) else {
-        generic(state, &step, outcome, facts, now);
+        if !crate::apply::decide_without_ticket(state, &step, outcome, facts, now) {
+            generic(state, &step, outcome, facts, now);
+        }
         return;
     };
     match outcome {
@@ -277,7 +301,9 @@ fn succeeded(state: &mut State, step: &Step, ticket: &TicketId, facts: &Facts, n
             ..
         } => perform_done(state, step, ticket, facts, now),
         StepSpec::Gates { .. } => verify::passed(state, step, ticket, facts, now),
-        StepSpec::Review if is_task(state, ticket) => review::task_passed(state, step, ticket, now),
+        StepSpec::Review if is_task(state, ticket) => {
+            review::task_passed(state, step, ticket, facts, now)
+        }
         StepSpec::Review => review::passed(state, step, ticket, facts, now),
         StepSpec::Merge => merge::candidate_ok(state, step, ticket, facts, now),
         StepSpec::Approval { .. } => merge::approved(state, step, ticket, now),
@@ -289,7 +315,8 @@ fn succeeded(state: &mut State, step: &Step, ticket: &TicketId, facts: &Facts, n
             role: Role::Intake | Role::Onboard | Role::Review,
             ..
         }
-        | StepSpec::Command { .. } => succeed_step(state, &step.id),
+        | StepSpec::Command { .. }
+        | StepSpec::Probe { .. } => succeed_step(state, &step.id),
     }
 }
 
@@ -301,6 +328,19 @@ fn failed(
     facts: &Facts,
     now: Time,
 ) {
+    if let Some(agent) = facts.agent().filter(|a| a.end == AgentEnd::LeakedSecret) {
+        // The work is gone with the workspace: it is built again, told what to leave out.
+        let findings = agent.invalid.iter().map(|said| leaked(said)).collect();
+        escalate::work_failed(
+            state,
+            step,
+            ticket,
+            Some(findings),
+            escalate::Redo::Same,
+            now,
+        );
+        return;
+    }
     match &step.spec {
         StepSpec::Agent {
             role: Role::Diagnose,
@@ -320,9 +360,23 @@ fn failed(
         StepSpec::Agent { .. }
         | StepSpec::Command { .. }
         | StepSpec::Approval { .. }
-        | StepSpec::Publish { .. } => {
+        | StepSpec::Publish { .. }
+        | StepSpec::Probe { .. } => {
             escalate::work_failed(state, step, ticket, None, escalate::Redo::Same, now)
         }
+    }
+}
+
+/// The finding for one place a credential was found in.
+fn leaked(said: &str) -> Finding {
+    Finding {
+        kind: FindingKind::Defect,
+        blocking: true,
+        file: None,
+        line: None,
+        claim: said.to_string(),
+        evidence: "Never write a key into a file, a file name or a commit message.".to_string(),
+        class: None,
     }
 }
 
@@ -369,6 +423,7 @@ fn record_head(state: &mut State, ticket: &TicketId, facts: &Facts, now: Time) {
             base: head.base,
             verified: false,
             candidate: None,
+            behind: false,
         },
     );
     if first {
@@ -502,11 +557,15 @@ pub(crate) fn ticket_closed(state: &mut State, id: &TicketId, done: bool, now: T
     let flakes: Vec<_> = state
         .flakes()
         .iter()
-        .filter(|f| f.ticket.as_ref() == Some(id) && f.quarantined)
+        .filter(|f| f.ticket.as_ref() == Some(id))
         .map(|f| (f.project.clone(), f.test.clone()))
         .collect();
     for (project, test) in flakes {
-        state.flake_entry(&project, &test).quarantined = false;
+        // A later return of the test is counted afresh and filed again.
+        let entry = state.flake_entry(&project, &test);
+        entry.quarantined = false;
+        entry.ticket = None;
+        entry.sightings.clear();
     }
     if done {
         let classes: Vec<_> = state
@@ -536,5 +595,6 @@ pub(crate) fn ticket_closed(state: &mut State, id: &TicketId, done: bool, now: T
             Actor::Kernel,
             now,
         );
+        merge::pump_all(state, now);
     }
 }

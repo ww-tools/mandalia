@@ -2,7 +2,7 @@
 
 use crate::dispatch::{Answer, App, Call};
 use crate::error::ApiError;
-use crate::handlers::{care, page};
+use crate::handlers::{care, insight, page};
 use crate::routes::{Control, ROUTES};
 use crate::types::*;
 use crate::views::{self, money, time};
@@ -144,14 +144,15 @@ fn usage(state: &State) -> Vec<UsageMeter> {
 }
 
 /// What was spent since midnight, by the universal clock.
-fn spent_today(app: &App) -> Result<Micros, ApiError> {
+fn spent_today(app: &App) -> Result<Money, ApiError> {
     let now = app.now();
     let midnight = Time::from_millis(now.millis() - now.millis().rem_euclid(86_400_000));
     let until = Time::from_millis(now.millis().saturating_add(1));
     let totals = app
         .engine
         .read_store(|s| s.spend_totals(midnight, until, SpendGroup::Day))?;
-    Ok(totals.iter().fold(Micros::ZERO, |sum, t| sum.plus(t.cost)))
+    let spent = totals.iter().fold(Micros::ZERO, |sum, t| sum.plus(t.cost));
+    Ok(views::cost(spent, totals.iter().all(|t| t.cost_known)))
 }
 
 fn banner(kind: &str, id: String) -> Banner {
@@ -220,7 +221,7 @@ pub(crate) fn current_status(app: &App) -> Result<Status, ApiError> {
         counts: counts(app, &state),
         usage: usage(&state),
         spending_today: SpendingToday {
-            spent: money(spent_today(app)?),
+            spent: spent_today(app)?,
             limit: None,
         },
         banners,
@@ -244,6 +245,7 @@ pub fn stream(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
 }
 
 pub fn roles(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
+    let figures = app.engine.read_store(|s| s.figures())?;
     let state = app.state();
     let all = agents::roles().map_err(|_| ApiError::server("The roles could not be read."))?;
     let mut items = Vec::new();
@@ -268,16 +270,8 @@ pub fn roles(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
             };
             state.policy().settings_for(which, profile)
         });
-        let attempts: Vec<_> = state
-            .attempts()
-            .values()
-            .filter(|a| !a.is_live())
-            .filter(|a| state.step(&a.step).and_then(|s| s.agent_role()) == which)
-            .collect();
-        let good = attempts
-            .iter()
-            .filter(|a| matches!(a.outcome(), Some(domain::model::attempt::Outcome::Ok)))
-            .count();
+        let figure = figures.by_role.iter().find(|line| line.key == role.id);
+        let figure = figure.map(insight::row);
         let info = RoleInfo {
             id: role.id.clone(),
             name: role.title.clone(),
@@ -292,10 +286,14 @@ pub fn roles(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
             may: role.may.iter().map(|m| m.as_str().to_string()).collect(),
             account: settings.map(|s| s.account.to_string()),
             model: settings.map(|s| s.model.clone()),
+            brief: which.map(domain::brief_of).unwrap_or_default(),
             doing: Doing {
-                first_pass_rate: (!attempts.is_empty())
-                    .then(|| good as f64 / attempts.len() as f64),
-                attempts: attempts.len() as u64,
+                attempts: figure.as_ref().map_or(0, |f| f.attempts),
+                work_failure_rate: figure.as_ref().and_then(|f| f.work_failure_rate),
+                first_pass_rate: figure.as_ref().and_then(|f| f.first_pass_rate),
+                attempts_per_request: figure.as_ref().and_then(|f| f.attempts_per_request),
+                cost_at_least: figure.as_ref().is_some_and(|f| f.cost_at_least),
+                cost_per_request: figure.and_then(|f| f.cost_per_request),
             },
             numbers: RoleNumbers {
                 brief_budget_bytes: role.brief_budget_bytes as u64,

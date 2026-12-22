@@ -8,9 +8,11 @@
 
 use domain::model::account::Reading;
 use domain::model::effect::{EffectKind, EffectResult, MergeRequest, StatusState};
+use domain::time::Time;
 use domain::types::{AccountId, CommitSha, ForgeId, ProjectId, ServiceId, TicketId, TreeHash};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// Why a call did not give an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,6 +23,9 @@ pub enum AdapterError {
     /// The other side answered and said no. The engine records that as the effect's result
     /// and the domain decides what it means (a refused merge is `environment/forge_error`).
     Refused(String),
+    /// The other side refused the credential itself: the connection is held until a probe of
+    /// it passes, and what was asked is asked again then.
+    CredentialRefused(String),
 }
 
 /// How a merge ended when the forge answered.
@@ -39,11 +44,31 @@ pub struct MainSeen {
     pub tree: TreeHash,
 }
 
+/// What a commit has at a path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RepoFile {
+    Missing,
+    /// A file of at most `MANIFEST_MAX` bytes.
+    File(Vec<u8>),
+    Link,
+    /// A folder, also where a part of the path is not the folder it should be.
+    Folder,
+    TooLarge,
+}
+
 /// A place changes are published to (spec 03 section 2). One value per connection.
 pub trait Forge: Send + Sync {
     /// The commit and tree `main` of the project is at now. The tick asks this on an interval,
     /// and tells the state when it is not what the state knows (`Command::MainMoved`).
     fn read_main(&self, project: &ProjectId) -> Result<MainSeen, AdapterError>;
+    /// What is at `path` (parts joined by `/`) in a commit. Nothing is followed: a link
+    /// anywhere on the way is answered as a link. More than `MANIFEST_MAX` bytes is not read.
+    fn read_file(
+        &self,
+        project: &ProjectId,
+        commit: &CommitSha,
+        path: &str,
+    ) -> Result<RepoFile, AdapterError>;
     /// Compare-and-swap of `main` from `expect_main` to `candidate` (ADR 0001 point 6).
     fn merge(&self, request: &MergeRequest) -> Result<MergeAnswer, AdapterError>;
     fn open_change(
@@ -54,6 +79,8 @@ pub trait Forge: Send + Sync {
         head: &CommitSha,
         title: &str,
     ) -> Result<(), AdapterError>;
+    /// Keeps `commit` reachable under `refs/kept/`, whatever becomes of its branch.
+    fn keep_commit(&self, project: &ProjectId, commit: &CommitSha) -> Result<(), AdapterError>;
     fn close_change(
         &self,
         project: &ProjectId,
@@ -69,6 +96,8 @@ pub trait Forge: Send + Sync {
         state: StatusState,
         text: &str,
     ) -> Result<(), AdapterError>;
+    /// Whether the credential of this connection is accepted now, for reading and writing.
+    fn probe(&self) -> Result<bool, AdapterError>;
 }
 
 /// The machine the work runs on: ticket workspaces, project services and module events.
@@ -98,13 +127,49 @@ pub trait Host: Send + Sync {
         name: &str,
         payload: &serde_json::Value,
     ) -> Result<(), AdapterError>;
+    /// Fetches the program a runtime needs at this version and installs it. It may take
+    /// minutes: `progress` is told the bytes that have arrived, and it ends soon after
+    /// `cancel` is set. A host that cannot says so.
+    fn install_program(
+        &self,
+        _name: &str,
+        _version: &str,
+        _progress: &mut dyn FnMut(u64),
+        _cancel: &AtomicBool,
+    ) -> Result<(), AdapterError> {
+        Err(AdapterError::Refused(
+            "This computer cannot install programs.".into(),
+        ))
+    }
 }
 
 /// What the engine reads from an AI account: how much of it is used, and whether its
-/// credential still works. Running an agent is the runner's business, not the engine's.
+/// credential still works (an error says nothing about that). Running an agent is the runner's business, not the engine's.
 pub trait AgentRuntime: Send + Sync {
     fn usage(&self, account: &AccountId) -> Result<Reading, AdapterError>;
     fn probe(&self, account: &AccountId) -> Result<bool, AdapterError>;
+    /// The accounts that sign in with a program of their own, and whether each is signed in.
+    /// The kernel keeps its records of them in step with this.
+    fn sign_ins(&self) -> Vec<SignInState> {
+        Vec::new()
+    }
+}
+
+/// One account that signs in with a program of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignInState {
+    pub account: AccountId,
+    pub signed_in: Option<SignedIn>,
+}
+
+/// What is known of a sign-in without reading anything the program keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedIn {
+    /// Changes when the sign-in or its end does.
+    pub fingerprint: String,
+    pub expires_at: Option<Time>,
+    /// Where a person ends it.
+    pub revoke_hint: String,
 }
 
 /// Everything the engine can call.
@@ -141,6 +206,9 @@ impl Adapters {
             } => connection()?
                 .open_change(project, ticket, branch, head, title)
                 .map(|()| EffectResult::Done),
+            EffectKind::KeepCommit { project, commit } => connection()?
+                .keep_commit(project, commit)
+                .map(|()| EffectResult::Done),
             EffectKind::ForgeCloseChange {
                 project,
                 ticket,
@@ -165,6 +233,10 @@ impl Adapters {
                 .host
                 .remove_workspace(project, ticket, *salvage)
                 .map(|()| EffectResult::Done),
+            // Takes too long for one call: the executor runs it on a thread of its own.
+            EffectKind::ProgramInstall { .. } => Err(AdapterError::Unavailable(
+                "a program is installed on its own thread".into(),
+            )),
             EffectKind::ServiceStart {
                 service,
                 project,
@@ -198,10 +270,12 @@ pub(crate) fn forge_ticket(kind: &EffectKind) -> Option<&TicketId> {
         EffectKind::ForgeOpenChange { ticket, .. }
         | EffectKind::ForgeCloseChange { ticket, .. } => Some(ticket),
         EffectKind::ForgePostStatus { .. }
+        | EffectKind::KeepCommit { .. }
         | EffectKind::WorkspaceRemove { .. }
         | EffectKind::ServiceStart { .. }
         | EffectKind::ServiceStop { .. }
-        | EffectKind::ModuleEvent { .. } => None,
+        | EffectKind::ModuleEvent { .. }
+        | EffectKind::ProgramInstall { .. } => None,
     }
 }
 
@@ -211,10 +285,12 @@ pub(crate) fn project_of(kind: &EffectKind) -> Option<&ProjectId> {
         EffectKind::ForgeMerge(request) => Some(request.project()),
         EffectKind::ForgeOpenChange { project, .. }
         | EffectKind::ForgeCloseChange { project, .. }
-        | EffectKind::ForgePostStatus { project, .. } => Some(project),
+        | EffectKind::ForgePostStatus { project, .. }
+        | EffectKind::KeepCommit { project, .. } => Some(project),
         EffectKind::WorkspaceRemove { .. }
         | EffectKind::ServiceStart { .. }
         | EffectKind::ServiceStop { .. }
-        | EffectKind::ModuleEvent { .. } => None,
+        | EffectKind::ModuleEvent { .. }
+        | EffectKind::ProgramInstall { .. } => None,
     }
 }

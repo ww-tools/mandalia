@@ -17,12 +17,22 @@ mandalia: the command line. People use the mandalia window; this is for scripts.
   mandalia projects list                The projects.
   mandalia projects show ID             One project.
   mandalia projects add FOLDER|ADDRESS  Add a project from a folder or an address.
+  mandalia projects remove ID           Stop using a project. Its folder is left alone.
   mandalia projects folders             The folders a project may be added from.
   mandalia projects manifest ID         How the project is checked.
   mandalia projects save-manifest ID    File a request that changes how the project is checked.
+  mandalia projects onboard ID          Read a project and propose how to check it.
+  mandalia projects proposal ID         Show the proposal of how to check a project.
+  mandalia projects accept ID           File a request that saves the proposal.
+  mandalia drafts new PROJECT TEXT      Have requests written up from what you want.
+  mandalia drafts show ID               Show a draft as far as it is.
+  mandalia drafts change ID TEXT        Say it again, or answer a question.
+  mandalia drafts start ID              File the requests of a ready draft.
+  mandalia drafts drop ID               Throw a draft away.
   mandalia tickets list                 Requests and tasks.
   mandalia tickets show ID              One request with its history.
   mandalia tickets new                  File a request.
+  mandalia tickets diff ID              What a request changed.
   mandalia tickets cancel ID            Cancel a request.
   mandalia tickets restart ID           Try a stuck request again.
   mandalia tickets undo ID              File a request that takes a published change back.
@@ -32,6 +42,7 @@ mandalia: the command line. People use the mandalia window; this is for scripts.
   mandalia reject STEP                  Ask for changes instead of approving.
   mandalia runs list                    The runs, newest first.
   mandalia runs show ID                 One run with its steps.
+  mandalia runs artifacts ID            The files a run produced.
   mandalia runs start PROJECT PIPELINE  Start a project's own steps.
   mandalia attempts show ID             One attempt.
   mandalia logs ATTEMPT                 The log of an attempt.
@@ -65,13 +76,17 @@ mandalia: the command line. People use the mandalia window; this is for scripts.
   mandalia secrets test NAME            Try a stored key with its provider.
   mandalia secrets remove NAME          Remove a stored key.
   mandalia setup state                  How far setup has come.
-  mandalia setup step STEP ACTION       Do or skip one step of setup.
+  mandalia setup choices                The ways to sign in that this version offers.
+  mandalia setup step STEP ACTION       Do or skip one step of setup. A key or a sign-in code is read from standard input.
   mandalia backups list                 The backups.
   mandalia backups make                 Make a backup now and try it out.
   mandalia backups restore ID           Put a backup in place at the next start.
   mandalia checks                       Check the running installation.
   mandalia checks repair ID             Repair what a check found.
+  mandalia heartbeat                    When the regular check last ran, and how long each part took.
   mandalia about                        Version and licences.
+  mandalia account sign-in ID           Sign an AI account in with the AI program's own sign-in.
+  mandalia account sign-out ID          Sign an AI account out and remove its sign-in from this computer.
   mandalia parity                       Each command and action with the app control that does the same.
   mandalia version                      The version of this program.
   mandalia help [COMMAND]               What a command does.
@@ -104,6 +119,14 @@ mandalia runner
 ----
 mandalia step play FILE
   Play a practice script; a worker starts this inside a step.
+
+----
+mandalia relay
+  Pass a step's secure connections to the listed names only; a worker starts this.
+  --listen ADDRESS             Where to listen, as address and port.
+  --from NETWORK               The only network whose callers are served, such as 172.20.0.0/16.
+  --allow NAME                 A name that may be reached, as name or name:port (443). May be repeated.
+  --allow-private              For tests: let a name point inside the local network.
 
 ----
 mandalia stop
@@ -176,6 +199,10 @@ mandalia projects add FOLDER|ADDRESS
   --name NAME                  What to call it.
 
 ----
+mandalia projects remove ID
+  Stop using a project. Its folder is left alone.
+
+----
 mandalia projects folders
   The folders a project may be added from.
   --path FOLDER                Look inside this folder.
@@ -188,6 +215,38 @@ mandalia projects manifest ID
 mandalia projects save-manifest ID
   File a request that changes how the project is checked.
   --file FILE                  The new text.
+
+----
+mandalia projects onboard ID
+  Read a project and propose how to check it.
+
+----
+mandalia projects proposal ID
+  Show the proposal of how to check a project.
+
+----
+mandalia projects accept ID
+  File a request that saves the proposal.
+
+----
+mandalia drafts new PROJECT TEXT
+  Have requests written up from what you want.
+
+----
+mandalia drafts show ID
+  Show a draft as far as it is.
+
+----
+mandalia drafts change ID TEXT
+  Say it again, or answer a question.
+
+----
+mandalia drafts start ID
+  File the requests of a ready draft.
+
+----
+mandalia drafts drop ID
+  Throw a draft away.
 
 ----
 mandalia tickets list
@@ -211,6 +270,10 @@ mandalia tickets new
   --effort SIZE                small, standard or large.
   --done-when TEXT             A sentence that must be true; may be repeated.
   --check COMMAND              A command that must succeed; may be repeated.
+
+----
+mandalia tickets diff ID
+  What a request changed.
 
 ----
 mandalia tickets cancel ID
@@ -253,6 +316,10 @@ mandalia runs list
 ----
 mandalia runs show ID
   One run with its steps.
+
+----
+mandalia runs artifacts ID
+  The files a run produced.
 
 ----
 mandalia runs start PROJECT PIPELINE
@@ -406,10 +473,18 @@ mandalia setup state
   How far setup has come.
 
 ----
+mandalia setup choices
+  The ways to sign in that this version offers.
+
+----
 mandalia setup step STEP ACTION
-  Do or skip one step of setup.
+  Do or skip one step of setup. A key or a sign-in code is read from standard input.
   --capacity N                 How much runs at once, for the workers step.
   --folder FOLDER              The folder of a project, for the project step.
+  --option ID                  The way to connect, from setup choices.
+  --account ID                 The AI account the action is about.
+  --accept-terms               You read the terms and agree to them.
+  --field NAME                 What the key read from standard input is called; api_key if left out.
 
 ----
 mandalia backups list
@@ -434,8 +509,21 @@ mandalia checks repair ID
   Repair what a check found.
 
 ----
+mandalia heartbeat
+  When the regular check last ran, and how long each part took.
+
+----
 mandalia about
   Version and licences.
+
+----
+mandalia account sign-in ID
+  Sign an AI account in with the AI program's own sign-in.
+  --accept-terms               You read the terms and agree to them.
+
+----
+mandalia account sign-out ID
+  Sign an AI account out and remove its sign-in from this computer.
 
 ----
 mandalia parity

@@ -93,6 +93,7 @@ impl From<&Refusal> for ApiError {
             R::UnknownIncident => (404, "not_found", "There is no such problem."),
             R::UnknownService => (404, "not_found", "There is no such service."),
             R::UnknownSchedule => (404, "not_found", "There is no such schedule."),
+            R::UnknownDraft => (404, "not_found", "There is no such draft."),
             R::UnknownPipeline => (
                 404,
                 "not_found",

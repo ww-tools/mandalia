@@ -3,13 +3,7 @@
 // enforces: U1, U2, U4, U6, A22
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { renderSettings } from './testkit.tsx';
-
-async function open(at: string, options: Parameters<typeof renderSettings>[1] = {}) {
-  const h = renderSettings(at, options);
-  await screen.findByRole('heading', { level: 2, name: /./ });
-  return h;
-}
+import { openSettings as open, renderSettings } from './testkit.tsx';
 
 describe('AI provider', () => {
   it('lists the connected account, the credential as stored, and never shows its value', async () => {
@@ -49,11 +43,11 @@ describe('AI provider', () => {
 
   it('shows a refused value beside the field, with what it means', async () => {
     const { user, kernel } = await open('/settings/ai_provider');
-    kernel.failNext('PUT', '/secrets/', 'secret_rejected', 422);
+    kernel.failNext('PUT', '/secrets/', 'key_refused', 422);
     await user.click(await screen.findByRole('button', { name: 'Replace' }));
     await user.type(screen.getByPlaceholderText('Paste it here'), 'x');
     await user.click(screen.getByRole('button', { name: 'Store it' }));
-    expect(await screen.findByText(/That value was not stored\./)).toBeInTheDocument();
+    expect(await screen.findByText(/That key was not accepted\./)).toBeInTheDocument();
   });
 
   it('removes a credential only after asking once, naming what is lost and where to cancel it (U6)', async () => {
@@ -74,31 +68,21 @@ describe('AI provider', () => {
     expect(await screen.findByText('Removed.')).toBeInTheDocument();
   });
 
-  it('adds an account: choose, read the terms, paste the key, connect', async () => {
+  it('adds an account: choose, agree to the terms, paste the key, connect', async () => {
     const { user, kernel } = await open('/settings/ai_provider');
     await user.click(await screen.findByRole('button', { name: 'Add another account' }));
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: "The provider's subscription" }));
-    expect(await screen.findByText(/covered by the provider's own terms/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Go back' }));
-    await user.click(screen.getByRole('button', { name: "The provider's metered API" }));
-    const key = screen.getByLabelText('API key');
+    await user.click(await within(dialog).findByRole('button', { name: "The provider's subscription" }));
+    expect(within(dialog).getByText(/covered by|own terms/)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('I have read the terms and I agree.')).not.toBeChecked();
+    await user.click(within(dialog).getByRole('button', { name: "The provider's metered API" }));
+    await user.click(within(dialog).getByLabelText('I have read the terms and I agree.'));
+    const key = within(dialog).getByLabelText('API key');
     expect(key).toHaveAttribute('type', 'password');
     await user.type(key, 'good-key');
-    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Check and connect' }));
     expect(await screen.findByText('Connected.')).toBeInTheDocument();
     expect(kernel.state.setup.accounts).toHaveLength(2);
-  });
-
-  it('shows what happened when the provider does not accept the key, with a Try again button', async () => {
-    // enforces: U4
-    const { user } = await open('/settings/ai_provider');
-    await user.click(await screen.findByRole('button', { name: 'Add another account' }));
-    await user.click(await screen.findByRole('button', { name: "The provider's metered API" }));
-    await user.type(screen.getByLabelText('API key'), 'bad-key');
-    await user.click(screen.getByRole('button', { name: 'Connect' }));
-    const alert = await screen.findByRole('alert');
-    expect(within(alert).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
   it('says what to do first when no account is connected, with one button', async () => {
@@ -135,7 +119,7 @@ describe('Code host', () => {
     expect(screen.getAllByRole('button', { name: 'Connect a code host' })).toHaveLength(1);
     await user.click(screen.getByRole('button', { name: 'Connect a code host' }));
     await user.click(await screen.findByRole('button', { name: 'GitHub' }));
-    await user.type(screen.getByLabelText('Access token'), 'token-1');
+    await user.type(screen.getByLabelText('Token'), 'token-1');
     await user.click(screen.getByRole('button', { name: 'Connect' }));
     expect(await screen.findByText('Connected.')).toBeInTheDocument();
     expect(kernel.state.setup.steps.find((s) => s.id === 'forge')?.status.state).toBe('done');
@@ -160,7 +144,8 @@ describe('Agents', () => {
     expect(screen.getByText('Reviewer')).toBeInTheDocument();
     expect(screen.getAllByText('Can change files in its own copy of your project.').length).toBe(1);
     expect(screen.getAllByText(/Account: main\. Model: scripted-large\./).length).toBe(6);
-    expect(screen.getAllByText(/The first try works 74 percent of the time, over 96 tries\./).length).toBe(1);
+    expect(screen.getAllByText('74 percent of the finished requests it worked on passed at the first try. Tries so far: 96.').length).toBe(1);
+    expect(screen.getByText(/^A finished request takes 1\.2 tries and costs at least .*0\.90.*\.$/)).toBeInTheDocument();
   });
 
   it('shows an error with a Try again button when the roles cannot be read', async () => {

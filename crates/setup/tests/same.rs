@@ -144,8 +144,8 @@ fn another(place: &Place) -> Place {
         std::path::PathBuf::from(
             path.display()
                 .to_string()
-                .replace("Wren", "Sam")
-                .replace("wren", "sam"),
+                .replace("Example", "Sam")
+                .replace("example", "sam"),
         )
     };
     other.user = "Sam".to_string();

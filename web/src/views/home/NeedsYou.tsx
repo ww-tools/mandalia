@@ -68,7 +68,7 @@ export function NeedsYou({ items, onChanged }: NeedsYouProps): React.JSX.Element
   const [shownId, setShownId] = useState<Id | null>(null);
   const [allRest, setAllRest] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<{ error: ApiRequestError; retry: () => void } | null>(null);
+  const [failure, setFailure] = useState<{ on: Id; error: ApiRequestError; retry: () => void } | null>(null);
   const [asking, setAsking] = useState<Id | null>(null);
   const [note, setNote] = useState('');
   const [confirmCancel, setConfirmCancel] = useState<NeedsYouItem | null>(null);
@@ -102,12 +102,21 @@ export function NeedsYou({ items, onChanged }: NeedsYouProps): React.JSX.Element
   const rest = items.filter((i) => i.id !== shown.id);
   const restShown = allRest ? rest : rest.slice(0, RESTING_LINES);
 
+  // Reads the list again: what a button that cannot repeat the action still does.
+  const reread = (): void => {
+    setFailure(null);
+    onChanged();
+    refresh();
+  };
+
   const run = async (work: () => Promise<unknown>): Promise<void> => {
     // A second press while the first is still answering would answer twice.
     if (working.current) return;
     working.current = true;
     setBusy(true);
     setFailure(null);
+    // It stays in view until the answer is in, so a failure is never hidden behind a newer item.
+    setShownId(shown.id);
     try {
       await work();
       if (!live.current) return;
@@ -118,12 +127,19 @@ export function NeedsYou({ items, onChanged }: NeedsYouProps): React.JSX.Element
       refresh();
     } catch (e) {
       if (live.current) {
+        const error = toApiError(e);
         setFailure({
-          error: toApiError(e),
+          on: shown.id,
+          error,
           retry: () => {
             void run(work);
           },
         });
+        // Already answered or decided somewhere else.
+        if (error.code === 'conflict') {
+          onChanged();
+          refresh();
+        }
       }
     } finally {
       working.current = false;
@@ -147,6 +163,9 @@ export function NeedsYou({ items, onChanged }: NeedsYouProps): React.JSX.Element
         if (item.ticket !== null) navigate(`/requests/${item.ticket}`);
         return;
       case 'ask_for_changes':
+        // Not while a send is on its way: its "Try again" would send what was already left.
+        if (working.current) return;
+        setFailure(null);
         setAsking(item.id);
         return;
     }
@@ -162,6 +181,8 @@ export function NeedsYou({ items, onChanged }: NeedsYouProps): React.JSX.Element
         navigate(`/requests/${ticket}`);
         return;
       case 'cancel':
+        if (working.current) return;
+        setFailure(null);
         setConfirmCancel(item);
         return;
     }
@@ -184,8 +205,10 @@ export function NeedsYou({ items, onChanged }: NeedsYouProps): React.JSX.Element
                 multiline
                 rows={3}
                 value={note}
+                readOnly={busy}
                 onChange={(e) => {
                   setNote(e.target.value);
+                  setFailure(null);
                 }}
               />
               <div className="home-need__buttons">
@@ -200,7 +223,9 @@ export function NeedsYou({ items, onChanged }: NeedsYouProps): React.JSX.Element
                 <Button
                   variant="text"
                   onClick={() => {
+                    if (working.current) return;
                     setAsking(null);
+                    setFailure(null);
                   }}
                 >
                   {t('home.need.note_cancel')}
@@ -316,7 +341,20 @@ export function NeedsYou({ items, onChanged }: NeedsYouProps): React.JSX.Element
             {t('home.need.working')}
           </p>
         )}
-        {failure !== null && <ErrorState error={failure.error} onRetry={failure.retry} handlers={{ dismiss: () => { setFailure(null); }, go_home: () => { setFailure(null); } }} />}
+        {failure !== null && failure.on === shown.id && (
+          <ErrorState
+            error={failure.error}
+            onRetry={failure.retry}
+            handlers={{
+              dismiss: () => {
+                setFailure(null);
+              },
+              // This is Home already, so the button reads it again.
+              go_home: reread,
+              reload: reread,
+            }}
+          />
+        )}
       </div>
       {rest.length > 0 && (
         <ol className="home-need__rest" aria-label={t('home.need.others')}>

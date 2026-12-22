@@ -111,20 +111,11 @@ fn expire_wait(state: &mut State, wait: &Wait, now: Time) {
         (WaitSubject::Question(question), OnTimeout::ApplyDefault) => {
             apply_default_answer(state, question, now)
         }
-        (WaitSubject::Question(question), _) => {
-            let asker = match state.ticket(question).map(|t| &t.kind) {
-                Some(TicketKind::Question(q)) => q.asked_by.clone(),
-                Some(_) | None => None,
-            };
-            if let Some(asker) = asker {
-                park_ticket(
-                    state,
-                    &asker,
-                    &format!("nobody answered {question} in time"),
-                    Vec::new(),
-                    now,
-                );
-            }
+        (WaitSubject::Question(question), _) => park_waiting(state, question, now),
+        (WaitSubject::Ticket(parent), _) if crate::pipeline::still_split(state, parent) => {
+            let deadline = now.plus(state.policy().timeouts.question_wait);
+            let subject = WaitSubject::Ticket(parent.clone());
+            state.add_wait(subject, wait.reason(), deadline, OnTimeout::Park);
         }
         (WaitSubject::Ticket(ticket), _) => {
             park_ticket(state, ticket, wait.reason(), Vec::new(), now);
@@ -138,11 +129,11 @@ fn expire_wait(state: &mut State, wait: &Wait, now: Time) {
             };
             runs::resolve_approval(state, step, default, now);
         }
-        (WaitSubject::Account(account), OnTimeout::Reprobe) => {
-            // Still no passing probe: keep the account held and look again later.
+        (WaitSubject::Credential(subject), _) => {
+            // Still no passing probe: keep it held and look again later.
             let deadline = now.plus(state.policy().timeouts.incident_wait);
             state.add_wait(
-                WaitSubject::Account(account.clone()),
+                WaitSubject::Credential(subject.clone()),
                 wait.reason(),
                 deadline,
                 OnTimeout::Reprobe,
@@ -182,14 +173,23 @@ fn apply_default_answer(state: &mut State, question: &TicketId, now: Time) {
             true,
             now,
         );
-    } else if let Some(asker) = q.asked_by {
-        park_ticket(
-            state,
-            &asker,
-            &format!("nobody answered {question} in time"),
-            Vec::new(),
-            now,
-        );
+    } else {
+        park_waiting(state, question, now);
+    }
+}
+
+/// Nobody answered in time: every ticket that waits for the question parks, not only the
+/// first that asked it, since the one wait was theirs together.
+fn park_waiting(state: &mut State, question: &TicketId, now: Time) {
+    let waiting: Vec<TicketId> = state
+        .tickets()
+        .values()
+        .filter(|t| !t.state.is_closed() && t.deps.contains(question))
+        .map(|t| t.id.clone())
+        .collect();
+    for ticket in waiting {
+        let why = format!("nobody answered {question} in time");
+        park_ticket(state, &ticket, &why, Vec::new(), now);
     }
 }
 
@@ -263,7 +263,8 @@ fn run_kernel_step(state: &mut State, id: &StepId, now: Time) {
         | StepSpec::Command { .. }
         | StepSpec::Gates { .. }
         | StepSpec::Review
-        | StepSpec::Merge => {}
+        | StepSpec::Merge
+        | StepSpec::Probe { .. } => {}
     }
 }
 

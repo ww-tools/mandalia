@@ -1,8 +1,8 @@
 // The no-terminal run (spec 11-app section 7): from a fresh install, Simple views only, every step done through the
 // screens. The only thing played by hand is the worker (`/__play`), because the mock kernel has none; the person's own
 // steps never touch the API. Runs in WebKit and Chromium.
-import { expect, test } from '@playwright/test';
-import { fresh, settle } from './kit.ts';
+import { expect } from '@playwright/test';
+import { fresh, settle, test } from './kit.ts';
 
 test('a person with no terminal goes from nothing to a published change and back', async ({ page }) => {
   await fresh(page, 'empty');

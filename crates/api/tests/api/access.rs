@@ -24,7 +24,12 @@ fn every_route_answers_every_kind_of_caller_as_its_role_says() {
     let module = kit.api().issue_token(TokenRole::Module, None).unwrap();
     let session = kit.sign_in();
     // A worker's token has its full role once a worker has registered with it.
-    let joining = br#"{"labels":[],"capacity":1,"modes":["native"]}"#;
+    let joining = concat!(
+        r#"{"labels":[],"capacity":1,"modes":["native"],"holds_credentials":false,"version":""#,
+        env!("CARGO_PKG_VERSION"),
+        r#""}"#
+    )
+    .as_bytes();
     let bearer = As::Bearer(runner.clone());
     kit.request("POST", "/runner/v1/register", &bearer, &[], joining)
         .ok();

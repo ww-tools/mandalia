@@ -6,6 +6,8 @@
 use super::{EntityRef, Meta, State};
 use crate::model::account::{Account, SpendRow};
 use crate::model::attempt::Attempt;
+use crate::model::credential::{Credential, CredentialCheck, TermsAccepted};
+use crate::model::draft::{Draft, Onboarding};
 use crate::model::effect::Effect;
 use crate::model::gate::{Change, GateResult, Verdict};
 use crate::model::infra::{Artifact, Incident, Project, Runner};
@@ -36,6 +38,9 @@ pub enum Entity {
     Attempt(Box<Attempt>),
     Runner(Box<Runner>),
     Account(Box<Account>),
+    Credential(Box<Credential>),
+    Terms(Box<TermsAccepted>),
+    Check(Box<CredentialCheck>),
     Wait(Box<Wait>),
     Incident(Box<Incident>),
     Effect(Box<Effect>),
@@ -49,6 +54,8 @@ pub enum Entity {
     EvalCase(Box<EvalCase>),
     Spend(Box<SpendRow>),
     Change(Box<Change>),
+    Draft(Box<Draft>),
+    Onboarding(Box<Onboarding>),
 }
 
 impl State {
@@ -67,6 +74,11 @@ impl State {
             EntityRef::Attempt(id) => Entity::Attempt(Box::new(self.attempts.get(id)?.clone())),
             EntityRef::Runner(id) => Entity::Runner(Box::new(self.runners.get(id)?.clone())),
             EntityRef::Account(id) => Entity::Account(Box::new(self.accounts.get(id)?.clone())),
+            EntityRef::Credential(name) => {
+                Entity::Credential(Box::new(self.credentials.get(name)?.clone()))
+            }
+            EntityRef::Terms(key) => Entity::Terms(Box::new(self.terms.get(key)?.clone())),
+            EntityRef::Check(subject) => Entity::Check(Box::new(self.checks.get(subject)?.clone())),
             EntityRef::Wait(id) => Entity::Wait(Box::new(self.waits.get(id)?.clone())),
             EntityRef::Incident(id) => Entity::Incident(Box::new(self.incidents.get(id)?.clone())),
             EntityRef::Effect(id) => Entity::Effect(Box::new(self.effects.get(id)?.clone())),
@@ -74,13 +86,17 @@ impl State {
             EntityRef::Schedule(id) => Entity::Schedule(Box::new(self.schedules.get(id)?.clone())),
             EntityRef::Artifact(id) => Entity::Artifact(Box::new(self.artifacts.get(id)?.clone())),
             EntityRef::Change(id) => Entity::Change(Box::new(self.changes.get(id)?.clone())),
+            EntityRef::Draft(id) => Entity::Draft(Box::new(self.drafts.get(id)?.clone())),
+            EntityRef::Onboarding(id) => {
+                Entity::Onboarding(Box::new(self.onboardings.get(id)?.clone()))
+            }
             EntityRef::GateResult(key) => Entity::GateResult(Box::new(
                 self.gate_results.iter().find(|r| &r.key == key)?.clone(),
             )),
-            EntityRef::Verdict(tree, patch) => Entity::Verdict(Box::new(
+            EntityRef::Verdict(tree, patch, ticket) => Entity::Verdict(Box::new(
                 self.verdicts
                     .iter()
-                    .find(|v| &v.tree == tree && &v.patch_id == patch)?
+                    .find(|v| &v.tree == tree && &v.patch_id == patch && &v.ticket == ticket)?
                     .clone(),
             )),
             EntityRef::Flake(project, test) => Entity::Flake(Box::new(
@@ -119,6 +135,9 @@ impl State {
         out.extend(self.attempts.keys().copied().map(EntityRef::Attempt));
         out.extend(self.runners.keys().cloned().map(EntityRef::Runner));
         out.extend(self.accounts.keys().cloned().map(EntityRef::Account));
+        out.extend(self.credentials.keys().cloned().map(EntityRef::Credential));
+        out.extend(self.terms.keys().cloned().map(EntityRef::Terms));
+        out.extend(self.checks.keys().cloned().map(EntityRef::Check));
         out.extend(self.waits.keys().copied().map(EntityRef::Wait));
         out.extend(self.incidents.keys().copied().map(EntityRef::Incident));
         out.extend(self.effects.keys().copied().map(EntityRef::Effect));
@@ -126,6 +145,8 @@ impl State {
         out.extend(self.schedules.keys().cloned().map(EntityRef::Schedule));
         out.extend(self.artifacts.keys().copied().map(EntityRef::Artifact));
         out.extend(self.changes.keys().cloned().map(EntityRef::Change));
+        out.extend(self.drafts.keys().copied().map(EntityRef::Draft));
+        out.extend(self.onboardings.keys().cloned().map(EntityRef::Onboarding));
         out.extend(
             self.gate_results
                 .iter()
@@ -134,7 +155,7 @@ impl State {
         out.extend(
             self.verdicts
                 .iter()
-                .map(|v| EntityRef::Verdict(v.tree.clone(), v.patch_id.clone())),
+                .map(|v| EntityRef::Verdict(v.tree.clone(), v.patch_id.clone(), v.ticket.clone())),
         );
         out.extend(
             self.flakes
@@ -184,6 +205,15 @@ impl State {
             Entity::Account(x) => {
                 self.accounts.insert(x.id.clone(), *x);
             }
+            Entity::Credential(x) => {
+                self.credentials.insert(x.name.clone(), *x);
+            }
+            Entity::Terms(x) => {
+                self.terms.insert(format!("{}@{}", x.option, x.digest), *x);
+            }
+            Entity::Check(x) => {
+                self.checks.insert(x.subject.clone(), *x);
+            }
             Entity::Wait(x) => {
                 self.waits.insert(x.id(), *x);
             }
@@ -205,9 +235,15 @@ impl State {
             Entity::Change(x) => {
                 self.changes.insert(x.ticket.clone(), *x);
             }
+            Entity::Draft(x) => {
+                self.drafts.insert(x.id, *x);
+            }
+            Entity::Onboarding(x) => {
+                self.onboardings.insert(x.project.clone(), *x);
+            }
             Entity::GateResult(x) => keep(&mut self.gate_results, *x, |a, b| a.key == b.key),
             Entity::Verdict(x) => keep(&mut self.verdicts, *x, |a, b| {
-                a.tree == b.tree && a.patch_id == b.patch_id
+                a.ticket == b.ticket && a.tree == b.tree && a.patch_id == b.patch_id
             }),
             Entity::Flake(x) => keep(&mut self.flakes, *x, |a, b| {
                 a.project == b.project && a.test == b.test
@@ -233,6 +269,9 @@ impl State {
             EntityRef::Attempt(id) => drop(self.attempts.remove(id)),
             EntityRef::Runner(id) => drop(self.runners.remove(id)),
             EntityRef::Account(id) => drop(self.accounts.remove(id)),
+            EntityRef::Credential(name) => drop(self.credentials.remove(name)),
+            EntityRef::Terms(key) => drop(self.terms.remove(key)),
+            EntityRef::Check(subject) => drop(self.checks.remove(subject)),
             EntityRef::Wait(id) => drop(self.waits.remove(id)),
             EntityRef::Incident(id) => drop(self.incidents.remove(id)),
             EntityRef::Effect(id) => drop(self.effects.remove(id)),
@@ -240,10 +279,12 @@ impl State {
             EntityRef::Schedule(id) => drop(self.schedules.remove(id)),
             EntityRef::Artifact(id) => drop(self.artifacts.remove(id)),
             EntityRef::Change(id) => drop(self.changes.remove(id)),
+            EntityRef::Draft(id) => drop(self.drafts.remove(id)),
+            EntityRef::Onboarding(id) => drop(self.onboardings.remove(id)),
             EntityRef::GateResult(key) => self.gate_results.retain(|r| &r.key != key),
-            EntityRef::Verdict(tree, patch) => self
+            EntityRef::Verdict(tree, patch, ticket) => self
                 .verdicts
-                .retain(|v| &v.tree != tree || &v.patch_id != patch),
+                .retain(|v| &v.tree != tree || &v.patch_id != patch || &v.ticket != ticket),
             EntityRef::Flake(project, test) => self
                 .flakes
                 .retain(|f| &f.project != project || &f.test != test),

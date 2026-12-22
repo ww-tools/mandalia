@@ -5,9 +5,12 @@
 //! when no step container has the workspace mounted.
 
 use crate::git::{self, parse_tips, refused};
-use crate::repos::{Repos, candidate_ref, io_failed, path_text, remove_tree, ticket_branch};
+use crate::leak::{self, Checked, Leak, Secrets};
+use crate::repos::{
+    Repos, candidate_ref, io_failed, kept_ref, path_text, remove_tree, ticket_branch,
+};
 use domain::command::{Head, WorkspaceMode, WorkspaceSpec};
-use domain::types::{CommitSha, ProjectId, TicketId};
+use domain::types::{AttemptId, CommitSha, ProjectId, TicketId};
 use engine::AdapterError;
 use std::collections::BTreeSet;
 use std::fs;
@@ -29,16 +32,103 @@ pub struct Prepared {
     /// The commit checked out.
     pub head: CommitSha,
     pub merge: BaseMerge,
+    /// Secrets found in the commits of an earlier step, which were therefore removed.
+    pub dropped: Vec<Leak>,
 }
 
-#[derive(Clone, Debug)]
+/// What a search of an earlier step's branch says.
+enum Earlier {
+    Clean,
+    Leaked(Vec<Leak>),
+    /// Git could not read all of it, so nothing can be said.
+    Unsearched,
+}
+
+#[derive(Clone)]
 pub struct Workspaces {
     repos: Repos,
+    /// What must not leave a workspace in its commits.
+    secrets: Option<Secrets>,
+}
+
+impl std::fmt::Debug for Workspaces {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Workspaces")
+            .field("repos", &self.repos)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a branch was not handed over.
+#[derive(Debug)]
+pub enum NotHandedOver {
+    /// The new work holds a secret. The workspace is gone and nothing of it was kept.
+    Leaked(Vec<Leak>),
+    Failed(AdapterError),
+}
+
+impl From<AdapterError> for NotHandedOver {
+    fn from(error: AdapterError) -> NotHandedOver {
+        NotHandedOver::Failed(error)
+    }
 }
 
 impl Workspaces {
     pub fn new(repos: Repos) -> Workspaces {
-        Workspaces { repos }
+        Workspaces {
+            repos,
+            secrets: None,
+        }
+    }
+
+    /// The same, searching all new work for these before it goes anywhere.
+    pub fn looking_for(mut self, secrets: Secrets) -> Workspaces {
+        self.secrets = Some(secrets);
+        self
+    }
+
+    /// Searches what `refs` of a workspace would bring. `None` when nothing is sought.
+    fn check(
+        &self,
+        project: &ProjectId,
+        dir: &Path,
+        refs: &[&str],
+    ) -> Result<Option<Checked>, AdapterError> {
+        let Some(secrets) = &self.secrets else {
+            return Ok(None);
+        };
+        let sought = secrets();
+        if sought.is_empty() {
+            return Ok(None);
+        }
+        let from = dir.join(".git");
+        leak::check(&self.repos, project, &from, refs, &sought).map(Some)
+    }
+
+    /// Searches the branch of an earlier step's workspace, which may hold work that was
+    /// never handed over, before a later step is given it.
+    fn search_earlier(
+        &self,
+        project: &ProjectId,
+        ticket: &TicketId,
+        dir: &Path,
+    ) -> Result<Earlier, AdapterError> {
+        if self.secrets.is_none() {
+            return Ok(Earlier::Clean);
+        }
+        let branch = format!("refs/heads/{}", ticket_branch(ticket));
+        let checked = self.clean_settings(project, dir).and_then(|()| {
+            if !self.has(dir, &branch)? {
+                return Ok(None);
+            }
+            self.check(project, dir, &[&branch])
+        });
+        match checked {
+            Ok(Some(Checked::Leaked(leaks))) => Ok(Earlier::Leaked(leaks)),
+            Ok(Some(Checked::Clean(_)) | None) => Ok(Earlier::Clean),
+            Err(AdapterError::Refused(_)) => Ok(Earlier::Unsearched),
+            Err(other) => Err(other),
+        }
     }
 
     pub fn repos(&self) -> &Repos {
@@ -79,6 +169,37 @@ impl Workspaces {
         }
     }
 
+    /// A fresh copy of the code at one commit in the empty folder `dir`, for a step that
+    /// belongs to no request. It is the caller's to remove.
+    pub fn copy_at(
+        &self,
+        project: &ProjectId,
+        commit: &CommitSha,
+        dir: &Path,
+    ) -> Result<(), AdapterError> {
+        self.clone_into(project, dir)?;
+        self.on(dir, &["checkout", "-q", "-f", "--detach", commit.as_str()])
+            .map(|_| ())
+    }
+
+    fn clone_into(&self, project: &ProjectId, into: &Path) -> Result<(), AdapterError> {
+        let bare = self.repos.bare(project);
+        self.repos.git_dir(project)?;
+        // No hard links: the step user is later given these files, and must not be given
+        // the project's own.
+        let args = [
+            "clone",
+            "--quiet",
+            "--no-hardlinks",
+            "--no-checkout",
+            "--template=",
+            "--",
+            path_text(&bare)?,
+            path_text(into)?,
+        ];
+        self.repos.git.bytes(&args, Vec::new()).map(|_| ())
+    }
+
     /// Creates or updates the workspace for a step. Changes that were never committed are
     /// dropped; commits stay. A step that only reads, or that looks at one commit, gets a
     /// new clone: whatever an earlier step left in the folder or its `.git` (ignored files,
@@ -91,24 +212,90 @@ impl Workspaces {
         spec: &WorkspaceSpec,
     ) -> Result<Prepared, AdapterError> {
         let branch = ticket_branch(ticket);
-        if spec.branch != branch {
+        if spec.branch.as_ref() != Some(&branch) {
             return Err(refused(format!("the branch for {ticket} must be {branch}")));
         }
         let dir = self.dir(project, ticket);
         if spec.checkout.is_some() || spec.mode == WorkspaceMode::ReadOnly {
             self.discard(project, ticket, true)?;
         }
-        let existed = is_real_dir(&dir) && is_real_dir(&dir.join(".git"));
+        let mut existed = is_real_dir(&dir) && is_real_dir(&dir.join(".git"));
+        let mut dropped = Vec::new();
+        if existed {
+            match self.search_earlier(project, ticket, &dir)? {
+                Earlier::Clean => {}
+                Earlier::Leaked(leaks) => {
+                    remove_tree(&dir)?;
+                    (dropped, existed) = (leaks, false);
+                }
+                Earlier::Unsearched => {
+                    self.set_aside(project, ticket)?;
+                    existed = false;
+                }
+            }
+        }
         if !existed {
             self.create(project, ticket)?;
         }
-        match self.bring(project, ticket, &dir, spec) {
+        let brought = match self.bring(project, ticket, &dir, spec) {
             Err(AdapterError::Refused(_)) if existed => {
                 self.create_anew(project, ticket)?;
                 self.bring(project, ticket, &dir, spec)
             }
             other => other,
-        }
+        };
+        brought.map(|ready| Prepared { dropped, ..ready })
+    }
+
+    /// The folder of an attempt's look at main, relative to the data root (for a mount).
+    pub fn look_relative(project: &ProjectId, attempt: AttemptId) -> String {
+        format!("look/{project}/{attempt}")
+    }
+
+    /// A checkout of one commit with no branch, for a step that only reads the project. It
+    /// is the attempt's own, and `remove_look` takes it away.
+    pub fn look(
+        &self,
+        project: &ProjectId,
+        attempt: AttemptId,
+        commit: &CommitSha,
+    ) -> Result<Prepared, AdapterError> {
+        let dir = self
+            .repos
+            .data_root()
+            .join(Self::look_relative(project, attempt));
+        self.remove_look(project, attempt)?;
+        self.repos.git_dir(project)?;
+        let parent = self.repos.data_root().join("look").join(project.as_str());
+        fs::create_dir_all(&parent).map_err(|e| io_failed("making the folder to read in", &e))?;
+        let bare = self.repos.bare(project);
+        let args = [
+            "clone",
+            "--quiet",
+            "--no-hardlinks",
+            "--no-checkout",
+            "--template=",
+            "--",
+            path_text(&bare)?,
+            path_text(&dir)?,
+        ];
+        self.repos.git.bytes(&args, Vec::new())?;
+        self.on(&dir, &["checkout", "-q", "-f", "--detach", commit.as_str()])?;
+        Ok(Prepared {
+            dir,
+            head: commit.clone(),
+            merge: BaseMerge::NotAsked,
+            dropped: Vec::new(),
+        })
+    }
+
+    pub fn remove_look(&self, project: &ProjectId, attempt: AttemptId) -> Result<(), AdapterError> {
+        remove_tree(
+            &self
+                .repos
+                .data_root()
+                .join(Self::look_relative(project, attempt)),
+        )
     }
 
     fn create_anew(&self, project: &ProjectId, ticket: &TicketId) -> Result<(), AdapterError> {
@@ -127,6 +314,9 @@ impl Workspaces {
         let branch = ticket_branch(ticket);
         self.clean_settings(project, dir)?;
         self.fetch_from_bare(project, ticket, dir)?;
+        if let Some(commit) = &spec.checkout {
+            self.fetch_kept(project, dir, commit)?;
+        }
         if self.has(dir, "MERGE_HEAD")? {
             self.on(dir, &["merge", "--abort"])?;
         }
@@ -144,13 +334,7 @@ impl Workspaces {
         }
         self.on(dir, &["checkout", "-q", "-f", &branch])?;
         self.on(dir, &["clean", "-q", "-f", "-d"])?;
-        // A runner elsewhere may have pushed newer commits of this branch.
-        if self.has(dir, &remote)? {
-            let ahead = self.on(dir, &["rev-list", "--count", &format!("{remote}..{local}")])?;
-            if ahead == "0" {
-                self.on(dir, &["reset", "-q", "--hard", &remote])?;
-            }
-        }
+        self.catch_up(project, ticket, dir)?;
         let mut merge = BaseMerge::NotAsked;
         if let Some(commit) = &spec.checkout {
             self.on(dir, &["checkout", "-q", "-f", "--detach", commit.as_str()])?;
@@ -159,7 +343,41 @@ impl Workspaces {
         }
         let head = git::parse_commit(&self.on(dir, &["rev-parse", "HEAD"])?)?;
         let dir = dir.to_path_buf();
-        Ok(Prepared { dir, head, merge })
+        Ok(Prepared {
+            dir,
+            head,
+            merge,
+            dropped: Vec::new(),
+        })
+    }
+
+    /// Takes in what a runner elsewhere handed over. Commits that are only here (of a step
+    /// that was lost) stay and are gone on from, unless the project's branch holds others
+    /// that they are not built on: the hand-over would put them over those, so the
+    /// project's branch wins and they are kept under salvage.
+    fn catch_up(
+        &self,
+        project: &ProjectId,
+        ticket: &TicketId,
+        dir: &Path,
+    ) -> Result<(), AdapterError> {
+        let branch = ticket_branch(ticket);
+        let remote = format!("refs/remotes/origin/{branch}");
+        if !self.has(dir, &remote)? {
+            return Ok(());
+        }
+        let local = format!("refs/heads/{branch}");
+        let count = |range: String| self.on(dir, &["rev-list", "--count", &range]);
+        if count(format!("{remote}..{local}"))? != "0" {
+            // Only a branch the project has now counts: one seen earlier may be gone.
+            let held = self.repos.resolve(project, &local)?.is_some();
+            if !held || count(format!("{local}..{remote}"))? == "0" {
+                return Ok(());
+            }
+            self.salvage(project, ticket, dir)?;
+        }
+        self.on(dir, &["reset", "-q", "--hard", &remote])
+            .map(|_| ())
     }
 
     fn merge_base(&self, dir: &Path, base: &CommitSha) -> Result<BaseMerge, AdapterError> {
@@ -188,21 +406,7 @@ impl Workspaces {
         if fs::symlink_metadata(&dir).is_ok() {
             self.set_aside(project, ticket)?;
         }
-        let bare = self.repos.bare(project);
-        self.repos.git_dir(project)?;
-        // No hard links: the step user is later given these files, and must not be given
-        // the project's own.
-        let args = [
-            "clone",
-            "--quiet",
-            "--no-hardlinks",
-            "--no-checkout",
-            "--template=",
-            "--",
-            path_text(&bare)?,
-            path_text(&incoming)?,
-        ];
-        self.repos.git.bytes(&args, Vec::new())?;
+        self.clone_into(project, &incoming)?;
         fs::rename(&incoming, &dir).map_err(|e| io_failed("keeping the workspace", &e))
     }
 
@@ -245,6 +449,30 @@ impl Workspaces {
         self.on(dir, &args).map(|_| ())
     }
 
+    /// A kept commit is on no branch, so it is asked for by name.
+    fn fetch_kept(
+        &self,
+        project: &ProjectId,
+        dir: &Path,
+        commit: &CommitSha,
+    ) -> Result<(), AdapterError> {
+        let name = kept_ref(commit);
+        if self.repos.resolve(project, &name)?.is_none() {
+            return Ok(());
+        }
+        let bare = self.repos.bare(project);
+        let spec = format!("+{name}:{name}");
+        let args = [
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            path_text(&bare)?,
+            &spec,
+        ];
+        self.on(dir, &args).map(|_| ())
+    }
+
     /// Makes a `.git` the agent has written safe to run git on.
     fn clean_settings(&self, project: &ProjectId, dir: &Path) -> Result<(), AdapterError> {
         let dot_git = dir.join(".git");
@@ -283,36 +511,44 @@ impl Workspaces {
     }
 
     /// The hand-over after a step: the ticket branch of the workspace goes into the
-    /// project's repository. `None` when the workspace has no such branch.
+    /// project's repository. `None` when the workspace has no such branch. New work that
+    /// holds a secret goes nowhere, and the workspace with it is removed.
     pub fn hand_over(
         &self,
         project: &ProjectId,
         ticket: &TicketId,
-    ) -> Result<Option<Head>, AdapterError> {
+    ) -> Result<Option<Head>, NotHandedOver> {
         let dir = self.dir(project, ticket);
         self.clean_settings(project, &dir)?;
         let branch = format!("refs/heads/{}", ticket_branch(ticket));
         if !self.has(&dir, &branch)? {
             return Ok(None);
         }
-        self.fetch_into_bare(project, &dir, &format!("+{branch}:{branch}"))?;
-        self.head(project, ticket)
+        let spec = format!("+{branch}:{branch}");
+        match self.check(project, &dir, &[&branch])? {
+            None => self.fetch_into_bare(project, &dir.join(".git"), &spec)?,
+            Some(Checked::Clean(held)) => self.fetch_into_bare(project, held.dir(), &spec)?,
+            Some(Checked::Leaked(leaks)) => {
+                remove_tree(&dir)?;
+                return Err(NotHandedOver::Leaked(leaks));
+            }
+        }
+        Ok(self.head(project, ticket)?)
     }
 
     fn fetch_into_bare(
         &self,
         project: &ProjectId,
-        dir: &Path,
+        from: &Path,
         spec: &str,
     ) -> Result<(), AdapterError> {
-        let from = dir.join(".git");
         let args = [
             "fetch",
             "--quiet",
             "--no-tags",
             "--no-write-fetch-head",
             git::UPLOAD_PACK,
-            path_text(&from)?,
+            path_text(from)?,
             spec,
         ];
         self.repos.on(project, &args).map(|_| ())
@@ -418,7 +654,14 @@ impl Workspaces {
             let offered = format!("refs/salvage-out/{sha}");
             self.on(dir, &["update-ref", &offered, sha.as_str()])?;
             let target = format!("+{offered}:refs/salvage/{ticket}/{sha}");
-            self.fetch_into_bare(project, dir, &target)?;
+            match self.check(project, dir, &[&offered])? {
+                None => self.fetch_into_bare(project, &dir.join(".git"), &target)?,
+                Some(Checked::Clean(held)) => {
+                    self.fetch_into_bare(project, held.dir(), &target)?;
+                }
+                // Not kept: it goes with the folder.
+                Some(Checked::Leaked(_)) => continue,
+            }
             kept.push(sha);
         }
         Ok(kept)
@@ -541,6 +784,12 @@ impl Workspaces {
         group: u32,
     ) -> Result<(), AdapterError> {
         give(&self.dir(project, ticket), user, group)
+    }
+
+    /// The same for a folder made with [`Workspaces::copy_at`].
+    #[cfg(unix)]
+    pub fn give_copy(&self, dir: &Path, user: u32, group: u32) -> Result<(), AdapterError> {
+        give(dir, user, group)
     }
 }
 

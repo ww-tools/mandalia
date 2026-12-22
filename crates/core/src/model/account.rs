@@ -43,7 +43,6 @@ pub struct Usage {
     pub reading: Reading,
     pub read_at: Option<Time>,
     pub hold_until: Option<Time>,
-    pub credential_ok: bool,
 }
 
 impl Usage {
@@ -52,13 +51,12 @@ impl Usage {
             reading: Reading::Unknown,
             read_at: None,
             hold_until: None,
-            credential_ok: true,
         }
     }
 
     /// True when no new agent step may start on this account.
     pub(crate) fn is_held(&self, now: Time) -> bool {
-        !self.credential_ok || self.hold_until.is_some_and(|until| until > now)
+        self.hold_until.is_some_and(|until| until > now)
     }
 }
 
@@ -78,10 +76,12 @@ pub struct SpendRow {
     pub step_kind: String,
     pub profile: Option<Profile>,
     pub account: Option<AccountId>,
-    pub brief_version: u32,
+    pub brief: String,
     pub cost: Money,
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// False when the program never said its cost.
+    pub cost_known: bool,
     pub outcome: OutcomeClass,
     pub at: Time,
 }
@@ -153,7 +153,6 @@ mod tests {
                 reading: windows(50, 9),
                 read_at: Some(Time::EPOCH),
                 hold_until: None,
-                credential_ok: true,
             },
         };
         assert_eq!(
@@ -167,9 +166,10 @@ mod tests {
             step_kind: "implement".into(),
             profile: Some(Profile::Large),
             account: Some(AccountId::scripted()),
-            brief_version: 1,
+            brief: "0123456789ab".into(),
             cost: Money::from_micros(12),
             tokens_in: 1,
+            cost_known: true,
             tokens_out: 2,
             outcome: OutcomeClass::Work,
             at: Time::EPOCH,
@@ -181,11 +181,8 @@ mod tests {
     }
 
     #[test]
-    fn a_rejected_credential_holds_until_it_probes_ok() {
+    fn a_usage_hold_ends_at_its_time() {
         let mut u = Usage::unknown();
-        u.credential_ok = false;
-        assert!(u.is_held(Time::EPOCH));
-        u.credential_ok = true;
         u.hold_until = Some(Time::EPOCH.plus(Span::from_secs(1)));
         assert!(u.is_held(Time::EPOCH));
         assert!(!u.is_held(Time::EPOCH.plus(Span::from_secs(1))));

@@ -1,19 +1,10 @@
 //! The typed `config.toml`. Every field is one key of `keys.rs`; a test makes sure of it.
 
 use crate::choices;
+use domain::policy::{CostCeiling, Limits};
+use domain::time::Money;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-/// Currency in millionths of a unit, as in the engine. Never a float.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Money(pub i64);
-
-impl Money {
-    pub const fn units(n: i64) -> Money {
-        Money(n * crate::def::MICROS)
-    }
-}
 
 choices!(
     /// Which adapter runs the agents.
@@ -63,20 +54,6 @@ pub struct ProjectFolder {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Limits {
-    pub max_parallel: u32,
-    pub per_project: u32,
-    pub tick_seconds: u32,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct CostCeiling {
-    pub small: Money,
-    pub standard: Money,
-    pub large: Money,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Budget {
     pub reserve_for_human_percent: u8,
     pub self_work_share_percent: u8,
@@ -92,7 +69,7 @@ pub struct RuntimeAccount {
     pub provider: Option<String>,
     pub auth: Option<Auth>,
     pub api_key: Option<String>,
-    pub credentials: Option<String>,
+    pub parallel: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -170,6 +147,16 @@ pub struct Retention {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Telemetry {
+    pub unopened_after: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Questions {
+    pub default_after_hours: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Modules {
     pub enabled: Vec<String>,
 }
@@ -191,6 +178,8 @@ pub struct Config {
     pub upgrade: Upgrade,
     pub backup: Backup,
     pub retention: Retention,
+    pub telemetry: Telemetry,
+    pub questions: Questions,
     pub modules: Modules,
     pub timeouts: Timeouts,
 }

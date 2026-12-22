@@ -6,7 +6,7 @@
 //!   xtask stack [--today YYYY-MM-DD] [--release] [--write]
 //!   xtask stack --accepted --today YYYY-MM-DD    ids of advisories still accepted
 
-use crate::Check;
+use crate::{Check, look};
 use semver::{Version, VersionReq};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -41,12 +41,14 @@ impl Options {
             }
         }
         if Path::new("/.dockerenv").exists() || Path::new("/run/.containerenv").exists() {
-            options.rustc = std::process::Command::new("rustc")
+            let output = std::process::Command::new("rustc")
                 .arg("--version")
                 .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+                .map_err(|e| vec![format!("rustc --version: {e}")])?;
+            if !output.status.success() {
+                return Err(vec![format!("rustc --version: {}", output.status)]);
+            }
+            options.rustc = Some(String::from_utf8_lossy(&output.stdout).trim().to_string());
         }
         Ok(options)
     }
@@ -424,12 +426,14 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
-    pub(crate) fn load(root: &Path) -> Tree {
+    /// Reads what there is. What must be there is judged by the check itself.
+    pub(crate) fn load(root: &Path) -> Result<Tree, Vec<String>> {
         let mut files = BTreeMap::new();
-        let mut add = |relative: String| {
-            if let Ok(body) = fs::read_to_string(root.join(&relative)) {
+        let mut add = |relative: String| -> Result<(), Vec<String>> {
+            if let Some(body) = look::text_if_there(&root.join(&relative))? {
                 files.insert(relative, body);
             }
+            Ok(())
         };
         for fixed in [
             "stack.toml",
@@ -445,24 +449,57 @@ impl Tree {
             ".cargo/config.toml",
             ".cargo/config",
         ] {
-            add(fixed.to_string());
+            add(fixed.to_string())?;
         }
         for top in MEMBER_FOLDERS {
-            for dir in list(&root.join(top)) {
-                add(format!("{top}/{dir}/Cargo.toml"));
-                add(format!("{top}/{dir}/Cargo.lock"));
-                for source in rust_sources(&root.join(top).join(&dir).join("src")) {
-                    add(format!("{top}/{dir}/src/{source}"));
+            let members = look::folder_if_there(&root.join(top))?;
+            for member in members.into_iter().filter(|m| m.is_dir) {
+                let dir = member.name;
+                add(format!("{top}/{dir}/Cargo.toml"))?;
+                add(format!("{top}/{dir}/Cargo.lock"))?;
+                for source in rust_sources(&member.path.join("src"))? {
+                    add(format!("{top}/{dir}/src/{source}"))?;
                 }
             }
         }
-        for name in list(&root.join("build")) {
-            let script = name.ends_with(".sh") || name.ends_with(".ps1");
-            if script || name.starts_with("Dockerfile") {
-                add(format!("build/{name}"));
+        for script in look::folder_if_there(&root.join("build"))? {
+            let name = script.name;
+            let shell = name.ends_with(".sh") || name.ends_with(".ps1");
+            if shell || name.starts_with("Dockerfile") {
+                add(format!("build/{name}"))?;
             }
         }
-        Tree { files }
+        Ok(Tree { files })
+    }
+
+    /// The real tree has a workspace manifest, every member it names and Rust sources among
+    /// the crates; a folder without them is the wrong or a partial one.
+    fn whole(&self, root: &Path) -> Result<(), Vec<String>> {
+        let Some(manifest) = self.get("Cargo.toml") else {
+            return Err(vec![format!("{}: Cargo.toml is missing", root.display())]);
+        };
+        let manifest: toml::Table = manifest
+            .parse()
+            .map_err(|e| vec![format!("Cargo.toml: {e}")])?;
+        let members = manifest.get("workspace").and_then(|w| w.get("members"));
+        let gone: Vec<String> = crate::strings(members)
+            .into_iter()
+            .filter(|m| member_name(m).is_some_and(|n| !n.contains('*')))
+            .map(|m| format!("{m}/Cargo.toml"))
+            .filter(|path| self.get(path).is_none())
+            .map(|path| format!("{}: {path} is missing", root.display()))
+            .collect();
+        if !gone.is_empty() {
+            return Err(gone);
+        }
+        let crates = root.join("crates");
+        let sources = self
+            .files
+            .keys()
+            .filter(|f| f.starts_with("crates/") && f.ends_with(".rs"))
+            .collect();
+        look::not_empty::<&String>(sources, &crates, "Rust file")?;
+        Ok(())
     }
 
     pub(crate) fn get(&self, path: &str) -> Option<&str> {
@@ -474,33 +511,20 @@ impl Tree {
     }
 }
 
-/// Every `.rs` file under a folder, as a path below it with `/` separators.
-fn rust_sources(dir: &Path) -> Vec<String> {
+/// Every `.rs` file under a folder, as a path below it with `/` separators. A member without
+/// the folder (the golden files under `tests`) has none.
+fn rust_sources(dir: &Path) -> Result<Vec<String>, Vec<String>> {
     let mut found = Vec::new();
-    for name in list(dir) {
-        let path = dir.join(&name);
-        if path.is_dir() {
-            found.extend(
-                rust_sources(&path)
-                    .into_iter()
-                    .map(|inner| format!("{name}/{inner}")),
-            );
+    for entry in look::folder_if_there(dir)? {
+        let name = entry.name;
+        if entry.is_dir {
+            let inner = rust_sources(&entry.path)?;
+            found.extend(inner.into_iter().map(|inner| format!("{name}/{inner}")));
         } else if name.ends_with(".rs") {
             found.push(name);
         }
     }
-    found
-}
-
-fn list(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().to_string())
-        .collect();
-    names.sort();
-    names
+    Ok(found)
 }
 
 // ---------------------------------------------------------------- Rust crates
@@ -623,9 +647,15 @@ fn member_name(path: &str) -> Option<&str> {
 }
 
 fn manifests(tree: &Tree, problems: &mut Vec<String>) -> Vec<Manifest> {
-    let workspace: toml::Table = tree
+    let root = tree
         .get("Cargo.toml")
-        .and_then(|t| t.parse::<toml::Table>().ok())
+        .map(str::parse::<toml::Table>)
+        .transpose()
+        .unwrap_or_else(|e| {
+            problems.push(format!("Cargo.toml: {e}"));
+            None
+        });
+    let workspace: toml::Table = root
         .and_then(|t| {
             t.get("workspace")?
                 .as_table()?
@@ -1493,6 +1523,11 @@ pub(crate) fn examine(tree: &Tree, options: &Options) -> Report {
     report.problems.extend(validate(&table));
     dates(&table, options, &mut report);
     let found = manifests(tree, &mut report.problems);
+    if found.is_empty() {
+        report
+            .problems
+            .push("no crate below crates/ or tests/, so nothing was checked".to_string());
+    }
     check_cargo_setup(tree, &mut report.problems);
     check_crates(&table, &found, &mut report.problems);
     check_reexports(tree, &table, &mut report.problems);
@@ -1509,9 +1544,10 @@ pub(crate) fn examine(tree: &Tree, options: &Options) -> Report {
 }
 
 pub(crate) fn run(root: &Path, options: &Options, write: bool) -> Check {
-    let mut tree = Tree::load(root);
+    let mut tree = Tree::load(root)?;
+    tree.whole(root)?;
     if write {
-        let table = parse_table(tree.get("stack.toml").unwrap_or(""))?;
+        let table = parse_table(&look::text(&root.join("stack.toml"))?)?;
         let doc = render_doc(&table);
         fs::write(root.join("docs/stack.md"), &doc)
             .map_err(|e| vec![format!("docs/stack.md: {e}")])?;
@@ -1530,8 +1566,7 @@ pub(crate) fn run(root: &Path, options: &Options, write: bool) -> Check {
 
 /// The advisory ids `cargo audit` may ignore today: accepted, and not past their date.
 pub(crate) fn accepted(root: &Path, today: i64) -> Result<Vec<String>, Vec<String>> {
-    let tree = Tree::load(root);
-    let table = parse_table(tree.get("stack.toml").unwrap_or(""))?;
+    let table = parse_table(&look::text(&root.join("stack.toml"))?)?;
     Ok(table
         .accepted
         .iter()
@@ -1546,7 +1581,7 @@ mod tests {
 
     fn good() -> Tree {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/stack/good");
-        Tree::load(&root)
+        Tree::load(&root).unwrap()
     }
 
     fn day(text: &str) -> i64 {
@@ -1888,6 +1923,21 @@ mod tests {
     }
 
     // ------------------------------------------------ review round: holes in the check
+
+    #[test]
+    fn a_tree_with_a_member_or_the_crates_gone_is_not_the_tree() {
+        let root = Path::new("root");
+        let mut tree = good();
+        assert_eq!(tree.whole(root), Ok(()));
+        tree.set("Cargo.toml", "[workspace]\nmembers = [\"tests/gone\"]\n");
+        let said = tree.whole(root).unwrap_err().join("");
+        assert!(said.contains("tests/gone/Cargo.toml is missing"), "{said}");
+        tree.set("Cargo.toml", "[workspace]\n");
+        tree.files.retain(|path, _| !path.starts_with("crates/"));
+        tree.set("tests/e2e/src/lib.rs", "");
+        let said = tree.whole(root).unwrap_err().join("");
+        assert!(said.contains("no Rust file found"), "{said}");
+    }
 
     const AUDIT_LINE: &str = "RUN cargo install --locked cargo-audit@0.23.0";
     const RUST_DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";

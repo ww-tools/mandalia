@@ -54,10 +54,12 @@ function ServiceLine({ service, onChanged }: { service: ServiceInfo; onChanged: 
   const [asking, setAsking] = useState(false);
   const busy = useRef(false);
   const { action, run, reset } = useAction((c, enable: boolean) => (enable ? c.call('POST /services/{id}/enable', { params: { id: service.id } }) : c.call('POST /services/{id}/disable', { params: { id: service.id } })));
+  const wanted = useRef(false);
   const change = async (enable: boolean): Promise<void> => {
     setAsking(false);
     if (busy.current) return;
     busy.current = true;
+    wanted.current = enable;
     const done = await run(enable);
     busy.current = false;
     if (done !== null) onChanged();
@@ -78,13 +80,16 @@ function ServiceLine({ service, onChanged }: { service: ServiceInfo; onChanged: 
       word = t('advanced.service.broken');
       break;
   }
+  // A service may belong to mandalia itself, and may listen on no port.
+  const project = service.project ?? t('advanced.actor.engine');
+  const where = service.port === null ? t('advanced.service.project', { project }) : t('advanced.service.where', { project, port: service.port });
   return (
     <Entry
       title={service.name}
       detail={
         <>
           <Mark kind={serviceSign(st.state)} label={word} />
-          <span>{t('advanced.service.where', { project: service.project, port: service.port })}</span>
+          <span>{where}</span>
           {st.state === 'failing' && <span>{t('advanced.service.restarts', { n: st.restarts_last_hour })}</span>}
         </>
       }
@@ -95,6 +100,7 @@ function ServiceLine({ service, onChanged }: { service: ServiceInfo; onChanged: 
           <Button
             variant="second"
             onClick={() => {
+              reset();
               setAsking(true);
             }}
           >
@@ -103,7 +109,7 @@ function ServiceLine({ service, onChanged }: { service: ServiceInfo; onChanged: 
         ) : (
           <Button
             variant="main"
-            disabled={action.state === 'running'}
+            off={action.state === 'running'}
             onClick={() => {
               void change(true);
             }}
@@ -111,13 +117,25 @@ function ServiceLine({ service, onChanged }: { service: ServiceInfo; onChanged: 
             {t('advanced.service.enable', { name: service.name })}
           </Button>
         )}
-        {st.state === 'running' && isGatewayPath(service.route) && (
+        {st.state === 'running' && service.route !== null && isGatewayPath(service.route) && (
           <a className="adv__open" href={service.route} target="_blank" rel="noopener noreferrer">
             {t('advanced.service.open', { name: service.name })}
           </a>
         )}
       </div>
-      {action.state === 'failed' && <Failure error={action.error} onRetry={reset} />}
+      {action.state === 'failed' && (
+        <Failure
+          error={action.error}
+          onRetry={() => {
+            void change(wanted.current);
+          }}
+          onDismiss={reset}
+          onReload={() => {
+            reset();
+            onChanged();
+          }}
+        />
+      )}
       {asking && (
         <ConfirmDialog
           title={t('advanced.service.disable_title', { name: service.name })}

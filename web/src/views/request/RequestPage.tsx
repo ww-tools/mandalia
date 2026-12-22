@@ -1,8 +1,9 @@
 // A request's page (spec 11-app 4.4): four stages in a row, one sentence for the one now happening, and when it has
 // finished the plain result first, then Try it, then Undo this change. "Details" and "Show the change" are the two
 // levels of detail, and the last.
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiClient } from '../../api/client.ts';
+import { toApiError } from '../../api/errors.ts';
 import { useAction, useResource } from '../../api/hooks.ts';
 import type { ActivityDetail, Actor, CriterionResult, Stage, TicketDetail } from '../../api/types.ts';
 import { Link, useNavigate, useParams, useQuery } from '../../app/router.tsx';
@@ -119,23 +120,53 @@ function Stages({ ticket }: { ticket: TicketDetail }): React.JSX.Element {
   );
 }
 
+/** How much of one file's changed lines is put on the page. */
+const SHOWN_CHARS = 100_000;
+
 function ChangeView({ id }: { id: string }): React.JSX.Element {
   const { t } = useWords();
   const { resource, reload } = useResource(
-    async (c, signal) => (await c.call('GET /activity', { query: { ticket: id, limit: 200 }, signal })).items,
+    async (c, signal) => {
+      const [activity, diff] = await Promise.all([
+        c.call('GET /activity', { query: { ticket: id, limit: 200 }, signal }),
+        // The lines themselves are extra: without them the list of files still stands.
+        c.call('GET /tickets/{id}/diff', { params: { id }, signal }).then(
+          (d) => d.files,
+          // none yet is an ordinary answer; anything else is said
+          (e: unknown) => (toApiError(e).status === 404 ? [] : null),
+        ),
+      ]);
+      return { lines: activity.items, diff };
+    },
     [id],
   );
   if (resource.state === 'loading') return <Loading />;
   if (resource.state === 'error') return <ErrorState error={resource.error} onRetry={reload} />;
-  const found = resource.data.map((l) => l.detail).find((d): d is Extract<ActivityDetail, { kind: 'change' }> => d !== null && d.kind === 'change');
+  const { lines, diff } = resource.data;
+  const found = lines.map((l) => l.detail).find((d): d is Extract<ActivityDetail, { kind: 'change' }> => d !== null && d.kind === 'change');
   if (found === undefined) return <p className="request__quiet">{t('request.change.none')}</p>;
   return (
     <section aria-label={t('request.change.title')} className="change">
       <p>{found.summary}</p>
+      {diff === null && <p className="request__quiet">{t('request.change.unread')}</p>}
       <ul className="change__files">
-        {found.files.map((f) => (
-          <li key={f.path}>{t('request.change.file', { path: f.path, added: f.added, removed: f.removed })}</li>
-        ))}
+        {found.files.map((f) => {
+          const patch = diff?.find((d) => d.path === f.path)?.patch;
+          return (
+            <li key={f.path}>
+              {t('request.change.file', { path: f.path, added: f.added, removed: f.removed })}
+              {patch !== undefined && patch !== '' && (
+                <details>
+                  <summary>{t('request.change.lines', { path: f.path })}</summary>
+                  <pre className="change__patch" tabIndex={0} aria-label={t('request.change.lines_of', { path: f.path })}>
+                    {patch.slice(0, SHOWN_CHARS)}
+                  </pre>
+                  {patch.length > SHOWN_CHARS && <p className="request__quiet">{t('request.change.cut')}</p>}
+                </details>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -188,6 +219,17 @@ export function RequestPage(): React.JSX.Element {
   const undo = useAction((c: ApiClient) => c.call('POST /tickets/{id}/undo', { params: { id } }));
   const cancel = useAction((c: ApiClient) => c.call('POST /tickets/{id}/cancel', { params: { id } }));
   const again = useAction((c: ApiClient) => c.call('POST /tickets/{id}/restart', { params: { id }, body: {} }));
+  const working = useRef(false);
+  const { reset: resetUndo } = undo;
+  const { reset: resetCancel } = cancel;
+  const { reset: resetAgain } = again;
+  const forget = useCallback((): void => {
+    resetUndo();
+    resetCancel();
+    resetAgain();
+  }, [resetUndo, resetCancel, resetAgain]);
+  // What failed on another request is never repeated on this one.
+  useEffect(forget, [id, forget]);
 
   if (resource.state === 'loading') return <Loading />;
   if (resource.state === 'error') {
@@ -206,22 +248,37 @@ export function RequestPage(): React.JSX.Element {
   const cancelled = ticket.stage === 'cancelled';
   const failed = [undo, cancel, again].find((a) => a.action.state === 'failed');
   const failure = failed?.action.state === 'failed' ? failed.action.error : null;
-  const resetAll = (): void => {
-    undo.reset();
-    cancel.reset();
-    again.reset();
+  // One change at a time, and starting one puts an earlier failure away: only the latest is ever repeated.
+  const once = async (work: () => Promise<void>): Promise<void> => {
+    if (working.current) return;
+    working.current = true;
+    forget();
+    try {
+      await work();
+    } finally {
+      working.current = false;
+    }
   };
 
-  const doCancel = async (): Promise<void> => {
+  const doCancel = (): Promise<void> => {
     setAsking(false);
-    if ((await cancel.run()) !== null) reload();
+    return once(async () => {
+      if ((await cancel.run()) !== null) reload();
+    });
   };
-  const doUndo = async (): Promise<void> => {
-    const made = await undo.run();
-    if (made !== null) navigate(`/requests/${made.ticket.id}`);
-  };
-  const doAgain = async (): Promise<void> => {
-    if ((await again.run()) !== null) reload();
+  const doUndo = (): Promise<void> =>
+    once(async () => {
+      const made = await undo.run();
+      if (made !== null) navigate(`/requests/${made.ticket.id}`);
+    });
+  const doAgain = (): Promise<void> =>
+    once(async () => {
+      if ((await again.run()) !== null) reload();
+    });
+  const retry = (): void => {
+    if (failed === undo) void doUndo();
+    else if (failed === cancel) void doCancel();
+    else void doAgain();
   };
 
   return (
@@ -245,7 +302,7 @@ export function RequestPage(): React.JSX.Element {
               </a>
             )}
             {ticket.undo.available && (
-              <Button variant="second" onClick={() => void doUndo()} disabled={undo.action.state === 'running'}>
+              <Button variant="second" onClick={() => void doUndo()} off={undo.action.state === 'running'}>
                 {t('request.undo')}
               </Button>
             )}
@@ -277,6 +334,8 @@ export function RequestPage(): React.JSX.Element {
                 key={n.id}
                 item={n}
                 onResolved={() => {
+                  // What was chosen here replaces a change that failed above.
+                  forget();
                   reload();
                   title.current?.focus();
                 }}
@@ -289,7 +348,7 @@ export function RequestPage(): React.JSX.Element {
 
       {cancelled && (
         <div className="request__actions">
-          <Button onClick={() => void doAgain()} disabled={again.action.state === 'running'}>
+          <Button onClick={() => void doAgain()} off={again.action.state === 'running'}>
             {t('request.cancelled.again')}
           </Button>
         </div>
@@ -331,11 +390,26 @@ export function RequestPage(): React.JSX.Element {
         )}
       </section>
 
-      {failure !== null && <ErrorState error={failure} onRetry={resetAll} handlers={{ dismiss: resetAll, go_home: () => { navigate('/'); } }} />}
+      {failure !== null && (
+        <ErrorState
+          error={failure}
+          onRetry={retry}
+          handlers={{
+            dismiss: forget,
+            go_home: () => {
+              navigate('/');
+            },
+            reload: () => {
+              forget();
+              reload();
+            },
+          }}
+        />
+      )}
 
       {!finished && !cancelled && (
         <p className="request__cancel">
-          <Button variant="text" onClick={() => { setAsking(true); }}>
+          <Button variant="text" onClick={() => { forget(); setAsking(true); }}>
             {t('request.cancel')}
           </Button>
         </p>

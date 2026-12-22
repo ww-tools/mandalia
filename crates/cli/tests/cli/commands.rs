@@ -1,10 +1,14 @@
 use crate::support::{Kit, golden};
 use serde_json::Value;
 use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
 use wire::Outgoing;
 
 const CANARY: &str = "canary-key-value-4711-do-not-print";
-const KEY: &str = "runtime.main.api_key";
+/// A name no provider's option stores under, so that storing it asks nobody.
+const KEY: &str = "runtime.main.other";
 
 /// Runs one command, plain or as JSON, keeps everything it printed, and notes which row of
 /// the table it was.
@@ -81,6 +85,13 @@ fn projects_and_tickets(walk: &mut Walk) {
     );
     let ticket = first_id(&walk.json("tickets list", &["--project", &project, "--limit", "1"]));
     walk.ok("tickets show", &[&ticket]);
+    assert!(
+        walk.ok("tickets diff", &[&ticket])
+            .contains("Nothing has changed")
+    );
+    walk.json("tickets diff", &[&ticket]);
+    drafts_and_setup(walk, &project);
+    walk.refused("projects remove", &[&project]);
     walk.ok("tickets cancel", &[&ticket]);
     walk.refused("tickets restart", &[&ticket, "--change", "again"]);
     walk.refused("tickets undo", &[&ticket]);
@@ -91,11 +102,34 @@ fn projects_and_tickets(walk: &mut Walk) {
     walk.ok("runs start", &[&project, "scan"]);
     let run = first_id(&walk.json("runs list", &[]));
     walk.ok("runs show", &[&run]);
+    walk.ok("runs artifacts", &[&run]);
+    walk.json("runs artifacts", &[&run]);
     walk.refused("attempts show", &["a-99"]);
     walk.refused("logs", &["a-99", "--from", "0"]);
     walk.refused("blob", &[&"0".repeat(64)]);
     walk.ok("activity", &["--ticket", &ticket]);
     walk.ok("watch", &["--count", "2"]);
+}
+
+/// No worker here plays the planner, so a draft stays being written.
+fn drafts_and_setup(walk: &mut Walk, project: &str) {
+    let draft = walk.json("drafts new", &[project, "Add a search box"]);
+    let draft = draft["id"].as_str().unwrap().to_string();
+    assert!(
+        walk.ok("drafts show", &[&draft])
+            .contains("Add a search box")
+    );
+    walk.refused("drafts start", &[&draft]);
+    assert!(
+        walk.ok("drafts change", &[&draft, "A search box on every page"])
+            .contains("every page")
+    );
+    walk.ok("drafts drop", &[&draft]);
+    walk.refused("drafts show", &[&draft]);
+    walk.refused("projects proposal", &[project]);
+    walk.refused("projects accept", &[project]);
+    assert!(walk.ok("projects onboard", &[project]).contains("reading"));
+    walk.json("projects proposal", &[project]);
 }
 
 fn operations(walk: &mut Walk) {
@@ -122,6 +156,7 @@ fn operations(walk: &mut Walk) {
     assert!(walk.kit.run(&["tokens", "new"]).ok().contains("token: "));
     walk.ok("roles", &[]);
     walk.ok("about", &[]);
+    walk.ok("heartbeat", &[]);
     walk.ok("checks", &[]);
     walk.go("checks repair", &["settings-running"], "", 0);
 }
@@ -158,6 +193,16 @@ fn settings_and_keys(walk: &mut Walk) {
     walk.go("secrets set", &[KEY], CANARY, 0);
     walk.ok("setup state", &[]);
     walk.ok("setup step", &["runners", "confirm", "--capacity", "2"]);
+    // The AI step, up to where it would ask a provider or start the program. The key and the
+    // code are read from standard input and are never printed.
+    let add = ["runtime", "add_account", "--option", "claude-code.api_key"];
+    let said = walk.go("setup step", &add, CANARY, 1);
+    assert!(said.contains("Some values are not right"), "{said}");
+    let code = ["runtime", "sign_in_code", "--account", "nobody"];
+    let said = walk.go("setup step", &code, CANARY, 1);
+    assert!(said.contains("no such account"), "{said}");
+    let map = ["runtime", "map_effort", "small=x"];
+    walk.go("setup step", &map, "", 2);
     walk.ok("backups make", &[]);
     let backup = first_id(&walk.json("backups list", &[]));
     walk.ok("backups restore", &[&backup]);
@@ -171,6 +216,8 @@ fn local_commands(walk: &mut Walk) {
     walk.ok("version", &[]);
     walk.ok("help", &["tickets", "new"]);
     walk.ok("agents", &[]);
+    walk.refused("account sign-in", &["nobody"]);
+    walk.refused("account sign-out", &["nobody"]);
     let root = walk.kit.dir.join("root").display().to_string();
     walk.ran.insert("doctor".to_string());
     walk.kit.run(&["doctor", "--root", &root]);
@@ -207,7 +254,7 @@ fn every_command_works_against_a_running_kernel_and_prints_no_secret() {
     let parity = walk.kit.run(&["parity", "--json"]).ok();
     let parity: Value = serde_json::from_str(&parity).unwrap();
     // These are run by the other tests of this folder, or need the computer itself.
-    let elsewhere = ["serve", "setup", "replay", "runner", "step"];
+    let elsewhere = ["serve", "setup", "replay", "runner", "step", "relay"];
     for row in parity["rows"].as_array().unwrap() {
         if row["surface"] != "cli" {
             continue;
@@ -315,4 +362,87 @@ fn a_wrong_command_ends_with_two_and_repeats_no_word() {
             .ok()
             .contains("--done-when")
     );
+}
+
+/// Passes requests on to the kernel. The answer to the first one is lost on the way back.
+fn lossy(kernel: u16) -> (std::net::SocketAddr, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let keys = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&keys);
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let mut client = BufReader::new(client.unwrap());
+            let (mut head, mut length, mut key) = (String::new(), 0, None);
+            loop {
+                let mut line = String::new();
+                if client.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                let lower = line.to_ascii_lowercase();
+                if let Some(value) = lower.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                if let Some(value) = lower.strip_prefix("idempotency-key:") {
+                    key = Some(value.trim().to_string());
+                }
+                if lower.starts_with("host:") {
+                    line = format!("host: 127.0.0.1:{kernel}\r\n");
+                }
+                head.push_str(&line);
+            }
+            let mut body = vec![0; length];
+            client.read_exact(&mut body).unwrap();
+            let change = !head.starts_with("GET ");
+            let first = {
+                let mut seen = seen.lock().unwrap();
+                if change {
+                    seen.push(key.unwrap_or_default());
+                }
+                change && seen.len() == 1
+            };
+            let mut server = TcpStream::connect(("127.0.0.1", kernel)).unwrap();
+            write!(server, "{head}\r\n").unwrap();
+            server.write_all(&body).unwrap();
+            let mut server = BufReader::new(server);
+            let (mut answer, mut length) = (Vec::new(), 0);
+            loop {
+                let mut line = String::new();
+                server.read_line(&mut line).unwrap();
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                answer.extend_from_slice(line.as_bytes());
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            server.read_exact(&mut body).unwrap();
+            if !first {
+                answer.extend(body);
+                let _ = client.get_mut().write_all(&answer);
+            }
+        }
+    });
+    (address, keys)
+}
+
+#[test]
+fn a_command_whose_answer_is_lost_is_sent_again_and_does_its_work_once() {
+    let kit = Kit::serving();
+    let demo = kit.demo();
+    let (address, keys) = lossy(kit.port);
+    std::fs::write(kit.data.join("kernel.address"), address.to_string()).unwrap();
+    // Adding a folder twice is refused, so only a repeat known as one succeeds.
+    kit.run(&["projects", "add", &demo]).ok();
+    // The same words typed twice are two commands.
+    kit.run(&["pause"]).ok();
+    kit.run(&["pause"]).ok();
+    let keys = keys.lock().unwrap();
+    assert_eq!(keys.len(), 4, "{keys:?}");
+    assert!(!keys[0].is_empty(), "{keys:?}");
+    assert_eq!(keys[0], keys[1], "{keys:?}");
+    assert_ne!(keys[0], keys[2], "{keys:?}");
+    assert_ne!(keys[2], keys[3], "{keys:?}");
 }

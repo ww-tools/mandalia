@@ -36,6 +36,10 @@ pub(crate) struct Kernel {
     token: String,
 }
 
+fn no_answer() -> Failure {
+    Failure::from("mandalia did not answer. It may be busy; see: mandalia status".to_string())
+}
+
 fn not_running() -> Failure {
     Failure::from(
         "mandalia is not running for this data folder. Start it with: mandalia serve".to_string(),
@@ -83,11 +87,30 @@ impl Kernel {
     pub(crate) fn send(&self, method: &str, path: &str, body: Vec<u8>) -> Result<Reply, Failure> {
         self.client
             .send(&self.target, self.outgoing(method, path, body))
-            .map_err(|_| {
-                Failure::from(
-                    "mandalia did not answer. It may be busy; see: mandalia status".to_string(),
-                )
-            })
+            .map_err(|_| no_answer())
+    }
+
+    /// A change, sent under a number of its own: when the connection is lost it is sent once
+    /// more under the same number, and the kernel does the work once.
+    pub(crate) fn command(
+        &self,
+        method: &str,
+        path: &str,
+        body: Vec<u8>,
+    ) -> Result<Reply, Failure> {
+        let mut bytes = [0_u8; 16];
+        getrandom::fill(&mut bytes)
+            .map_err(|_| Failure::from("the request could not be numbered".to_string()))?;
+        let key = format!("{:032x}", u128::from_ne_bytes(bytes));
+        let numbered = || {
+            let mut request = self.outgoing(method, path, body.clone());
+            request.headers.add("idempotency-key", key.clone());
+            request
+        };
+        self.client
+            .send(&self.target, numbered())
+            .or_else(|_| self.client.send(&self.target, numbered()))
+            .map_err(|_| no_answer())
     }
 
     pub(crate) fn open(&self, path: &str) -> Result<StreamReply, Failure> {

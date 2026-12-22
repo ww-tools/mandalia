@@ -33,10 +33,15 @@ pub(crate) enum Local {
     Worker,
     /// What a worker starts inside a step's container.
     StepPlay,
+    /// The model relay a worker puts beside a step that may reach only its model.
+    Relay,
     Parity,
     Watch,
     Blob,
     Version,
+    /// Signing an account in with the program's own sign-in, and out.
+    SignIn,
+    SignOut,
     Help,
 }
 
@@ -185,6 +190,35 @@ pub(crate) const COMMANDS: &[Cmd] = &[
         Automation("The workers' own step; no person uses it."),
     ),
     local(
+        "relay",
+        "",
+        "Pass a step's secure connections to the listed names only; a worker starts this.",
+        Local::Relay,
+        Automation("The workers' own helper; no person uses it."),
+    )
+    .with(&[
+        opt(
+            "--listen",
+            "ADDRESS",
+            "Where to listen, as address and port.",
+        ),
+        opt(
+            "--from",
+            "NETWORK",
+            "The only network whose callers are served, such as 172.20.0.0/16.",
+        ),
+        opt(
+            "--allow",
+            "NAME",
+            "A name that may be reached, as name or name:port (443). May be repeated.",
+        ),
+        opt(
+            "--allow-private",
+            "",
+            "For tests: let a name point inside the local network.",
+        ),
+    ]),
+    local(
         "stop",
         "",
         "Ask a running work engine to stop.",
@@ -332,6 +366,15 @@ pub(crate) const COMMANDS: &[Cmd] = &[
     )
     .with(&[opt("--name", "NAME", "What to call it.")]),
     api(
+        "projects remove",
+        "ID",
+        "Stop using a project. Its folder is left alone.",
+        "DELETE",
+        "/api/v1/projects/{id}",
+        make::nothing,
+        Record,
+    ),
+    api(
         "projects folders",
         "",
         "The folders a project may be added from.",
@@ -360,6 +403,78 @@ pub(crate) const COMMANDS: &[Cmd] = &[
         Record,
     )
     .with(&[opt("--file", "FILE", "The new text.")]),
+    api(
+        "projects onboard",
+        "ID",
+        "Read a project and propose how to check it.",
+        "POST",
+        "/api/v1/projects/{id}/onboard",
+        make::nothing,
+        Record,
+    ),
+    api(
+        "projects proposal",
+        "ID",
+        "Show the proposal of how to check a project.",
+        "GET",
+        "/api/v1/projects/{id}/onboard",
+        make::nothing,
+        Record,
+    ),
+    api(
+        "projects accept",
+        "ID",
+        "File a request that saves the proposal.",
+        "POST",
+        "/api/v1/projects/{id}/onboard/accept",
+        make::nothing,
+        Record,
+    ),
+    api(
+        "drafts new",
+        "PROJECT TEXT",
+        "Have requests written up from what you want.",
+        "POST",
+        "/api/v1/drafts",
+        make::new_draft,
+        Record,
+    ),
+    api(
+        "drafts show",
+        "ID",
+        "Show a draft as far as it is.",
+        "GET",
+        "/api/v1/drafts/{id}",
+        make::nothing,
+        Record,
+    ),
+    api(
+        "drafts change",
+        "ID TEXT",
+        "Say it again, or answer a question.",
+        "POST",
+        "/api/v1/drafts/{id}/revise",
+        make::revise_draft,
+        Record,
+    ),
+    api(
+        "drafts start",
+        "ID",
+        "File the requests of a ready draft.",
+        "POST",
+        "/api/v1/drafts/{id}/start",
+        make::nothing,
+        Record,
+    ),
+    api(
+        "drafts drop",
+        "ID",
+        "Throw a draft away.",
+        "DELETE",
+        "/api/v1/drafts/{id}",
+        make::nothing,
+        Record,
+    ),
     api(
         "tickets list",
         "",
@@ -410,6 +525,15 @@ pub(crate) const COMMANDS: &[Cmd] = &[
             "A command that must succeed; may be repeated.",
         ),
     ]),
+    api(
+        "tickets diff",
+        "ID",
+        "What a request changed.",
+        "GET",
+        "/api/v1/tickets/{id}/diff",
+        make::nothing,
+        Show::Diff,
+    ),
     api(
         "tickets cancel",
         "ID",
@@ -492,6 +616,15 @@ pub(crate) const COMMANDS: &[Cmd] = &[
         "One run with its steps.",
         "GET",
         "/api/v1/runs/{id}",
+        make::nothing,
+        Record,
+    ),
+    api(
+        "runs artifacts",
+        "ID",
+        "The files a run produced.",
+        "GET",
+        "/api/v1/runs/{id}/artifacts",
         make::nothing,
         Record,
     ),
@@ -691,7 +824,14 @@ pub(crate) const COMMANDS: &[Cmd] = &[
         "GET",
         "/api/v1/roles",
         make::query,
-        List(&["id", "effort", "account", "model"]),
+        List(&[
+            "id",
+            "effort",
+            "account",
+            "model",
+            "doing.attempts",
+            "doing.first_pass_rate",
+        ]),
     )
     .with(PAGED),
     api(
@@ -805,9 +945,18 @@ pub(crate) const COMMANDS: &[Cmd] = &[
         Record,
     ),
     api(
+        "setup choices",
+        "",
+        "The ways to sign in that this version offers.",
+        "GET",
+        "/api/v1/catalogue",
+        make::nothing,
+        Record,
+    ),
+    api(
         "setup step",
         "STEP ACTION",
-        "Do or skip one step of setup.",
+        "Do or skip one step of setup. A key or a sign-in code is read from standard input.",
         "POST",
         "/api/v1/setup/{step}",
         make::setup_step,
@@ -823,6 +972,18 @@ pub(crate) const COMMANDS: &[Cmd] = &[
             "--folder",
             "FOLDER",
             "The folder of a project, for the project step.",
+        ),
+        opt("--option", "ID", "The way to connect, from setup choices."),
+        opt("--account", "ID", "The AI account the action is about."),
+        opt(
+            "--accept-terms",
+            "",
+            "You read the terms and agree to them.",
+        ),
+        opt(
+            "--field",
+            "NAME",
+            "What the key read from standard input is called; api_key if left out.",
         ),
     ]),
     api(
@@ -872,6 +1033,15 @@ pub(crate) const COMMANDS: &[Cmd] = &[
         Record,
     ),
     api(
+        "heartbeat",
+        "",
+        "When the regular check last ran, and how long each part took.",
+        "GET",
+        "/api/v1/heartbeat",
+        make::nothing,
+        Record,
+    ),
+    api(
         "about",
         "",
         "Version and licences.",
@@ -879,6 +1049,25 @@ pub(crate) const COMMANDS: &[Cmd] = &[
         "/api/v1/about",
         make::nothing,
         Record,
+    ),
+    local(
+        "account sign-in",
+        "ID",
+        "Sign an AI account in with the AI program's own sign-in.",
+        Local::SignIn,
+        Automation("The app gets its own page for this; here the program is typed into."),
+    )
+    .with(&[opt(
+        "--accept-terms",
+        "",
+        "You read the terms and agree to them.",
+    )]),
+    local(
+        "account sign-out",
+        "ID",
+        "Sign an AI account out and remove its sign-in from this computer.",
+        Local::SignOut,
+        Automation("The app gets its own page for this."),
     ),
     local(
         "parity",

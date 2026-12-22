@@ -56,6 +56,5 @@ forbid = [
   "crate::manifest",
   "crate::record",
   "crate::windows",
-  "crate::catalogue",
-  "crate::answers",
+    "crate::answers",
 ]

@@ -41,7 +41,7 @@ runtime = "claude-code"            # adapter name
 provider = "<provider id>"         # one of the providers this adapter declares
 auth = "api_key"                   # a mode the adapter declares for that provider (must be stated; see 02-decisions.md C)
 api_key = "secret:runtime.main.api_key"   # a reference, never a value: secret:<name> | env:<NAME> | file:<path>
-# credentials = "secret:runtime.main.login"  # for a login-based mode: a folder in the secret store, mounted read-only into agent steps
+# parallel = 1                      # agent steps on this account at once
 
 [[runtime_account]]
 id = "scripted"
@@ -131,6 +131,10 @@ verdicts_days = 30
 gate_results_days = 30
 eval_cases_days = 365
 
+# Added with the figures: how many tries with a file unread before it is reported.
+[telemetry]
+unopened_after = 20
+
 # --- Feature flags ---------------------------------------------------------
 
 # There is no [flags] block: a flag's value is part of the release, the same on every installation (A29).
@@ -138,6 +142,9 @@ eval_cases_days = 365
 # --- UI -------------------------------------------------------------------
 
 # The look and the person's name are not here: see personal.toml below (A28).
+
+[questions]
+default_after_hours = 24             # 0 = a question always waits for you
 
 [modules]
 enabled = []                       # module ids; empty means kernel only

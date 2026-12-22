@@ -6,8 +6,9 @@ import type { Manifest, Project, ScheduleInfo, ServiceInfo, TicketSummary } from
 import { Link, useNavigate } from '../../app/router.tsx';
 import { Button, EmptyState, Entry, ErrorState, Field, Loading, RuledList } from '../../ui/index.ts';
 import { useWords } from '../../words/index.ts';
+import { ChecksEditor, checksProblem, cleanChecks } from './ChecksEditor.tsx';
 import { parseManifest, sameModel, writeManifest } from './manifest.ts';
-import type { CheckEntry, ManifestModel } from './manifest.ts';
+import type { ManifestModel } from './manifest.ts';
 
 function serviceWords(service: ServiceInfo, t: ReturnType<typeof useWords>['t']): string {
   if (!service.enabled) return t('projects.set.service.off');
@@ -83,20 +84,14 @@ function SettingsForm({ project, manifest, reloadManifest, onFiled }: FormProps)
   const [model, setModel] = useState<ManifestModel>(parsed.model);
   // what is already filed as a request: saving again without a change would only file the same request twice
   const [base, setBase] = useState<ManifestModel>(parsed.model);
-  const [openAt, setOpenAt] = useState<number | null>(null);
   const [tried, setTried] = useState(false);
   const save = useAction((c, text: string) => c.call('POST /projects/{id}/manifest', { params: { id: project.id }, body: { text, version: manifest.version } }));
   const saveRun = save.run;
   const dirty = !sameModel(model, base);
-  const incomplete = (c: CheckEntry): boolean => c.name.trim() === '' || c.command.trim() === '';
-
-  const setCheck = (i: number, change: Partial<CheckEntry>): void => {
-    setModel((m) => ({ ...m, checks: m.checks.map((c, at) => (at === i ? { ...c, ...change } : c)) }));
-  };
   const submit = (): void => {
     setTried(true);
-    if (model.checks.some(incomplete)) return;
-    const next: ManifestModel = { ...model, checks: model.checks.map((c) => ({ ...c, name: c.name.trim(), command: c.command.trim() })) };
+    if (checksProblem(model.checks)) return;
+    const next: ManifestModel = { ...model, checks: cleanChecks(model.checks) };
     void saveRun(writeManifest(parsed.rest, next)).then((ticket) => {
       if (ticket !== null) {
         setBase(next);
@@ -115,72 +110,13 @@ function SettingsForm({ project, manifest, reloadManifest, onFiled }: FormProps)
       <section className="projects__section" aria-labelledby="projects-checks">
         <h2 id="projects-checks">{t('projects.set.checks')}</h2>
         <p className="projects__help">{t('projects.set.checks.help')}</p>
-        {model.checks.length === 0 && <p>{t('projects.set.checks.none')}</p>}
-        <ul className="ui-ruled">
-          {model.checks.map((c, i) => (
-            <li key={i} className="projects__check">
-              <label className="projects__use">
-                <input
-                  type="checkbox"
-                  checked={c.enabled}
-                  onChange={(e) => {
-                    setCheck(i, { enabled: e.target.checked });
-                  }}
-                />
-                {t('projects.set.check.use', { name: c.name === '' ? t('projects.set.check.new') : c.name })}
-              </label>
-              <details
-                open={openAt === i}
-                onToggle={(e) => {
-                  const isOpen = e.currentTarget.open;
-                  setOpenAt((at) => (isOpen ? i : at === i ? null : at));
-                }}
-              >
-                <summary>{t('projects.set.check.details')}</summary>
-                <Field
-                  label={t('projects.set.check.name')}
-                  value={c.name}
-                  autoComplete="off"
-                  {...(tried && c.name.trim() === '' ? { error: t('projects.set.check.needed') } : {})}
-                  onChange={(e) => {
-                    setCheck(i, { name: e.target.value });
-                  }}
-                />
-                <Field
-                  label={t('projects.set.check.command')}
-                  value={c.command}
-                  mono
-                  autoComplete="off"
-                  spellCheck={false}
-                  {...(tried && c.command.trim() === '' ? { error: t('projects.set.check.needed') } : {})}
-                  onChange={(e) => {
-                    setCheck(i, { command: e.target.value });
-                  }}
-                />
-                <Button
-                  variant="text"
-                  onClick={() => {
-                    setModel((m) => ({ ...m, checks: m.checks.filter((_, at) => at !== i) }));
-                    setOpenAt(null);
-                  }}
-                >
-                  {t('projects.set.check.remove', { name: c.name === '' ? t('projects.set.check.new') : c.name })}
-                </Button>
-              </details>
-            </li>
-          ))}
-        </ul>
-        <div className="projects__actions">
-          <Button
-            variant="second"
-            onClick={() => {
-              setModel((m) => ({ ...m, checks: [...m.checks, { name: '', command: '', enabled: true, extra: '' }] }));
-              setOpenAt(model.checks.length);
-            }}
-          >
-            {t('projects.set.check.add')}
-          </Button>
-        </div>
+        <ChecksEditor
+          checks={model.checks}
+          tried={tried}
+          onChange={(checks) => {
+            setModel((m) => ({ ...m, checks }));
+          }}
+        />
       </section>
 
       <Services project={project.id} />
@@ -204,7 +140,7 @@ function SettingsForm({ project, manifest, reloadManifest, onFiled }: FormProps)
         <p className="projects__help">{t('projects.set.lead')}</p>
         {save.action.state === 'failed' && <ErrorState error={save.action.error} onRetry={submit} handlers={{ reload: reloadManifest }} />}
         <div className="projects__actions">
-          <Button type="submit" disabled={!dirty || save.action.state === 'running'}>
+          <Button type="submit" off={!dirty || save.action.state === 'running'}>
             {t('projects.set.save')}
           </Button>
         </div>
@@ -220,20 +156,23 @@ export function ProjectSettings({ project }: { project: Project }): React.JSX.El
   const [filed, setFiled] = useState<TicketSummary | null>(null);
   const { resource, reload } = useResource((c, signal) => c.call('GET /projects/{id}/manifest', { params: { id: project.id }, signal }), [project.id]);
   if (resource.state === 'loading') return <Loading />;
+  // A project with no saved setup: the kernel answers with no text, or that there is none.
+  if ((resource.state === 'ready' && resource.data.text === '') || (resource.state === 'error' && resource.error.status === 404)) {
+    // Accepted and not saved yet: the request that saves it has not been published.
+    const filedAlready = project.onboarding === 'accepted';
+    return (
+      <EmptyState
+        sentence={t(filedAlready ? 'projects.page.filed' : 'projects.page.not_set_up')}
+        action={{
+          label: t(filedAlready ? 'projects.page.set_up_again' : 'projects.page.set_up'),
+          onClick: () => {
+            navigate(`/projects/add?project=${encodeURIComponent(project.id)}`);
+          },
+        }}
+      />
+    );
+  }
   if (resource.state === 'error') {
-    if (resource.error.status === 404) {
-      return (
-        <EmptyState
-          sentence={t('projects.page.not_set_up')}
-          action={{
-            label: t('projects.page.set_up'),
-            onClick: () => {
-              navigate(`/projects/add?project=${encodeURIComponent(project.id)}`);
-            },
-          }}
-        />
-      );
-    }
     return <ErrorState error={resource.error} onRetry={reload} />;
   }
   return (

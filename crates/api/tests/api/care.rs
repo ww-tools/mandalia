@@ -20,6 +20,22 @@ fn repair(kit: &Kit, id: &str) -> crate::support::Got {
 }
 
 #[test]
+fn the_heartbeat_names_each_part_of_the_last_regular_check() {
+    let kit = Kit::new();
+    kit.tick();
+    let beat = kit.get("/api/v1/heartbeat").ok();
+    assert!(beat["last_tick_at"].is_string(), "{beat}");
+    assert_eq!(beat["tick_seconds"], Policy::default().limits.tick_seconds);
+    let phases = beat["phases"].as_array().unwrap();
+    assert_eq!(phases.len(), engine::Phase::ALL.len(), "{beat}");
+    assert_eq!(phases[0]["name"], "Starting the regular check");
+    for part in phases {
+        assert_eq!(part["state"], "ok", "{part}");
+        assert_eq!(part["last_at"], beat["last_tick_at"]);
+    }
+}
+
+#[test]
 fn doctor_names_what_differs_and_repairs_without_changing_a_choice() {
     let kit = Kit::new();
     kit.tick();
@@ -143,9 +159,6 @@ fn setup_does_the_steps_it_can_and_says_which_it_cannot() {
     assert_eq!(start["current"], "runtime");
     let send = |step: &str, body: Value| kit.post(&format!("/api/v1/setup/{step}"), &body);
     for (step, action) in [
-        ("runtime", "add_account"),
-        ("runtime", "probe"),
-        ("runtime", "map_effort"),
         ("forge", "add_connection"),
         ("forge", "probe"),
         ("prove", "start"),

@@ -38,6 +38,11 @@ export interface WizardApi {
   install: (acceptTerms: boolean) => Promise<void>;
   saveCredential: (request: CredentialRequest) => Promise<CredentialReply>;
   removeCredential: (kind: OptionKind, account: string) => Promise<void>;
+  /** The four below are proposed addresses; the page offers them only when the view carries `ai`. */
+  installProgram: (option: string, acceptTerms: boolean) => Promise<void>;
+  signIn: (option: string, account: string, acceptTerms: boolean) => Promise<void>;
+  signInCode: (account: string, code: string) => Promise<void>;
+  cancelSignIn: (account: string) => Promise<void>;
   folders: (path: string) => Promise<Listing>;
   finish: () => Promise<void>;
   /** Proposed address: asks the shell to restart the computer. */
@@ -94,6 +99,18 @@ export function createWizardClient(fetchFn: FetchLike = (input, init) => window.
     saveCredential: async (request) => (await call('/api/credential', request)) as CredentialReply,
     removeCredential: async (kind, account) => {
       await call('/api/credential/remove', { kind, account });
+    },
+    installProgram: async (option, acceptTerms) => {
+      await call('/api/program/install', { option, accept_terms: acceptTerms });
+    },
+    signIn: async (option, account, acceptTerms) => {
+      await call('/api/signin', { option, account, accept_terms: acceptTerms });
+    },
+    signInCode: async (account, code) => {
+      await call('/api/signin/code', { account, code });
+    },
+    cancelSignIn: async (account) => {
+      await call('/api/signin/cancel', { account });
     },
     folders: async (path) => (await call('/api/folders', { path })) as Listing,
     finish: async () => {

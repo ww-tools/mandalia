@@ -19,7 +19,7 @@ The kernel (Rust) has to match these or say so. Each item names where it lives. 
    returns the starting places. Errors: `folder_missing`, `folder_not_allowed`.
 6. **`PUT /secrets/{name}` takes the raw value as `text/plain`**, not JSON, so it never passes through a JSON
    encoder or a log of bodies. The response is the secret's `SecretInfo` (never the value).
-7. **`ERROR_CODES` lists 26 codes** (`types.ts`). A code the interface does not know is shown as `unknown_error` and its
+7. **`ERROR_CODES` lists 29 codes** (`types.ts`). A code the interface does not know is shown as `unknown_error` and its
    own message goes under "Details". Every code has three-part text in `src/words/errors.ts`; a test fails without it.
 8. **Banners** (`Status.banners`) are: `restart_needed`, `config_undone`, `upgrade_ready`, `problem`. The
    "mandalia has not answered since" banner is not from the kernel: the interface draws it from the stream drop.
@@ -110,6 +110,18 @@ below (`src/views/setup/types.ts`). The interface already reads these fields whe
 Server texts (check titles, `plan_text`, error messages) are shown as they come, so they must pass the same reading-level and banned-word lint as the page (A21), or arrive as keys.
 Until the look is saved by the server, setup applies the person's choices in the browser only.
 
+## The AI connection (design of M6, sections 6.5a, 6.5b and 7)
+
+44. **`POST /setup/runtime`** takes `add_account { option, fields, accept_terms }`, `install_program { option, accept_terms }`,
+    `sign_in { option, accept_terms, account? }`, `sign_in_code { account, code }` and `cancel_sign_in { account }`; each answers
+    the new `SetupState`. A key that is not stored is 422 `key_refused` or
+    `no_model_access`, or 503 `no_connection`. `PUT /secrets/{name}` answers the same three. A program is installed only
+    with `accept_terms` true.
+45. **`GET /setup`** carries `programs` and `sign_ins`, and each account its `option`, `proposed`, `models_checked` and `standing`.
+    The page reads it again every second while a program is installing or a sign-in is starting, waiting or checking.
+46. **`GET /catalogue`** gives each option `summary`, `recommended`, `not_yet`, `terms_note`, `terms_link` and `program`
+    (`{ name, version, terms_link, size, blocked }`). What is always on, such as practice mode, is not listed.
+
 ## UI extensions (spec 05 section 2)
 
 37. **The entry of a module's UI** is read against `/modules/{id}/` on the kernel's origin: `entry: "ui/page.js"` is `/modules/<id>/ui/page.js`, which the kernel serves as `text/javascript`. An entry on another origin is refused and never imported.
@@ -136,3 +148,20 @@ Refused, with the reason:
 - A restart endpoint for one service, and `outcome` on an attempt, `evidence_blob` on a criterion: nothing in the interface needs them yet; the page says what the contract carries.
 - `DELETE /accounts/{id}`, a proposed model per effort on `ProbeResult`, `AboutInfo.signed`, `PATCH /projects/{id} { folder }` (re-point a moved folder), a served setup report, `dangerous.when` in the schema: each would need a view to use it; the Settings page today offers the nearest thing (remove the credential, a guess at the model, "Not signed" when the flag is not true, "Stop using", nothing, a danger that depends on the default).
 - Setup server items (above): they are the setup server's to add; the interface already reads them when present.
+
+## Asking for work and setting up a project (M6)
+
+- `Money.at_least: true` marks a figure with a part that is not known; the interface writes "at least" before it.
+- A draft with `duplicate_of` set may still carry `requests` (the parts that are not already on the board).
+- `OnboardProposal.ready.manifest` is the text that would be saved, in the kernel's format (`[[gate]]` with `id`, `stage`, `run`; `[brief] notes`, a path).
+  Changing the proposed checks does not use `accept`: the interface saves the changed text with `POST /projects/{id}/manifest`, with the version
+  that `GET /projects/{id}/manifest` answers for a project that has none yet.
+- `GET /blobs/{hash}` gives a run artifact's bytes; the interface shows them as text only.
+
+## What the pages use before the kernel has it
+
+`src/api/contract.test.ts` compares these types and the mock kernel with `crates/api/golden/openapi.json`. Its only
+exceptions are listed there with the milestone that brings each: the code host (M7), themes, modules and a starter
+(M9), upgrades (M10) and restart (M11). Two answers of the mock stay ahead of the kernel inside routes it has, so
+that those pages can be tried: connecting a code host and the test run of setup, which the kernel answers with
+`not_available_yet`.

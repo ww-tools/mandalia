@@ -1,13 +1,13 @@
 // The four string lints, each with a failing and a passing fixture (scripts/fixtures/lint).
 // enforces: U2, U3, A21, A26
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { lintJsxText, lintLiteralColours, lintReadingLevel, lintWordsAndFiles, sentencesOf, wordCount } from './lint-lib.mjs';
+import { readText } from './read.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const read = (kind, name) => fs.readFileSync(path.join(here, 'fixtures', 'lint', kind, name), 'utf8');
+const read = (kind, name) => readText(path.join(here, 'fixtures', 'lint', kind, name));
 const words = (kind) => JSON.parse(read(kind, 'words.json'));
 
 describe('words and files lint', () => {

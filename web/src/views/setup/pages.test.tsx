@@ -4,9 +4,8 @@
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { PAGES } from './model.ts';
-import { renderSetup } from './test-harness.tsx';
+import { renderSetup, h1 } from './test-harness.tsx';
 
-const h1 = (name: string | RegExp): Promise<HTMLElement> => screen.findByRole('heading', { level: 1, name });
 const ALL = ['folders', 'preflight', 'dependencies', 'instance', 'runtime', 'forge', 'runners', 'look', 'project'] as const;
 
 describe('every page', () => {

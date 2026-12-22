@@ -18,19 +18,23 @@ export function MaskedField({ label, isSet, onSave, saveLabel, error }: MaskedFi
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(!isSet);
-  const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
+  // Two presses that come before the page is drawn again must still send once.
+  const sending = useRef(false);
   const submit = async (): Promise<void> => {
-    if (value === '') return;
+    // The value stays in the field until it is sent: never in the page's state, and so in no attribute.
+    const value = input.current?.value ?? '';
+    if (value === '' || sending.current) return;
+    sending.current = true;
     setBusy(true);
+    if (input.current !== null) input.current.value = '';
     try {
       await onSave(value);
       setEditing(false);
     } catch {
       // the caller shows the error beside the field
     } finally {
-      setValue('');
-      if (input.current !== null) input.current.value = '';
+      sending.current = false;
       setBusy(false);
     }
   };
@@ -50,12 +54,8 @@ export function MaskedField({ label, isSet, onSave, saveLabel, error }: MaskedFi
             spellCheck={false}
             className="ui-field__control"
             placeholder={t('ui.secret.paste')}
-            value={value}
             aria-invalid={error === undefined ? undefined : true}
             aria-describedby={error === undefined ? undefined : `${id}-error`}
-            onChange={(e) => {
-              setValue(e.target.value);
-            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
@@ -65,7 +65,7 @@ export function MaskedField({ label, isSet, onSave, saveLabel, error }: MaskedFi
           />
           <Button
             variant="main"
-            aria-disabled={busy}
+            off={busy}
             onClick={() => {
               void submit();
             }}
@@ -76,7 +76,6 @@ export function MaskedField({ label, isSet, onSave, saveLabel, error }: MaskedFi
             <Button
               variant="text"
               onClick={() => {
-                setValue('');
                 setEditing(false);
               }}
             >

@@ -15,10 +15,13 @@ mod make;
 mod offline;
 mod output;
 mod plain;
+mod programs;
+mod relay;
 mod remote;
 mod replay;
 mod serve;
 mod settings_cmd;
+mod sign_in;
 mod table;
 mod work;
 
@@ -175,6 +178,15 @@ fn run_listed(cmd: &Cmd, what: Local, parsed: &mut Parsed, global: &Global) -> R
                 .transpose()?;
             remote::watch(&kernel()?, count, global.json)
         }
+        Local::SignIn | Local::SignOut => {
+            let id = word.ok_or("ID is needed. See: mandalia help account")?;
+            let data = work::full_path(&global.data()?)?;
+            if what == Local::SignIn {
+                sign_in::sign_in(&data, &id, parsed.get("--accept-terms").is_some())
+            } else {
+                sign_in::sign_out(&data, &id)
+            }
+        }
         Local::Version => {
             out(format!("mandalia {VERSION}"));
             Ok(0)
@@ -188,6 +200,7 @@ fn run_listed(cmd: &Cmd, what: Local, parsed: &mut Parsed, global: &Global) -> R
         | Local::Replay
         | Local::Worker
         | Local::StepPlay
+        | Local::Relay
         | Local::Help => Err("this command is not wired".into()),
     }
 }
@@ -213,6 +226,7 @@ fn run_local(cmd: &Cmd, what: Local, rest: Vec<String>, global: &Global) -> Resu
             [file] => work::step_play(file),
             _ => Err("FILE is needed. See: mandalia help step play".into()),
         },
+        Local::Relay => relay::run(&parse(cmd, args.list)?),
         Local::Help => show_help(&args.list.join(" ")),
         Local::Stop
         | Local::ConfigCheck
@@ -220,6 +234,8 @@ fn run_local(cmd: &Cmd, what: Local, rest: Vec<String>, global: &Global) -> Resu
         | Local::Parity
         | Local::Watch
         | Local::Blob
+        | Local::SignIn
+        | Local::SignOut
         | Local::Version => run_listed(cmd, what, &mut parse(cmd, args.list)?, global),
     }
 }

@@ -3,6 +3,7 @@
 //! seed) is the simulation kit's work.
 
 mod closing;
+mod credentials;
 mod fakes;
 mod outbox;
 mod replay_tests;
@@ -37,4 +38,12 @@ pub(crate) fn assert_plain_summaries(engine: &crate::Engine) {
             assert!(!text.contains(banned), "{banned}: {text}");
         }
     }
+}
+
+/// The fingerprint of every incident the engine holds.
+pub(crate) fn incident_fingerprints(engine: &crate::Engine) -> Vec<String> {
+    engine.read(|s| {
+        let all = s.incidents().values();
+        all.map(|i| i.fingerprint.clone()).collect()
+    })
 }

@@ -3,6 +3,8 @@
 
 pub mod account;
 pub mod attempt;
+pub mod credential;
+pub mod draft;
 pub mod effect;
 pub mod event;
 pub mod gate;

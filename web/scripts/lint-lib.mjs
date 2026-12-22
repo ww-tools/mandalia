@@ -5,9 +5,9 @@
 //   reading-level      A21    a Simple string has at most 25 words in every sentence
 //   literal-colours    A26    no literal colour, font family, pixel radius, shadow or gradient outside theme files
 //   jsx-text           U1     no user-visible text written inline in a component; it comes from the words table
-import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
+import { listFiles, readText, someOf } from './read.ts';
 
 const MAX_SENTENCE_WORDS = 25;
 
@@ -151,22 +151,10 @@ export function lintJsxText(files) {
   return problems;
 }
 
-/** Source files under a folder, skipping the folders and file kinds named. */
+/** Source files under a folder, skipping the folders and file kinds named. None at all is a failure. */
 function collect(root, { extensions, skipDirs = [], skip = () => false }) {
-  const out = [];
-  const walk = (dir) => {
-    for (const name of fs.readdirSync(dir)) {
-      const full = path.join(dir, name);
-      const rel = path.relative(root, full).split(path.sep).join('/');
-      if (fs.statSync(full).isDirectory()) {
-        if (!skipDirs.includes(name) && !skip(rel)) walk(full);
-      } else if (extensions.some((x) => name.endsWith(x)) && !skip(rel)) {
-        out.push({ file: rel, text: fs.readFileSync(full, 'utf8') });
-      }
-    }
-  };
-  walk(root);
-  return out;
+  const wanted = listFiles(root, (rel, name) => !skipDirs.includes(name) && !skip(rel)).filter((rel) => extensions.some((x) => rel.endsWith(x)) && !skip(rel));
+  return someOf(wanted, 'source file', root).map((file) => ({ file, text: readText(path.join(root, file)) }));
 }
 
 const isTest = (rel) => /\.test\.[tj]sx?$/.test(rel) || rel.startsWith('test/') || rel.endsWith('test-page.tsx');

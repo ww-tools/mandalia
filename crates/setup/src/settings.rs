@@ -7,12 +7,12 @@
 //! own state folder; it is written after the file, so a run stopped in between
 //! asks again for the same keys, which changes nothing the second time.
 
-use crate::catalogue::secret_name;
 use crate::folders;
 use crate::host::{Host, sha256_hex};
 use crate::model::{
     Answers, Log, OptionKind, SCHEMA, SecretRef, check_schema, first_schema, parse_file,
 };
+use crate::probe::secret_name;
 use crate::render::{
     Look, look_of, personal_changes, render_personal_text, render_settings, render_settings_text,
     settings_changes,
@@ -104,11 +104,14 @@ fn as_stored(answers: &Answers, tables: &Tables) -> Answers {
                 SecretRef::parse(&account.secret),
                 Ok(SecretRef::Env(_) | SecretRef::File(_))
             );
-            if let Some(option) = tables.catalogue.find(&account.option)
+            if let Some(field) = tables
+                .catalogue
+                .find(&account.option)
+                .and_then(|option| option.secret_field())
                 && named_elsewhere
             {
                 account.secret =
-                    SecretRef::Store(secret_name(kind, &account.id, option)).to_string();
+                    SecretRef::Store(secret_name(kind, &account.id, field)).to_string();
             }
         }
     }

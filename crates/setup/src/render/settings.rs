@@ -7,7 +7,7 @@ use config::{Auth, Config, Forge, ForgeKind, ProjectFolder, RuntimeAccount, Runt
 use serde::de::DeserializeOwned;
 use std::net::SocketAddr;
 
-/// One value of a one-of key, from the word the catalogue writes.
+/// One value of a one-of key, from the word an adapter's file writes.
 fn choice<T: DeserializeOwned>(word: &str, what: &str) -> Result<T, String> {
     serde_json::from_value(serde_json::Value::String(word.to_string()))
         .map_err(|_| format!("{what} is not one this version knows"))
@@ -25,7 +25,7 @@ fn runtime_accounts(answers: &Answers, tables: &Tables, config: &mut Config) -> 
         let option = tables
             .catalogue
             .find(&account.option)
-            .filter(|o| o.kind == OptionKind::Runtime)
+            .filter(|o| !o.always_on() && o.kind == OptionKind::Runtime)
             .ok_or_else(|| {
                 format!(
                     "account \"{}\": its way of signing in is not offered",
@@ -36,13 +36,15 @@ fn runtime_accounts(answers: &Answers, tables: &Tables, config: &mut Config) -> 
             id: account.id.clone(),
             runtime: choice::<RuntimeKind>(&option.adapter, "the runtime")?,
             provider: Some(option.provider.clone()),
-            auth: Some(choice::<Auth>(&option.mode, "the way of signing in")?),
+            auth: Some(choice::<Auth>(
+                option.mode.as_str(),
+                "the way of signing in",
+            )?),
             ..RuntimeAccount::default()
         };
-        // The catalogue row says which key holds the reference.
-        match option.config_key.as_str() {
-            "credentials" => block.credentials = Some(account.secret.clone()),
-            _ => block.api_key = Some(account.secret.clone()),
+        // A sign-in the program keeps has no reference.
+        if option.secret_field().is_some() {
+            block.api_key = Some(account.secret.clone());
         }
         config.runtime_account.push(block);
     }
@@ -54,7 +56,7 @@ fn forges(answers: &Answers, tables: &Tables, config: &mut Config) -> Result<(),
         let option = tables
             .catalogue
             .find(&account.option)
-            .filter(|o| o.kind == OptionKind::Forge)
+            .filter(|o| !o.always_on() && o.kind == OptionKind::Forge)
             .ok_or_else(|| {
                 format!(
                     "code host \"{}\": its way of signing in is not offered",

@@ -111,6 +111,7 @@ fn an_incident_the_domain_opens_is_given_its_ticks_too() {
             labels: vec!["linux".to_string()],
             capacity: 4,
             modes: vec![domain::model::infra::ExecMode::Container],
+            holds_credentials: false,
         }))
         .unwrap();
     // A hold with no end, made through the test hook, is a stall after three ticks.
@@ -213,37 +214,38 @@ fn the_meters_hold_an_account_that_is_nearly_used_up() {
     });
     assert_eq!(held, Some(resets));
 }
-
+/// enforces: R19
 #[test]
-fn a_rejected_credential_is_probed_again_and_released_when_it_passes() {
-    let rig = Rig::new("probe");
-    let engine = rig.manual();
-    let account = AccountId::scripted();
-    // A first reading makes the account known.
-    engine.poll_meters();
-    rig.fake.calls.lock().unwrap().clear();
-    engine
-        .submit(Command::CredentialProbe {
-            subject: domain::command::ProbeSubject::Account(account.clone()),
-            ok: false,
-        })
-        .unwrap();
-    let ok = |e: &crate::Engine| {
-        e.read(|s| {
-            s.accounts()
-                .get(&account)
-                .is_some_and(|a| a.usage.credential_ok)
-        })
+fn r19_a_damaged_file_is_one_incident_whether_a_read_or_the_daily_check_finds_it() {
+    let rig = Rig::new("damaged");
+    let engine = rig.start(with_house());
+    assert!(engine.tick().failed().is_empty());
+    let blobs = engine.read_store(|s| s.blobs().clone());
+    let dir = engine.read_store(|s| s.layout().blobs.clone());
+    let damage = |bytes: &[u8]| {
+        let hash = blobs.put(bytes).unwrap();
+        let path = dir.join(&hash.as_str()[..2]).join(hash.as_str());
+        std::fs::write(path, b"something else").unwrap();
+        hash
     };
-    assert!(!ok(&engine));
-    engine.poll_meters();
-    assert!(ok(&engine));
-    assert!(
-        rig.fake
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|c| c.starts_with("probe"))
-    );
+    let found = || {
+        let all = engine.read(|s| s.incidents().values().cloned().collect::<Vec<_>>());
+        all.iter()
+            .filter(|i| i.fingerprint.starts_with("damaged-file:"))
+            .count()
+    };
+    let read = damage(b"read by someone");
+    assert!(blobs.get(&read).is_err());
+    assert!(blobs.get(&read).is_err());
+    engine.tick();
+    assert_eq!(found(), 1, "a failed read");
+    damage(b"found soon after the start");
+    // A computer that is off every night never runs a whole day at a stretch.
+    rig.clock.advance(Span::from_minutes(10));
+    engine.tick();
+    assert_eq!(found(), 2, "the first check");
+    damage(b"nobody reads this one");
+    rig.clock.advance(Span::from_days(1));
+    engine.tick();
+    assert_eq!(found(), 3, "the daily check");
 }

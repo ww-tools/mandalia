@@ -21,6 +21,13 @@ export interface Harness extends RenderResult {
   user: UserEvent;
 }
 
+/** The whole app, with its address. */
+export interface AppHarness extends Harness {
+  at: () => string;
+  /** Changes the address, as the browser's own bar does. */
+  go: (to: string) => void;
+}
+
 /** A client that talks to a fresh mock kernel, with a fixed idempotency key counter. */
 export function mockClient(options: MockKernelOptions = {}): { kernel: MockKernel; client: ApiClient } {
   const kernel = createMockKernel(options);
@@ -50,10 +57,10 @@ export interface RenderAppOptions extends MockKernelOptions {
 }
 
 /** Renders the whole frame at a path. Pass `routes` to test one view's routes alone. */
-export function renderApp(options: RenderAppOptions = {}): Harness {
+export function renderApp(options: RenderAppOptions = {}): AppHarness {
   const { kernel, client } = mockClient(options);
   if (options.modules !== undefined) kernel.state.modules = options.modules;
   const source = memorySource(options.at ?? '/');
   const result = render(<App client={client} source={source} stream={options.stream ?? false} {...(options.importer === undefined ? {} : { importer: options.importer })} {...(options.routes === undefined ? {} : { routes: options.routes })} />);
-  return { ...result, kernel, client, user: userEvent.setup() };
+  return { ...result, kernel, client, user: userEvent.setup(), at: source.get, go: (to) => { source.set(to, false); } };
 }

@@ -7,6 +7,7 @@ workspace = "read_only"
 network = "open"
 may = ["run_named_tasks", "ask_questions", "report_discovered_work"]
 inputs = ["brief.md"]
-vars = ["request_id", "title", "body", "artifact", "tasks", "project_notes"]
+vars = ["request_id", "title", "body", "artifact", "criteria", "tasks", "project_notes", "previous_findings"]
 result = "perform"
-brief_budget_bytes = 800
+# Raised so that the worker sees what it is judged by, and what to fix on rework.
+brief_budget_bytes = 900

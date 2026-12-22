@@ -14,7 +14,10 @@ use wire::{
 };
 
 fn count(dir: &str) -> usize {
-    std::fs::read_dir(dir).map(|d| d.count()).unwrap_or(0)
+    // A folder that cannot be read is not a folder with nothing left in it.
+    std::fs::read_dir(dir)
+        .and_then(|d| d.map(|e| e.map(|_| 1)).sum())
+        .unwrap_or_else(|e| panic!("{dir}: {e}"))
 }
 
 fn settle(what: &str, base: usize, dir: &str) {

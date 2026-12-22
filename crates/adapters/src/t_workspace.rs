@@ -10,7 +10,7 @@ fn ticket() -> TicketId {
 
 fn spec(spaces: &Workspaces) -> WorkspaceSpec {
     WorkspaceSpec {
-        branch: "t/APP-1".into(),
+        branch: Some("t/APP-1".into()),
         base: spaces.repos().main(&project()).unwrap().commit,
         checkout: None,
         mode: WorkspaceMode::ReadWrite,
@@ -90,6 +90,71 @@ fn a_lost_workspace_is_made_again_from_what_was_handed_over() {
         .prepare(&project(), &ticket(), &spec(&spaces))
         .unwrap();
     assert_eq!(again.head, made);
+}
+
+/// An attempt lost after its commit and before its hand-over leaves the commit in the
+/// workspace, where the step given out again goes on from it (spec 04 section 3).
+#[test]
+fn a_repeated_attempt_goes_on_from_the_commits_of_the_lost_one() {
+    let temp = Temp::new();
+    let (spaces, ready) = set_up(&temp);
+    let lost = commit(&ready.dir, "new.txt", "work");
+    let again = spaces
+        .prepare(&project(), &ticket(), &spec(&spaces))
+        .unwrap();
+    assert_eq!(again.head, lost);
+    // The same for rework: what is only ahead of the handed-over branch stays.
+    spaces.hand_over(&project(), &ticket()).unwrap();
+    let lost = commit(&again.dir, "more.txt", "rework");
+    let again = spaces
+        .prepare(&project(), &ticket(), &spec(&spaces))
+        .unwrap();
+    assert_eq!(again.head, lost);
+}
+
+/// The same, but another worker did the step meanwhile and handed its own over. The next
+/// step here starts from that, and does not put the lost commit over it.
+#[test]
+fn a_step_starts_from_what_another_worker_handed_over_not_from_a_lost_commit_here() {
+    let temp = Temp::new();
+    let (spaces, ready) = set_up(&temp);
+    let lost = commit(&ready.dir, "lost.txt", "never handed over");
+    let other = temp.path().join("other-worker");
+    let bare = spaces.repos().bare(&project());
+    crate::testutil::git()
+        .text(&[
+            "clone",
+            "-q",
+            bare.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ])
+        .unwrap();
+    let theirs = commit(&other, "theirs.txt", "handed over");
+    let from = other.join(".git");
+    spaces
+        .repos()
+        .on(
+            &project(),
+            &[
+                "fetch",
+                "-q",
+                from.to_str().unwrap(),
+                "HEAD:refs/heads/t/APP-1",
+            ],
+        )
+        .unwrap();
+    let again = spaces
+        .prepare(&project(), &ticket(), &spec(&spaces))
+        .unwrap();
+    assert_eq!(again.head, theirs);
+    let head = spaces.hand_over(&project(), &ticket()).unwrap().unwrap();
+    assert_eq!(head.sha, theirs);
+    // The lost commit is not thrown away (R10).
+    let kept = format!("refs/salvage/APP-1/{lost}");
+    assert_eq!(
+        spaces.repos().resolve(&project(), &kept).unwrap(),
+        Some(lost)
+    );
 }
 
 #[test]
@@ -214,7 +279,7 @@ fn another_branch_name_is_refused_before_git_runs() {
     let spaces = Workspaces::new(imported(&temp));
     for bad in ["main", "t/APP-2", "-x", "t/../../main", "t/APP-1:main"] {
         let mut wrong = spec(&spaces);
-        wrong.branch = bad.into();
+        wrong.branch = Some(bad.into());
         let got = spaces.prepare(&project(), &ticket(), &wrong);
         assert!(matches!(got, Err(AdapterError::Refused(_))), "{bad}");
     }
@@ -270,7 +335,8 @@ fn a_history_folder_swapped_for_a_link_is_not_followed() {
     fs::remove_dir_all(ready.dir.join(".git")).unwrap();
     symlink(spaces.repos().bare(&project()), ready.dir.join(".git")).unwrap();
     let got = spaces.hand_over(&project(), &ticket());
-    assert!(matches!(got, Err(AdapterError::Refused(_))), "{got:?}");
+    let damaged = matches!(got, Err(NotHandedOver::Failed(AdapterError::Refused(_))));
+    assert!(damaged, "{got:?}");
     spaces.remove(&project(), &ticket(), true).unwrap();
     assert!(spaces.repos().main(&project()).is_ok());
 }
@@ -402,11 +468,168 @@ fn a_damaged_workspace_is_said_to_be_damaged_and_made_again_at_the_next_step() {
     fs::write(ready.dir.join("keep.txt"), "keep").unwrap();
     // Not "there is nothing to hand over".
     let got = spaces.hand_over(&project(), &ticket());
-    assert!(matches!(got, Err(AdapterError::Refused(_))), "{got:?}");
+    let damaged = matches!(got, Err(NotHandedOver::Failed(AdapterError::Refused(_))));
+    assert!(damaged, "{got:?}");
     let again = spaces
         .prepare(&project(), &ticket(), &spec(&spaces))
         .unwrap();
     assert_eq!(again.head, ready.head);
     let aside = temp.path().join("data/salvage-folders/my-site.APP-1");
     assert!(aside.join("keep.txt").exists());
+}
+
+#[test]
+fn a_look_is_one_commit_with_no_branch_and_goes_with_its_attempt() {
+    let temp = Temp::new();
+    let (spaces, _ready) = set_up(&temp);
+    let main = spaces.repos().main(&project()).unwrap().commit;
+    let attempt = domain::types::AttemptId::new(7);
+    let look = spaces.look(&project(), attempt, &main).unwrap();
+    assert_eq!(look.head, main);
+    assert!(
+        look.dir
+            .ends_with(Workspaces::look_relative(&project(), attempt))
+    );
+    spaces.remove_look(&project(), attempt).unwrap();
+    assert!(!look.dir.exists());
+}
+
+const KEY: &str = "canary/workspace-key-0123456789";
+
+fn looking(spaces: Workspaces) -> Workspaces {
+    spaces.looking_for(std::sync::Arc::new(|| {
+        let key = crate::leak::Secret {
+            value: KEY.to_string(),
+            name: "the key".to_string(),
+        };
+        crate::leak::Sought::new([key], [])
+    }))
+}
+
+fn leaks_of(spaces: &Workspaces) -> Vec<Leak> {
+    match spaces.hand_over(&project(), &ticket()) {
+        Err(NotHandedOver::Leaked(leaks)) => leaks,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Every object the project's repository has, as one text.
+fn objects_of(spaces: &Workspaces) -> String {
+    let all = ["cat-file", "--batch-all-objects", "--batch"];
+    spaces.repos().on(&project(), &all).unwrap()
+}
+
+/// What a step did in its workspace that lets the key out.
+type Leaking<'a> = &'a dyn Fn(&Path);
+
+#[test]
+fn l08_a_key_in_any_new_commit_keeps_the_whole_branch_from_being_handed_over() {
+    let binary = format!("\u{0}\u{1}{KEY}\u{0}");
+    // A file of an earlier commit that the last one no longer has, a binary one among
+    // them; a message; a file's name, which here spans two folders.
+    let cases: [(Leaking<'_>, &str); 4] = [
+        (
+            &|dir| {
+                commit(dir, "data.bin", &binary);
+                run_in(dir, &["rm", "-q", "data.bin"]);
+                run_in(dir, &["commit", "-q", "-m", "gone again"]);
+            },
+            "the file data.bin",
+        ),
+        // Only the merge itself ever had it: neither side, and not the last commit.
+        (
+            &|dir| {
+                run_in(dir, &["checkout", "-q", "-b", "side"]);
+                commit(dir, "side.txt", "side");
+                run_in(dir, &["checkout", "-q", "t/APP-1"]);
+                commit(dir, "own.txt", "own");
+                run_in(dir, &["merge", "-q", "--no-commit", "side"]);
+                commit(dir, "merged.txt", KEY);
+                run_in(dir, &["rm", "-q", "merged.txt"]);
+                run_in(dir, &["commit", "-q", "-m", "gone again"]);
+            },
+            "the file merged.txt",
+        ),
+        (
+            &|dir| {
+                commit(dir, "note.txt", "fine");
+                run_in(dir, &["commit", "-q", "--allow-empty", "-m", KEY]);
+            },
+            "the message of a saved change",
+        ),
+        (
+            &|dir| {
+                fs::create_dir_all(dir.join("canary")).unwrap();
+                commit(dir, KEY, "fine");
+            },
+            "the name of a file",
+        ),
+    ];
+    for (leak, place) in cases {
+        let temp = Temp::new();
+        let (spaces, ready) = set_up(&temp);
+        let spaces = looking(spaces);
+        leak(&ready.dir);
+        let leaks = leaks_of(&spaces);
+        assert!(
+            leaks.iter().any(|l| l.place.starts_with(place)),
+            "{place}: {leaks:?}"
+        );
+        assert!(!format!("{leaks:?}").contains(KEY), "{leaks:?}");
+        let branch = spaces.repos().resolve(&project(), "refs/heads/t/APP-1");
+        assert_eq!(branch.unwrap(), None, "{place}");
+        assert!(!objects_of(&spaces).contains(KEY), "{place}");
+        assert!(!ready.dir.exists(), "the workspace goes with it");
+        let checks = temp.path().join("data/quarantine");
+        assert_eq!(fs::read_dir(checks).unwrap().count(), 0);
+        // The next step starts clean and hands over as usual.
+        let again = spaces
+            .prepare(&project(), &ticket(), &spec(&spaces))
+            .unwrap();
+        let made = commit(&again.dir, "new.txt", "work");
+        let head = spaces.hand_over(&project(), &ticket()).unwrap().unwrap();
+        assert_eq!(head.sha, made);
+    }
+}
+
+#[test]
+fn l08_a_key_is_neither_salvaged_nor_given_to_a_later_step() {
+    let temp = Temp::new();
+    let (spaces, ready) = set_up(&temp);
+    let spaces = looking(spaces);
+    // A stopped step left commits that were never handed over.
+    commit(&ready.dir, "leak.txt", KEY);
+    let next = spaces
+        .prepare(&project(), &ticket(), &spec(&spaces))
+        .unwrap();
+    assert_eq!(next.head, ready.head);
+    assert!(!next.dir.join("leak.txt").exists());
+    let dropped: Vec<_> = next.dropped.iter().map(|l| l.place.as_str()).collect();
+    assert_eq!(dropped, ["the file leak.txt"]);
+    let clean = commit(&next.dir, "clean.txt", "work");
+    run_in(&next.dir, &["checkout", "-q", "--detach"]);
+    let bad = commit(&next.dir, "leak.txt", KEY);
+    let kept = spaces.remove(&project(), &ticket(), true).unwrap();
+    assert_eq!(kept, [clean], "{bad}");
+    assert!(!objects_of(&spaces).contains(KEY));
+}
+
+#[test]
+fn l08_work_that_cannot_be_searched_is_given_to_no_later_step() {
+    let temp = Temp::new();
+    let (spaces, ready) = set_up(&temp);
+    let spaces = looking(spaces);
+    commit(&ready.dir, "leak.txt", KEY);
+    commit(&ready.dir, "other.txt", "soon gone");
+    let gone = run_in(&ready.dir, &["rev-parse", "HEAD:other.txt"]);
+    run_in(&ready.dir, &["rm", "-q", "other.txt"]);
+    run_in(&ready.dir, &["commit", "-q", "-m", "without it"]);
+    // The tip can still be checked out, but not all of its history can be read.
+    let (folder, file) = gone.split_at(2);
+    fs::remove_file(ready.dir.join(".git/objects").join(folder).join(file)).unwrap();
+    let next = spaces
+        .prepare(&project(), &ticket(), &spec(&spaces))
+        .unwrap();
+    assert_eq!(next.head, ready.head);
+    assert!(!next.dir.join("leak.txt").exists());
 }

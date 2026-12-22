@@ -1,5 +1,5 @@
 // History: the last versions of the settings, each with Restore.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from '../../app/router.tsx';
 import { useAction, useResource } from '../../api/hooks.ts';
 import type { ConfigHistoryEntry, ConfigValue } from '../../api/types.ts';
@@ -24,6 +24,22 @@ export function HistorySection(): React.JSX.Element {
   const restore = useAction((c, version: number) => c.call('POST /config/history/{version}/restore', { params: { version } }));
   const [asking, setAsking] = useState<ConfigHistoryEntry | null>(null);
   const [done, setDone] = useState(false);
+
+  const tried = useRef(0);
+  // Settings saved since the failure are newer than what was agreed to: it is not repeated over them.
+  const { reset: resetRestore } = restore;
+  useEffect(resetRestore, [form.version, resetRestore]);
+  const putBack = (version: number): void => {
+    if (restore.action.state === 'running') return;
+    tried.current = version;
+    void restore.run(version).then((r) => {
+      if (r !== null) {
+        form.adopt(r);
+        setDone(true);
+        reload();
+      }
+    });
+  };
 
   if (resource.state === 'loading') return <Loading />;
   if (resource.state === 'error') return <ErrorState error={resource.error} onRetry={reload} />;
@@ -52,7 +68,13 @@ export function HistorySection(): React.JSX.Element {
         <ErrorState
           error={restore.action.error}
           onRetry={() => {
-            if (asking !== null) void restore.run(asking.version);
+            putBack(tried.current);
+          }}
+          handlers={{
+            reload: () => {
+              restore.reset();
+              reload();
+            },
           }}
         />
       )}
@@ -73,6 +95,7 @@ export function HistorySection(): React.JSX.Element {
                   <Button
                     variant="second"
                     onClick={() => {
+                      restore.reset();
                       setAsking(h);
                     }}
                   >
@@ -97,13 +120,7 @@ export function HistorySection(): React.JSX.Element {
           onConfirm={() => {
             const v = asking.version;
             setAsking(null);
-            void restore.run(v).then((r) => {
-              if (r !== null) {
-                form.adopt(r);
-                setDone(true);
-                reload();
-              }
-            });
+            putBack(v);
           }}
         />
       )}

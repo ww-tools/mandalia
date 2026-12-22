@@ -2,6 +2,7 @@
 // and model behind it, and how it is doing. The model of each effort is a generated field below.
 import { useResource } from '../../api/hooks.ts';
 import type { RoleInfo } from '../../api/types.ts';
+import { useFormat } from '../../format/useFormat.ts';
 import { EmptyState, Entry, ErrorState, Loading, RuledList } from '../../ui/index.ts';
 import { hasWord, useWords } from '../../words/index.ts';
 import { SectionFields } from './SectionFields.tsx';
@@ -10,6 +11,13 @@ function Role({ role }: { role: RoleInfo }): React.JSX.Element {
   const { t, tk } = useWords();
   const may = role.may.map((m) => (hasWord(`settings.agents.may.${m}`) ? tk(`settings.agents.may.${m}`) : m.replace(/_/g, ' ')));
   const d = role.doing;
+  const format = useFormat();
+  let each: string | null = null;
+  if (d.attempts_per_request !== null && d.cost_per_request !== null) {
+    const amount = format.money(d.cost_per_request);
+    const tries = d.attempts_per_request.toFixed(1);
+    each = d.cost_at_least ? t('settings.agents.per_request_at_least', { tries, amount }) : t('settings.agents.per_request', { tries, amount });
+  }
   return (
     <Entry title={role.name} detail={role.does}>
       <div className="set-facts">
@@ -19,6 +27,7 @@ function Role({ role }: { role: RoleInfo }): React.JSX.Element {
         {may.length > 0 && <p>{t('settings.agents.may', { list: may.join(', ') })}</p>}
         <p>{role.account === null || role.model === null ? t('settings.agents.no_account') : t('settings.agents.account', { account: role.account, model: role.model })}</p>
         <p>{d.first_pass_rate === null ? t('settings.agents.doing_none', { attempts: d.attempts }) : t('settings.agents.doing', { percent: Math.round(d.first_pass_rate * 100), attempts: d.attempts })}</p>
+        {each !== null && <p>{each}</p>}
         <p>{t('settings.agents.limits', { turns: role.numbers.max_turns, minutes: role.numbers.timeout_minutes })}</p>
       </div>
     </Entry>

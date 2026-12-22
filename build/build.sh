@@ -4,6 +4,7 @@
 set -eu
 cd /src
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+[ -n "$VERSION" ] || { echo "no version found in Cargo.toml" >&2; exit 1; }
 WIN=x86_64-pc-windows-gnu
 
 case "${1:-all}" in
@@ -41,7 +42,11 @@ case "${1:-all}" in
     (cd dist && sha256sum "$NAME" "$CLI" > SHA256SUMS)
     echo "--- DLLs each program needs. All must be part of Windows, except the loader the file carries ---"
     for f in "dist/$NAME" "$PAYLOAD/mandalia.exe" "$PAYLOAD/mandalia-app.exe"; do
-      echo "$(basename "$f"): $(x86_64-w64-mingw32-objdump -p "$f" | sed -n 's/.*DLL Name: //p' | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' ')"
+      # Read first: in a pipe a program that could not be read would list no DLL at all.
+      headers=$(x86_64-w64-mingw32-objdump -p "$f")
+      dlls=$(printf '%s\n' "$headers" | sed -n 's/.*DLL Name: //p' | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' ')
+      [ -n "$dlls" ] || { echo "$f: no DLL found in it, so nothing was checked" >&2; exit 1; }
+      echo "$(basename "$f"): $dlls"
     done
     ls -l dist
     ;;

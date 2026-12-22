@@ -70,11 +70,14 @@ type TraceItem =
   | { kind: 'timeline'; at: string; order: number; entry: TimelineEntry }
   | { kind: 'attempt'; at: string; order: number; attempt: AttemptSummary };
 
+/** Where an attempt that no worker has taken yet stands: after everything that has happened. */
+const FAR_AHEAD = '9999-12-31T00:00:00Z';
+
 /** One list, oldest first: what the ticket's own timeline says and each attempt, at the time it started. */
 export function buildTrace(ticket: Pick<TicketDetail, 'timeline' | 'attempts'>): TraceItem[] {
   const items: TraceItem[] = [
     ...ticket.timeline.map((entry): TraceItem => ({ kind: 'timeline', at: entry.at, order: entry.seq, entry })),
-    ...ticket.attempts.map((attempt): TraceItem => ({ kind: 'attempt', at: attempt.started_at, order: 100000 + attempt.number, attempt })),
+    ...ticket.attempts.map((attempt): TraceItem => ({ kind: 'attempt', at: attempt.started_at ?? FAR_AHEAD, order: 100000 + attempt.number, attempt })),
   ];
   return items.sort((a, b) => {
     const byTime = Date.parse(a.at) - Date.parse(b.at);
@@ -160,8 +163,8 @@ function AttemptLine({ attempt }: { attempt: AttemptSummary }): React.JSX.Elemen
   const [open, setOpen] = useState(false);
   return (
     <Entry
-      margin={<Stamp iso={attempt.started_at} />}
-      title={t('advanced.attempt.title', { n: attempt.number, role: attempt.role })}
+      margin={attempt.started_at === null ? t('advanced.fact.not_yet') : <Stamp iso={attempt.started_at} />}
+      title={attempt.role === null ? t('advanced.attempt.title_plain', { n: attempt.number }) : t('advanced.attempt.title', { n: attempt.number, role: attempt.role })}
       detail={
         <>
           <Mark kind={attemptSign(attempt.state)} label={tk(ATTEMPT_WORDS[attempt.state])} />
@@ -231,6 +234,7 @@ function DiffSection({ ticket }: { ticket: string }): React.JSX.Element {
           <DiffLine key={f.path} file={f} />
         ))}
       </RuledList>
+      {diff.left_out > 0 && <p>{tn('advanced.diff.left_out', diff.left_out)}</p>}
     </>
   );
 }

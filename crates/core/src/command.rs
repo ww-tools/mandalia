@@ -2,22 +2,24 @@
 //! are recorded for replay and assignments travel to runners as JSON, so all of it is serde.
 //! The runner contract (assignments and reports) is defined here (spec 03 section 6).
 
-use crate::manifest::{Env, Manifest, Problem};
+use crate::manifest::{Env, Manifest, ManifestFound, Problem};
 use crate::model::account::Reading;
 use crate::model::attempt::{EnvDetail, Markers};
 use crate::model::effect::EffectResult;
 use crate::model::infra::{ExecMode, IncidentKind, ReplayRange};
 use crate::model::ticket::Assignee;
+use crate::names;
 use crate::output::{AgentOutput, Criterion, Finding};
 use crate::policy::Policy;
 use crate::time::{Money, Span, Time};
 use crate::types::{
-    AccountId, AttemptId, BlobHash, CommitSha, EffectId, ForgeId, IncidentId, Network, PatchId,
-    PipelineRef, Priority, Profile, ProjectId, ProjectKey, Role, RunId, RunnerId, ScheduleId,
-    ServiceId, StepId, TicketId, TreeHash,
+    AccountId, AttemptId, BlobHash, CommitSha, DraftId, EffectId, ForgeId, GateStage, IncidentId,
+    Network, PatchId, PipelineRef, Priority, Profile, ProjectId, ProjectKey, Role, RunId, RunnerId,
+    ScheduleId, ServiceId, StepId, TicketId, TreeHash, sha256_hex,
 };
-use crate::verify_plan::{VerifyFacts, VerifyInput};
+use crate::verify_plan::{KnownGate, VerifyFacts, VerifyInput};
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 // ------------------------------------------------------------------ replies
 
@@ -36,6 +38,7 @@ pub enum RefusalCode {
     UnknownService,
     UnknownSchedule,
     UnknownPipeline,
+    UnknownDraft,
     ProjectExists,
     /// The request does not meet the definition of ready.
     NotReady,
@@ -70,6 +73,7 @@ impl RefusalCode {
         RefusalCode::UnknownService,
         RefusalCode::UnknownSchedule,
         RefusalCode::UnknownPipeline,
+        RefusalCode::UnknownDraft,
         RefusalCode::ProjectExists,
         RefusalCode::NotReady,
         RefusalCode::InvalidManifest,
@@ -99,6 +103,7 @@ impl RefusalCode {
             RefusalCode::UnknownService => "unknown_service",
             RefusalCode::UnknownSchedule => "unknown_schedule",
             RefusalCode::UnknownPipeline => "unknown_pipeline",
+            RefusalCode::UnknownDraft => "unknown_draft",
             RefusalCode::ProjectExists => "project_exists",
             RefusalCode::NotReady => "not_ready",
             RefusalCode::InvalidManifest => "invalid_manifest",
@@ -140,6 +145,7 @@ pub enum Reply {
     /// The request was a near-duplicate; this is the existing ticket.
     Duplicate(TicketId),
     RunStarted(RunId),
+    Drafted(DraftId),
     Imported {
         created: Vec<TicketId>,
         duplicates: Vec<TicketId>,
@@ -147,6 +153,9 @@ pub enum Reply {
     Assignments(Vec<Assignment>),
     /// Attempts the runner must stop and remove (the answer to a heartbeat).
     Cancellations(Vec<AttemptId>),
+    /// A report that came after its attempt ended: refused like any late one, except that
+    /// what it says was spent has been counted, so there is something to write.
+    Late(Refusal),
     Refused(Refusal),
 }
 
@@ -227,6 +236,26 @@ impl NewTicket {
         }
     }
 
+    /// The change that makes the project's setup file hold `text`: the one way the setup is
+    /// saved, by hand or from a proposal.
+    pub fn save_manifest(project: ProjectId, text: &str) -> NewTicket {
+        // The file ends with a line break, so that the text in the request can be copied exactly.
+        let mut text = text.to_string();
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        let digest = sha256_hex(text.as_bytes());
+        let file = format!("{}/{}", names::MANIFEST_DIR, names::PROJECT_MANIFEST);
+        let check = Criterion::Command {
+            run: format!("echo '{digest}  {file}' | sha256sum -c -"),
+            says: "The project setup file has the new text.".to_string(),
+        };
+        let title = format!("Save how the project is checked ({})", &digest[..8]);
+        let mut new = NewTicket::change(project, &title, vec![check]);
+        new.body = format!("Make `{file}` hold exactly the text below.\n\n```toml\n{text}```\n");
+        new
+    }
+
     /// The definition of ready, as far as the value alone can say (spec 04 section 1).
     pub fn problems(&self) -> Vec<Problem> {
         let mut out = Vec::new();
@@ -277,14 +306,67 @@ pub struct NewRunner {
     pub labels: Vec<String>,
     pub capacity: u32,
     pub modes: Vec<ExecMode>,
+    /// True when the runner can hand a step the credential of its account.
+    #[serde(default)]
+    pub holds_credentials: bool,
 }
 
 /// What a credential probe was about.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
 pub enum ProbeSubject {
     Account(AccountId),
     Forge(ForgeId),
+}
+
+/// `account/<id>` or `forge/<id>`: the name of its audit stream, and its key when stored.
+impl fmt::Display for ProbeSubject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ProbeSubject::Account(id) => write!(f, "account/{id}"),
+            ProbeSubject::Forge(id) => write!(f, "forge/{id}"),
+        }
+    }
+}
+
+impl From<ProbeSubject> for String {
+    fn from(subject: ProbeSubject) -> String {
+        subject.to_string()
+    }
+}
+
+impl TryFrom<String> for ProbeSubject {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<ProbeSubject, String> {
+        let found = match text.split_once('/') {
+            Some(("account", id)) => AccountId::parse(id).ok().map(ProbeSubject::Account),
+            Some(("forge", id)) => ForgeId::parse(id).ok().map(ProbeSubject::Forge),
+            Some(_) | None => None,
+        };
+        found.ok_or_else(|| "not the name of a sign-in".to_string())
+    }
+}
+
+/// The three answers of a probe. `Unknown` says why no answer about the credential itself
+/// came (not reachable, cannot be tested), in words of our own: never the other side's text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeOutcome {
+    Passed,
+    Rejected,
+    Unknown(String),
+}
+
+/// A credential to record: what the store of secrets knows of it, never its value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewCredential {
+    pub name: String,
+    pub kind: String,
+    pub subject: ProbeSubject,
+    pub fingerprint: String,
+    pub expires_at: Option<Time>,
+    pub revoke_hint: String,
 }
 
 /// A usage reading for an account.
@@ -318,7 +400,7 @@ pub(crate) const INCIDENT_FINGERPRINT_MAX: usize = 200;
 pub(crate) const INCIDENT_TEXT_MAX: usize = 4_000;
 
 /// `text` cut to at most `max` bytes, at the end of a letter, with a mark that it was cut.
-fn clipped(text: String, max: usize) -> String {
+pub(crate) fn clipped(text: String, max: usize) -> String {
     if text.len() <= max {
         return text;
     }
@@ -347,9 +429,21 @@ impl NewIncident {
 pub enum Command {
     // People and the API.
     AddProject(Box<NewProject>),
+    /// Stops using a project. Refused while it has a request or a run that is not finished;
+    /// its folder is never touched.
+    RemoveProject {
+        project: ProjectId,
+    },
     SetManifest {
         project: ProjectId,
         manifest: Box<Manifest>,
+    },
+    /// The engine read the manifest file at a commit of `main`. Ignored when `main` has
+    /// moved on since.
+    ManifestRead {
+        project: ProjectId,
+        commit: CommitSha,
+        found: ManifestFound,
     },
     CreateTicket(Box<NewTicket>),
     CancelTicket {
@@ -376,6 +470,38 @@ pub enum Command {
         project: ProjectId,
         pipeline: PipelineRef,
     },
+    /// A run that only probes commands on the project's main branch; see [`ProbeWork`].
+    StartProbe {
+        project: ProjectId,
+        env: Box<Env>,
+        checks: Vec<String>,
+    },
+    /// A person typed what they want: a planner drafts requests from it.
+    CreateDraft {
+        project: ProjectId,
+        text: String,
+    },
+    /// The person changed what they typed, or answered a question: draft again.
+    ReviseDraft {
+        draft: DraftId,
+        text: String,
+    },
+    /// Files every request of a ready draft, or none.
+    StartDraft {
+        draft: DraftId,
+    },
+    DropDraft {
+        draft: DraftId,
+    },
+    /// Read a project and propose how to check it.
+    StartOnboard {
+        project: ProjectId,
+    },
+    /// Files the change that saves the project setup: `text`, or the proposal as it is.
+    AcceptOnboard {
+        project: ProjectId,
+        text: Option<String>,
+    },
     SetService {
         id: ServiceId,
         enabled: bool,
@@ -387,6 +513,11 @@ pub enum Command {
     SetPolicy(Box<Policy>),
     ClearIncident {
         incident: IncidentId,
+    },
+    /// The engine saw that what an incident was about is over: it closes and stays in the
+    /// history. Nothing happens when none is open with this fingerprint.
+    EndIncident {
+        fingerprint: String,
     },
     /// The engine found something wrong: records an incident, or one more sighting of the
     /// open one with the same fingerprint.
@@ -427,9 +558,28 @@ pub enum Command {
         tree: TreeHash,
     },
     UsageReading(AccountReading),
+    /// A credential was stored (or replaced under the same name).
+    CredentialSet(Box<NewCredential>),
+    CredentialRemoved {
+        name: String,
+    },
+    /// The person agreed to the terms whose text has this digest.
+    AcceptTerms {
+        option: String,
+        digest: String,
+    },
+    /// Fetch and install the program a runtime needs, at the version this release declares.
+    /// Refused until the terms with the digest `terms` were accepted for it.
+    InstallProgram {
+        name: String,
+        version: String,
+        terms: String,
+    },
+    /// What a probe answered, for the epoch it was asked for (`State::probe_epoch`).
     CredentialProbe {
         subject: ProbeSubject,
-        ok: bool,
+        epoch: u64,
+        outcome: ProbeOutcome,
     },
     /// A health check of a service. `commit` says which instance was looked at, so that the
     /// old and the new instance of an `auto_deploy` can be told apart; none means the
@@ -464,7 +614,8 @@ pub enum WorkspaceMode {
 /// The workspace a step works in: a git worktree on the ticket's branch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSpec {
-    pub branch: String,
+    /// The request's branch; `None` for a look at one commit of main, which has no branch.
+    pub branch: Option<String>,
     pub base: CommitSha,
     /// The commit to check out (a read-only review or verify); `None` means the branch tip.
     pub checkout: Option<CommitSha>,
@@ -481,26 +632,111 @@ pub struct CriterionResult {
     pub detail: String,
 }
 
-/// The values for a brief's slots (spec 12 section 3); the runner renders the template.
+/// Everything a brief says, as typed values (spec 12 section 3). `agents::brief` renders it;
+/// nothing is read back out of a sentence.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BriefInputs {
+    pub project: Option<ProjectId>,
     pub request_id: Option<TicketId>,
     pub title: String,
     pub body: String,
     pub criteria: Vec<Criterion>,
-    pub criteria_results: Vec<CriterionResult>,
+    /// For a review: how each of `criteria` stands, in the same order.
+    pub criteria_results: Vec<Stood>,
     pub base: Option<CommitSha>,
     pub head: Option<CommitSha>,
     pub previous_findings: Vec<Finding>,
     pub decided_by_tools: Vec<String>,
-    pub fast_gate_commands: Vec<String>,
-    pub full_gate_commands: Vec<String>,
-    pub tasks: Vec<String>,
-    pub notes: String,
+    /// The project's checks, fast ones first.
+    pub checks: Vec<BriefCheck>,
+    /// The project's named tasks.
+    pub tasks: Vec<BriefTask>,
+    /// The work failures of the request so far.
+    pub failures: u32,
+    /// What a task produces; `None` for a change.
+    pub artifact: Option<String>,
+    /// This step solves a conflict with main.
+    pub conflict: bool,
+    /// Why the last result of this step, or of the one it replaces, was refused.
+    pub refused: Vec<String>,
+    /// Every finished attempt at the request, for the troubleshooter.
+    pub history: Vec<Tried>,
+    /// What a person answered to the questions of this request.
+    pub answers: Vec<Answered>,
+    /// The draft being worked on; absent until drafts exist.
+    pub draft: Option<DraftInput>,
+    /// The project's open requests, for the planner.
+    pub open_requests: Vec<OpenRequest>,
+    /// The file of the project that holds its notes; the runner reads it at `base`.
+    pub notes_file: Option<String>,
+    /// The classes of finding seen in this project, each with the words of its first
+    /// sighting, so that a reviewer uses the same name again.
+    pub known_classes: Vec<String>,
     /// A project pipeline step's own instruction.
     pub step_brief: Option<String>,
     /// The artifacts the step declared as inputs, by name.
     pub inputs: Vec<OutputFile>,
+}
+
+/// How one "done means" line stands when a review starts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stood {
+    Passed,
+    Failed(String),
+    ForYouToJudge,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BriefCheck {
+    pub id: String,
+    pub stage: GateStage,
+    pub run: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BriefTask {
+    pub id: String,
+    pub run: String,
+}
+
+/// One finished attempt, as the troubleshooter reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tried {
+    pub step: String,
+    pub profile: Option<Profile>,
+    pub outcome: Option<crate::model::attempt::Outcome>,
+    pub refused: Vec<String>,
+    pub checks: Vec<CheckResult>,
+    pub findings: Vec<Finding>,
+    pub cost: Money,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckResult {
+    pub id: String,
+    pub passed: bool,
+    pub failing_tests: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answered {
+    pub question: String,
+    pub option: String,
+    pub note: String,
+}
+
+/// What a person typed, and what came back the last time (empty the first time).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftInput {
+    pub text: String,
+    pub last_round: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenRequest {
+    pub id: TicketId,
+    pub title: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -510,6 +746,9 @@ pub struct AgentWork {
     pub account: AccountId,
     pub model: String,
     pub max_turns: u32,
+    /// The attempt's own cost cap: what is left of the ticket's ceiling (the whole ceiling
+    /// of its profile when there is no ticket).
+    pub cost_cap: Money,
     pub workspace: Option<WorkspaceSpec>,
     pub brief: BriefInputs,
     pub network: Network,
@@ -542,6 +781,49 @@ pub struct MergeWork {
     pub onto: CommitSha,
     pub env: Env,
     pub input: VerifyInput,
+    /// Stored results of the merge gates by the tree they are about: the runner learns the
+    /// candidate's tree only when it builds it (L17).
+    pub known_trees: Vec<(TreeHash, KnownGate)>,
+}
+
+/// The most commands one probe tries; the setup of the environment comes on top.
+pub(crate) const PROBE_COMMANDS: usize = 20;
+/// The most of one command's last lines that a probe's answer keeps, in bytes.
+pub const PROBE_LINES: usize = 2000;
+
+/// A probe: find out whether commands can run at all. Each runs once in a container of its
+/// own on a fresh copy of the code at `at`: first the environment's `setup` commands, with
+/// network, then `checks`, without.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProbeWork {
+    pub at: CommitSha,
+    pub env: Env,
+    pub checks: Vec<String>,
+    /// The longest one command may take.
+    pub limit: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeAnswer {
+    Passed,
+    Failed {
+        last_lines: String,
+    },
+    /// It never got as far as judging the code: the program or the image is not there, or
+    /// it did not finish.
+    CouldNotRun {
+        reason: String,
+    },
+}
+
+/// One command of a probe and how it went.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProbeRow {
+    pub run: String,
+    /// One of the environment's `setup` commands.
+    pub setup: bool,
+    pub answer: ProbeAnswer,
 }
 
 /// What a runner is asked to do. `publish` and `approval` steps are the kernel's own and
@@ -553,6 +835,7 @@ pub enum Work {
     Command(Box<CommandWork>),
     Verify(Box<VerifyWork>),
     MergeCandidate(Box<MergeWork>),
+    Probe(Box<ProbeWork>),
 }
 
 impl Work {
@@ -562,7 +845,8 @@ impl Work {
             Work::Agent(w) => w.workspace.is_some(),
             Work::Command(w) => w.workspace.is_some(),
             Work::Verify(_) => true,
-            Work::MergeCandidate(_) => false,
+            // A probe looks at a commit in a folder of its own.
+            Work::MergeCandidate(_) | Work::Probe(_) => false,
         }
     }
 }
@@ -588,10 +872,24 @@ pub struct Assignment {
 #[serde(rename_all = "snake_case")]
 pub enum AgentEnd {
     Finished,
-    UsageLimited { resets: Option<Time> },
-    TimedOut { no_progress: bool },
+    UsageLimited {
+        resets: Option<Time>,
+    },
+    TimedOut {
+        no_progress: bool,
+    },
     Crashed,
     CredentialRejected,
+    /// The turn cap or the cost cap was reached before the work was done.
+    OutOfRoom,
+    /// The provider was overloaded or failed.
+    ProviderFailed,
+    /// The new work held a credential, so the worker kept none of it. `invalid` says where,
+    /// naming the credential and never its value.
+    LeakedSecret,
+    /// The computer ended the step after the agent had started: stopped from outside, its
+    /// connection or its delivery lost. Not the work's fault, and what was spent is still told.
+    CutOff(EnvDetail),
 }
 
 /// The commit an agent left the branch at.
@@ -613,7 +911,14 @@ pub struct AgentReport {
     pub cost: Money,
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// False when the program ended without saying its cost.
+    pub cost_known: bool,
     pub inputs_opened: Vec<String>,
+    /// The files the step found under `/in`.
+    pub inputs_offered: Vec<String>,
+    /// The project notes were too long and only their start was given.
+    #[serde(default)]
+    pub notes_cut: bool,
     /// The files the result names, stored by the runner (a task's artifacts).
     pub files: Vec<OutputFile>,
     pub usage: Vec<AccountReading>,
@@ -652,6 +957,8 @@ pub enum Report {
     },
     /// A failure the runner itself can see: `image_error`, `engine_error`, `timeout_infra`.
     Infra(EnvDetail),
+    /// One row for each command of a probe, `setup` first, in the order they were given.
+    Probe(Vec<ProbeRow>),
 }
 
 #[cfg(test)]
@@ -696,9 +1003,34 @@ pub(crate) mod tests {
                 folder: None,
                 manifest: Some(manifest()),
             })),
+            Command::RemoveProject { project: project() },
+            Command::CreateDraft {
+                project: project(),
+                text: "t".into(),
+            },
+            Command::ReviseDraft {
+                draft: DraftId::new(1),
+                text: "t".into(),
+            },
+            Command::StartDraft {
+                draft: DraftId::new(1),
+            },
+            Command::DropDraft {
+                draft: DraftId::new(1),
+            },
+            Command::StartOnboard { project: project() },
+            Command::AcceptOnboard {
+                project: project(),
+                text: None,
+            },
             Command::SetManifest {
                 project: project(),
                 manifest: Box::new(manifest()),
+            },
+            Command::ManifestRead {
+                project: project(),
+                commit: CommitSha::zero(),
+                found: ManifestFound::Missing,
             },
             Command::CreateTicket(Box::new(new_ticket.clone())),
             Command::CancelTicket { ticket: ticket() },
@@ -718,6 +1050,11 @@ pub(crate) mod tests {
             },
             Command::Pause,
             Command::Resume,
+            Command::StartProbe {
+                project: project(),
+                env: Box::new(manifest().env),
+                checks: vec!["x".into()],
+            },
             Command::StartRun {
                 project: project(),
                 pipeline: PipelineRef::parse("scan").unwrap(),
@@ -733,6 +1070,9 @@ pub(crate) mod tests {
             Command::SetPolicy(Box::default()),
             Command::ClearIncident {
                 incident: IncidentId::new(2),
+            },
+            Command::EndIncident {
+                fingerprint: "outage:local".into(),
             },
             Command::RecordIncident(Box::new(NewIncident {
                 kind: IncidentKind::Environment,
@@ -761,6 +1101,7 @@ pub(crate) mod tests {
                 labels: vec!["docker".into()],
                 capacity: 8,
                 modes: vec![ExecMode::Container],
+                holds_credentials: false,
             }),
             Command::RunnerClaim {
                 runner: RunnerId::parse("builtin").unwrap(),
@@ -770,6 +1111,10 @@ pub(crate) mod tests {
                 progress: vec![(
                     AttemptId::new(1),
                     Markers {
+                        tokens_in: 3,
+                        tokens_out: 4,
+                        cost: Money::from_micros(5),
+                        cost_known: false,
                         log_bytes: 9,
                         workspace_changed: Some(Time::from_millis(3)),
                     },
@@ -794,9 +1139,30 @@ pub(crate) mod tests {
                 account: AccountId::scripted(),
                 reading: Reading::Unknown,
             }),
-            Command::CredentialProbe {
+            Command::CredentialSet(Box::new(NewCredential {
+                name: "forge.local".to_string(),
+                kind: "token".to_string(),
                 subject: ProbeSubject::Forge(ForgeId::parse("local").unwrap()),
-                ok: false,
+                fingerprint: "c0ffee".to_string(),
+                expires_at: None,
+                revoke_hint: String::new(),
+            })),
+            Command::CredentialRemoved {
+                name: "forge.local".to_string(),
+            },
+            Command::InstallProgram {
+                name: "acme".to_string(),
+                version: "1.0.0".to_string(),
+                terms: "c0ffee".to_string(),
+            },
+            Command::AcceptTerms {
+                option: "acme.api_key".to_string(),
+                digest: "c0ffee".to_string(),
+            },
+            Command::CredentialProbe {
+                epoch: 0,
+                outcome: ProbeOutcome::Passed,
+                subject: ProbeSubject::Forge(ForgeId::parse("local").unwrap()),
             },
             Command::ServiceObserved {
                 service: ServiceId::parse("web").unwrap(),
@@ -828,6 +1194,7 @@ pub(crate) mod tests {
             Reply::Created(ticket()),
             Reply::Duplicate(ticket()),
             Reply::RunStarted(RunId::new(3)),
+            Reply::Drafted(DraftId::new(2)),
             Reply::Imported {
                 created: vec![ticket()],
                 duplicates: vec![],
@@ -859,7 +1226,7 @@ pub(crate) mod tests {
     fn assignments_and_reports_round_trip() {
         let env = manifest().env;
         let workspace = WorkspaceSpec {
-            branch: "t/APP-1".into(),
+            branch: Some("t/APP-1".into()),
             base: commit('a'),
             checkout: None,
             mode: WorkspaceMode::ReadWrite,
@@ -879,6 +1246,7 @@ pub(crate) mod tests {
                 account: AccountId::scripted(),
                 model: "m".into(),
                 max_turns: 300,
+                cost_cap: Money::from_units(3),
                 workspace: Some(workspace.clone()),
                 brief: BriefInputs {
                     title: "t".into(),
@@ -905,6 +1273,7 @@ pub(crate) mod tests {
                 onto: commit('b'),
                 env,
                 input,
+                known_trees: Vec::new(),
             })),
         ];
         for work in works {
@@ -953,7 +1322,10 @@ pub(crate) mod tests {
                 cost: Money::from_micros(1_500_000),
                 tokens_in: 10,
                 tokens_out: 20,
+                cost_known: true,
                 inputs_opened: vec!["brief.md".into()],
+                inputs_offered: vec!["brief.md".into()],
+                notes_cut: false,
                 files: Vec::new(),
                 usage: vec![],
             })),
@@ -980,6 +1352,10 @@ pub(crate) mod tests {
             AgentEnd::TimedOut { no_progress: true },
             AgentEnd::Crashed,
             AgentEnd::CredentialRejected,
+            AgentEnd::OutOfRoom,
+            AgentEnd::ProviderFailed,
+            AgentEnd::LeakedSecret,
+            AgentEnd::CutOff(EnvDetail::EngineError),
         ] {
             assert_eq!(
                 serde_json::from_str::<AgentEnd>(&serde_json::to_string(&end).unwrap()).unwrap(),

@@ -274,7 +274,7 @@ pub fn golden(name: &str, got: &str) {
     if std::env::var("MANDALIA_UPDATE_GOLDEN").is_ok() {
         std::fs::write(&path, got).unwrap();
     }
-    let kept = std::fs::read_to_string(&path).unwrap_or_default();
+    let kept = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     assert_eq!(
         got, kept,
         "{name} differs; if it should, run once with MANDALIA_UPDATE_GOLDEN=1"

@@ -1,0 +1,95 @@
+# What the claude-code adapter offers. Vendor facts live here, not in code.
+# Read in the vendor's documentation on the date below (code.claude.com/docs/en:
+# authentication, setup, cli-reference, legal-and-compliance); nothing was run.
+adapter = "claude-code"
+kind = "runtime"
+checked = "2026-12-21"
+notes = ["Cloud platform routes (Amazon Bedrock, Google Cloud) are not in this version."]
+
+# A dependency that is installed on the person's computer, never shipped by us.
+# A row with no size and sha256 cannot be installed, and a release refuses it.
+# A person fills them in from `sh build/refresh.sh program`.
+[program]
+name = "claude-code"
+version = "2.1.352"
+terms_link = "https://www.anthropic.com/legal/commercial-terms"
+checked = "2026-12-21"
+
+[[program.platform]]
+id = "linux-x64"
+url = "https://downloads.claude.ai/claude-code-releases/2.1.352/linux-x64/claude"
+
+[[program.platform]]
+id = "linux-arm64"
+url = "https://downloads.claude.ai/claude-code-releases/2.1.352/linux-arm64/claude"
+
+# Which of the models an account lists is put forward for each effort: the first
+# word of a line that any model's name holds wins, and among those the newest.
+[models]
+small = ["haiku", "sonnet"]
+standard = ["sonnet", "opus"]
+large = ["opus", "sonnet"]
+reviewer = ["opus", "sonnet"]
+
+[[option]]
+id = "claude-code.api_key"
+provider = "anthropic-api"
+mode = "api_key"
+label = "Claude API key"
+summary = "Billed for each use to your Claude Console account."
+how_to = "Create a key in the Claude Console, on the API keys page."
+recommended = true
+expiry = "ask"
+hosts = ["api.anthropic.com"]
+env = "ANTHROPIC_API_KEY"
+token_shapes = ["sk-ant-"]
+
+[option.terms]
+link = "https://www.anthropic.com/legal/commercial-terms"
+
+[option.login]
+kind = "secret"
+fields = [{ name = "api_key", label = "API key" }]
+
+[option.probe]
+kind = "http"
+says = "One request that lists the models the key can use."
+url = "https://api.anthropic.com/v1/models"
+auth_header = "x-api-key"
+headers = [["anthropic-version", "2026-10-21"]]
+list_pointer = "/data"
+list_key = "id"
+
+[option.revoke_hint]
+page = "https://platform.claude.com/keys/api-keys"
+menu_path = "Claude Console, API keys (Disable can be undone, Delete cannot)"
+
+[[option]]
+id = "claude-code.subscription"
+provider = "claude-subscription"
+mode = "subscription"
+label = "Your Claude subscription"
+summary = "Uses a Pro, Max, Team or Enterprise plan. You sign in with Claude's own sign-in."
+how_to = "You sign in on Claude's own page. mandalia never sees your password. The sign-in code goes straight to Claude's own program and is not kept."
+expiry = "from_probe"
+hosts = ["api.anthropic.com", "platform.claude.com", "claude.ai", "claude.com"]
+env = "CLAUDE_CONFIG_DIR"
+token_shapes = ["sk-ant-"]
+parallel = 1
+
+[option.terms]
+note = "This runs Claude Code on its own, without you watching, on your subscription. Whether your plan's terms allow that is your decision to make; setup does not decide it for you. A step that uses this account can read the sign-in, as a step with a key can read the key: the sealed box the step runs in is what keeps it there."
+link = "https://www.anthropic.com/legal/consumer-terms"
+
+[option.login]
+kind = "interactive_command"
+argv = ["claude", "auth", "login"]
+
+[option.probe]
+kind = "program"
+says = "The program says whether it is signed in, and until when."
+argv = ["claude", "auth", "status", "--json"]
+
+[option.revoke_hint]
+page = "https://claude.ai/settings"
+menu_path = "Your Claude account settings"

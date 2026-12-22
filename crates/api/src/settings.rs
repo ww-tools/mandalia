@@ -184,10 +184,8 @@ fn reference_at(raw: &Value, key: &str) -> Option<String> {
 pub(crate) fn references(config: &Config) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for a in &config.runtime_account {
-        for (field, reference) in [("api_key", &a.api_key), ("credentials", &a.credentials)] {
-            if let Some(r) = reference {
-                out.push((format!("runtime_account.{}.{field}", a.id), r.clone()));
-            }
+        if let Some(r) = &a.api_key {
+            out.push((format!("runtime_account.{}.api_key", a.id), r.clone()));
         }
     }
     for f in &config.forge {
@@ -479,6 +477,25 @@ impl Settings {
             Ok(_) => {}
         }
         Err(ApiError::invalid(&problems))
+    }
+
+    /// Adds or changes whole blocks of the file, as setup does for an account.
+    pub(crate) fn change(
+        &self,
+        engine: &Engine,
+        changes: &[Change],
+        summary: &str,
+        at: Time,
+    ) -> Result<(), ApiError> {
+        let mut live = self.live();
+        let now = self.sync(&mut live, engine, at)?;
+        let text = config::patch(&now.text, changes)
+            .and_then(|text| config::policy_of(&config::parse(&text).config).map(|_| text))
+            .map_err(|found| ApiError::invalid(&as_problems(found)))?;
+        if text != now.text {
+            self.commit(&mut live, engine, &now.text, &text, summary, at)?;
+        }
+        Ok(())
     }
 
     /// The versions, newest first, with whether each is the one in the file.

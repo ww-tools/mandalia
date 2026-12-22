@@ -256,6 +256,19 @@ fn reach_goes_through_dependencies_and_only_through_them() {
 }
 
 #[test]
+fn test_crates_do_not_stand_in_for_an_empty_crates_folder() {
+    let root = std::env::temp_dir().join(format!("exports-empty-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("crates")).unwrap();
+    std::fs::create_dir_all(root.join("tests/t/src")).unwrap();
+    std::fs::write(root.join("tests/t/Cargo.toml"), "[package]\nname = \"t\"\n").unwrap();
+    std::fs::write(root.join("tests/t/src/lib.rs"), "").unwrap();
+    let said = super::run(&root);
+    std::fs::remove_dir_all(&root).unwrap();
+    let said = said.unwrap_err().join("");
+    assert!(said.contains("crates: no Rust file found"), "{said}");
+}
+
+#[test]
 fn a_folder_that_cannot_be_read_stops_the_check() {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = BTreeMap::new();

@@ -3,8 +3,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod access;
+mod accounts;
 mod attack;
 mod care;
+mod changes;
+mod drafts;
 mod fuzz;
 mod git;
 mod golden;

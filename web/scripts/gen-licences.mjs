@@ -1,19 +1,20 @@
 // Collects the licence text of every bundled face from node_modules into src/about/licences.ts.
 // `--check` fails when the file is out of date. Every face must carry an open licence that allows bundling.
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readText, readTextIfThere } from './read.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const check = process.argv.includes('--check');
-const src = readFileSync(join(root, 'src/fonts/faces.ts'), 'utf8');
+const src = readText(join(root, 'src/fonts/faces.ts'));
 const faces = [...src.matchAll(/family: '([^']+)', pkg: '([^']+)'/g)].map((m) => ({ family: m[1], pkg: m[2] }));
 if (faces.length === 0) throw new Error('no faces found in src/fonts/faces.ts');
 
 const entries = faces.map(({ family, pkg }) => {
   const dir = join(root, 'node_modules', pkg);
-  const text = readFileSync(join(dir, 'LICENSE'), 'utf8').replace(/\r\n/g, '\n').trim();
-  const meta = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+  const text = readText(join(dir, 'LICENSE')).replace(/\r\n/g, '\n').trim();
+  const meta = JSON.parse(readText(join(dir, 'package.json')));
   const id = /SIL OPEN FONT LICENSE Version 1\.1/i.test(text) ? 'OFL-1.1' : meta.license;
   if (id !== 'OFL-1.1') throw new Error(`${pkg}: licence is ${id}; only SIL OFL 1.1 is expected here. Read it before bundling.`);
   const copyright = (text.split('\n')[0] ?? '').slice(0, 200);
@@ -26,7 +27,7 @@ const out =
   `export const LICENCES: readonly FaceLicence[] = ${JSON.stringify(entries, null, 2)};\n`;
 const file = join(root, 'src/about/licences.ts');
 if (check) {
-  if (!existsSync(file) || readFileSync(file, 'utf8') !== out) {
+  if (readTextIfThere(file) !== out) {
     console.error('stale: src/about/licences.ts (run: npm run gen)');
     process.exit(1);
   }

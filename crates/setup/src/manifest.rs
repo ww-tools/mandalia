@@ -36,6 +36,12 @@ pub enum Entry {
         id: String,
         how: String,
     },
+    /// The folder of a program an AI account needs. A download, not the person's data:
+    /// uninstall removes it even when the instance is kept.
+    Program {
+        name: String,
+        path: String,
+    },
     /// An operating-system feature setup turned on. Listed, not turned off.
     OsFeature {
         id: String,
@@ -51,6 +57,7 @@ impl Entry {
             Entry::PathEntry { dir } => format!("PATH entry {dir}"),
             Entry::ResumeAtLogin { name } => format!("One-time start at next sign-in ({name})"),
             Entry::Instance { name, path } => format!("Instance \"{name}\" in {path}"),
+            Entry::Program { name, path } => format!("The downloaded program {name} in {path}"),
             Entry::Dependency { id, how } => format!("Dependency {id}, installed by {how}"),
             Entry::OsFeature { id } => format!("Operating-system feature {id}"),
         }

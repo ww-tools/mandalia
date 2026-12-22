@@ -78,6 +78,46 @@ fn signature(tokens: &[(Tok, usize)]) -> Vec<String> {
         .collect()
 }
 
+/// Whether an attribute, from its `[` to its `]`, limits what follows to test
+/// builds: a `cfg` whose condition cannot hold without `test`.
+pub(crate) fn test_only(attribute: &[(Tok, usize)]) -> bool {
+    matches!(attribute.get(1), Some((Tok::Ident(w), _)) if w == "cfg")
+        && needs_test(attribute, &mut 3)
+}
+
+/// Reads one `cfg` condition, moving `at` past it. `any(test, …)` of something
+/// else and `not(test)` are built without tests too.
+fn needs_test(tokens: &[(Tok, usize)], at: &mut usize) -> bool {
+    let punct = |at: usize, c: char| matches!(tokens.get(at), Some((Tok::Punct(p), _)) if *p == c);
+    let word = match tokens.get(*at) {
+        Some((Tok::Ident(word), _)) => word.as_str(),
+        Some((Tok::Punct(_) | Tok::Lit(_), _)) | None => "",
+    };
+    *at += 1;
+    if punct(*at, '=') {
+        *at += 2;
+        return false;
+    }
+    if !punct(*at, '(') {
+        return word == "test";
+    }
+    *at += 1;
+    let mut parts = Vec::new();
+    while *at < tokens.len() && !punct(*at, ')') {
+        if punct(*at, ',') {
+            *at += 1;
+        } else {
+            parts.push(needs_test(tokens, at));
+        }
+    }
+    *at += 1;
+    match word {
+        "all" => parts.contains(&true),
+        "any" => !parts.is_empty() && !parts.contains(&false),
+        _ => false,
+    }
+}
+
 /// What the attributes before an item say.
 #[derive(Default)]
 struct Attributes {
@@ -201,9 +241,7 @@ impl<'a> Parser<'a> {
             let inner = &self.tokens[start..self.at];
             let words = names(inner);
             let first = words.first().map(String::as_str);
-            let has = |word: &str| words.iter().any(|w| w == word);
-            // `any(test, …)` and `not(test)` are built without tests too.
-            if first == Some("cfg") && has("test") && !has("not") && !has("any") {
+            if test_only(inner) {
                 found.test = true;
                 found.block_test |= inner_attribute;
             }

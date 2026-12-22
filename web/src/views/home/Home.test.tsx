@@ -1,9 +1,10 @@
 // The home view: Your requests, Needs you and Activity, in every state.
 // enforces: U4 (each empty and error state has its words and button), U5 (a question is buttons, the recommended one marked),
 // U6 (cancelling a request names what is lost and asks once), U2, U3 (plain words), A26 (state is a sign plus words), spec 14 section 4
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { empty, fail, renderHome, renderHomeWith, route } from './testkit.tsx';
+import { failing, held } from '../../test/failing.ts';
 
 async function ready(): Promise<void> {
   await screen.findByRole('heading', { name: 'Your requests' });
@@ -521,5 +522,48 @@ describe('error states', () => {
   it('shows the error when the window is not signed in', async () => {
     renderHome({ scenario: 'notSignedIn' });
     expect((await screen.findAllByText('mandalia did not recognise this window.')).length).toBeGreaterThan(0);
+  });
+});
+
+describe('the buttons on a failed action on Home', () => {
+  it('U4 offers no "Go to Home" on Home without it doing something: it reads the list again', async () => {
+    const h = renderHome();
+    await ready();
+    failing(h.client, 'POST /approvals/{step}/decide', 1, 'not_found', 404);
+    await h.user.click(screen.getByRole('button', { name: /^Look at it/ }));
+    const before = h.kernel.calls.filter((c) => c.path === '/needs-you').length;
+    await h.user.click(screen.getByRole('button', { name: 'Approve' }));
+    await h.user.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Go to Home' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => {
+      expect(h.kernel.calls.filter((c) => c.path === '/needs-you').length).toBeGreaterThan(before);
+    });
+  });
+
+  it('U6 drops "Try again" for an approval once the person asks for changes instead', async () => {
+    const h = renderHome();
+    await ready();
+    failing(h.client, 'POST /approvals/{step}/decide');
+    await h.user.click(screen.getByRole('button', { name: /^Look at it/ }));
+    await h.user.click(screen.getByRole('button', { name: 'Approve' }));
+    await screen.findByRole('alert');
+    await h.user.click(screen.getByRole('button', { name: 'Ask for changes' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('choosing something else around a send on Home', () => {
+  it('U6 does not open the note while an approval is on its way', async () => {
+    const h = renderHome();
+    await ready();
+    const approval = held(h.client, 'POST /approvals/{step}/decide');
+    await h.user.click(screen.getByRole('button', { name: /^Look at it/ }));
+    await h.user.click(screen.getByRole('button', { name: 'Approve' }));
+    await h.user.click(screen.getByRole('button', { name: 'Ask for changes' }));
+    expect(screen.queryByRole('button', { name: 'Ask for changes' })).toBeInTheDocument();
+    act(() => {
+      approval.fail();
+    });
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
   });
 });

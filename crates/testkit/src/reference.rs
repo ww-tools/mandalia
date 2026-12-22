@@ -104,7 +104,12 @@ impl Model {
                         t.seen = Seen::Done;
                         StepKind::Merge
                     }
-                    StepKind::Diagnose | StepKind::Perform | StepKind::Command => t.next,
+                    StepKind::Diagnose
+                    | StepKind::Perform
+                    | StepKind::Intake
+                    | StepKind::Onboard
+                    | StepKind::Command
+                    | StepKind::Probe => t.next,
                 };
             }
             Ending::WorkFailure => {

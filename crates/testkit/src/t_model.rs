@@ -61,11 +61,12 @@ fn act_for(kind: StepKind, ending: Ending, n: usize) -> Act {
         (StepKind::Review, Ending::WorkFailure) => Act::Findings(vec![Finding {
             kind: FindingKind::Defect,
             blocking: true,
-            file: None,
-            line: None,
+            file: Some("src/a.rs".to_string()),
+            line: Some(1),
             // Each finding is of another class, or the kernel files a ticket for the second sighting.
             claim: format!("the {} part is wrong", letters(n)),
             evidence: "ran the check: it fails".to_string(),
+            class: None,
         }]),
         (StepKind::Merge, Ending::Conflict | Ending::WorkFailure) => Act::Conflict,
         _ => Act::Ok,

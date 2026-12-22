@@ -19,6 +19,16 @@ export function RestartRow({ pending, onRestarted }: { pending: boolean; onResta
   const keys = [...new Set([...form.restartKeys, ...bannerKeys])];
   const labels = keys.map((k) => form.fieldOf(k)?.label ?? k);
   const needed = keys.length > 0 || pending;
+  const apply = (): void => {
+    if (restart.action.state === 'running') return;
+    void restart.run().then((ok) => {
+      if (ok !== null) {
+        form.clearRestart();
+        onRestarted();
+        refresh();
+      }
+    });
+  };
   if (!needed && restart.action.state !== 'done') return null;
   if (restart.action.state === 'done' && !needed) {
     return (
@@ -34,24 +44,13 @@ export function RestartRow({ pending, onRestarted }: { pending: boolean; onResta
       {restart.action.state === 'failed' && (
         <ErrorState
           error={restart.action.error}
-          onRetry={() => {
-            void restart.run();
-          }}
+          onRetry={apply}
         />
       )}
       <Button
         variant="main"
-        aria-disabled={restart.action.state === 'running'}
-        onClick={() => {
-          if (restart.action.state === 'running') return;
-          void restart.run().then((ok) => {
-            if (ok !== null) {
-              form.clearRestart();
-              onRestarted();
-              refresh();
-            }
-          });
-        }}
+        off={restart.action.state === 'running'}
+        onClick={apply}
       >
         {restart.action.state === 'running' ? t('settings.restart.working') : t('settings.restart')}
       </Button>

@@ -193,6 +193,9 @@ export class MockKernel {
       return this.json(403, { code: 'forbidden', message: 'A change must carry the X-Window header.' });
     }
 
+    // A kept file is bytes, not JSON, so it has no row in the typed routes.
+    if (method === 'GET' && path.startsWith('/blobs/')) return new Response(`The contents of ${decodeURIComponent(path.slice(7))}.\nAll tests passed.\n`, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
+
     let hit: { r: CompiledRoute; params: Record<string, string> } | null = null;
     let pathMatched = false;
     for (const r of this.routes) {

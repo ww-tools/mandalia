@@ -1,21 +1,31 @@
 // The browser stage (spec 07 section 3 "UI", spec 13 section 3): the built bundle, served with the mock kernel, driven in a
 // WebKit and a Chromium engine from the pinned Playwright image (`sh build/web.sh browser`).
+//
+// Tests run side by side, in any order. The one thing they share is the mock kernel and mock setup server that a server
+// process holds, so each worker has a server of its own, on its own port (`ports.ts`), and every test is the `test` of
+// `kit.ts`, which gives it that address. `--workers` may not ask for more than were started: set the variable instead.
+import { availableParallelism } from 'node:os';
 import { defineConfig } from '@playwright/test';
+import { browserWorkers } from '../scripts/workers.ts';
+import { PORT } from './ports.ts';
 
-const PORT = 5181;
+const workers = browserWorkers(process.env, availableParallelism());
 
 export default defineConfig({
   testDir: '.',
   testMatch: '**/*.spec.ts',
+  // Against the real kernel: `real.config.ts`, run by build/e2e.sh.
+  testIgnore: 'real.spec.ts',
   outputDir: './results',
-  fullyParallel: false,
-  workers: 1,
+  fullyParallel: true,
+  // A forgotten `test.only` fails instead of leaving the other tests out.
+  forbidOnly: true,
+  workers,
   retries: 0,
   timeout: 60_000,
   expect: { timeout: 10_000 },
   reporter: [['list']],
   use: {
-    baseURL: `http://localhost:${PORT}`,
     viewport: { width: 1280, height: 800 },
     locale: 'en-GB',
     timezoneId: 'UTC',
@@ -25,12 +35,12 @@ export default defineConfig({
     { name: 'chromium', use: { browserName: 'chromium' } },
     { name: 'webkit', use: { browserName: 'webkit' } },
   ],
-  webServer: {
+  webServer: Array.from({ length: workers }, (_, worker) => ({
     command: 'node scripts/serve-mock.mjs',
     cwd: '..',
-    env: { PORT: String(PORT) },
-    url: `http://localhost:${PORT}/`,
+    env: { PORT: String(PORT + worker) },
+    url: `http://localhost:${PORT + worker}/`,
     reuseExistingServer: false,
     timeout: 30_000,
-  },
+  })),
 });

@@ -60,7 +60,7 @@ impl Default for Record {
 }
 
 /// Names the wording of a set of terms, so that changed wording is a new version.
-pub(crate) fn terms_version(text: &str) -> String {
+pub fn terms_version(text: &str) -> String {
     sha256_hex(text.as_bytes()).chars().take(12).collect()
 }
 

@@ -7,6 +7,7 @@
 use super::verify::filed;
 use super::{Facts, append, current_profile, escalate, merge, succeed_step};
 use crate::command::{NewTicket, Report};
+use crate::model::effect::EffectKind;
 use crate::model::event::{Actor, EventKind};
 use crate::model::gate::Verdict;
 use crate::model::registry::{EvalCase, EvalOutcome, FindingClass, finding_class};
@@ -15,7 +16,7 @@ use crate::output::{AgentOutput, Criterion, Finding, ReviewOutput};
 use crate::policy::MergeMode;
 use crate::state::State;
 use crate::time::Time;
-use crate::types::{Priority, ProjectId, RunId, StepId, TicketId, TreeHash};
+use crate::types::{CommitSha, Priority, ProjectId, RunId, StepId, TicketId};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -43,6 +44,7 @@ fn store_verdict(
         return Vec::new();
     };
     let verdict = Verdict::from_review(
+        ticket.clone(),
         change.tree.clone(),
         change.patch_id.clone(),
         review,
@@ -57,17 +59,37 @@ fn store_verdict(
         Actor::Kernel,
         now,
     );
-    if verdict.downgraded > 0 {
+    note_downgraded(state, ticket, review, now);
+    state.put_verdict(verdict);
+    blocking
+}
+
+/// The blocking findings that came without proof are recorded by name (L19).
+fn note_downgraded(state: &mut State, ticket: &TicketId, review: &ReviewOutput, now: Time) {
+    let named: Vec<&str> = review
+        .findings
+        .iter()
+        .filter(|f| f.is_downgraded())
+        .map(|f| f.claim.as_str())
+        .collect();
+    if !named.is_empty() {
         state.emit(
             &format!("ticket/{ticket}"),
             EventKind::ReviewFindingDowngraded,
-            json!({ "count": verdict.downgraded }),
+            json!({ "count": named.len(), "findings": named }),
             Actor::Kernel,
             now,
         );
     }
-    state.put_verdict(verdict);
-    blocking
+}
+
+/// What a review round blocked on: the next review checks it first, and all rounds are kept
+/// for the evaluation case.
+fn record_round(state: &mut State, ticket: &TicketId, blocking: &[Finding]) {
+    if let Some(t) = state.ticket_mut(ticket) {
+        t.review_findings = blocking.to_vec();
+        t.review_history.extend_from_slice(blocking);
+    }
 }
 
 /// A passing verdict: a change that failed review before is kept as an evaluation case, and
@@ -82,8 +104,20 @@ pub(super) fn passed(state: &mut State, step: &Step, ticket: &TicketId, facts: &
 }
 
 /// A task's reviewer found nothing blocking: the files it read are published.
-pub(super) fn task_passed(state: &mut State, step: &Step, ticket: &TicketId, now: Time) {
+pub(super) fn task_passed(
+    state: &mut State,
+    step: &Step,
+    ticket: &TicketId,
+    facts: &Facts,
+    now: Time,
+) {
     succeed_step(state, &step.id);
+    if let Some(review) = review_of(facts) {
+        note_downgraded(state, ticket, review, now);
+    }
+    if let Some(t) = state.ticket_mut(ticket) {
+        t.review_findings.clear();
+    }
     let outputs = state
         .run_artifacts(&step.run)
         .iter()
@@ -112,6 +146,10 @@ pub(super) fn task_failed(
     let blocking: Vec<Finding> = review_of(facts)
         .map(|r| r.findings.iter().filter(|f| f.blocks()).cloned().collect())
         .unwrap_or_default();
+    if let Some(review) = review_of(facts) {
+        note_downgraded(state, ticket, review, now);
+    }
+    record_round(state, ticket, &blocking);
     if blocking.is_empty() {
         escalate::work_failed(state, step, ticket, None, escalate::Redo::Same, now);
     } else {
@@ -131,7 +169,7 @@ fn keep_eval_case(state: &mut State, ticket: &TicketId, now: Time) {
     let Some(t) = state.ticket(ticket) else {
         return;
     };
-    if t.review_findings.is_empty() {
+    if t.review_history.is_empty() {
         return;
     }
     let case = EvalCase {
@@ -141,7 +179,7 @@ fn keep_eval_case(state: &mut State, ticket: &TicketId, now: Time) {
         title: t.title.clone(),
         body: t.body.clone(),
         criteria: t.criteria.clone(),
-        findings: t.review_findings.clone(),
+        findings: t.review_history.clone(),
         outcome: EvalOutcome::FailedReviewThenPassed,
         at: now,
     };
@@ -155,6 +193,7 @@ fn keep_eval_case(state: &mut State, ticket: &TicketId, now: Time) {
     );
     if let Some(t) = state.ticket_mut(ticket) {
         t.review_findings.clear();
+        t.review_history.clear();
     }
 }
 
@@ -196,13 +235,11 @@ pub(super) fn failed(state: &mut State, step: &Step, ticket: &TicketId, facts: &
     };
     let blocking = store_verdict(state, ticket, review, facts, now);
     let project = state.ticket(ticket).map(|t| t.project.clone());
-    let tree = state.change(ticket).map(|c| c.tree.clone());
-    if let (Some(project), Some(tree)) = (project, tree) {
-        count_sightings(state, &project, &tree, &blocking, now);
+    let head = state.change(ticket).map(|c| c.head.clone());
+    if let (Some(project), Some(head)) = (project, head) {
+        count_sightings(state, &project, &head, &blocking, now);
     }
-    if let Some(t) = state.ticket_mut(ticket) {
-        t.review_findings = blocking.clone();
-    }
+    record_round(state, ticket, &blocking);
     // No blocking finding means the reviewer produced nothing the kernel could use.
     if blocking.is_empty() {
         escalate::work_failed(state, step, ticket, None, escalate::Redo::Same, now);
@@ -223,7 +260,7 @@ pub(super) fn failed(state: &mut State, step: &Step, ticket: &TicketId, facts: &
 fn count_sightings(
     state: &mut State,
     project: &ProjectId,
-    tree: &TreeHash,
+    head: &CommitSha,
     blocking: &[Finding],
     now: Time,
 ) {
@@ -234,17 +271,31 @@ fn count_sightings(
         if !seen.insert(class.clone()) {
             continue;
         }
-        let mut entry = state
+        let found = state
             .finding_classes()
             .iter()
             .find(|c| &c.project == project && c.class == class)
-            .cloned()
-            .unwrap_or_else(|| {
-                FindingClass::new(project.clone(), class.clone(), finding.kind, tree.clone())
-            });
+            .cloned();
+        if found.is_none() {
+            // The check this class may get must fail on this commit, so it is kept.
+            let effect = EffectKind::KeepCommit {
+                project: project.clone(),
+                commit: head.clone(),
+            };
+            state.queue_effect(effect, now);
+        }
+        let mut entry = found.unwrap_or_else(|| {
+            FindingClass::new(
+                project.clone(),
+                class.clone(),
+                finding.kind,
+                finding,
+                head.clone(),
+            )
+        });
         entry.sightings.push(now);
         if entry.should_file(now, window) {
-            entry.ticket = file_check_ticket(state, project, &entry, finding, now);
+            entry.ticket = file_check_ticket(state, project, &entry, now);
             state.emit(
                 &format!("project/{project}"),
                 EventKind::FindingClassFiled,
@@ -257,25 +308,26 @@ fn count_sightings(
     }
 }
 
-/// "Add a check for <class>": its criteria name the tree of the first sighting, where the
-/// new rule or test must fail, and current main, where it must pass.
+/// "Add a check for <class>": its test must fail on the commit of the first sighting and
+/// pass with the change.
 fn file_check_ticket(
     state: &mut State,
     project: &ProjectId,
     entry: &FindingClass,
-    finding: &Finding,
     now: Time,
 ) -> Option<TicketId> {
-    let claim: String = finding.claim.chars().take(80).collect();
-    let short = entry.class.as_str().get(..12).unwrap_or_default();
-    let says = format!(
-        "the new check fails on tree {} (the first sighting) and passes on current main",
-        entry.first_tree
+    let claim: String = entry.claim.chars().take(80).collect();
+    let name = entry.slug.as_ref().map_or_else(
+        || entry.class.as_str().chars().take(12).collect(),
+        |slug| slug.replace('-', "_"),
     );
     let criteria = vec![
         Criterion::Test {
-            selector: format!("check_for_{short}"),
-            says,
+            selector: format!("check_for_{name}"),
+            says:
+                "The new check fails on the code as it was at the first sighting, and passes now."
+                    .to_string(),
+            fails_on: Some(entry.first_commit.clone()),
         },
         Criterion::Judgement {
             text: format!("The check catches this class of finding: {claim}"),

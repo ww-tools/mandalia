@@ -1,0 +1,7 @@
+# enforces: L1
+# One owner of state: the engine is the only writer of the records. Every other crate asks it
+# with a command and reads through `read_store`. The test harness is left out. Making and
+# clearing backup files is not writing the records, so it is not named here.
+id = "only-the-engine-writes"
+paths = ["crates/core/src", "crates/agents/src", "crates/config/src", "crates/adapters/src", "crates/api/src", "crates/runner/src", "crates/setup/src", "crates/cli/src", "crates/shell/src", "crates/wire/src"]
+forbid = [".persist(", ".mark_done(", ".retry_later(", ".defer(", ".remember_key(", ".forget_keys_before(", ".claim_next("]

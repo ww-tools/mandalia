@@ -2,23 +2,14 @@
 // It is contract-notes.md (the decisions, written by hand) followed by what is generated from the source, so it cannot
 // drift: the endpoint table and the event-kind prefixes read from the code, and the type files verbatim.
 // `--check` fails when CONTRACT.md differs from what this would write now.
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listFiles, readText, readTextIfThere } from './read.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const src = join(root, 'src');
-const read = (p) => readFileSync(join(root, p), 'utf8').replace(/\r\n/g, '\n').trimEnd();
-
-function files(dir) {
-  const out = [];
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) out.push(...files(path));
-    else if (/\.(ts|tsx)$/.test(name)) out.push(path);
-  }
-  return out;
-}
+const read = (p) => readText(join(root, p)).replace(/\r\n/g, '\n').trimEnd();
 
 // ---- the endpoint table, from `interface Endpoints`
 const types = read('src/api/types.ts');
@@ -29,10 +20,9 @@ if (rows.length < 70) throw new Error(`only ${rows.length} endpoints found in ty
 
 // ---- the event-kind prefixes the views refresh on
 const prefixes = new Set();
-for (const f of files(src)) {
-  const rel = relative(src, f).split(sep).join('/');
+for (const rel of listFiles(src).filter((name) => /\.(ts|tsx)$/.test(name))) {
   if (/\.test\.tsx?$/.test(rel) || rel.startsWith('api/mock/')) continue;
-  for (const m of readFileSync(f, 'utf8').matchAll(/refreshOn: \[([^\]]*)\]/g)) for (const p of (m[1] ?? '').matchAll(/'([^']+)'/g)) prefixes.add(p[1]);
+  for (const m of readText(join(src, rel)).matchAll(/refreshOn: \[([^\]]*)\]/g)) for (const p of (m[1] ?? '').matchAll(/'([^']+)'/g)) prefixes.add(p[1]);
 }
 
 const text = `${read('contract-notes.md')}
@@ -86,7 +76,7 @@ ${read('src/extensions/host-context.ts')}
 
 const out = join(root, 'CONTRACT.md');
 if (process.argv.includes('--check')) {
-  if (!existsSync(out) || readFileSync(out, 'utf8').replace(/\r\n/g, '\n') !== text) {
+  if (readTextIfThere(out)?.replace(/\r\n/g, '\n') !== text) {
     console.error('stale: CONTRACT.md (run: npm run gen)');
     process.exit(1);
   }

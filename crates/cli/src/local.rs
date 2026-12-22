@@ -2,7 +2,11 @@
 //! keys of an install, and the roles. They read and write files only.
 
 use crate::args::Args;
-use crate::failure::{FAILED, RESTART};
+use crate::failure::{FAILED, RESTART, SIGN_IN};
+use crate::{programs, sign_in};
+use domain::command::{BriefCheck, BriefInputs};
+use domain::output::Criterion;
+use domain::types::{CommitSha, GateStage, ProjectId, TicketId};
 use setup::host::Host;
 use setup::manifest::{Entry, Manifest};
 use setup::model::{Answers, Log, State, StepId, Verdict};
@@ -63,7 +67,12 @@ pub(crate) fn setup(mut args: Args, root: Option<String>) -> Result<u8, String> 
                 println!("  {change}");
             }
         }
+        if result.is_ok() {
+            programs::install(&host, &tables, &state.answers, None);
+        }
+        let data = host.instance_dir(&state.answers.instance.name);
         return Ok(match result {
+            Ok(()) if sign_in::still_needed(&data, &state.answers, &tables.catalogue) => SIGN_IN,
             Ok(()) => {
                 println!();
                 println!(
@@ -239,6 +248,28 @@ pub(crate) fn remove(mut args: Args, host: &Host) -> Result<u8, String> {
     }
 }
 
+/// Stand-in values, so that a brief can be read before there is any request.
+fn sample_brief() -> BriefInputs {
+    BriefInputs {
+        project: ProjectId::parse("your-project").ok(),
+        request_id: TicketId::parse("YOUR-1").ok(),
+        title: "The request's title".to_string(),
+        body: "What the request asks for.".to_string(),
+        base: CommitSha::parse(&"1".repeat(40)).ok(),
+        head: CommitSha::parse(&"2".repeat(40)).ok(),
+        failures: 3,
+        checks: vec![BriefCheck {
+            id: "tests".to_string(),
+            stage: GateStage::Full,
+            run: "the project's own test command".to_string(),
+        }],
+        criteria: vec![Criterion::Judgement {
+            text: "What has to be true when it is done.".to_string(),
+        }],
+        ..BriefInputs::default()
+    }
+}
+
 /// The roles are data in this program, so they can be read before the kernel
 /// that runs them exists.
 pub(crate) fn agents(mut args: Args, json: bool) -> Result<u8, String> {
@@ -250,7 +281,8 @@ pub(crate) fn agents(mut args: Args, json: bool) -> Result<u8, String> {
             .iter()
             .find(|role| role.id == id)
             .ok_or_else(|| format!("there is no role called {id}. Try: mandalia agents"))?;
-        print!("{}", role.brief);
+        let brief = agents::brief(role, &sample_brief(), &agents::Read::default())?;
+        print!("{}", brief.text);
         return Ok(0);
     }
     if json {
@@ -299,4 +331,26 @@ pub(crate) fn secret(mut args: Args, host: &Host) -> Result<u8, String> {
         println!("No credentials are stored.");
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_brief_has_no_empty_place() {
+        for role in agents::roles().unwrap() {
+            let text = agents::brief(&role, &sample_brief(), &agents::Read::default())
+                .unwrap()
+                .text;
+            for empty in [
+                ":  on top of",
+                "on top of .",
+                "failed 0 times",
+                "none are set up",
+            ] {
+                assert!(!text.contains(empty), "{}: {text}", role.id);
+            }
+        }
+    }
 }

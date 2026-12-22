@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","claude_code_version":"2.1.354","cwd":"/workspace","model":"claude-test-model","permissionMode":"bypassPermissions","apiKeySource":"ANTHROPIC_API_KEY","tools":["Bash","Read","Edit"],"mcp_servers":[]}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_1","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/in/brief.md"}}],"usage":{"input_tokens":900,"output_tokens":40,"cache_creation_input_tokens":0,"cache_read_input_tokens":100}}}
+{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"the brief"}]}}
+{"type":"system","subtype":"permission_denied","tool_name":"WebFetch","tool_use_id":"t2","message":"denied"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1800000000,"utilization":0.83,"rateLimitType":"five_hour"}}
+{"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":4,"total_cost_usd":1.5,"usage":{"input_tokens":900,"output_tokens":200},"modelUsage":{"claude-test-model":{"inputTokens":900,"outputTokens":200,"cacheReadInputTokens":5000,"cacheCreationInputTokens":0,"costUSD":1.25},"claude-test-helper":{"inputTokens":300,"outputTokens":100,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.25}},"permission_denials":[]}

@@ -1,13 +1,14 @@
 // Converts the owner's chosen drawings (src/mark/source/*.svg) into data the React components draw:
 // every literal colour becomes a role (light wash, deep wash, leaf, gold, ...) that the component maps to a
 // --ui-mark-* custom property. Run: node scripts/gen-mark.mjs [--check]
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readText, readTextIfThere } from './read.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const check = process.argv.includes('--check');
-const read = (n) => readFileSync(join(root, 'src/mark/source', n), 'utf8');
+const read = (n) => readText(join(root, 'src/mark/source', n));
 
 // day colours of each drawing -> role
 const ROLE = {
@@ -56,5 +57,5 @@ const text =
   `export const PEONY: Record<'a1' | 'a2' | 'a4', MarkDrawing> = ${JSON.stringify(data)};\n`;
 const file = join(root, 'src/mark/peony-data.ts');
 if (check) {
-  if (!existsSync(file) || readFileSync(file, 'utf8') !== text) { console.error('stale: src/mark/peony-data.ts'); process.exit(1); }
+  if (readTextIfThere(file) !== text) { console.error('stale: src/mark/peony-data.ts'); process.exit(1); }
 } else { writeFileSync(file, text); console.log('wrote peony-data.ts', Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.shapes.length]))); }

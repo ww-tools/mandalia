@@ -2,9 +2,8 @@
 // always be typed, and can be chosen from a list in the page). Spec 10 sections 1 and 3.0.
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { renderSetup } from './test-harness.tsx';
+import { renderSetup, h1 } from './test-harness.tsx';
 
-const h1 = (name: string | RegExp): Promise<HTMLElement> => screen.findByRole('heading', { level: 1, name });
 const APP = 'C:\\Users\\you\\AppData\\Local\\Programs';
 
 describe('Folders', () => {

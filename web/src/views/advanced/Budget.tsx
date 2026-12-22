@@ -7,7 +7,7 @@ import { useFormat } from '../../format/useFormat.ts';
 import { EmptyState, Meter } from '../../ui/index.ts';
 import { useWords } from '../../words/index.ts';
 import { AdvancedPage, Await, Fact, Facts, useStamp } from './shared.tsx';
-import { EFFORT_WORDS } from './words-maps.ts';
+import { EFFORT_WORDS, ROLE_WORDS } from './words-maps.ts';
 
 function isEffort(key: string): key is Effort {
   return key === 'small' || key === 'standard' || key === 'large';
@@ -25,7 +25,7 @@ export function BudgetView(): React.JSX.Element {
     <AdvancedPage heading={t('advanced.budget')} current="budget" intro={t('advanced.budget.intro')}>
       <Await resource={resource} onRetry={reload}>
         {(m) =>
-          m.by_brief_version.length === 0 && m.by_effort.length === 0 && m.usage_windows.length === 0 ? (
+          m.by_brief.length === 0 && m.by_profile.length === 0 && m.usage_windows.length === 0 ? (
             <EmptyState
               sentence={t('advanced.budget.empty')}
               action={{
@@ -46,14 +46,19 @@ export function BudgetView(): React.JSX.Element {
 
 function MetricsBody({ metrics: m }: { metrics: Metrics }): React.JSX.Element {
   const { t, tk } = useWords();
-  const format = useFormat();
   const stamp = useStamp();
+  const figure = useFigures();
+  const role = (key: string): string => {
+    const words = ROLE_WORDS[key];
+    return words === undefined ? key : tk(words);
+  };
   return (
     <>
       <Facts>
-        <Fact label={t('advanced.metric.first_pass')}>{t('advanced.metric.percent', { n: percent(m.first_pass_rate) })}</Fact>
-        <Fact label={t('advanced.metric.attempts')}>{t('advanced.metric.times', { n: m.attempts_per_change.toFixed(1) })}</Fact>
-        <Fact label={t('advanced.metric.cost')}>{format.money(m.cost_per_merge)}</Fact>
+        <Fact label={t('advanced.metric.first_pass')}>{figure.share(m.total.first_pass_rate)}</Fact>
+        <Fact label={t('advanced.metric.failures')}>{figure.share(m.total.work_failure_rate)}</Fact>
+        <Fact label={t('advanced.metric.attempts')}>{figure.times(m.total.attempts_per_request)}</Fact>
+        <Fact label={t('advanced.metric.cost')}>{figure.cost(m.total)}</Fact>
         <Fact label={t('advanced.metric.queue')}>{t('advanced.metric.minutes', { n: Math.round(m.queue_age_seconds / 60) })}</Fact>
         <Fact label={t('advanced.metric.flake')}>{t('advanced.metric.percent', { n: percent(m.flake_rate) })}</Fact>
         <Fact label={t('advanced.metric.self_work')}>{t('advanced.metric.percent', { n: percent(m.self_work_share) })}</Fact>
@@ -73,10 +78,78 @@ function MetricsBody({ metrics: m }: { metrics: Metrics }): React.JSX.Element {
         </ul>
       )}
 
-      <MetricTable title={t('advanced.by_brief.title')} first={t('advanced.by_brief.column')} rows={m.by_brief_version} label={(k) => k} empty={t('advanced.by_brief.empty')} />
-      <MetricTable title={t('advanced.by_effort.title')} first={t('advanced.by_effort.column')} rows={m.by_effort} label={(k) => (isEffort(k) ? tk(EFFORT_WORDS[k]) : k)} empty={t('advanced.by_effort.empty')} />
+      <MetricTable title={t('advanced.by_role.title')} first={t('advanced.by_role.column')} rows={m.by_role} label={role} empty={t('advanced.by_role.empty')} />
+      <MetricTable
+        title={t('advanced.by_brief.title')}
+        first={t('advanced.by_brief.column')}
+        rows={m.by_brief}
+        label={(k) => {
+          const [name = '', mark = ''] = k.split(' ');
+          return `${role(name)} ${mark}`;
+        }}
+        empty={t('advanced.by_brief.empty')}
+      />
+      <MetricTable title={t('advanced.by_effort.title')} first={t('advanced.by_effort.column')} rows={m.by_profile} label={(k) => (isEffort(k) ? tk(EFFORT_WORDS[k]) : k)} empty={t('advanced.by_effort.empty')} />
+
+      <FilesTable rows={m.inputs} role={role} />
     </>
   );
+}
+
+/** How often each file handed to an agent was opened (spec 09). */
+function FilesTable({ rows, role }: { rows: Metrics['inputs']; role: (key: string) => string }): React.JSX.Element {
+  const { t } = useWords();
+  const title = t('advanced.files.title');
+  return (
+    <>
+      <h2 className="adv__section">{title}</h2>
+      {rows.length === 0 ? (
+        <p>{t('advanced.files.empty')}</p>
+      ) : (
+        <div className="adv-table__wrap" tabIndex={0} role="region" aria-label={title}>
+          <table className="adv-table">
+            <caption className="adv-table__caption">{title}</caption>
+            <thead>
+              <tr>
+                <th scope="col">{t('advanced.files.column')}</th>
+                <th scope="col">{t('advanced.files.role')}</th>
+                <th scope="col">{t('advanced.files.given')}</th>
+                <th scope="col">{t('advanced.files.opened')}</th>
+                <th scope="col">{t('advanced.files.note')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((i) => (
+                <tr key={`${i.role}-${i.name}`}>
+                  <th scope="row">{i.name}</th>
+                  <td>{role(i.role)}</td>
+                  <td>{i.given}</td>
+                  <td>{i.opened}</td>
+                  <td>{i.unused ? t('advanced.files.unused') : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** How a figure reads; a rate or a cost with nothing to divide by says so. */
+function useFigures() {
+  const { t } = useWords();
+  const format = useFormat();
+  const none = t('advanced.metric.none');
+  return {
+    share: (rate: number | null): string => (rate === null ? none : t('advanced.metric.percent', { n: percent(rate) })),
+    times: (n: number | null): string => (n === null ? none : t('advanced.metric.times', { n: n.toFixed(1) })),
+    cost: (row: MetricRow): string => {
+      if (row.cost_per_request === null) return none;
+      const amount = format.money(row.cost_per_request);
+      return row.cost_at_least ? t('advanced.metric.at_least', { amount }) : amount;
+    },
+  };
 }
 
 interface MetricTableProps {
@@ -89,7 +162,7 @@ interface MetricTableProps {
 
 function MetricTable({ title, first, rows, label, empty }: MetricTableProps): React.JSX.Element {
   const { t } = useWords();
-  const format = useFormat();
+  const figure = useFigures();
   return (
     <>
       <h2 className="adv__section">{title}</h2>
@@ -103,6 +176,7 @@ function MetricTable({ title, first, rows, label, empty }: MetricTableProps): Re
               <tr>
                 <th scope="col">{first}</th>
                 <th scope="col">{t('advanced.metric.first_pass')}</th>
+                <th scope="col">{t('advanced.metric.failures')}</th>
                 <th scope="col">{t('advanced.metric.attempts')}</th>
                 <th scope="col">{t('advanced.metric.cost')}</th>
                 <th scope="col">{t('advanced.metric.samples')}</th>
@@ -112,9 +186,10 @@ function MetricTable({ title, first, rows, label, empty }: MetricTableProps): Re
               {rows.map((r) => (
                 <tr key={r.key}>
                   <th scope="row">{label(r.key)}</th>
-                  <td>{t('advanced.metric.percent', { n: percent(r.first_pass_rate) })}</td>
-                  <td>{t('advanced.metric.times', { n: r.attempts_per_change.toFixed(1) })}</td>
-                  <td>{format.money(r.cost_per_merge)}</td>
+                  <td>{figure.share(r.first_pass_rate)}</td>
+                  <td>{figure.share(r.work_failure_rate)}</td>
+                  <td>{figure.times(r.attempts_per_request)}</td>
+                  <td>{figure.cost(r)}</td>
                   <td>{r.samples}</td>
                 </tr>
               ))}

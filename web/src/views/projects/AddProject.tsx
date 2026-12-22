@@ -1,5 +1,5 @@
 // Add a project (spec 11-app 4.2): four ways in, the folder a new project gets, then the setup proposal.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAction, useResource } from '../../api/hooks.ts';
 import type { Project, ProjectSource, TicketSummary } from '../../api/types.ts';
 import { Link, useNavigate, useQuery } from '../../app/router.tsx';
@@ -328,13 +328,30 @@ export function AddProject(): React.JSX.Element {
   const resume = useQuery().get('project');
   const [project, setProject] = useState<Project | null>(null);
   const [ticket, setTicket] = useState<TicketSummary | null>(null);
+  // The address names the project while its setup is unsettled, so that a reload comes back to it.
+  const added = (p: Project): void => {
+    setProject(p);
+    navigate(`/projects/add?project=${encodeURIComponent(p.id)}`, { replace: true });
+  };
+  const accepted = (filed: TicketSummary): void => {
+    setTicket(filed);
+    navigate('/projects/add', { replace: true });
+  };
+  // "Use this" is gone once the setup is filed: the keyboard goes to the words that say so.
+  const done = useRef<HTMLHeadingElement>(null);
+  const filed = ticket !== null;
+  useEffect(() => {
+    if (filed) done.current?.focus();
+  }, [filed]);
   const toList = (): void => {
     navigate('/projects');
   };
   if (ticket !== null) {
     return (
       <div className="projects">
-        <h1>{t('projects.done.title')}</h1>
+        <h1 tabIndex={-1} ref={done}>
+          {t('projects.done.title')}
+        </h1>
         <p className="projects__lead">{t('projects.done.checked', { title: ticket.title })}</p>
         <div className="projects__actions">
           <Button
@@ -352,9 +369,9 @@ export function AddProject(): React.JSX.Element {
       </div>
     );
   }
-  if (project !== null) return <Proposal project={project} onAccepted={setTicket} onLater={toList} />;
+  if (project !== null) return <Proposal project={project} onAccepted={accepted} onLater={toList} />;
   if (resume !== null && resume !== '') {
-    return <Resume id={resume} onAccepted={setTicket} onLater={toList} />;
+    return <Resume id={resume} onAccepted={accepted} onLater={toList} />;
   }
-  return <Wizard onAdded={setProject} />;
+  return <Wizard onAdded={added} />;
 }

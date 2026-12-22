@@ -1,7 +1,7 @@
 //! Helpers the integration tests share.
 #![allow(dead_code)]
 
-use config::{BLOCKS, Block, Config, Def, Form, KEYS, Ty, parse};
+use config::{BLOCKS, Block, Change, Config, Def, Form, KEYS, Ty, parse};
 use serde_json::{Value, json};
 
 pub const EXAMPLE: &str = include_str!("../example.toml");
@@ -116,5 +116,26 @@ pub fn alt(def: &Def, cur: &Value) -> Value {
         } else {
             "09:30"
         }),
+    }
+}
+
+pub fn golden(name: &str, actual: &str) {
+    let path = format!("{}/golden/{name}", env!("CARGO_MANIFEST_DIR"));
+    if std::env::var("UPDATE_GOLDEN").is_ok() {
+        std::fs::write(&path, actual).unwrap();
+    }
+    let want = std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| panic!("golden file {path} is missing; run once with UPDATE_GOLDEN=1"));
+    assert_eq!(
+        actual,
+        want.replace("\r\n", "\n"),
+        "golden file {name} differs; if the change is meant, run with UPDATE_GOLDEN=1"
+    );
+}
+
+pub fn set(path: &str, value: Value) -> Change {
+    Change::Set {
+        path: path.to_string(),
+        value,
     }
 }

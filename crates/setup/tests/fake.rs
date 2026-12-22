@@ -4,7 +4,7 @@
 //! machine, the network or the clock.
 //!
 //! Paths on a fake are `/`-separated on every system, so a Windows fake looks
-//! like `C:/Users/Wren` and these tests also run on a Linux build host.
+//! like `C:/Users/Example` and these tests also run on a Linux build host.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -356,7 +356,7 @@ fn r25_a_whole_file_write_is_old_or_new_and_leaves_no_temporary_file() {
 fn r25_a_leftover_temporary_file_does_not_make_an_empty_folder_not_empty() {
     let machine = FakeMachine::new(Place::linux());
     let host = machine.host();
-    let dir = Path::new("/home/wren/app");
+    let dir = Path::new("/home/example/app");
     host.make_dirs(dir).unwrap();
     machine.put_file(&dir.join(format!("manifest.json{TEMP_MARK}7")), b"half");
     assert!(host.is_empty_dir(dir));

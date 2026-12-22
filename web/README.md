@@ -5,7 +5,7 @@ icon font or state library. Node runs only in a container: nothing here runs on 
 
 ## Commands
 
-All from the repository root. `fetch`, `lock` and `pull-browsers` need the network; the rest do not.
+All from the repository root. `fetch`, `lock` and `pull-browsers` need the network; the rest do not. `./check` runs `fetch` and `check` itself (also with `--fast`), and in full `audit` and `browser` as well.
 
     sh build/web.sh fetch              install exactly what package-lock.json says (npm ci, no scripts)
     sh build/web.sh check              gen check, typecheck (app and browser tests), lint, string lints, unit tests, production build -> web/dist
@@ -30,6 +30,10 @@ To look at a view without a kernel: `sh build/web.sh serve`, then open `http://l
 `build/web.sh` (`mcr.microsoft.com/playwright:v1.66.1-noble`, the same version as `@playwright/test` in package.json), with the network
 off. The browsers are the image's own WebKit and Chromium; nothing else downloads one. The server is `scripts/serve-mock.mjs`: the built
 bundle, the mock kernel and the mock setup server, with `/__reset?scenario=` and `/__play` for the tests only.
+
+Tests run side by side and in any order. Each worker has a server of its own (ports from 5181), so a reset in one test
+cannot reach another. The number of workers comes from the container's processors and free memory, at most 6
+(`scripts/workers.ts`); `MANDALIA_BROWSER_WORKERS=1 sh build/web.sh browser` sets it.
 
 - `no-terminal.spec.ts`: spec 11-app section 7, from an empty install through Simple views only: add the example project, type a request, answer a question, Start, see it published, Undo this change, add and remove a credential, change a setting, pause and resume.
 - `setup.spec.ts`: the setup pages from Welcome to Finish.

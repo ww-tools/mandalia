@@ -27,9 +27,10 @@
 //! assert_eq!(running.lease_expires, Time::from_millis(60_000));
 //! ```
 
+use crate::output::Finding;
 use crate::time::{Money, Span, Time};
 use crate::types::{
-    AccountId, AttemptId, BlobHash, Profile, ProjectId, RunId, RunnerId, StepId, TicketId,
+    AccountId, AttemptId, BlobHash, Profile, ProjectId, Role, RunId, RunnerId, StepId, TicketId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,10 +51,14 @@ pub enum EnvDetail {
     TimeoutInfra,
     Flaky,
     BaseBroken,
+    /// Failed on a base that main has moved past: nothing is known about main.
+    BaseMoved,
     ForgeError,
     ImageError,
     EngineError,
     CredentialRejected,
+    /// The AI provider was overloaded or failed.
+    ProviderError,
 }
 
 impl EnvDetail {
@@ -65,9 +70,11 @@ impl EnvDetail {
             | EnvDetail::TimeoutInfra
             | EnvDetail::Flaky
             | EnvDetail::BaseBroken
+            | EnvDetail::BaseMoved
             | EnvDetail::ForgeError
             | EnvDetail::ImageError
-            | EnvDetail::EngineError => false,
+            | EnvDetail::EngineError
+            | EnvDetail::ProviderError => false,
         }
     }
 }
@@ -135,6 +142,12 @@ impl Outcome {
 pub struct Markers {
     pub log_bytes: u64,
     pub workspace_changed: Option<Time>,
+    /// Tokens and cost seen so far in this attempt. They never go down.
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    pub cost: Money,
+    /// The program has said what it cost.
+    pub cost_known: bool,
 }
 
 /// Granted, not yet reported running. There is no progress to measure.
@@ -197,7 +210,10 @@ pub struct NewAttempt {
     pub runner: RunnerId,
     pub account: Option<AccountId>,
     pub profile: Option<Profile>,
-    pub brief_version: u32,
+    /// The agent role of the step; none for any other kind of step.
+    pub role: Option<Role>,
+    /// The mark of the role's brief text; empty for a step with no agent.
+    pub brief: String,
     pub kernel_version: String,
     pub now: Time,
     pub lease_ttl: Span,
@@ -217,12 +233,29 @@ pub struct Attempt {
     pub no_progress_timeout: Span,
     pub account: Option<AccountId>,
     pub profile: Option<Profile>,
-    pub brief_version: u32,
+    pub role: Option<Role>,
+    pub brief: String,
     pub kernel_version: String,
+    /// When the lease was granted.
+    pub leased_at: Time,
     pub cost: Money,
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// False when an agent ran and nobody said what it cost: the figures read "at least".
+    pub cost_known: bool,
+    /// The agent's own report has been counted. A late report is taken only before this.
+    pub billed: bool,
+    /// The person restarted its ticket since: what it cost is not against the new ceiling.
+    #[serde(default)]
+    pub(crate) before_restart: bool,
     pub inputs_opened: Vec<String>,
+    pub inputs_offered: Vec<String>,
+    /// Its result was refused and handed back: the step is not counted as failed for it.
+    pub handed_back: bool,
+    /// Why its result was refused and handed back.
+    pub refused: Vec<String>,
+    /// What this attempt's failure found to fix.
+    pub findings: Vec<Finding>,
     pub log: Option<BlobHash>,
     pub result: Option<BlobHash>,
     /// Set when the kernel wants the runner to stop it and remove its container.
@@ -246,12 +279,21 @@ impl Attempt {
             no_progress_timeout: new.no_progress_timeout,
             account: new.account,
             profile: new.profile,
-            brief_version: new.brief_version,
+            role: new.role,
+            brief: new.brief,
             kernel_version: new.kernel_version,
+            leased_at: new.now,
             cost: Money::ZERO,
             tokens_in: 0,
             tokens_out: 0,
+            cost_known: true,
+            billed: false,
+            before_restart: false,
             inputs_opened: Vec::new(),
+            inputs_offered: Vec::new(),
+            handed_back: false,
+            refused: Vec::new(),
+            findings: Vec::new(),
             log: None,
             result: None,
             cancel: false,
@@ -262,6 +304,14 @@ impl Attempt {
         match self.state {
             AttemptState::Leased(_) | AttemptState::Running(_) => true,
             AttemptState::Finished(_) => false,
+        }
+    }
+
+    /// What the heartbeats have shown of a running attempt; nothing for any other.
+    pub(crate) fn seen(&self) -> Markers {
+        match self.state {
+            AttemptState::Running(r) => r.markers,
+            AttemptState::Leased(_) | AttemptState::Finished(_) => Markers::default(),
         }
     }
 
@@ -329,9 +379,19 @@ impl Attempt {
     pub(crate) fn observe(&mut self, markers: Markers, now: Time) -> Result<bool, AttemptError> {
         match &mut self.state {
             AttemptState::Running(r) => {
-                let changed = r.markers != markers;
+                let seen = r.markers;
+                let markers = Markers {
+                    tokens_in: markers.tokens_in.max(seen.tokens_in),
+                    tokens_out: markers.tokens_out.max(seen.tokens_out),
+                    cost: markers.cost.max(seen.cost),
+                    cost_known: markers.cost_known || seen.cost_known,
+                    ..markers
+                };
+                // Only output and workspace changes are progress; spend alone is not.
+                let changed = (markers.log_bytes, markers.workspace_changed)
+                    != (seen.log_bytes, seen.workspace_changed);
+                r.markers = markers;
                 if changed {
-                    r.markers = markers;
                     r.last_progress = now;
                 }
                 Ok(changed)
@@ -367,7 +427,8 @@ mod tests {
             runner: RunnerId::parse("builtin").unwrap(),
             account: None,
             profile: None,
-            brief_version: 1,
+            role: None,
+            brief: String::new(),
             kernel_version: "0.4.0".into(),
             now: Time::from_millis(1_000),
             lease_ttl: Span::from_secs(60),
@@ -409,7 +470,7 @@ mod tests {
         // New log output is progress.
         let moved = Markers {
             log_bytes: 10,
-            workspace_changed: None,
+            ..Markers::default()
         };
         assert_eq!(a.observe(moved, Time::from_millis(60_000)), Ok(true));
         assert_eq!(
@@ -423,10 +484,29 @@ mod tests {
         let mut a = attempt();
         a.start(Time::from_millis(2_000)).unwrap();
         let m = Markers {
-            log_bytes: 0,
             workspace_changed: Some(Time::from_millis(3_000)),
+            ..Markers::default()
         };
         assert_eq!(a.observe(m, Time::from_millis(3_500)), Ok(true));
+    }
+
+    #[test]
+    fn l30_spend_alone_is_not_progress() {
+        let mut a = attempt();
+        a.start(Time::from_millis(2_000)).unwrap();
+        let m = Markers {
+            tokens_out: 9,
+            cost: Money::from_micros(5),
+            cost_known: true,
+            ..Markers::default()
+        };
+        // The figures are kept, and the no-progress timer runs on.
+        assert_eq!(a.observe(m, Time::from_millis(3_500)), Ok(false));
+        assert_eq!(a.seen(), m);
+        let AttemptState::Running(r) = a.state else {
+            panic!("running");
+        };
+        assert_eq!(r.last_progress, Time::from_millis(2_000));
     }
 
     #[test]

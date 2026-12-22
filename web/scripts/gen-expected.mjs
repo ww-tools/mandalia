@@ -1,10 +1,11 @@
 // Writes themes/expected/<id>.css and <id>.json: the golden output a Rust compiler must match.
 // `--check` fails when a file differs from what src/theme/compile.ts produces now.
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'smol-toml';
 import { compilePack } from '../src/theme/compile.ts';
+import { listFiles, readText, readTextIfThere, someOf } from './read.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const check = process.argv.includes('--check');
@@ -12,7 +13,7 @@ const dir = join(root, 'themes');
 let stale = 0;
 const write = (file, text) => {
   if (check) {
-    if (!existsSync(file) || readFileSync(file, 'utf8') !== text) {
+    if (readTextIfThere(file) !== text) {
       console.error(`stale: ${file} (run: npm run gen)`);
       stale++;
     }
@@ -21,9 +22,10 @@ const write = (file, text) => {
     writeFileSync(file, text);
   }
 };
-for (const f of readdirSync(dir).filter((n) => n.endsWith('.toml')).sort()) {
+const packs = listFiles(dir, () => false).filter((n) => n.endsWith('.toml'));
+for (const f of someOf(packs, 'theme pack', dir)) {
   const id = f.replace(/\.toml$/, '');
-  const res = compilePack(parse(readFileSync(join(dir, f), 'utf8')));
+  const res = compilePack(parse(readText(join(dir, f))));
   if (!res.ok) {
     console.error(`${f} does not compile:`, JSON.stringify(res.problems));
     process.exit(1);

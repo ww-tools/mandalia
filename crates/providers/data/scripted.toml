@@ -1,0 +1,25 @@
+# The practice runtime. It is always there, signs in to nothing and calls no model.
+adapter = "scripted"
+kind = "runtime"
+checked = "2026-12-22"
+
+[[option]]
+id = "scripted.built_in"
+provider = "scripted"
+mode = "none"
+label = "Scripted test runtime"
+summary = "Always on. Calls no model and costs nothing. It is what the factory tests itself with."
+how_to = ""
+expiry = "none"
+
+[option.login]
+kind = "secret"
+fields = []
+
+[option.probe]
+kind = "none"
+says = "Nothing is sent anywhere."
+
+[option.revoke_hint]
+page = ""
+menu_path = "Nothing to revoke: it signs in to nothing."

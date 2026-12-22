@@ -5,13 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { ConfigField } from '../../api/types.ts';
 import { hasWord, levelOf } from '../../words/index.ts';
 import { routes } from './index.tsx';
-import { renderSettings } from './testkit.tsx';
-
-async function open(at: string, options: Parameters<typeof renderSettings>[1] = {}) {
-  const h = renderSettings(at, options);
-  await screen.findByRole('heading', { level: 2, name: /./ });
-  return h;
-}
+import { openSettings as open, renderSettings } from './testkit.tsx';
 
 const field = (key: string, section: ConfigField['section'], extra: Partial<ConfigField> = {}): ConfigField => ({
   key,
@@ -151,6 +145,18 @@ describe('saving (spec 11-app section 5, Saving)', () => {
     expect(kernel.calls.some((c) => c.method === 'POST' && c.path === '/restart')).toBe(true);
   });
 
+  it('U4 "Try again" after a failed restart restarts and takes the restart notice away', async () => {
+    const { user, kernel } = await open('/settings/workers');
+    await user.click(await screen.findByLabelText('Use the worker on this computer'));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Saved. Some changes need a restart to take effect.');
+    kernel.failNext('POST', '/restart', 'server_error', 500);
+    await user.click(within(screen.getByRole('region', { name: 'Restart to apply' })).getByRole('button', { name: 'Restart' }));
+    await user.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('mandalia restarted.')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Restart to apply' })).toBeNull();
+  });
+
   it('discards a draft without writing anything', async () => {
     const { user, kernel } = await open('/settings/workers');
     const input = await screen.findByLabelText('Workers at once');
@@ -159,6 +165,22 @@ describe('saving (spec 11-app section 5, Saving)', () => {
     await user.click(screen.getByRole('button', { name: 'Discard changes' }));
     expect(screen.getByLabelText('Workers at once')).toHaveValue('4');
     expect(kernel.calls.some((c) => c.method === 'PATCH')).toBe(false);
+  });
+
+  it('U6 offers Undo after Discard, which brings every change back until the next edit', async () => {
+    const { user } = await open('/settings/workers');
+    const input = await screen.findByLabelText('Workers at once');
+    await user.clear(input);
+    await user.type(input, '7');
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.getByText('Your changes were put away.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.getByLabelText('Workers at once')).toHaveValue('7');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+    await user.type(screen.getByLabelText('Workers at once'), '1');
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 });
 

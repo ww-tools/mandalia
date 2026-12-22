@@ -4,19 +4,17 @@ use crate::dispatch::{Answer, App, Call};
 use crate::error::ApiError;
 use crate::handlers::{newest_first, page};
 use crate::types::*;
-use crate::views::{self, effort, money, time};
+use crate::views::{self, money, time};
 use domain::command::Command;
 use domain::model::account::Reading;
-use domain::model::attempt::Attempt;
 use domain::model::event::{Actor as By, EventKind};
 use domain::model::infra::{Incident as Record, IncidentState};
-use domain::model::ticket::{Ticket, TicketKind, TicketState};
 use domain::names;
 use domain::state::State;
 use domain::time::Money as Micros;
-use domain::types::{IncidentId, ProjectId, Role, TicketId};
+use domain::types::{IncidentId, ProjectId, TicketId};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use store::FigureLine;
 
 const REPLAY_ROWS: usize = 500;
 
@@ -24,55 +22,31 @@ fn ratio(part: f64, whole: f64) -> f64 {
     if whole > 0.0 { part / whole } else { 0.0 }
 }
 
-fn built<'a>(state: &'a State, ticket: &'a Ticket) -> impl Iterator<Item = &'a Attempt> {
-    state.attempts().values().filter(move |a| {
-        a.ticket.as_ref() == Some(&ticket.id)
-            && state.step(&a.step).and_then(|s| s.agent_role()) == Some(Role::Implement)
-    })
+/// A share or an average, absent while there is nothing to divide by.
+fn per(part: u64, whole: u64) -> Option<f64> {
+    (whole > 0).then(|| part as f64 / whole as f64)
 }
 
-/// One line of numbers over finished changes.
-fn row(state: &State, key: String, changes: &[&Ticket]) -> MetricRow {
-    let count = changes.len() as f64;
-    let first = changes.iter().filter(|t| t.work_failures() == 0).count() as f64;
-    let attempts: usize = changes.iter().map(|t| built(state, t).count()).sum();
-    let cost = changes.iter().fold(Micros::ZERO, |sum, t| sum.plus(t.cost));
-    let each = i64::try_from(changes.len())
-        .ok()
-        .filter(|n| *n > 0)
-        .map_or(0, |n| cost.micros() / n);
+/// One line of the figures, as it is shown.
+pub(crate) fn row(line: &FigureLine) -> MetricRow {
+    let requests = i64::try_from(line.requests).ok().filter(|n| *n > 0);
     MetricRow {
-        key,
-        first_pass_rate: ratio(first, count),
-        attempts_per_change: ratio(attempts as f64, count),
-        cost_per_merge: money(Micros::from_micros(each)),
-        samples: changes.len() as u64,
+        key: line.key.clone(),
+        attempts: line.attempts,
+        work_failure_rate: per(line.work_failures, line.attempts),
+        first_pass_rate: per(line.first_pass, line.requests),
+        attempts_per_request: per(line.request_attempts, line.requests),
+        cost_per_request: requests
+            .map(|n| money(Micros::from_micros(line.request_cost.micros() / n))),
+        cost_at_least: !line.cost_known,
+        samples: line.requests,
     }
 }
 
 pub fn metrics(app: &App, _: &mut Call) -> Result<Answer, ApiError> {
+    let figures = app.engine.read_store(|s| s.figures())?;
     let state = app.state();
     let now = app.now();
-    let done: Vec<&Ticket> = state
-        .tickets()
-        .values()
-        .filter(|t| matches!(t.kind, TicketKind::Change) && t.state == TicketState::Done)
-        .collect();
-    let all = row(&state, "all".to_string(), &done);
-    let mut by_effort: BTreeMap<String, Vec<&Ticket>> = BTreeMap::new();
-    let mut by_brief: BTreeMap<String, Vec<&Ticket>> = BTreeMap::new();
-    for ticket in &done {
-        by_effort
-            .entry(effort(ticket.profile))
-            .or_default()
-            .push(ticket);
-        if let Some(last) = built(&state, ticket).last() {
-            by_brief
-                .entry(last.brief_version.to_string())
-                .or_default()
-                .push(ticket);
-        }
-    }
     let oldest = state
         .tickets()
         .values()
@@ -109,22 +83,29 @@ pub fn metrics(app: &App, _: &mut Call) -> Result<Answer, ApiError> {
             Reading::Money(_) | Reading::Unknown => Vec::new(),
         })
         .collect();
-    let rows = |groups: BTreeMap<String, Vec<&Ticket>>| {
-        groups
-            .into_iter()
-            .map(|(key, tickets)| row(&state, key, &tickets))
-            .collect()
-    };
+    let unused_after = u64::from(state.policy().unopened_after);
+    let inputs = figures
+        .inputs
+        .iter()
+        .map(|i| InputRow {
+            role: format!("{:?}", i.role).to_lowercase(),
+            name: i.name.clone(),
+            given: i.given,
+            opened: i.opened,
+            unused: i.opened == 0 && i.given >= unused_after,
+        })
+        .collect();
+    let rows = |lines: &[FigureLine]| lines.iter().map(row).collect();
     Answer::json(&Metrics {
-        first_pass_rate: all.first_pass_rate,
-        attempts_per_change: all.attempts_per_change,
-        cost_per_merge: all.cost_per_merge,
+        total: row(&figures.all),
         queue_age_seconds: u64::try_from(oldest).unwrap_or(0),
         flake_rate: ratio(state.flakes().len() as f64, finished as f64).min(1.0),
         self_work_share: ratio(own.micros() as f64, total.micros() as f64),
         usage_windows,
-        by_brief_version: rows(by_brief),
-        by_effort: rows(by_effort),
+        by_role: rows(&figures.by_role),
+        by_brief: rows(&figures.by_brief),
+        by_profile: rows(&figures.by_profile),
+        inputs,
     })
 }
 
@@ -251,4 +232,33 @@ pub fn replay(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
         ticket: ticket.map(|t| t.to_string()),
         steps,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_group_with_nothing_to_divide_by_has_no_rates_and_an_unknown_cost_says_at_least() {
+        let mut line = FigureLine {
+            key: "all".into(),
+            attempts: 0,
+            work_failures: 0,
+            requests: 0,
+            first_pass: 0,
+            request_attempts: 0,
+            request_cost: Micros::ZERO,
+            cost_known: true,
+        };
+        let empty = row(&line);
+        assert!(empty.work_failure_rate.is_none() && empty.first_pass_rate.is_none());
+        assert!(empty.attempts_per_request.is_none() && empty.cost_per_request.is_none());
+        assert!(!empty.cost_at_least);
+        line.requests = 2;
+        line.request_cost = Micros::from_micros(3_000_000);
+        line.cost_known = false;
+        let two = row(&line);
+        assert_eq!(two.cost_per_request.map(|m| m.amount), Some(1.5));
+        assert!(two.cost_at_least);
+    }
 }

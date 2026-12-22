@@ -1,8 +1,8 @@
 // Every main view at each of the four word sizes and each of the five typeface pairs, at the smallest supported window
 // (CONTRACT.md, "The smallest window": 800 by 600): nothing clipped, nothing overlapping, no control under 44 px, and
 // the page never scrolls sideways. These need a real layout engine, so they cannot run in the unit tests.
-import { expect, test } from '@playwright/test';
-import { fresh, layoutProblems, mainRoutes, open, SIZES, SMALLEST, TYPEFACES } from './kit.ts';
+import { expect } from '@playwright/test';
+import { fresh, layoutProblems, mainRoutes, open, SIZES, SMALLEST, test, TYPEFACES } from './kit.ts';
 import type { LayoutProblems } from './kit.ts';
 
 test.use({ viewport: SMALLEST });

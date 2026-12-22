@@ -2,8 +2,10 @@
 
 use crate::support::{As, Kit};
 use domain::command::Command;
+use domain::manifest::ManifestFound;
 use domain::names;
 use domain::time::Span;
+use domain::types::{CommitSha, ProjectId};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 
@@ -130,6 +132,19 @@ fn projects_are_added_and_read() {
     );
     refused(&kit.get("/api/v1/projects/nothing"), 404, "not_found");
     refused(&kit.get("/api/v1/projects/No%20Such"), 400, "bad_request");
+}
+
+#[test]
+fn what_the_settings_file_holds_that_is_not_understood_is_said_on_the_project() {
+    let kit = Kit::new();
+    let id = kit.project();
+    kit.submit(Command::ManifestRead {
+        project: ProjectId::parse(&id).unwrap(),
+        commit: CommitSha::parse(&"a".repeat(40)).unwrap(),
+        found: ManifestFound::parse(b"key = \"APP\"\nsurprise = 1\n"),
+    });
+    let one = kit.get(&format!("/api/v1/projects/{id}")).ok();
+    assert_eq!(one["warnings"], json!(["surprise: unknown key, ignored"]));
 }
 
 #[test]

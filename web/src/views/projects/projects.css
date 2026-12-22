@@ -9,12 +9,12 @@
 .projects__actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1rem; }
 .projects__section { margin-top: 2rem; }
 .projects__section h2 { margin-bottom: 0.25rem; }
+.projects__section > summary { min-height: var(--ui-control-h); display: flex; align-items: center; cursor: pointer; }
 .projects__help { color: var(--ui-ink-muted); margin-bottom: 0.75rem; }
 .projects__status { color: var(--ui-ink-muted); margin: 1rem 0; }
-.projects__use { display: flex; align-items: center; gap: 0.6rem; min-height: var(--ui-control-h); font-weight: 700; }
-.projects__use input { width: 1.25rem; height: 1.25rem; }
+.projects__check span { display: flex; align-items: center; min-height: var(--ui-control-h); font-weight: 700; }
 .projects__check { border-bottom: var(--ui-rule-width) solid var(--ui-rule); padding: 0.25rem 0 0.5rem; }
-.projects__check details { margin: 0.25rem 0 0.5rem 1.85rem; }
+.projects__check details { margin: 0.25rem 0 0.5rem; }
 .projects__check summary { min-height: var(--ui-control-h); display: flex; align-items: center; cursor: pointer; }
 .projects__pre { font-family: var(--ui-family-mono); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--ui-surface-panel); padding: 0.75rem; margin: 0.5rem 0; }
 .projects__cmd { font-family: var(--ui-family-mono); overflow-wrap: anywhere; }

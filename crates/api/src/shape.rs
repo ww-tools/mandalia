@@ -85,6 +85,23 @@ pub fn object(fields: Vec<(&str, bool, Value)>) -> Value {
     json!({ "type": "object", "additionalProperties": false, "properties": properties, "required": required })
 }
 
+/// The shape of a type from its fields, for both kinds below.
+macro_rules! by_fields {
+    ($name:ident { $($f:ident : $t:ty),* }) => {
+        impl $crate::shape::Shape for $name {
+            fn shape(defs: &mut $crate::shape::Defs) -> serde_json::Value {
+                defs.named(stringify!($name), |defs| {
+                    $crate::shape::object(vec![$((
+                        stringify!($f).trim_start_matches("r#"),
+                        <$t as $crate::shape::Shape>::OPTIONAL,
+                        <$t as $crate::shape::Shape>::shape(defs),
+                    )),*])
+                })
+            }
+        }
+    };
+}
+
 /// Answer types: written out as JSON.
 macro_rules! answer {
     ($($(#[$m:meta])* struct $name:ident { $($(#[$fm:meta])* $f:ident : $t:ty),* $(,)? })+) => {
@@ -92,17 +109,7 @@ macro_rules! answer {
             $(#[$m])*
             #[derive(serde::Serialize, Clone, Debug)]
             pub struct $name { $($(#[$fm])* pub $f: $t),* }
-            impl $crate::shape::Shape for $name {
-                fn shape(defs: &mut $crate::shape::Defs) -> serde_json::Value {
-                    defs.named(stringify!($name), |defs| {
-                        $crate::shape::object(vec![$((
-                            stringify!($f).trim_start_matches("r#"),
-                            <$t as $crate::shape::Shape>::OPTIONAL,
-                            <$t as $crate::shape::Shape>::shape(defs),
-                        )),*])
-                    })
-                }
-            }
+            $crate::shape::by_fields!($name { $($f: $t),* });
         )+
     };
 }
@@ -115,19 +122,9 @@ macro_rules! request {
             #[derive(serde::Deserialize, Clone, Debug)]
             #[serde(deny_unknown_fields)]
             pub struct $name { $($(#[$fm])* pub $f: $t),* }
-            impl $crate::shape::Shape for $name {
-                fn shape(defs: &mut $crate::shape::Defs) -> serde_json::Value {
-                    defs.named(stringify!($name), |defs| {
-                        $crate::shape::object(vec![$((
-                            stringify!($f).trim_start_matches("r#"),
-                            <$t as $crate::shape::Shape>::OPTIONAL,
-                            <$t as $crate::shape::Shape>::shape(defs),
-                        )),*])
-                    })
-                }
-            }
+            $crate::shape::by_fields!($name { $($f: $t),* });
         )+
     };
 }
 
-pub(crate) use {answer, request};
+pub(crate) use {answer, by_fields, request};

@@ -1,11 +1,14 @@
 // Add a project: four ways in, the folder a new project gets, the setup proposal in plain words, and every error.
 // enforces: U1 (no terminal: add the example project with buttons only), U2, U3 (plain words), U4 (each error has its button),
 // U5 (a question is buttons), A18 (the wizard says which folder a new project gets), spec 11-app 4.2
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { renderApp } from '../../test/render.tsx';
-import type { Harness } from '../../test/render.tsx';
+import type { AppHarness as Harness } from '../../test/render.tsx';
+import { handlerGroups } from '../../api/mock/handlers/registry.ts';
+import { route } from '../../api/mock/handlers/types.ts';
 import { routes } from './index.tsx';
+import { held } from '../../test/failing.ts';
 import { must } from './must.test-helper.ts';
 
 async function openWizard(scenario: 'default' | 'empty' | 'onboardFails' = 'default'): Promise<Harness> {
@@ -46,7 +49,7 @@ describe('a folder on this computer', () => {
     await chooseFolder(h, 'Your folder', 'code', 'blog');
     expect(await screen.findByRole('heading', { name: 'How this project will be checked' })).toBeInTheDocument();
     const results = screen.getByRole('list', { name: 'Results of each check' });
-    expect(within(results).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Tests: found, 212 pass.', 'Lint: found, passes.', 'No type check found.']);
+    expect(within(results).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Tests: It ran and passed.', 'Lint: It ran and passed.', 'No type check found.']);
     expect(screen.queryByText(/Nothing checks changes/)).not.toBeInTheDocument();
     await h.user.click(screen.getByRole('button', { name: 'Use this' }));
     expect(await screen.findByRole('heading', { name: 'The project is added.' })).toBeInTheDocument();
@@ -63,6 +66,40 @@ describe('a folder on this computer', () => {
     await h.user.click(screen.getByRole('button', { name: 'Use this' }));
     expect(await screen.findByRole('heading', { name: 'The project is added.' })).toBeInTheDocument();
     expect(h.kernel.state.projects.find((p) => p.id === 'empty-notes')?.has_checks).toBe(false);
+  });
+
+  it('lets the person change the proposed checks and saves them as a request', async () => {
+    const h = await openWizard();
+    await chooseFolder(h, 'Your folder', 'code', 'blog');
+    await h.user.click(await screen.findByRole('button', { name: 'Change the checks' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Change the checks' })).toBeInTheDocument();
+    const command = must(screen.getAllByLabelText('How it runs')[0], 'field');
+    await h.user.clear(command);
+    await h.user.type(command, 'npm run all');
+    await h.user.click(screen.getByRole('button', { name: 'Save these checks' }));
+    expect(await screen.findByRole('heading', { name: 'The project is added.' })).toBeInTheDocument();
+    const text = h.kernel.state.manifests.get('blog')?.text ?? '';
+    expect(text).toContain('id = "tests"\nstage = "full"\nrun = "npm run all"');
+    expect(h.kernel.calls.some((c) => c.path === '/projects/blog/onboard/accept')).toBe(false);
+  });
+
+  it('goes back from changing the checks, and says what happened when saving them fails', async () => {
+    const h = await openWizard();
+    await chooseFolder(h, 'Your folder', 'code', 'blog');
+    await h.user.click(await screen.findByRole('button', { name: 'Change the checks' }));
+    await h.user.click(screen.getByRole('button', { name: 'Back to what was found' }));
+    await h.user.click(screen.getByRole('button', { name: 'Change the checks' }));
+    h.kernel.failNext('POST', '/projects/blog/manifest', 'server_error', 500);
+    await h.user.click(screen.getByRole('button', { name: 'Save these checks' }));
+    expect(await screen.findByText('Something went wrong inside mandalia.')).toBeInTheDocument();
+  });
+
+  it('says in plain words that a check could not be tried and which set of tools is missing', async () => {
+    const h = await openWizard();
+    h.kernel.state.ext.set('scenario:onboardNoImage', true);
+    await chooseFolder(h, 'Your folder', 'code', 'blog');
+    expect(await screen.findByText('Tests: could not be tried. It could not be run on this computer.')).toBeInTheDocument();
+    expect(screen.getByText(/set of tools called node:24, which is not on this computer/)).toBeInTheDocument();
   });
 
   it('keeps the project when the person says not now', async () => {
@@ -221,7 +258,7 @@ describe('when the project cannot be read', () => {
     expect(screen.getByText('The project is added either way.')).toBeInTheDocument();
     h.kernel.state.ext.delete('scenario:onboardFails');
     await h.user.click(within(alert).getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText('Tests: found, 212 pass.')).toBeInTheDocument();
+    expect(await screen.findByText('Tests: It ran and passed.')).toBeInTheDocument();
   });
 
   it('says what happened when the project itself cannot be read for the proposal (broken folder)', async () => {
@@ -236,7 +273,7 @@ describe('when the project cannot be read', () => {
   it('says what happened when Use this fails, and offers to try again', async () => {
     const h = await openWizard();
     await chooseFolder(h, 'Your folder', 'code', 'blog');
-    await screen.findByText('Tests: found, 212 pass.');
+    await screen.findByText('Tests: It ran and passed.');
     h.kernel.failNext('POST', '/projects/blog/onboard/accept', 'server_error', 500);
     await h.user.click(screen.getByRole('button', { name: 'Use this' }));
     expect(await screen.findByText('Something went wrong inside mandalia.')).toBeInTheDocument();
@@ -247,7 +284,7 @@ describe('when the project cannot be read', () => {
   it('shows the commands only under Details', async () => {
     const h = await openWizard();
     await chooseFolder(h, 'Your folder', 'code', 'blog');
-    await screen.findByText('Tests: found, 212 pass.');
+    await screen.findByText('Tests: It ran and passed.');
     const details = screen.getByText('Details').closest('details');
     expect(details).not.toHaveAttribute('open');
     expect(details).toHaveTextContent('npm test');
@@ -287,4 +324,98 @@ describe('while the project is being read', () => {
     await h.user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('button', { name: 'Use this' })).toBeInTheDocument();
   }, 10000);
+});
+
+// Added by the review of this piece.
+describe('the proposal, at the edges', () => {
+  const atDocs = (): Harness => renderApp({ at: '/projects/add?project=docs', routes });
+
+  it('moves focus to the heading when the checks are opened for changing and again on the way back', async () => {
+    const h = atDocs();
+    await h.user.click(await screen.findByRole('button', { name: 'Change the checks' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Change the checks' })).toHaveFocus();
+    await h.user.click(screen.getByRole('button', { name: 'Back to what was found' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'How this project will be checked' })).toHaveFocus();
+  });
+
+  it('keeps the keyboard in the list after a check is removed', async () => {
+    const h = atDocs();
+    await h.user.click(await screen.findByRole('button', { name: 'Change the checks' }));
+    await h.user.click(screen.getByRole('button', { name: 'Add a check' }));
+    await h.user.click(screen.getByRole('button', { name: 'Remove New check' }));
+    expect(screen.getByRole('button', { name: 'Add a check' })).toHaveFocus();
+  });
+
+  it('can be left while the project is still being read, and says when pausing holds it', async () => {
+    const h = renderApp({ at: '/projects/add?project=docs', groups: [[route('POST /projects/{id}/onboard', () => ({ state: 'reading' as const, project: 'docs' })), route('GET /projects/{id}/onboard', () => ({ state: 'reading' as const, project: 'docs' }))], ...handlerGroups], routes });
+    await screen.findByText(/is reading the project/);
+    expect(screen.getByRole('button', { name: 'Do this later' })).toBeInTheDocument();
+    await h.user.click(screen.getByRole('button', { name: 'Pause all work' }));
+    expect(await screen.findByText(/the reading is waiting/)).toBeInTheDocument();
+  });
+});
+
+describe('a reload, a second window and a second press', () => {
+  const onboardPosts = (h: Harness): number => h.kernel.calls.filter((c) => c.method === 'POST' && c.path === '/projects/docs/onboard').length;
+
+  it('keeps the new project in the address, so a reload comes back to its proposal', async () => {
+    const h = await openWizard();
+    await chooseFolder(h, 'Your folder', 'code', 'blog');
+    await screen.findByRole('button', { name: 'Use this' });
+    expect(h.at()).toBe('/projects/add?project=blog');
+    await h.user.click(screen.getByRole('button', { name: 'Use this' }));
+    await screen.findByRole('heading', { name: 'The project is added.' });
+    expect(h.at()).toBe('/projects/add');
+  });
+
+  it('does not read the project again when a ready proposal is opened again', async () => {
+    const h = renderApp({ at: '/projects', routes });
+    await h.client.call('POST /projects/{id}/onboard', { params: { id: 'docs' } });
+    act(() => {
+      h.go('/projects/add?project=docs');
+    });
+    await screen.findByRole('button', { name: 'Use this' });
+    expect(onboardPosts(h)).toBe(1);
+  });
+
+  it('files the setup once, and leaves the button where the keyboard is', async () => {
+    const h = renderApp({ at: '/projects/add?project=docs', routes });
+    const use = await screen.findByRole('button', { name: 'Use this' });
+    const hold = held(h.client, 'POST /projects/{id}/onboard/accept');
+    await h.user.click(use);
+    await h.user.click(use);
+    expect(use).not.toBeDisabled();
+    expect(use).toHaveAttribute('aria-disabled', 'true');
+    act(() => {
+      hold.fail();
+    });
+    expect(await screen.findByText('Something went wrong inside mandalia.')).toBeInTheDocument();
+    expect(use).toHaveFocus();
+  });
+
+  it('leads to the projects when another window already used the proposal', async () => {
+    const h = renderApp({ at: '/projects/add?project=docs', routes });
+    await screen.findByRole('button', { name: 'Use this' });
+    await h.client.call('POST /projects/{id}/onboard/accept', { params: { id: 'docs' } });
+    await h.user.click(screen.getByRole('button', { name: 'Use this' }));
+    await h.user.click(await screen.findByRole('button', { name: 'Reload' }));
+    expect(h.at()).toBe('/projects');
+  });
+});
+
+describe('where the keyboard is on a new screen of the setup', () => {
+  it('goes to the heading of the proposal, and of the last page', async () => {
+    const h = await openWizard();
+    await chooseFolder(h, 'Your folder', 'code', 'blog');
+    await screen.findByRole('button', { name: 'Use this' });
+    // The page takes the keyboard in an effect, which may run after the button is already there to be found.
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    });
+    await h.user.click(screen.getByRole('button', { name: 'Use this' }));
+    const added = await screen.findByRole('heading', { name: 'The project is added.' });
+    await waitFor(() => {
+      expect(added).toHaveFocus();
+    });
+  });
 });

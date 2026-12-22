@@ -1,0 +1,9 @@
+{
+  "image": "node:22-bookworm",
+  "setup": ["npm ci"],
+  "checks": [
+    { "id": "lint", "stage": "fast", "run": "biome check .", "what": "The code follows its style rules", "kind": "lint" },
+    { "id": "tests", "stage": "full", "run": "npm test", "what": "The tests pass", "kind": "tests" }
+  ],
+  "notes": "I found no type check."
+}

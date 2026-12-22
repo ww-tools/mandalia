@@ -1,5 +1,6 @@
 // What the person chose for themself (personal.toml): look, name, formats. Applied to the page at once.
 // Before the kernel has a data root (setup), a change stays local: `update(patch, { persist: false })`.
+import { mergePersonal } from '../api/personal.ts';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useApi } from '../api/context.tsx';
@@ -16,17 +17,6 @@ export const DEFAULT_PERSONAL: Personal = {
   home: { landing: 'all-projects', activity_shown: true, hidden_views: [] },
   formats: { clock: 'system', week_starts: 'system', date: 'system', currency_sign: 'system' },
 };
-
-function mergePersonal(base: Personal, patch: PersonalPatch): Personal {
-  return {
-    you: { ...base.you, ...patch.you },
-    look: { ...base.look, ...patch.look },
-    notice: { ...base.notice, ...patch.notice },
-    activity: { ...base.activity, ...patch.activity },
-    home: { ...base.home, ...patch.home },
-    formats: { ...base.formats, ...patch.formats },
-  };
-}
 
 const CACHE_KEY = 'mandalia.look';
 
@@ -71,6 +61,16 @@ export function PreferencesProvider({ children, initial }: { children: ReactNode
   const [systemDark, setSystemDark] = useState(() => (typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)').matches : false));
   const latest = useRef(personal);
   latest.current = personal;
+  // What this page changed, in order. An answer from the kernel was true when it was asked for: what the person has
+  // changed since is put over it, so that a late answer never takes back what was typed or chosen in the meantime.
+  const changes = useRef<PersonalPatch[]>([]);
+  // One save at a time, in the order made, so that the kernel too ends on the newest value.
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+  const adopt = useCallback((answer: Personal, asked: number): Personal => {
+    const now = changes.current.slice(asked).reduce(mergePersonal, answer);
+    setPersonal(now);
+    return now;
+  }, []);
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
@@ -86,12 +86,12 @@ export function PreferencesProvider({ children, initial }: { children: ReactNode
 
   useEffect(() => {
     let live = true;
+    const asked = changes.current.length;
     api
       .call('GET /personal')
       .then((p) => {
         if (!live) return;
-        setPersonal(p);
-        writeCache(p.look);
+        writeCache(adopt(p, asked).look);
       })
       .catch(() => {
         // the kernel may not have a data root yet (setup): keep the local copy
@@ -102,7 +102,7 @@ export function PreferencesProvider({ children, initial }: { children: ReactNode
     return () => {
       live = false;
     };
-  }, [api]);
+  }, [api, adopt]);
 
   useEffect(() => {
     applyLook(document, personal.look, systemDark);
@@ -113,18 +113,20 @@ export function PreferencesProvider({ children, initial }: { children: ReactNode
       const next = mergePersonal(latest.current, patch);
       latest.current = next;
       setPersonal(next);
+      const asked = changes.current.push(patch);
       if (patch.look !== undefined) writeCache(next.look);
       if (options?.persist === false) return null;
+      const save = saving.current.then(() => api.call('PATCH /personal', { body: patch }));
+      saving.current = save.catch(() => undefined);
       try {
-        const saved = await api.call('PATCH /personal', { body: patch });
-        setPersonal(saved);
+        adopt(await save, asked);
         return null;
       } catch (e) {
         // The change stays on this page; the caller decides how to say it was not kept.
         return toApiError(e);
       }
     },
-    [api],
+    [api, adopt],
   );
 
   const value = useMemo(() => ({ personal, loaded, update }), [personal, loaded, update]);

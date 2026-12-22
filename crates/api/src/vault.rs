@@ -7,10 +7,11 @@ use crate::error::ApiError;
 use crate::logs::redact;
 use config::Config;
 use domain::time::Time;
+use providers::{AuthOption, Catalogue, Probe, RevokeHint};
 use serde::{Deserialize, Serialize};
-use setup::catalogue::{AuthOption, Catalogue, run_probe};
 use setup::host::Host;
 use setup::model::{OptionKind, ProbeOutcome, SecretValue, valid_secret_name};
+use setup::probe::run_probe;
 use setup::secrets::{SecretMeta, SecretStore};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -34,7 +35,7 @@ pub struct Credential {
     pub label: String,
     /// Absent when the settings name it and nothing is stored.
     pub fingerprint: Option<String>,
-    pub revoke_hint: Option<String>,
+    pub revoke_hint: Option<RevokeHint>,
     pub last_tested: Option<Tested>,
 }
 
@@ -89,6 +90,11 @@ impl Vault {
         }
     }
 
+    /// What can be signed in to, and how.
+    pub(crate) fn catalogue(&self) -> &Catalogue {
+        &self.catalogue
+    }
+
     fn locked(&self) -> MutexGuard<'_, ()> {
         self.lock.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -107,14 +113,13 @@ impl Vault {
         Ok(list.into_iter().map(|m| m.name).collect())
     }
 
-    /// The catalogue row a name belongs to: the one the account signs in with, else the first
+    /// The option a name belongs to: the one the account signs in with, else the first
     /// that stores a value of this name.
     fn option(&self, config: &Config, p: &Parts<'_>) -> Option<&AuthOption> {
         let rows = || {
             self.catalogue
-                .option
-                .iter()
-                .filter(|o| o.kind == p.kind && o.secret_name == p.part)
+                .options()
+                .filter(|o| o.kind == p.kind && o.secret_field().is_some_and(|f| f.name == p.part))
         };
         let account = config
             .runtime_account
@@ -123,10 +128,16 @@ impl Vault {
         account
             .and_then(|a| {
                 rows().find(|o| {
-                    o.adapter == a.runtime.as_str() && a.auth.is_some_and(|m| m.as_str() == o.mode)
+                    o.adapter == a.runtime.as_str()
+                        && a.auth.is_some_and(|m| m.as_str() == o.mode.as_str())
                 })
             })
             .or_else(|| rows().next())
+    }
+
+    /// The option a key of this name belongs to.
+    pub(crate) fn option_of(&self, config: &Config, name: &str) -> Option<&AuthOption> {
+        self.option(config, &parts(name)?)
     }
 
     fn tests(&self) -> BTreeMap<String, Tested> {
@@ -157,7 +168,10 @@ impl Vault {
             None => "other",
         };
         let label = match (option, &p) {
-            (Some(o), Some(p)) => format!("{} for {}", o.field_label, p.account),
+            (Some(o), Some(p)) => {
+                let field = o.secret_field().map_or("Key", |f| f.label.as_str());
+                format!("{field} for {}", p.account)
+            }
             _ => name.to_string(),
         };
         Credential {
@@ -202,20 +216,33 @@ impl Vault {
             .ok_or_else(no_such)
     }
 
-    /// Stores a value. No message here says anything about the value.
-    pub fn put(&self, config: &Config, name: &str, value: &[u8]) -> Result<(), ApiError> {
-        let invalid = |why: &str| ApiError::invalid(&[(name.to_string(), why.to_string())]);
+    /// The name and the value as they may be stored. No message says anything about the value.
+    fn readable<'a>(name: &'a str, value: &[u8]) -> Result<(Parts<'a>, SecretValue), ApiError> {
         let p = parts(name).ok_or_else(|| {
             ApiError::bad_request("The name of a key starts with runtime. or forge.")
         })?;
-        let text = std::str::from_utf8(value).map_err(|_| invalid("That is not text."))?;
-        if value.len() > VALUE_MAX || text.contains('\0') {
-            return Err(invalid("That is too long to be a key."));
+        Ok((p, key_value(name, value)?))
+    }
+
+    /// Asks the provider about a value that is not stored yet. A refused one, one without
+    /// access to a model and no connection are each an error of their own. `None`: there is
+    /// no way to try it here.
+    pub(crate) fn check(
+        &self,
+        config: &Config,
+        name: &str,
+        value: &[u8],
+    ) -> Result<Option<Proven>, ApiError> {
+        let (p, value) = Vault::readable(name, value)?;
+        match self.option(config, &p) {
+            Some(option) => try_value(option, &value),
+            None => Ok(None),
         }
-        let value = SecretValue::new(text.to_string());
-        if value.is_empty() {
-            return Err(invalid("Nothing was given."));
-        }
+    }
+
+    /// Stores a value.
+    pub fn put(&self, config: &Config, name: &str, value: &[u8]) -> Result<(), ApiError> {
+        let (p, value) = Vault::readable(name, value)?;
         let option = self.option(config, &p);
         let meta = SecretMeta {
             name: name.to_string(),
@@ -223,8 +250,10 @@ impl Vault {
             account: p.account.to_string(),
             option: option.map(|o| o.id.clone()).unwrap_or_default(),
             fingerprint: value.fingerprint(),
-            revoke_hint: option.map(|o| o.revoke_hint.clone()).unwrap_or_default(),
-            expiry: option.map(|o| o.expiry.clone()).unwrap_or_default(),
+            revoke_hint: option.map(|o| o.revoke_hint.sentence()).unwrap_or_default(),
+            expiry: option
+                .map(|o| o.expiry.sentence().to_string())
+                .unwrap_or_default(),
         };
         let _held = self.locked();
         let host = self.host();
@@ -237,6 +266,14 @@ impl Vault {
             self.save_tests(&tests)?;
         }
         Ok(())
+    }
+
+    /// A stored value, for a test of it.
+    pub(crate) fn read(&self, name: &str) -> Result<SecretValue, ApiError> {
+        let host = self.host();
+        SecretStore::at(&host, &self.root)
+            .read(name)
+            .map_err(|_| no_such())
     }
 
     pub fn remove(&self, name: &str) -> Result<(), ApiError> {
@@ -288,6 +325,11 @@ impl Vault {
                 "The provider refused this key. Check that it was copied whole and has not expired."
                     .to_string(),
             ),
+            ProbeOutcome::NoAccess { .. } => (
+                false,
+                "The provider knows this key, and does not allow it to do what is needed."
+                    .to_string(),
+            ),
             ProbeOutcome::Unreachable { .. } => (
                 false,
                 "The provider could not be reached, so the key could not be tested.".to_string(),
@@ -305,6 +347,84 @@ impl Vault {
     /// What the last test of each stored value found.
     pub(crate) fn last_tests(&self) -> BTreeMap<String, Tested> {
         self.tests()
+    }
+}
+
+/// A value that can be a key, or why it cannot, said against `shown`. It is refused here, so
+/// that a slip of the clipboard goes to no provider and is not taken for a lost connection.
+pub(crate) fn key_value(shown: &str, value: &[u8]) -> Result<SecretValue, ApiError> {
+    let invalid = |why: &str| ApiError::invalid(&[(shown.to_string(), why.to_string())]);
+    let text = std::str::from_utf8(value).map_err(|_| invalid("That is not text."))?;
+    if value.len() > VALUE_MAX {
+        return Err(invalid("That is too long to be a key."));
+    }
+    let value = SecretValue::new(text.to_string());
+    if value.is_empty() {
+        return Err(invalid("Nothing was given."));
+    }
+    if !value.expose().bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(invalid(
+            "That has a space, a line break or an unusual character in it, so it is not a key. Copy the key again, only the key.",
+        ));
+    }
+    Ok(value)
+}
+
+/// What a provider said of a credential it accepts.
+pub(crate) struct Proven {
+    pub identity: String,
+    pub models: Vec<String>,
+}
+
+/// How a refusal to store ends. A test of a stored value leaves it off.
+pub(crate) const NOT_STORED: &str = "Nothing was stored.";
+
+/// The one test of a value that may be stored, and the three plain ways it fails.
+pub(crate) fn try_value(
+    option: &AuthOption,
+    value: &SecretValue,
+) -> Result<Option<Proven>, ApiError> {
+    let no_access = || {
+        let (code, lacks) = match option.kind {
+            OptionKind::Runtime => ("no_model_access", "it may not use any model"),
+            OptionKind::Forge => ("key_refused", "it is not allowed to do what is needed"),
+        };
+        ApiError::new(
+            422,
+            code,
+            format!(
+                "The provider knows this key, and {lacks}. Check what the key and its \
+                 account are allowed to do. {NOT_STORED}"
+            ),
+        )
+    };
+    match run_probe(&option.probe, value) {
+        ProbeOutcome::Proven {
+            identity, reach, ..
+        } => {
+            let lists = matches!(&option.probe, Probe::Http { list_pointer, .. } if !list_pointer.is_empty());
+            if option.kind == OptionKind::Runtime && lists && reach.is_empty() {
+                return Err(no_access());
+            }
+            Ok(Some(Proven {
+                identity,
+                models: reach,
+            }))
+        }
+        ProbeOutcome::Unproven { .. } => Ok(None),
+        ProbeOutcome::Rejected { .. } => Err(ApiError::new(
+            422,
+            "key_refused",
+            "The provider refused this key. Check that it was copied whole and has not \
+             expired. Nothing was stored.",
+        )),
+        ProbeOutcome::NoAccess { .. } => Err(no_access()),
+        ProbeOutcome::Unreachable { .. } => Err(ApiError::new(
+            503,
+            "no_connection",
+            "The provider did not give a usable answer, so the key could not be tried. Check \
+             the internet connection and try again in a little while. Nothing was stored.",
+        )),
     }
 }
 

@@ -157,6 +157,16 @@ pub(crate) fn new_ticket(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sen
     ]))
 }
 
+pub(crate) fn new_draft(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+    let project = parsed.word("A project")?;
+    let text = parsed.word("What you want, in quotes,")?;
+    body(&json!({ "project": project, "text": text }))
+}
+
+pub(crate) fn revise_draft(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+    body(&json!({ "text": parsed.word("What you want, in quotes,")? }))
+}
+
 pub(crate) fn restart(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
     body(&given(vec![(
         "change",
@@ -250,7 +260,12 @@ pub(crate) fn secret_value(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<S
     })
 }
 
-pub(crate) fn setup_step(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sent, Failure> {
+/// A key or a sign-in code comes from standard input only, like every key.
+pub(crate) fn setup_step(
+    parsed: &mut Parsed,
+    kernel: &Kernel,
+    path: &str,
+) -> Result<Sent, Failure> {
     let action = parsed.word("What to do")?;
     let capacity = parsed
         .get("--capacity")
@@ -262,8 +277,41 @@ pub(crate) fn setup_step(parsed: &mut Parsed, _: &Kernel, _: &str) -> Result<Sen
     let source = parsed
         .get("--folder")
         .map(|folder| json!({ "kind": "folder", "path": folder }));
+    let option = parsed.get("--option").map(Value::from);
+    let account = parsed.get("--account").map(Value::from);
+    let accept = parsed.get("--accept-terms").map(|_| Value::from(true));
+    let field = parsed.get("--field").unwrap_or("api_key").to_string();
+    let mut mapping = None;
+    if action == "map_effort" {
+        let mut chosen = Map::new();
+        loop {
+            let effort = parsed.word("A size of work and a model")?;
+            chosen.insert(effort, parsed.word("A model")?.into());
+            if parsed.words.is_empty() {
+                break;
+            }
+        }
+        mapping = Some(Value::Object(chosen));
+    }
+    let (mut fields, mut code) = (None, None);
+    if action == "add_account" || action == "sign_in_code" {
+        let value = secret_value(parsed, kernel, path)?;
+        let value = String::from_utf8(value.body)
+            .map_err(|_| Failure::from("what was given is not text".to_string()))?;
+        if action == "add_account" {
+            fields = Some(Value::Object(Map::from_iter([(field, value.into())])));
+        } else {
+            code = Some(Value::from(value));
+        }
+    }
     body(&given(vec![
         ("action", Some(action.into())),
+        ("option", option),
+        ("account", account),
+        ("accept_terms", accept),
+        ("fields", fields),
+        ("code", code),
+        ("mapping", mapping),
         ("capacity", capacity.map(Value::from)),
         ("source", source),
     ]))

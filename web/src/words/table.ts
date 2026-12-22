@@ -1,6 +1,7 @@
 // The one table of every user-visible string. Each view owns one file here (its words); this file only merges.
 // A view agent adds keys in its own file and never edits another's. Keys start with the file's namespace.
 import { advancedWords } from './advanced.ts';
+import { aiWords } from './ai.ts';
 import { appWords } from './app.ts';
 import { errorWords } from './errors.ts';
 import { extensionsWords } from './extensions.ts';
@@ -26,6 +27,7 @@ export const wordFiles = [
   { file: 'settings.ts', prefix: 'settings.', words: settingsWords },
   { file: 'advanced.ts', prefix: 'advanced.', words: advancedWords },
   { file: 'setup.ts', prefix: 'setup.', words: setupWords },
+  { file: 'ai.ts', prefix: 'ai.', words: aiWords },
   { file: 'extensions.ts', prefix: 'extensions.', words: extensionsWords },
 ] as const;
 
@@ -41,5 +43,6 @@ export const table = {
   ...settingsWords,
   ...advancedWords,
   ...setupWords,
+  ...aiWords,
   ...extensionsWords,
 } as const;

@@ -58,8 +58,16 @@ fn apply_result(state: &mut State, kind: &EffectKind, result: &EffectResult, now
         EffectKind::ServiceStart {
             service, commit, ..
         } => super::services::start_result(state, service, commit.as_ref(), result, now),
+        EffectKind::ProgramInstall { name, .. } => {
+            let why = match result {
+                EffectResult::Failed(why) => Some(why.as_str()),
+                EffectResult::Merged | EffectResult::BaseMoved | EffectResult::Done => None,
+            };
+            super::programs::result(state, name, why)
+        }
         EffectKind::ForgeOpenChange { .. }
         | EffectKind::ForgeCloseChange { .. }
+        | EffectKind::KeepCommit { .. }
         | EffectKind::ForgePostStatus { .. }
         | EffectKind::ServiceStop { .. }
         | EffectKind::ModuleEvent { .. } => {}

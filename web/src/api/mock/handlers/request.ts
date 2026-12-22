@@ -6,7 +6,7 @@ import { role, ticketFromSeed } from '../seed.ts';
 import { iso, nextId } from '../state.ts';
 import { dropNeeds, record, refreshProjectCounts, summaryOf } from './home.ts';
 import { fail, route } from './types.ts';
-import type { HandlerGroup } from './types.ts';
+import type { Fail, HandlerGroup } from './types.ts';
 
 function addTicket(k: MockKernel, project: string, title: string, body: string, effort: TicketDetail['effort']): TicketDetail {
   const s = k.state;
@@ -19,12 +19,21 @@ function addTicket(k: MockKernel, project: string, title: string, body: string, 
   return t;
 }
 
+/** The kernel's two refusals of what was typed. */
+function unreadableWords(text: string): Fail | null {
+  if (text.trim() === '') return fail(422, 'validation_failed', 'Some values are not right.', [{ key: 'text', message: 'This is needed.' }]);
+  return text.length > 20000 ? fail(413, 'bad_request', 'That is bigger than what is accepted here.') : null;
+}
+
 export const request: HandlerGroup = [
   route('POST /drafts', (r, k) => {
     if (k.state.ext.get('scenario:intakeFails') === true) return fail(422, 'draft_failed', 'The Planner could not read that.');
     if (!k.state.projects.some((p) => p.id === r.body.project)) return fail(404, 'not_found', 'There is no such project.');
-    if (r.body.text.trim() === '') return fail(400, 'bad_request', 'Say what you want made.');
-    const d = plan(k.state, r.body.project, r.body.text);
+    const refused = unreadableWords(r.body.text);
+    if (refused !== null) return refused;
+    const planned = plan(k.state, r.body.project, r.body.text);
+    // one part of what was asked repeats an open request: it is left out and named
+    const d: Draft = k.state.ext.get('scenario:partDuplicate') === true && planned.state === 'ready' ? { ...planned, duplicate_of: { ticket: 'SITE-21', title: 'The old one' } } : planned;
     k.state.drafts.set(d.id, d);
     k.audit('draft.created', d.id, 'The Planner drafted a request.');
     return d;
@@ -33,6 +42,8 @@ export const request: HandlerGroup = [
   route('POST /drafts/{id}/revise', (r, k) => {
     const d = k.state.drafts.get(r.params['id'] ?? '');
     if (d === undefined) return fail(404, 'not_found', 'There is no such draft.');
+    const refused = unreadableWords(r.body.text);
+    if (refused !== null) return refused;
     const next: Draft = revise(k.state, d, r.body.text);
     k.state.drafts.set(next.id, next);
     return next;
@@ -40,13 +51,13 @@ export const request: HandlerGroup = [
   route('POST /drafts/{id}/start', (r, k) => {
     const d = k.state.drafts.get(r.params['id'] ?? '');
     if (d === undefined) return fail(404, 'not_found', 'There is no such draft.');
-    if (d.state !== 'ready' || d.requests.length === 0) return fail(409, d.state === 'ready' ? 'duplicate_request' : 'conflict', 'That draft cannot be started.');
+    if (d.state !== 'ready' || d.requests.length === 0) return fail(409, 'conflict', 'There is nothing to start yet.');
     const made = d.requests.map((q) => addTicket(k, d.project, q.title, q.summary, q.effort));
     k.state.drafts.delete(d.id);
-    return { tickets: made.map(summaryOf) };
+    return { tickets: made.map(summaryOf), duplicates: [] };
   }),
   route('DELETE /drafts/{id}', (r, k) => {
-    k.state.drafts.delete(r.params['id'] ?? '');
+    if (!k.state.drafts.delete(r.params['id'] ?? '')) return fail(404, 'not_found', 'There is no such draft.');
     return { removed: r.params['id'] ?? '' };
   }),
   route('POST /tickets', (r, k) => {

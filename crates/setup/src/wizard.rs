@@ -5,7 +5,6 @@
 //! cookie, checks the Host and Origin of every request, and never sends a
 //! secret back to the page.
 
-use crate::catalogue::{AuthOption, Note};
 use crate::folders;
 use crate::host::{Host, Lock, open_in_browser};
 use crate::manifest::Manifest;
@@ -15,6 +14,7 @@ use crate::steps::{
     CredentialRequest, Ctx, Tables, add_credential, install_dependency, remove_credential,
     run_step, save_state,
 };
+use providers::AuthOption;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -60,6 +60,13 @@ struct JobView {
     log: Vec<String>,
 }
 
+/// Something a page says this version does not offer.
+#[derive(Serialize)]
+struct Note<'a> {
+    kind: OptionKind,
+    text: &'a str,
+}
+
 #[derive(Serialize)]
 struct View<'a> {
     version: &'static str,
@@ -74,8 +81,8 @@ struct View<'a> {
     instance_dir: String,
     report_path: String,
     state: &'a State,
-    options: &'a [AuthOption],
-    notes: &'a [Note],
+    options: Vec<&'a AuthOption>,
+    notes: Vec<Note<'a>>,
     credentials: Vec<SecretMeta>,
     changes: Vec<String>,
     job: JobView,
@@ -227,8 +234,14 @@ impl Wizard {
             instance_dir: instance_dir.display().to_string(),
             report_path: host.report_path().display().to_string(),
             state: &state,
-            options: &self.tables.catalogue.option,
-            notes: &self.tables.catalogue.note,
+            options: self.tables.catalogue.options().collect(),
+            notes: self
+                .tables
+                .catalogue
+                .adapters
+                .iter()
+                .flat_map(|a| a.notes.iter().map(|text| Note { kind: a.kind, text }))
+                .collect(),
             credentials: SecretStore::at(&host, &instance_dir).list(),
             changes: Manifest::load(&host)
                 .map(|m| m.entries.iter().map(|e| e.describe()).collect())

@@ -1,13 +1,13 @@
 // Name, port, start at login, and the folders chosen earlier, named before anything is made (spec 10 section 3.3).
 // This step installs mandalia; live output follows it.
 import { useEffect } from 'react';
-import { Field, Meter } from '../../../ui/index.ts';
+import { Field, Meter, Tick } from '../../../ui/index.ts';
 import { useWords } from '../../../words/index.ts';
 import type { Controller } from '../controller.ts';
 import { useDraft } from '../drafts.ts';
 import { wholeNumberIn } from '../folderCheck.ts';
 import { pageState } from '../model.ts';
-import { CheckList, ProgressLog, Tick } from '../Parts.tsx';
+import { CheckList, ProgressLog } from '../Parts.tsx';
 import { PageLayout } from '../PageLayout.tsx';
 import type { Answers } from '../types.ts';
 

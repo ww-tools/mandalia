@@ -157,7 +157,7 @@ impl PipelineRef {
     }
     /// A project may not define a pipeline with a built-in name.
     pub(crate) fn is_reserved(text: &str) -> bool {
-        matches!(text, "change" | "task")
+        matches!(text, "change" | "task" | "probe" | "draft" | "onboard")
     }
 }
 impl TryFrom<String> for PipelineRef {
@@ -233,6 +233,12 @@ fn counter_value(digits: &str) -> Option<u64> {
     if plain { digits.parse().ok() } else { None }
 }
 
+counter_id!(
+    /// Work a person asked for that is not filed yet: `d-3`.
+    DraftId,
+    "d",
+    "draft id"
+);
 counter_id!(
     /// One execution of a pipeline: `r-12`.
     RunId,
@@ -517,6 +523,29 @@ pub enum Priority {
     P1,
     P2,
     P3,
+}
+
+/// Which effort a role runs at (spec 12 section 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effort {
+    /// The request's own.
+    Request,
+    Small,
+    Standard,
+    Large,
+    Reviewer,
+}
+
+impl Role {
+    pub fn effort(self) -> Effort {
+        match self {
+            Role::Implement | Role::Perform => Effort::Request,
+            Role::Intake | Role::Onboard => Effort::Standard,
+            Role::Review => Effort::Reviewer,
+            Role::Diagnose => Effort::Large,
+        }
+    }
 }
 
 /// How much effort a ticket's work gets.

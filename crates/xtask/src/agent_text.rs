@@ -19,7 +19,7 @@
 //! runtime adds, nor a file outside the places above that code reads into a
 //! prompt. A brief's text belongs in a file.
 
-use crate::{Check, read};
+use crate::{Check, look};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
@@ -46,32 +46,23 @@ struct Text {
     budget: Option<usize>,
 }
 
-/// Every file under `dir`, as paths from the root.
-fn walk(root: &Path, dir: &str, found: &mut Vec<String>) {
-    let Ok(entries) = fs::read_dir(root.join(dir)) else {
-        return;
+/// Every file of the tree, as paths from the root.
+fn walk(root: &Path) -> Result<Vec<String>, Vec<String>> {
+    let below = |path: &Path| {
+        let path = path.strip_prefix(root).unwrap_or(path);
+        path.to_string_lossy().replace('\\', "/")
     };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        let path = if dir.is_empty() {
-            name.clone()
-        } else {
-            format!("{dir}/{name}")
-        };
-        if entry.path().is_dir() {
-            // Worktrees are whole copies of a tree, each checked where it is.
-            if !NOT_OURS.contains(&name.as_str()) && path != ".claude/worktrees" {
-                walk(root, &path, found);
-            }
-        } else {
-            found.push(path);
-        }
-    }
+    let files = look::files_below(root, &|dir| {
+        // Worktrees are whole copies of a tree, each checked where it is.
+        !NOT_OURS.contains(&dir.name.as_str()) && below(&dir.path) != ".claude/worktrees"
+    })?;
+    let files = look::not_empty(files, root, "file")?;
+    Ok(files.iter().map(|file| below(file)).collect())
 }
 
 /// The text with one kind of line ending, so a size does not depend on the checkout.
 fn normalized(path: &Path) -> Result<String, Vec<String>> {
-    Ok(read(path)?.replace("\r\n", "\n"))
+    Ok(look::text(path)?.replace("\r\n", "\n"))
 }
 
 /// The numbers in the `budget: N bytes` lines that are written as comments.
@@ -100,10 +91,10 @@ fn marker(path: &str, text: &str) -> Result<Option<usize>, Vec<String>> {
 
 fn role_budget(root: &Path, role: &str) -> Result<Option<usize>, Vec<String>> {
     let path = root.join(format!("crates/agents/roles/{role}.toml"));
-    if !path.is_file() {
+    if !look::is_file(&path)? {
         return Ok(None);
     }
-    let table: toml::Table = read(&path)?
+    let table: toml::Table = look::text(&path)?
         .parse()
         .map_err(|e| vec![format!("{}: {e}", path.display())])?;
     Ok(table
@@ -210,8 +201,7 @@ fn manifest(path: &str) -> bool {
 }
 
 fn collect(root: &Path) -> Result<Vec<Text>, Vec<String>> {
-    let mut files = Vec::new();
-    walk(root, "", &mut files);
+    let mut files = walk(root)?;
     files.sort();
     let mut texts = Vec::new();
     for path in &files {
@@ -231,6 +221,7 @@ fn collect(root: &Path) -> Result<Vec<Text>, Vec<String>> {
             manifest_texts(root, path, &mut texts)?;
         }
     }
+    let mut texts = look::not_empty(texts, root, "agent-facing text")?;
     texts.sort_by(|a, b| (&a.path, &a.what).cmp(&(&b.path, &b.what)));
     Ok(texts)
 }
@@ -273,7 +264,7 @@ pub(crate) fn run(root: &Path, write: bool) -> Check {
     let path = root.join(INVENTORY);
     if write {
         fs::write(&path, &wanted).map_err(|e| vec![format!("{INVENTORY}: {e}")])?;
-    } else if normalized(&path).unwrap_or_default() != wanted {
+    } else if look::text_if_there(&path)?.map(|t| t.replace("\r\n", "\n")) != Some(wanted) {
         problems.push(format!(
             "{INVENTORY} is not what the tree holds; run `cargo run -p xtask -- agent-text --write`"
         ));

@@ -4,7 +4,8 @@
 use crate::dispatch::{Answer, App, Call};
 use crate::error::ApiError;
 use crate::handlers::{
-    care, config, git, insight, needs, ops, projects, secrets, setup, system, tickets, work, worker,
+    care, config, drafts, git, insight, needs, ops, projects, secrets, setup, system, tickets,
+    work, worker,
 };
 use crate::shape::{Defs, Shape};
 use crate::types::*;
@@ -271,6 +272,16 @@ pub const ROUTES: &[Route] = &[
         projects::one,
     ),
     route(
+        "DELETE",
+        "/api/v1/projects/{id}",
+        Window,
+        On("projects.stop"),
+        "Stops using a project; its folder is left alone.",
+        Removed::shape,
+        projects::remove,
+    )
+    .command(),
+    route(
         "GET",
         "/api/v1/folders",
         Window,
@@ -300,6 +311,88 @@ pub const ROUTES: &[Route] = &[
     )
     .takes(ManifestBody::shape)
     .up_to(SMALL * 4)
+    .command(),
+    route(
+        "GET",
+        "/api/v1/projects/{id}/onboard",
+        Window,
+        Shows("projects"),
+        "The proposal of how to check a project.",
+        OnboardView::shape,
+        drafts::onboard,
+    ),
+    route(
+        "POST",
+        "/api/v1/projects/{id}/onboard",
+        Window,
+        On("projects.onboard.ask_again"),
+        "Reads a project and proposes how to check it.",
+        OnboardView::shape,
+        drafts::start_onboard,
+    )
+    .command(),
+    route(
+        "POST",
+        "/api/v1/projects/{id}/onboard/accept",
+        Window,
+        On("projects.onboard.accept"),
+        "Files a request that saves the proposal.",
+        TicketSummary::shape,
+        drafts::accept_onboard,
+    )
+    .command(),
+    route(
+        "POST",
+        "/api/v1/drafts",
+        Window,
+        On("home.add_request"),
+        "Has requests written up from what was typed.",
+        DraftView::shape,
+        drafts::create,
+    )
+    .takes(CreateDraftBody::shape)
+    .up_to(SMALL * 4)
+    .command(),
+    route(
+        "GET",
+        "/api/v1/drafts/{id}",
+        Window,
+        Shows("home"),
+        "One draft, as far as it is.",
+        DraftView::shape,
+        drafts::one,
+    ),
+    route(
+        "POST",
+        "/api/v1/drafts/{id}/revise",
+        Window,
+        On("home.draft.change"),
+        "Writes a draft up again from changed words or an answer.",
+        DraftView::shape,
+        drafts::revise,
+    )
+    .takes(ReviseDraftBody::shape)
+    .up_to(SMALL * 4)
+    .command(),
+    route(
+        "POST",
+        "/api/v1/drafts/{id}/start",
+        Window,
+        On("home.draft.start"),
+        "Files the requests of a ready draft.",
+        StartDraftResponse::shape,
+        drafts::start,
+    )
+    .command(),
+    route(
+        "DELETE",
+        "/api/v1/drafts/{id}",
+        Window,
+        On("home.draft.cancel"),
+        "Throws a draft away.",
+        Removed::shape,
+        drafts::remove,
+    )
     .command(),
     route(
         "GET",
@@ -333,6 +426,15 @@ pub const ROUTES: &[Route] = &[
         "One request with its history.",
         TicketDetail::shape,
         tickets::one,
+    ),
+    route(
+        "GET",
+        "/api/v1/tickets/{id}/diff",
+        Window,
+        Shows("advanced.request"),
+        "What a request changed.",
+        TicketDiff::shape,
+        tickets::diff,
     ),
     route(
         "POST",
@@ -415,6 +517,15 @@ pub const ROUTES: &[Route] = &[
         "One run with its steps.",
         RunDetail::shape,
         work::run,
+    ),
+    route(
+        "GET",
+        "/api/v1/runs/{id}/artifacts",
+        Window,
+        Shows("advanced.runs"),
+        "The files a run produced.",
+        RunArtifacts::shape,
+        work::artifacts,
     ),
     route(
         "POST",
@@ -733,6 +844,15 @@ pub const ROUTES: &[Route] = &[
     .command(),
     route(
         "GET",
+        "/api/v1/catalogue",
+        Window,
+        Shows("setup"),
+        "The ways to sign in that this version offers.",
+        Catalogue::shape,
+        setup::catalogue,
+    ),
+    route(
+        "GET",
         "/api/v1/setup",
         Window,
         Shows("setup"),
@@ -789,6 +909,15 @@ pub const ROUTES: &[Route] = &[
         "Checks the installation.",
         DoctorReport::shape,
         care::doctor_report,
+    ),
+    route(
+        "GET",
+        "/api/v1/heartbeat",
+        Window,
+        Shows("advanced.system"),
+        "When the regular check last ran, and how long each part took.",
+        Heartbeat::shape,
+        care::heartbeat,
     ),
     route(
         "POST",

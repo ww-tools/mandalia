@@ -3,7 +3,8 @@
 //! question waits for its answer (spec 04 section 3).
 
 use super::tickets::{file_questions, park_ticket};
-use super::{budget, runs};
+use super::{budget, credentials, drafts, runs};
+use crate::command::ProbeSubject;
 use crate::command::Report;
 use crate::escalation::{backoff, backoff_exhausted};
 use crate::model::attempt::{BlockedDetail, EnvDetail};
@@ -47,30 +48,33 @@ pub(crate) fn environment(
         None => return,
     };
     let policy = state.policy().clone();
+    let exhausted = backoff_exhausted(in_a_row, &policy.backoff);
+    // A person waits for a draft or a reading: theirs ends rather than wait for ever.
+    let waited_for = state
+        .step(step_id)
+        .and_then(|s| state.run(&s.run))
+        .is_some_and(drafts::is_waited_for);
     if detail.skips_backoff()
         && let Some(account) = account_of(state, step_id, facts)
     {
-        state.usage_mut(&account).credential_ok = false;
-        let subject = WaitSubject::Account(account.clone());
-        state.clear_waits(&subject);
-        state.add_wait(
-            subject,
-            "the credential was rejected: waiting for a passing probe",
-            now.plus(policy.timeouts.incident_wait),
-            OnTimeout::Reprobe,
-        );
-        state.open_incident(
-            IncidentKind::Credential,
-            &format!("credential:{account}"),
-            &format!("the credential of account {account} was rejected"),
-            vec![format!("account/{account}")],
-            now,
-        );
-        return;
+        // A credential replaced while the attempt ran is not the one that was refused.
+        let subject = ProbeSubject::Account(account);
+        let started = facts.attempt.and_then(|a| state.attempt(&a));
+        let replaced = started.is_some_and(|a| {
+            state
+                .credentials_of(&subject)
+                .any(|c| c.set_at > a.leased_at)
+        });
+        if !replaced {
+            credentials::hold(state, &subject, now);
+        }
+        if !(waited_for && exhausted) {
+            return;
+        }
     }
     // No account to hold (a gate or command step): nothing to wait a probe on, so it
     // takes the ordinary backoff below instead of retrying at once for ever.
-    if backoff_exhausted(in_a_row, &policy.backoff) {
+    if exhausted {
         let ticket = state.step(step_id).and_then(|s| state.run_ticket(&s.run));
         let mut subjects = vec![format!("step/{step_id}")];
         subjects.extend(ticket.map(|t| format!("ticket/{t}")));
@@ -83,6 +87,10 @@ pub(crate) fn environment(
             subjects,
             now,
         );
+        if waited_for {
+            drafts::give_up(state, step_id, detail, now);
+            return;
+        }
         let deadline = now.plus(policy.timeouts.incident_wait);
         state.add_wait(
             WaitSubject::Step(*step_id),
@@ -110,7 +118,11 @@ pub(crate) fn budget_limit(state: &mut State, step_id: &StepId, facts: &Facts, n
             crate::command::AgentEnd::Finished
             | crate::command::AgentEnd::TimedOut { .. }
             | crate::command::AgentEnd::Crashed
-            | crate::command::AgentEnd::CredentialRejected => None,
+            | crate::command::AgentEnd::CredentialRejected
+            | crate::command::AgentEnd::OutOfRoom
+            | crate::command::AgentEnd::ProviderFailed
+            | crate::command::AgentEnd::LeakedSecret
+            | crate::command::AgentEnd::CutOff(_) => None,
         },
         Some(_) | None => None,
     };
@@ -139,6 +151,7 @@ pub(crate) fn blocked(
         runs::settle_run(state, &run, now);
         return;
     };
+    let mut answered = false;
     if detail == BlockedDetail::Question
         && let Some(Report::Agent(agent)) = &facts.report
     {
@@ -147,10 +160,10 @@ pub(crate) fn blocked(
             Some(AgentOutput::Perform(o)) => o.questions.clone(),
             Some(_) | None => Vec::new(),
         };
-        file_questions(state, &ticket, &questions, now);
+        answered = file_questions(state, &ticket, &questions, now);
     }
     let waiting = state.ticket(&ticket).is_some_and(|t| state.is_blocked(t));
-    if !waiting {
+    if !waiting && !answered {
         park_ticket(
             state,
             &ticket,

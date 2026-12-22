@@ -1,6 +1,6 @@
-# Diagnose {{request_id}}: {{title}}
+# Diagnose [[request]]{{request_id}}: [[/request]]{{title}}
 
-This request has failed {{failures}} times. Work out why and choose what happens next. The workspace is read-only.
+This request has failed {{failures}} times. Work out why and choose what happens next. The project is at /workspace, read-only.
 
 ## The request
 {{body}}
@@ -13,7 +13,7 @@ This request has failed {{failures}} times. Work out why and choose what happens
 
 ## Return
 Write /out/result.json with exactly one action:
-- { "action": "rewrite", "why", "body", "criteria" }: the request was wrong or unclear, and this version is right.
+- { "action": "rewrite", "why", "body", "criteria" }: the request was wrong or unclear, and this version is right. "effort" (small | standard | large) may be added.
 - { "action": "split", "why", "children": [...] }: it is too large. Each child is a request as the planner drafts one.
 - { "action": "environment", "what" }: the request is fine, and the project's setup or checks are broken.
 - { "action": "cancel", "why" }: it should not be done.

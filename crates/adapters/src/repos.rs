@@ -3,14 +3,16 @@
 //! repository's `HEAD` names.
 
 use crate::git::{self, Git, refused, safe_ref, unavailable};
+use domain::manifest::MANIFEST_MAX;
 use domain::types::{CommitSha, ProjectId, TicketId, TreeHash};
+use engine::RepoFile;
 use engine::{AdapterError, MainSeen};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The tree of a repository that has no commit yet.
-const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// Where a project comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +42,11 @@ pub struct Repos {
 
 pub(crate) fn ticket_branch(ticket: &TicketId) -> String {
     format!("t/{ticket}")
+}
+
+/// The name a kept commit goes by.
+pub(crate) fn kept_ref(commit: &CommitSha) -> String {
+    format!("refs/kept/{commit}")
 }
 
 pub(crate) fn candidate_ref(ticket: &TicketId) -> String {
@@ -276,6 +283,56 @@ impl Repos {
         self.git.bytes(&args, Vec::new())
     }
 
+    /// The content of one file at a commit; `None` when the commit has no such file.
+    pub fn file_at(&self, project: &ProjectId, commit: &CommitSha, path: &str) -> Option<Vec<u8>> {
+        let dir = self.git_dir(project).ok()?;
+        let name = format!("{commit}:{path}");
+        self.git
+            .bytes(&[&dir, "cat-file", "blob", &name], Vec::new())
+            .ok()
+    }
+
+    /// What a commit has at `path`, looked at part by part so that a link is never followed.
+    pub(crate) fn entry(
+        &self,
+        project: &ProjectId,
+        commit: &CommitSha,
+        path: &str,
+    ) -> Result<RepoFile, AdapterError> {
+        let parts: Vec<&str> = path.split('/').collect();
+        let mut walked = String::new();
+        for (at, part) in parts.iter().enumerate() {
+            walked.push_str(part);
+            let line = self.on(project, &["ls-tree", "-l", commit.as_str(), "--", &walked])?;
+            // "<mode> <type> <object> <size>\t<name>"
+            let mut words = line.split_whitespace();
+            let (Some(mode), Some(kind), Some(object), Some(size)) =
+                (words.next(), words.next(), words.next(), words.next())
+            else {
+                return Ok(RepoFile::Missing);
+            };
+            if mode == "120000" {
+                return Ok(RepoFile::Link);
+            }
+            let last = at + 1 == parts.len();
+            if last && kind == "blob" {
+                if size.parse::<u64>().map_or(true, |size| size > MANIFEST_MAX) {
+                    return Ok(RepoFile::TooLarge);
+                }
+                let dir = self.git_dir(project)?;
+                let content = self
+                    .git
+                    .bytes(&[&dir, "cat-file", "blob", object], Vec::new())?;
+                return Ok(RepoFile::File(content));
+            }
+            if last || kind != "tree" {
+                return Ok(RepoFile::Folder);
+            }
+            walked.push('/');
+        }
+        Ok(RepoFile::Missing)
+    }
+
     /// Removes lock files a killed kernel left behind. Call it once at start, before
     /// anything else uses the repositories.
     pub fn clear_stale_locks(&self) -> Result<(), AdapterError> {
@@ -471,6 +528,32 @@ mod tests {
         );
         assert!(matches!(got, Err(AdapterError::Unavailable(_))), "{got:?}");
         assert_eq!(fs::read_dir(temp.path().join("repos")).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_read_at_a_commit_and_a_link_folder_or_too_large_one_is_named() {
+        let temp = Temp::new();
+        let from = source(temp.path());
+        fs::create_dir_all(from.join("d/sub")).unwrap();
+        fs::write(from.join("d/sub/inner"), "x").unwrap();
+        fs::write(from.join("d/big"), vec![b'a'; MANIFEST_MAX as usize + 1]).unwrap();
+        fs::write(from.join("d/full"), vec![b'a'; MANIFEST_MAX as usize]).unwrap();
+        std::os::unix::fs::symlink("full", from.join("d/link")).unwrap();
+        std::os::unix::fs::symlink("d", from.join("way")).unwrap();
+        let head = commit(&from, "d/file", "content\n");
+        let repos = Repos::new(&temp.path().join("data"), Duration::from_secs(60));
+        repos.import(&project(), &Source::Folder(from)).unwrap();
+        let at = |path: &str| repos.entry(&project(), &head, path).unwrap();
+        assert_eq!(at("d/file"), RepoFile::File(b"content\n".to_vec()));
+        assert!(matches!(at("d/full"), RepoFile::File(_)));
+        assert_eq!(at("d/big"), RepoFile::TooLarge);
+        assert_eq!(at("d/link"), RepoFile::Link);
+        assert_eq!(at("way/file"), RepoFile::Link);
+        assert_eq!(at("d/sub"), RepoFile::Folder);
+        assert_eq!(at("d/file/under"), RepoFile::Folder);
+        assert_eq!(at("d/none"), RepoFile::Missing);
+        assert_eq!(at("none/file"), RepoFile::Missing);
     }
 
     #[test]

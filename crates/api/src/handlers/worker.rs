@@ -10,7 +10,7 @@ use crate::types::*;
 use domain::command::{Command, NewRunner, Reply, Report};
 use domain::model::attempt::Markers;
 use domain::model::infra::ExecMode;
-use domain::time::Time;
+use domain::time::{Money as Micros, Time};
 use domain::types::{AttemptId, BlobHash, RunnerId};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -39,7 +39,16 @@ fn own(call: &mut Call, named: &str) -> Result<RunnerId, ApiError> {
 }
 
 pub(crate) fn register(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
-    let body: RegisterBody = call.json()?;
+    // The version is judged even when the rest cannot be read: another one may send other fields.
+    let body = call.json::<RegisterBody>();
+    let version = match &body {
+        Ok(body) => Some(body.version.clone()),
+        Err(_) => call.json::<serde_json::Value>()?["version"]
+            .as_str()
+            .map(str::to_string),
+    };
+    same_version(version.as_deref())?;
+    let body = body?;
     let labels_fit =
         body.labels.len() <= 16 && body.labels.iter().all(|l| !l.is_empty() && l.len() <= 64);
     if !labels_fit || !(1..=64).contains(&body.capacity) || body.modes.len() > 2 {
@@ -78,6 +87,7 @@ pub(crate) fn register(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
             labels: body.labels,
             capacity: body.capacity,
             modes,
+            holds_credentials: body.holds_credentials,
         }),
     )?;
     app.auth
@@ -86,6 +96,28 @@ pub(crate) fn register(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
     Answer::json(&Registered {
         runner: runner.to_string(),
     })
+}
+
+/// Briefs come from the running release (R20), so a worker must be of the same one.
+fn same_version(theirs: Option<&str>) -> Result<(), ApiError> {
+    let ours = env!("CARGO_PKG_VERSION");
+    if theirs == Some(ours) {
+        return Ok(());
+    }
+    let shown: String = theirs
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+        .take(32)
+        .collect();
+    let said = if shown.is_empty() {
+        format!("This worker is a different version from the factory. Put version {ours} on it.")
+    } else {
+        format!(
+            "This worker is version {shown}, a different version from the factory, which is version {ours}. Put the same version on both."
+        )
+    };
+    Err(ApiError::conflict(said))
 }
 
 /// True when a claim made now would get work or be refused.
@@ -97,8 +129,10 @@ fn worth_asking(app: &App, command: &Command) -> bool {
         | Reply::Created(_)
         | Reply::Duplicate(_)
         | Reply::RunStarted(_)
+        | Reply::Drafted(_)
         | Reply::Imported { .. }
         | Reply::Cancellations(_)
+        | Reply::Late(_)
         | Reply::Refused(_) => true,
     }
 }
@@ -143,8 +177,10 @@ pub fn claim(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
         | Reply::Created(_)
         | Reply::Duplicate(_)
         | Reply::RunStarted(_)
+        | Reply::Drafted(_)
         | Reply::Imported { .. }
         | Reply::Cancellations(_)
+        | Reply::Late(_)
         | Reply::Refused(_) => Vec::new(),
     };
     for a in &assignments {
@@ -181,6 +217,10 @@ pub fn heartbeat(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
             let markers = Markers {
                 log_bytes: p.log_bytes,
                 workspace_changed: p.workspace_changed.map(Time::from_millis),
+                tokens_in: p.tokens_in,
+                tokens_out: p.tokens_out,
+                cost: Micros::from_micros(p.cost_micros),
+                cost_known: p.cost_known,
             };
             Ok((attempt_id(&p.attempt)?, markers))
         })
@@ -207,8 +247,10 @@ pub fn heartbeat(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
         | Reply::Created(_)
         | Reply::Duplicate(_)
         | Reply::RunStarted(_)
+        | Reply::Drafted(_)
         | Reply::Imported { .. }
         | Reply::Assignments(_)
+        | Reply::Late(_)
         | Reply::Refused(_) => Vec::new(),
     };
     let live = app.engine.read(|s| {
@@ -339,7 +381,7 @@ fn take_files(report: &mut Report, files: Vec<ReportFile>) -> Result<Vec<BlobHas
     let list = match report {
         Report::Agent(agent) => &mut agent.files,
         Report::Command { outputs, .. } => outputs,
-        Report::Verify(_) | Report::MergeCandidate(_) | Report::Infra(_) => {
+        Report::Verify(_) | Report::MergeCandidate(_) | Report::Infra(_) | Report::Probe(_) => {
             return if extra.is_empty() {
                 Ok(Vec::new())
             } else {
@@ -416,11 +458,12 @@ pub fn report(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
         },
     )?;
     let code = match reply {
-        Reply::Refused(refusal) => Some(refusal.code.as_str().to_string()),
+        Reply::Refused(refusal) | Reply::Late(refusal) => Some(refusal.code.as_str().to_string()),
         Reply::Done
         | Reply::Created(_)
         | Reply::Duplicate(_)
         | Reply::RunStarted(_)
+        | Reply::Drafted(_)
         | Reply::Imported { .. }
         | Reply::Assignments(_)
         | Reply::Cancellations(_) => None,

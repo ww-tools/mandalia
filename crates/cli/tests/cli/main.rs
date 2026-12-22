@@ -4,6 +4,7 @@
 
 mod attack;
 mod commands;
+mod relay;
 mod replay;
 mod serve;
 mod support;

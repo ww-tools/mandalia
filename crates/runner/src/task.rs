@@ -1,15 +1,19 @@
 //! One assignment from start to report.
 
+use crate::credential::{self, Redaction};
 use crate::deliver::{self, Outcome};
 use crate::protocol::Progress;
 use crate::sandbox::Halt;
-use crate::{Backoff, Shared, agent, checks, lock, note, pause, verify};
+use crate::{Backoff, Runtimes, Shared, agent, checks, lock, note, pause, probe, verify};
+use adapters::leak::Leak;
+use adapters::runtime::Seen;
+use adapters::workspace::NotHandedOver;
 use domain::command::{Assignment, CommandWork, Report, Work, WorkspaceSpec};
-use domain::types::{AttemptId, TicketId};
+use domain::types::{AccountId, AttemptId, TicketId};
 use engine::AdapterError;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const UNWANTED: u8 = 1;
@@ -32,6 +36,11 @@ pub(crate) struct Task {
     pub over: AtomicBool,
     /// The workspace of the step, once prepared.
     pub workspace: Mutex<Option<PathBuf>>,
+    /// The output folder of an agent step and its account: where what it has spent can be
+    /// seen, and whose program can read it.
+    pub output: Mutex<Option<(PathBuf, AccountId)>>,
+    /// What is taken out of this step's records: set before its container is made.
+    pub redaction: OnceLock<Redaction>,
 }
 
 impl Task {
@@ -46,6 +55,8 @@ impl Task {
             shipped: AtomicU64::new(0),
             over: AtomicBool::new(false),
             workspace: Mutex::new(None),
+            output: Mutex::new(None),
+            redaction: OnceLock::new(),
         }
     }
 
@@ -69,12 +80,18 @@ impl Task {
         self.stop.load(Ordering::SeqCst) != 0
     }
 
-    pub(crate) fn progress(&self) -> Progress {
+    pub(crate) fn progress(&self, runtimes: &Runtimes) -> Progress {
+        let seen = lock(&self.output)
+            .as_ref()
+            .map_or_else(Seen::default, |(folder, account)| {
+                runtimes.seen(account, folder)
+            });
         let changed = self.changed.load(Ordering::SeqCst);
         Progress {
             attempt: self.attempt,
             log_bytes: self.log_bytes.load(Ordering::SeqCst),
             workspace_changed: (changed > 0).then_some(changed),
+            seen,
         }
     }
 }
@@ -150,6 +167,15 @@ pub(crate) fn carry_out(shared: &Arc<Shared>, task: &Arc<Task>, assignment: &Ass
             .join("io")
             .join(task.attempt.to_string()),
     );
+    if let Err(e) = shared
+        .workspaces
+        .remove_look(&assignment.project, task.attempt)
+    {
+        note(&format!(
+            "a folder to read in was not removed: {e:?} {}",
+            task.about
+        ));
+    }
     let outcome = outcome.filter(|_| !task.stopped());
     let kept = outcome.map(|o| deliver::keep(task, &o));
     task.over.store(true, Ordering::SeqCst);
@@ -166,6 +192,11 @@ pub(crate) fn carry_out(shared: &Arc<Shared>, task: &Arc<Task>, assignment: &Ass
 /// Two steps of one request never touch its workspace at the same time.
 fn alone_on_ticket(job: &Job<'_>) -> Result<Outcome, Halt> {
     let Some(ticket) = &job.assignment.ticket else {
+        if let Some(remote) = &job.shared.remote {
+            remote
+                .sync(&job.assignment.project, None)
+                .map_err(Halt::adapter)?;
+        }
         return perform(job);
     };
     let key = format!("{}/{ticket}", job.assignment.project);
@@ -186,7 +217,7 @@ fn alone_on_ticket(job: &Job<'_>) -> Result<Outcome, Halt> {
     // A worker of its own starts each step from what the kernel holds now.
     if let Some(remote) = &job.shared.remote {
         asked_of_the_kernel(job, "the code waits", || {
-            remote.sync(&job.assignment.project, ticket)
+            remote.sync(&job.assignment.project, Some(ticket))
         })?;
     }
     perform(job)
@@ -209,11 +240,16 @@ fn remove_strays(job: &Job<'_>, ticket: &TicketId) -> Result<(), Halt> {
 }
 
 fn perform(job: &Job<'_>) -> Result<Outcome, Halt> {
+    // An agent step does this when it is given its own.
+    if !matches!(job.assignment.work, Work::Agent(_)) {
+        credential::hide_handed(job, None);
+    }
     match &job.assignment.work {
         Work::Agent(work) => agent::run(job, work),
         Work::Command(work) => command(job, work),
         Work::Verify(work) => verify::run(job, work),
         Work::MergeCandidate(work) => verify::merge(job, work),
+        Work::Probe(work) => probe::run(job, work),
     }
 }
 
@@ -247,8 +283,13 @@ fn command(job: &Job<'_>, work: &CommandWork) -> Result<Outcome, Halt> {
         env_of: &work.env,
     };
     let end = checks::run(job, step)?;
-    if work.workspace.is_some() {
-        hand_over(job)?;
+    if work.workspace.is_some()
+        && let Handed::Leaked(_) = hand_over(job)?
+    {
+        return Ok(Outcome::of(Report::Command {
+            exit_code: 1,
+            outputs: Vec::new(),
+        }));
     }
     let mut files = Vec::new();
     for name in &work.outputs {
@@ -273,17 +314,28 @@ fn command(job: &Job<'_>, work: &CommandWork) -> Result<Outcome, Halt> {
 
 /// The branch goes into the project's repository, and from a worker of its own on to the
 /// kernel's. Only when no container has the workspace.
-pub(crate) fn hand_over(job: &Job<'_>) -> Result<Option<domain::command::Head>, Halt> {
+pub(crate) fn hand_over(job: &Job<'_>) -> Result<Handed, Halt> {
     let (project, ticket) = (&job.assignment.project, job.ticket()?);
-    let head = job
-        .shared
-        .workspaces
-        .hand_over(project, ticket)
-        .map_err(Halt::adapter)?;
+    let head = match job.shared.workspaces.hand_over(project, ticket) {
+        Ok(head) => head,
+        Err(NotHandedOver::Leaked(leaks)) => {
+            let said: Vec<String> = leaks.iter().map(Leak::sentence).collect();
+            said.iter().for_each(|line| checks::say(job, line));
+            return Ok(Handed::Leaked(said));
+        }
+        Err(NotHandedOver::Failed(error)) => return Err(Halt::adapter(error)),
+    };
     if head.is_some() {
         send_branch(job, ticket)?;
     }
-    Ok(head)
+    Ok(Handed::Over(head))
+}
+
+/// What became of the branch.
+pub(crate) enum Handed {
+    Over(Option<domain::command::Head>),
+    /// It held a credential and nothing of it was kept: what was said of each place.
+    Leaked(Vec<String>),
 }
 
 /// Sends the branch from a worker of its own: the step's work is done and must not be lost
@@ -334,7 +386,7 @@ fn until_answered(
 /// A workspace spec that checks out one commit.
 pub(crate) fn at_commit(ticket: &TicketId, base: &domain::types::CommitSha) -> WorkspaceSpec {
     WorkspaceSpec {
-        branch: format!("t/{ticket}"),
+        branch: Some(format!("t/{ticket}")),
         base: base.clone(),
         checkout: Some(base.clone()),
         mode: domain::command::WorkspaceMode::ReadOnly,

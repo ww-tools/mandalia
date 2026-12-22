@@ -52,7 +52,7 @@ pub enum SpendGroup {
     Project,
     Account,
     Profile,
-    BriefVersion,
+    Brief,
     /// By calendar day (UTC), as `YYYY-MM-DD`.
     Day,
 }
@@ -63,6 +63,8 @@ pub struct SpendTotal {
     pub cost: Money,
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// False when an attempt in the group never said its cost: `cost` reads "at least".
+    pub cost_known: bool,
     pub attempts: u64,
 }
 
@@ -205,11 +207,11 @@ impl Store {
             SpendGroup::Project => "COALESCE(project, '')",
             SpendGroup::Account => "COALESCE(account, '')",
             SpendGroup::Profile => "COALESCE(profile, '')",
-            SpendGroup::BriefVersion => "COALESCE(CAST(brief_version AS TEXT), '')",
+            SpendGroup::Brief => "COALESCE(brief, '')",
             SpendGroup::Day => "CAST(at / 86400000 AS TEXT)",
         };
         let sql = format!(
-            "SELECT {key} AS k, sum(cost), sum(tokens_in), sum(tokens_out), count(*) FROM spend_log \
+            "SELECT {key} AS k, sum(cost), sum(tokens_in), sum(tokens_out), count(*), min(cost_known) FROM spend_log \
              WHERE at >= ?1 AND at < ?2 GROUP BY k ORDER BY sum(cost) DESC, k"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
@@ -220,11 +222,12 @@ impl Store {
                 r.get::<_, i64>(2)?,
                 r.get::<_, i64>(3)?,
                 r.get::<_, i64>(4)?,
+                r.get::<_, bool>(5)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (k, cost, tokens_in, tokens_out, attempts) = row?;
+            let (k, cost, tokens_in, tokens_out, attempts, cost_known) = row?;
             let key = if group == SpendGroup::Day {
                 day_name(k.parse::<i64>().unwrap_or(0))
             } else {
@@ -235,6 +238,7 @@ impl Store {
                 cost: Money::from_micros(cost),
                 tokens_in: u64::try_from(tokens_in).unwrap_or(0),
                 tokens_out: u64::try_from(tokens_out).unwrap_or(0),
+                cost_known,
                 attempts: u64::try_from(attempts).unwrap_or(0),
             });
         }

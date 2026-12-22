@@ -48,6 +48,93 @@
         ],
         "type": "object"
       },
+      "AccountStanding": {
+        "additionalProperties": false,
+        "properties": {
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "AccountState": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "models_checked": {
+            "type": "boolean"
+          },
+          "option": {
+            "type": "string"
+          },
+          "probe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProbeResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposed": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "standing": {
+            "$ref": "#/components/schemas/AccountStanding"
+          }
+        },
+        "required": [
+          "id",
+          "option",
+          "provider",
+          "mode",
+          "models_checked",
+          "standing"
+        ],
+        "type": "object"
+      },
       "ActivityDetail": {
         "additionalProperties": false,
         "properties": {
@@ -478,6 +565,90 @@
         ],
         "type": "object"
       },
+      "AuthOption": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter": {
+            "type": "string"
+          },
+          "expiry": {},
+          "id": {
+            "type": "string"
+          },
+          "login": {},
+          "mode": {
+            "type": "string"
+          },
+          "not_yet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "probe": {
+            "$ref": "#/components/schemas/ProbeDescription"
+          },
+          "program": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProgramView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "recommended": {
+            "type": "boolean"
+          },
+          "revoke_hint": {
+            "$ref": "#/components/schemas/RevokeHint"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "terms_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "terms_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "adapter",
+          "provider",
+          "mode",
+          "summary",
+          "recommended",
+          "login",
+          "probe",
+          "revoke_hint",
+          "expiry"
+        ],
+        "type": "object"
+      },
       "BackupRestore": {
         "additionalProperties": false,
         "properties": {
@@ -624,6 +795,102 @@
           "action",
           "label",
           "recommended"
+        ],
+        "type": "object"
+      },
+      "Catalogue": {
+        "additionalProperties": false,
+        "properties": {
+          "forge": {
+            "items": {
+              "$ref": "#/components/schemas/AuthOption"
+            },
+            "type": "array"
+          },
+          "runtime": {
+            "items": {
+              "$ref": "#/components/schemas/AuthOption"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "runtime",
+          "forge"
+        ],
+        "type": "object"
+      },
+      "CheckDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text"
+        ],
+        "type": "object"
+      },
+      "CheckResultView": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "ChoiceView": {
+        "additionalProperties": false,
+        "properties": {
+          "effect": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
         ],
         "type": "object"
       },
@@ -776,6 +1043,22 @@
           "needs_you",
           "workers_busy",
           "workers_total"
+        ],
+        "type": "object"
+      },
+      "CreateDraftBody": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "text"
         ],
         "type": "object"
       },
@@ -1031,6 +1314,34 @@
         ],
         "type": "object"
       },
+      "DiffFile": {
+        "additionalProperties": false,
+        "properties": {
+          "added": {
+            "type": "integer"
+          },
+          "cut": {
+            "type": "boolean"
+          },
+          "patch": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "added",
+          "removed",
+          "patch",
+          "cut"
+        ],
+        "type": "object"
+      },
       "DoctorCheck": {
         "additionalProperties": false,
         "properties": {
@@ -1090,7 +1401,40 @@
           "attempts": {
             "type": "integer"
           },
+          "attempts_per_request": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cost_at_least": {
+            "type": "boolean"
+          },
+          "cost_per_request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "first_pass_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "work_failure_rate": {
             "anyOf": [
               {
                 "type": "number"
@@ -1102,7 +1446,163 @@
           }
         },
         "required": [
-          "attempts"
+          "attempts",
+          "cost_at_least"
+        ],
+        "type": "object"
+      },
+      "DoneWhen": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/CheckDetail"
+          },
+          "sentence": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sentence",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "DraftQuestionView": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ChoiceView"
+            },
+            "type": "array"
+          },
+          "recommended": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "options",
+          "recommended"
+        ],
+        "type": "object"
+      },
+      "DraftRequestView": {
+        "additionalProperties": false,
+        "properties": {
+          "done_when": {
+            "items": {
+              "$ref": "#/components/schemas/DoneWhen"
+            },
+            "type": "array"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "order": {
+            "type": "integer"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "order",
+          "title",
+          "summary",
+          "done_when",
+          "effort"
+        ],
+        "type": "object"
+      },
+      "DraftView": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "duplicate_of": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RepeatedView"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DraftQuestionView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requests": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DraftRequestView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "text",
+          "created_at",
+          "state"
         ],
         "type": "object"
       },
@@ -1362,6 +1862,35 @@
         ],
         "type": "object"
       },
+      "Heartbeat": {
+        "additionalProperties": false,
+        "properties": {
+          "last_tick_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phases": {
+            "items": {
+              "$ref": "#/components/schemas/TickPhase"
+            },
+            "type": "array"
+          },
+          "tick_seconds": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tick_seconds",
+          "phases"
+        ],
+        "type": "object"
+      },
       "HeartbeatAnswer": {
         "additionalProperties": false,
         "properties": {
@@ -1614,6 +2143,34 @@
         ],
         "type": "object"
       },
+      "InputRow": {
+        "additionalProperties": false,
+        "properties": {
+          "given": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "opened": {
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "unused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "role",
+          "name",
+          "given",
+          "opened",
+          "unused"
+        ],
+        "type": "object"
+      },
       "Instance": {
         "additionalProperties": false,
         "properties": {
@@ -1813,27 +2370,63 @@
       "MetricRow": {
         "additionalProperties": false,
         "properties": {
-          "attempts_per_change": {
-            "type": "number"
+          "attempts": {
+            "type": "integer"
           },
-          "cost_per_merge": {
-            "$ref": "#/components/schemas/Money"
+          "attempts_per_request": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cost_at_least": {
+            "type": "boolean"
+          },
+          "cost_per_request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "first_pass_rate": {
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "key": {
             "type": "string"
           },
           "samples": {
             "type": "integer"
+          },
+          "work_failure_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "key",
-          "first_pass_rate",
-          "attempts_per_change",
-          "cost_per_merge",
+          "attempts",
+          "cost_at_least",
           "samples"
         ],
         "type": "object"
@@ -1841,35 +2434,41 @@
       "Metrics": {
         "additionalProperties": false,
         "properties": {
-          "attempts_per_change": {
-            "type": "number"
-          },
-          "by_brief_version": {
+          "by_brief": {
             "items": {
               "$ref": "#/components/schemas/MetricRow"
             },
             "type": "array"
           },
-          "by_effort": {
+          "by_profile": {
             "items": {
               "$ref": "#/components/schemas/MetricRow"
             },
             "type": "array"
           },
-          "cost_per_merge": {
-            "$ref": "#/components/schemas/Money"
-          },
-          "first_pass_rate": {
-            "type": "number"
+          "by_role": {
+            "items": {
+              "$ref": "#/components/schemas/MetricRow"
+            },
+            "type": "array"
           },
           "flake_rate": {
             "type": "number"
+          },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/InputRow"
+            },
+            "type": "array"
           },
           "queue_age_seconds": {
             "type": "integer"
           },
           "self_work_share": {
             "type": "number"
+          },
+          "total": {
+            "$ref": "#/components/schemas/MetricRow"
           },
           "usage_windows": {
             "items": {
@@ -1879,15 +2478,15 @@
           }
         },
         "required": [
-          "first_pass_rate",
-          "attempts_per_change",
-          "cost_per_merge",
+          "total",
           "queue_age_seconds",
           "flake_rate",
           "self_work_share",
           "usage_windows",
-          "by_brief_version",
-          "by_effort"
+          "by_role",
+          "by_brief",
+          "by_profile",
+          "inputs"
         ],
         "type": "object"
       },
@@ -1896,6 +2495,16 @@
         "properties": {
           "amount": {
             "type": "number"
+          },
+          "at_least": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "currency": {
             "type": "string"
@@ -2055,6 +2664,126 @@
         ],
         "type": "object"
       },
+      "OnboardCheckView": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/CheckResultView"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "result"
+        ],
+        "type": "object"
+      },
+      "OnboardView": {
+        "additionalProperties": false,
+        "properties": {
+          "checks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OnboardCheckView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nothing_checks": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "project"
+        ],
+        "type": "object"
+      },
       "ParityRow": {
         "additionalProperties": false,
         "properties": {
@@ -2161,6 +2890,62 @@
         "required": [],
         "type": "object"
       },
+      "ProbeDescription": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "description"
+        ],
+        "type": "object"
+      },
+      "ProbeResult": {
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "meter": {
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "models",
+          "meter",
+          "missing",
+          "message"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "additionalProperties": false,
         "properties": {
@@ -2177,13 +2962,115 @@
         ],
         "type": "object"
       },
+      "ProgramState": {
+        "additionalProperties": false,
+        "properties": {
+          "done_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "state"
+        ],
+        "type": "object"
+      },
+      "ProgramView": {
+        "additionalProperties": false,
+        "properties": {
+          "blocked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "terms_link": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "terms_link"
+        ],
+        "type": "object"
+      },
       "ProgressBody": {
         "additionalProperties": false,
         "properties": {
           "attempt": {
             "type": "string"
           },
+          "cost_known": {
+            "type": "boolean"
+          },
+          "cost_micros": {
+            "type": "integer"
+          },
           "log_bytes": {
+            "type": "integer"
+          },
+          "tokens_in": {
+            "type": "integer"
+          },
+          "tokens_out": {
             "type": "integer"
           },
           "workspace_changed": {
@@ -2199,7 +3086,11 @@
         },
         "required": [
           "attempt",
-          "log_bytes"
+          "log_bytes",
+          "tokens_in",
+          "tokens_out",
+          "cost_micros",
+          "cost_known"
         ],
         "type": "object"
       },
@@ -2235,6 +3126,12 @@
           },
           "source": {
             "$ref": "#/components/schemas/ProjectSourceView"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -2247,6 +3144,7 @@
           "default_branch",
           "onboarding",
           "has_checks",
+          "warnings",
           "counts"
         ],
         "type": "object"
@@ -2317,6 +3215,9 @@
           "capacity": {
             "type": "integer"
           },
+          "holds_credentials": {
+            "type": "boolean"
+          },
           "labels": {
             "items": {
               "type": "string"
@@ -2328,12 +3229,17 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "version": {
+            "type": "string"
           }
         },
         "required": [
           "labels",
           "capacity",
-          "modes"
+          "modes",
+          "version",
+          "holds_credentials"
         ],
         "type": "object"
       },
@@ -2370,6 +3276,22 @@
         },
         "required": [
           "effect"
+        ],
+        "type": "object"
+      },
+      "RepeatedView": {
+        "additionalProperties": false,
+        "properties": {
+          "ticket": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "title"
         ],
         "type": "object"
       },
@@ -2519,6 +3441,18 @@
         "required": [],
         "type": "object"
       },
+      "ReviseDraftBody": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "RevokeHint": {
         "additionalProperties": false,
         "properties": {
@@ -2547,6 +3481,9 @@
                 "type": "null"
               }
             ]
+          },
+          "brief": {
+            "type": "string"
           },
           "does": {
             "type": "string"
@@ -2597,6 +3534,7 @@
           "workspace",
           "network",
           "may",
+          "brief",
           "doing",
           "numbers"
         ],
@@ -2619,6 +3557,53 @@
           "brief_budget_bytes",
           "max_turns",
           "timeout_minutes"
+        ],
+        "type": "object"
+      },
+      "RunArtifact": {
+        "additionalProperties": false,
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer"
+          },
+          "step": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "name",
+          "hash",
+          "size_bytes"
+        ],
+        "type": "object"
+      },
+      "RunArtifacts": {
+        "additionalProperties": false,
+        "properties": {
+          "artifacts": {
+            "items": {
+              "$ref": "#/components/schemas/RunArtifact"
+            },
+            "type": "array"
+          },
+          "left_out": {
+            "type": "integer"
+          },
+          "run": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "artifacts",
+          "left_out"
         ],
         "type": "object"
       },
@@ -3031,40 +4016,12 @@
         ],
         "type": "object"
       },
-      "SetupAccount": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "mode": {
-            "type": "string"
-          },
-          "probe": {
-            "anyOf": [
-              {},
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "provider": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "provider",
-          "mode"
-        ],
-        "type": "object"
-      },
       "SetupState": {
         "additionalProperties": false,
         "properties": {
           "accounts": {
             "items": {
-              "$ref": "#/components/schemas/SetupAccount"
+              "$ref": "#/components/schemas/AccountState"
             },
             "type": "array"
           },
@@ -3081,8 +4038,20 @@
           "first_run": {
             "type": "boolean"
           },
+          "programs": {
+            "items": {
+              "$ref": "#/components/schemas/ProgramState"
+            },
+            "type": "array"
+          },
           "prove": {
             "$ref": "#/components/schemas/SetupStatus"
+          },
+          "sign_ins": {
+            "items": {
+              "$ref": "#/components/schemas/SignInState"
+            },
+            "type": "array"
           },
           "steps": {
             "items": {
@@ -3095,6 +4064,8 @@
           "first_run",
           "steps",
           "accounts",
+          "programs",
+          "sign_ins",
           "prove"
         ],
         "type": "object"
@@ -3164,6 +4135,16 @@
       "SetupStepBody": {
         "additionalProperties": false,
         "properties": {
+          "accept_terms": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "account": {
             "anyOf": [
               {
@@ -3181,6 +4162,16 @@
             "anyOf": [
               {
                 "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
               },
               {
                 "type": "null"
@@ -3246,6 +4237,46 @@
         },
         "required": [
           "action"
+        ],
+        "type": "object"
+      },
+      "SignInState": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "option": {
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "option",
+          "state"
         ],
         "type": "object"
       },
@@ -3320,6 +4351,28 @@
         },
         "required": [
           "spent"
+        ],
+        "type": "object"
+      },
+      "StartDraftResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "duplicates": {
+            "items": {
+              "$ref": "#/components/schemas/TicketSummary"
+            },
+            "type": "array"
+          },
+          "tickets": {
+            "items": {
+              "$ref": "#/components/schemas/TicketSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tickets",
+          "duplicates"
         ],
         "type": "object"
       },
@@ -3472,6 +4525,30 @@
           "attempt",
           "step",
           "run"
+        ],
+        "type": "object"
+      },
+      "TickPhase": {
+        "additionalProperties": false,
+        "properties": {
+          "last_at": {
+            "type": "string"
+          },
+          "last_ms": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "last_ms",
+          "state",
+          "last_at"
         ],
         "type": "object"
       },
@@ -3653,6 +4730,39 @@
           "undo",
           "needs_you",
           "deps"
+        ],
+        "type": "object"
+      },
+      "TicketDiff": {
+        "additionalProperties": false,
+        "properties": {
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DiffFile"
+            },
+            "type": "array"
+          },
+          "left_out": {
+            "type": "integer"
+          },
+          "ticket": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "files",
+          "left_out"
         ],
         "type": "object"
       },
@@ -4528,6 +5638,36 @@
         "x-role": "window"
       }
     },
+    "/api/v1/catalogue": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalogue"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "The ways to sign in that this version offers.",
+        "x-app-view": "setup",
+        "x-role": "window"
+      }
+    },
     "/api/v1/config": {
       "get": {
         "parameters": [],
@@ -4827,6 +5967,241 @@
         "x-role": "window"
       }
     },
+    "/api/v1/drafts": {
+      "post": {
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDraftBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftView"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "Has requests written up from what was typed.",
+        "x-app-control": "home.add_request",
+        "x-role": "window"
+      }
+    },
+    "/api/v1/drafts/{id}": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Removed"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "Throws a draft away.",
+        "x-app-control": "home.draft.cancel",
+        "x-role": "window"
+      },
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftView"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "One draft, as far as it is.",
+        "x-app-view": "home",
+        "x-role": "window"
+      }
+    },
+    "/api/v1/drafts/{id}/revise": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviseDraftBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftView"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "Writes a draft up again from changed words or an answer.",
+        "x-app-control": "home.draft.change",
+        "x-role": "window"
+      }
+    },
+    "/api/v1/drafts/{id}/start": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartDraftResponse"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "Files the requests of a ready draft.",
+        "x-app-control": "home.draft.start",
+        "x-role": "window"
+      }
+    },
     "/api/v1/folders": {
       "get": {
         "parameters": [
@@ -4863,6 +6238,36 @@
         },
         "summary": "The folders a person may choose from.",
         "x-app-view": "projects",
+        "x-role": "window"
+      }
+    },
+    "/api/v1/heartbeat": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Heartbeat"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "When the regular check last ran, and how long each part took.",
+        "x-app-view": "advanced.system",
         "x-role": "window"
       }
     },
@@ -5413,6 +6818,51 @@
       }
     },
     "/api/v1/projects/{id}": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Removed"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "Stops using a project; its folder is left alone.",
+        "x-app-control": "projects.stop",
+        "x-role": "window"
+      },
       "get": {
         "parameters": [
           {
@@ -5541,6 +6991,137 @@
         },
         "summary": "Files a request that saves how the project is checked.",
         "x-app-control": "projects.settings.save",
+        "x-role": "window"
+      }
+    },
+    "/api/v1/projects/{id}/onboard": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardView"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "The proposal of how to check a project.",
+        "x-app-view": "projects",
+        "x-role": "window"
+      },
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardView"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "Reads a project and proposes how to check it.",
+        "x-app-control": "projects.onboard.ask_again",
+        "x-role": "window"
+      }
+    },
+    "/api/v1/projects/{id}/onboard/accept": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketSummary"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "Files a request that saves the proposal.",
+        "x-app-control": "projects.onboard.accept",
         "x-role": "window"
       }
     },
@@ -5975,6 +7556,45 @@
           }
         },
         "summary": "One run with its steps.",
+        "x-app-view": "advanced.runs",
+        "x-role": "window"
+      }
+    },
+    "/api/v1/runs/{id}/artifacts": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunArtifacts"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "The files a run produced.",
         "x-app-view": "advanced.runs",
         "x-role": "window"
       }
@@ -6943,6 +8563,45 @@
         },
         "summary": "Cancels a request.",
         "x-app-control": "request.cancel",
+        "x-role": "window"
+      }
+    },
+    "/api/v1/tickets/{id}/diff": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketDiff"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Refused."
+          }
+        },
+        "summary": "What a request changed.",
+        "x-app-view": "advanced.request",
         "x-role": "window"
       }
     },

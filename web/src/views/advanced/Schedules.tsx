@@ -48,10 +48,12 @@ function ScheduleLine({ schedule, onChanged }: { schedule: ScheduleInfo; onChang
   const toggle = useAction((c, enable: boolean) => (enable ? c.call('POST /schedules/{id}/enable', { params: { id: schedule.id } }) : c.call('POST /schedules/{id}/disable', { params: { id: schedule.id } })));
   const now = useAction((c) => c.call('POST /schedules/{id}/run', { params: { id: schedule.id } }));
   const busy = useRef(false);
-  const flip = async (): Promise<void> => {
+  const wanted = useRef(false);
+  const flip = async (enable: boolean): Promise<void> => {
     if (busy.current) return;
     busy.current = true;
-    const done = await toggle.run(!schedule.enabled);
+    wanted.current = enable;
+    const done = await toggle.run(enable);
     busy.current = false;
     if (done !== null) onChanged();
   };
@@ -91,16 +93,16 @@ function ScheduleLine({ schedule, onChanged }: { schedule: ScheduleInfo; onChang
       <div className="adv__buttons">
         <Button
           variant={schedule.enabled ? 'second' : 'main'}
-          disabled={toggle.action.state === 'running'}
+          off={toggle.action.state === 'running'}
           onClick={() => {
-            void flip();
+            void flip(!schedule.enabled);
           }}
         >
           {schedule.enabled ? t('advanced.schedule.disable', { name: schedule.name }) : t('advanced.schedule.enable', { name: schedule.name })}
         </Button>
         <Button
           variant="second"
-          disabled={now.action.state === 'running'}
+          off={now.action.state === 'running'}
           onClick={() => {
             void fire();
           }}
@@ -113,8 +115,32 @@ function ScheduleLine({ schedule, onChanged }: { schedule: ScheduleInfo; onChang
           {t('advanced.schedule.started')} <Link to={`/advanced/runs/${encodeURIComponent(now.action.result.id)}`}>{now.action.result.id}</Link>
         </p>
       )}
-      {toggle.action.state === 'failed' && <Failure error={toggle.action.error} onRetry={toggle.reset} />}
-      {now.action.state === 'failed' && <Failure error={now.action.error} onRetry={now.reset} />}
+      {toggle.action.state === 'failed' && (
+        <Failure
+          error={toggle.action.error}
+          onRetry={() => {
+            void flip(wanted.current);
+          }}
+          onDismiss={toggle.reset}
+          onReload={() => {
+            toggle.reset();
+            onChanged();
+          }}
+        />
+      )}
+      {now.action.state === 'failed' && (
+        <Failure
+          error={now.action.error}
+          onRetry={() => {
+            void fire();
+          }}
+          onDismiss={now.reset}
+          onReload={() => {
+            now.reset();
+            onChanged();
+          }}
+        />
+      )}
     </Entry>
   );
 }

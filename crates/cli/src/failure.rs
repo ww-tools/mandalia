@@ -1,9 +1,11 @@
 //! How a command ends when it does not succeed. Exit codes: 0 done, 1 a check failed or the
-//! kernel said no, 2 the command was wrong or broke, 3 a restart is needed to finish setup.
+//! kernel said no, 2 the command was wrong or broke, 3 a restart or a sign-in is
+//! still needed to finish setup.
 
 pub(crate) const FAILED: u8 = 1;
 pub(crate) const BROKE: u8 = 2;
 pub(crate) const RESTART: u8 = 3;
+pub(crate) const SIGN_IN: u8 = 3;
 
 #[derive(Debug)]
 pub(crate) struct Failure {

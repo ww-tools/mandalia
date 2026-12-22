@@ -12,6 +12,7 @@
 //! command and test criteria, then the mechanical checks (new tests fail on the base,
 //! changed-line coverage). The plan stops at the first failing gate or criterion.
 
+use crate::command::Head;
 use crate::manifest::{Gate, Manifest};
 use crate::model::attempt::WorkDetail;
 use crate::output::Criterion;
@@ -57,6 +58,11 @@ pub struct VerifyFlags {
     pub new_tests_must_fail_on_base: bool,
     /// Changed-line coverage must reach this percent, when enabled.
     pub min_coverage: Option<u32>,
+    /// A repair of a broken base: a gate that fails on the head is its own to fix, so the
+    /// base is not asked.
+    pub repair: bool,
+    /// Where the coverage report is written, as the manifest names it.
+    pub lcov: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +101,8 @@ impl VerifyInput {
                 new_tests_must_fail_on_base: mechanical
                     && manifest.verify.new_tests_must_fail_on_base,
                 min_coverage: (mechanical && coverage.enabled).then_some(coverage.min_percent),
+                repair: false,
+                lcov: coverage.lcov.clone(),
             },
             known,
         }
@@ -128,6 +136,12 @@ pub enum MechanicalJob {
     NewTestsOnBase { tests: Vec<TestName> },
     /// Changed-line coverage from the gates' reports: `coverage_percent`.
     Coverage,
+    /// Run this gate on the base and say which of these tests it reports at all:
+    /// `found_tests`. A test that is not on the base is not flaky there.
+    TestsOnBase {
+        gate: Box<Gate>,
+        tests: Vec<TestName>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +159,7 @@ pub struct JobResult {
     pub failing_tests: Vec<TestName>,
     pub new_or_changed_tests: Vec<TestName>,
     pub coverage_percent: Option<u32>,
+    pub found_tests: Vec<TestName>,
     pub detail: String,
 }
 
@@ -162,6 +177,21 @@ pub struct GateFacts {
     pub rerun: Option<GateRun>,
     /// The gate on the base, when it failed twice.
     pub base: Option<GateRun>,
+    /// Which of the failing tests the base has, when the rerun passed.
+    pub on_base: Option<Vec<TestName>>,
+    /// It passes only because what failed is quarantined: true for this report, and never
+    /// reused for another.
+    pub excused: bool,
+}
+
+/// How a branch that was behind main was brought up to date before it was checked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BaseUpdate {
+    /// Main does not fit into the branch.
+    Conflict,
+    /// The branch holds main now; this is it.
+    Merged(Head),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,6 +228,7 @@ pub struct VerifyFacts {
     pub criteria: Vec<CriterionFacts>,
     pub new_tests: Option<NewTestsFacts>,
     pub coverage: Option<CoverageFacts>,
+    pub update: Option<BaseUpdate>,
 }
 
 impl VerifyFacts {
@@ -221,6 +252,7 @@ impl VerifyFacts {
                 run.pass = true;
                 run.failing_tests.clear();
                 gate.rerun = None;
+                gate.excused = true;
             }
         }
     }
@@ -323,6 +355,8 @@ impl VerifyPlan {
                         first,
                         rerun: None,
                         base: None,
+                        on_base: None,
+                        excused: false,
                     });
                     self.walk_gate(def, changed)
                 }
@@ -343,9 +377,20 @@ impl VerifyPlan {
             return Walk::Stop;
         }
         let Some(rerun) = facts.rerun else {
+            // A stored failure stood on a second run when it was stored.
+            if facts.first.reused {
+                self.facts.gates[at].rerun = Some(facts.first);
+                return self.walk_gate(def, changed);
+            }
             return job(Side::Head, true);
         };
-        if rerun.pass || facts.base.is_some() {
+        if rerun.pass && facts.on_base.is_none() && !facts.first.failing_tests.is_empty() {
+            return Walk::Run(Job::Mechanical(MechanicalJob::TestsOnBase {
+                gate: Box::new(def.gate.clone()),
+                tests: facts.first.failing_tests,
+            }));
+        }
+        if rerun.pass || facts.base.is_some() || self.input.flags.repair {
             return Walk::Stop;
         }
         match self.known(def, Side::Base) {
@@ -428,6 +473,11 @@ impl VerifyPlan {
                     min,
                 });
             }
+            Job::Mechanical(MechanicalJob::TestsOnBase { gate, .. }) => {
+                if let Some(g) = self.facts.gates.iter_mut().find(|g| g.gate == gate.id) {
+                    g.on_base = Some(result.found_tests);
+                }
+            }
             Job::Gate(gate_job) => self.record_gate(gate_job, result),
             Job::Criterion(c) => {
                 let at = match self.facts.criteria.iter().position(|f| f.index == c.index) {
@@ -468,6 +518,8 @@ impl VerifyPlan {
                     first: run,
                     rerun: None,
                     base: None,
+                    on_base: None,
+                    excused: false,
                 });
             }
             (Side::Head, true) => {
@@ -624,9 +676,17 @@ fn classify_gate(failed: &GateFacts, changed: &[TestName]) -> VerifyClass {
         return plain();
     };
     if rerun.pass {
+        // Only a test the base has can be flaky there; the rest is the change's own.
+        let mut tests = failed.first.failing_tests.clone();
+        if let Some(found) = &failed.on_base {
+            tests.retain(|t| found.contains(t));
+            if tests.is_empty() && !failed.first.failing_tests.is_empty() {
+                return plain();
+            }
+        }
         return VerifyClass::Flaky {
             gate: gate.clone(),
-            tests: failed.first.failing_tests.clone(),
+            tests,
         };
     }
     let Some(base) = &failed.base else {
@@ -688,6 +748,8 @@ mod tests {
             flags: VerifyFlags {
                 new_tests_must_fail_on_base: true,
                 min_coverage: None,
+                repair: false,
+                lcov: "coverage/lcov.info".to_string(),
             },
             known: vec![],
         }
@@ -817,9 +879,13 @@ mod tests {
                     pass()
                 }
             }
+            Job::Mechanical(MechanicalJob::TestsOnBase { tests, .. }) => JobResult {
+                found_tests: tests.clone(),
+                ..pass()
+            },
             _ => pass(),
         });
-        // The rerun passed, so the base was never run.
+        // The rerun passed, so the base was asked only which tests it has.
         assert!(
             !asked
                 .iter()
@@ -1000,6 +1066,8 @@ mod tests {
                     failing_tests: vec![test("edited::t")],
                     reused: false,
                 }),
+                on_base: None,
+                excused: false,
             }],
             ..VerifyFacts::default()
         };
@@ -1029,6 +1097,8 @@ mod tests {
                 first: run(&["a", "b"]),
                 rerun: Some(run(&["a", "b"])),
                 base: Some(run(&["a"])),
+                on_base: None,
+                excused: false,
             }],
             ..VerifyFacts::default()
         };
@@ -1061,6 +1131,7 @@ mod tests {
             Criterion::Test {
                 selector: "t::new".into(),
                 says: "s".into(),
+                fails_on: None,
             },
             Criterion::Judgement { text: "j".into() },
         ];
@@ -1239,5 +1310,65 @@ mod tests {
             serde_json::from_str::<VerifyClass>(&serde_json::to_string(&class).unwrap()).unwrap(),
             class
         );
+    }
+
+    #[test]
+    fn l17_a_stored_failure_is_not_run_again() {
+        let mut with = two_gates();
+        with.gates.retain(|g| g.gate.id.as_str() == "tests");
+        let config = with.gates[0].config.clone();
+        let stored = |on| KnownGate {
+            gate: GateId::parse("tests").unwrap(),
+            config: config.clone(),
+            on,
+            run: GateRun {
+                pass: false,
+                failing_tests: vec![test("old::t")],
+                reused: true,
+            },
+        };
+        with.known = vec![stored(Side::Head), stored(Side::Base)];
+        let (asked, facts) = drive(with, |job| match job {
+            Job::Mechanical(MechanicalJob::Diff) => diff(&[]),
+            _ => pass(),
+        });
+        assert!(asked.iter().filter_map(gate_job).next().is_none());
+        assert!(matches!(classify(&facts), VerifyClass::BaseBroken { .. }));
+    }
+
+    #[test]
+    fn l18_a_repair_never_asks_the_base() {
+        let mut repair = two_gates();
+        repair.flags.repair = true;
+        let (asked, facts) = drive(repair, |job| match job {
+            Job::Mechanical(MechanicalJob::Diff) => diff(&[]),
+            Job::Gate(g) if g.gate.id.as_str() == "tests" => fail(&["old::t"]),
+            _ => pass(),
+        });
+        assert!(
+            !asked
+                .iter()
+                .filter_map(gate_job)
+                .any(|(_, side, _)| side == Side::Base)
+        );
+        assert!(matches!(classify(&facts), VerifyClass::Work { .. }));
+    }
+
+    #[test]
+    fn l18_a_test_the_base_does_not_have_is_not_a_flake() {
+        let mut runs = 0;
+        let (_, facts) = drive(two_gates(), |job| match job {
+            Job::Mechanical(MechanicalJob::Diff) => diff(&[]),
+            Job::Gate(g) if g.gate.id.as_str() == "tests" => {
+                runs += 1;
+                if runs == 1 {
+                    fail(&["inline::fresh"])
+                } else {
+                    pass()
+                }
+            }
+            _ => pass(),
+        });
+        assert!(matches!(classify(&facts), VerifyClass::Work { .. }));
     }
 }

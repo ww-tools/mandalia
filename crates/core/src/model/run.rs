@@ -1,10 +1,11 @@
 //! Runs and steps (spec 04 section 2).
 
-use crate::manifest::Manifest;
+use crate::command::ProbeRow;
+use crate::manifest::{Env, Manifest};
 use crate::time::{Span, Time};
 use crate::types::{
-    AttemptId, BlobHash, GateStage, Network, PipelineRef, Profile, ProjectId, Role, RunId,
-    ScheduleId, StepId, StepName, TicketId,
+    AttemptId, BlobHash, CommitSha, GateStage, Network, PipelineRef, Profile, ProjectId, Role,
+    RunId, ScheduleId, StepId, StepName, TicketId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -72,6 +73,7 @@ pub enum Executor {
     Merge,
     Approval,
     Publish,
+    Probe,
 }
 
 /// What a step does, with the data its executor needs.
@@ -107,6 +109,13 @@ pub enum StepSpec {
     Publish {
         outputs: Vec<String>,
     },
+    /// Find out whether commands can run on the code at `at`. The answers are the step's
+    /// `probed`.
+    Probe {
+        at: CommitSha,
+        env: Env,
+        checks: Vec<String>,
+    },
 }
 
 impl StepSpec {
@@ -119,6 +128,7 @@ impl StepSpec {
             StepSpec::Merge => Executor::Merge,
             StepSpec::Approval { .. } => Executor::Approval,
             StepSpec::Publish { .. } => Executor::Publish,
+            StepSpec::Probe { .. } => Executor::Probe,
         }
     }
 }
@@ -150,6 +160,11 @@ pub struct Step {
     /// Why the last result of this step was refused. A refused result is handed back once
     /// (the step runs again with these reasons, not counted); a second one is `no_result`.
     pub handed_back: Vec<String>,
+    /// What a `probe` step found, one row for each of its commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub probed: Vec<ProbeRow>,
+    /// The refusal reasons of the step this one replaces, said again in its brief.
+    pub carried: Vec<String>,
 }
 
 impl Step {
@@ -166,7 +181,8 @@ impl Step {
             | StepSpec::Gates { .. }
             | StepSpec::Merge
             | StepSpec::Approval { .. }
-            | StepSpec::Publish { .. } => None,
+            | StepSpec::Publish { .. }
+            | StepSpec::Probe { .. } => None,
         }
     }
 }

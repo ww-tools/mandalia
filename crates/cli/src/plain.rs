@@ -16,6 +16,8 @@ pub(crate) enum Show {
     Values,
     /// What the settings mean, or the one that was named.
     Schema,
+    /// What a request changed: each file's patch, and how many files are not listed.
+    Diff,
 }
 
 fn words(name: &str) -> String {
@@ -47,6 +49,15 @@ fn record(value: &Value, indent: usize, lines: &mut Vec<String>) {
     };
     for (name, field) in fields {
         match field {
+            Value::Object(money) if money.get("at_least") == Some(&Value::Bool(true)) => {
+                let part = |key: &str| money.get(key).and_then(scalar).unwrap_or_default();
+                lines.push(format!(
+                    "{pad}{}: at least {} {}",
+                    words(name),
+                    part("amount"),
+                    part("currency")
+                ));
+            }
             Value::Object(_) => {
                 lines.push(format!("{pad}{}:", words(name)));
                 record(field, indent + 2, lines);
@@ -107,6 +118,25 @@ fn list(value: &Value, columns: &[&str]) -> Vec<String> {
         .collect();
     if let Some(next) = value["next"].as_str() {
         lines.push(format!("There is more: add --after {next}"));
+    }
+    lines
+}
+
+fn diff(value: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    for file in value["files"].as_array().into_iter().flatten() {
+        // Not a cell: the lines of a patch stay lines.
+        let path = cell(file, "path");
+        let patch = file["patch"].as_str().unwrap_or_default();
+        let (added, removed) = (cell(file, "added"), cell(file, "removed"));
+        lines.push(format!("{path}  +{added} -{removed}"));
+        lines.extend(patch.lines().map(str::to_string));
+    }
+    if lines.is_empty() {
+        lines.push("Nothing has changed yet.".to_string());
+    }
+    if let Some(n) = value["left_out"].as_u64().filter(|n| *n > 0) {
+        lines.push(format!("Files not shown: {n}"));
     }
     lines
 }
@@ -188,6 +218,7 @@ fn lines(show: Show, value: &Value, wanted: Option<&str>) -> Vec<String> {
     match show {
         Show::List(columns) => list(value, columns),
         Show::Status => status(value),
+        Show::Diff => diff(value),
         Show::Text(field) => vec![
             value[field]
                 .as_str()
@@ -247,6 +278,15 @@ mod tests {
     }
 
     #[test]
+    fn a_cost_that_is_not_all_known_reads_at_least() {
+        let money = json!({ "cost": { "amount": 1.5, "currency": "USD", "at_least": true } });
+        assert_eq!(
+            render(Show::Record, &money, None),
+            ["cost: at least 1.5 USD"]
+        );
+    }
+
+    #[test]
     fn text_from_elsewhere_cannot_steer_the_terminal() {
         let page = json!({ "items": [{ "title": "a\u{1b}]0;x\u{7}b\rc\u{9b}d" }] });
         assert_eq!(render(Show::List(&["title"]), &page, None), ["a]0;xbcd"]);
@@ -258,6 +298,18 @@ mod tests {
     fn text_from_elsewhere_cannot_reorder_what_is_read() {
         let value = json!({ "text": "a\u{202e}b\u{2066}c\u{200f}d\u{2069}" });
         assert_eq!(render(Show::Text("text"), &value, None), ["abcd"]);
+    }
+
+    #[test]
+    fn a_change_shows_each_file_and_says_what_is_not_shown() {
+        let value = json!({
+            "files": [{ "path": "a\u{1b}[2J", "added": 1, "removed": 0, "patch": "@@\n+x\u{1b}\n" }],
+            "left_out": 2,
+        });
+        assert_eq!(
+            render(Show::Diff, &value, None),
+            ["a[2J  +1 -0", "@@", "+x", "Files not shown: 2"]
+        );
     }
 
     #[test]

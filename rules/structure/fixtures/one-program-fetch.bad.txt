@@ -1,0 +1,3 @@
+fn install(client: &Client) {
+    client.fetch_file(&wanted, &to, &mut progress, &cancel);
+}

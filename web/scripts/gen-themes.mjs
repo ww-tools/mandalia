@@ -1,8 +1,9 @@
 // Writes the twelve built-in theme packs (web/themes/<set>-<day|lamplight>.toml) from the owner's
 // drawn tokens (web/themes/source/tokens.css). `--check` fails when a file differs.
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readText, readTextIfThere } from './read.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const check = process.argv.includes('--check');
@@ -16,7 +17,7 @@ export const SETS = [
   { id: 'linen-and-ink', code: 'linen', name: 'Linen and ink' },
 ];
 
-const css = readFileSync(join(root, 'themes/source/tokens.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const css = readText(join(root, 'themes/source/tokens.css')).replace(/\/\*[\s\S]*?\*\//g, '');
 const blocks = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
 function vars(sel) {
   const b = blocks.find((x) => x.sel === sel);
@@ -106,7 +107,7 @@ for (const set of SETS) {
     const { id, text } = pack(set, mode);
     const file = join(root, 'themes', `${id}.toml`);
     if (check) {
-      if (!existsSync(file) || readFileSync(file, 'utf8') !== text) {
+      if (readTextIfThere(file) !== text) {
         console.error(`stale: themes/${id}.toml (run: npm run gen)`);
         stale++;
       }

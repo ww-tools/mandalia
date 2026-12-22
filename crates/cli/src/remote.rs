@@ -52,7 +52,14 @@ pub(crate) fn run(
         let joint = if i == 0 { '?' } else { '&' };
         path.push_str(&format!("{joint}{name}={}", encode(value)));
     }
-    let reply = kernel.send(method, &path, sent.body)?;
+    let numbered = api::routes::ROUTES
+        .iter()
+        .any(|r| r.method == method && r.path == pattern && r.command);
+    let reply = if numbered {
+        kernel.command(method, &path, sent.body)?
+    } else {
+        kernel.send(method, &path, sent.body)?
+    };
     if json {
         raw(&reply.body);
         out("");

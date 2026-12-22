@@ -13,7 +13,7 @@ mod tests {
     use crate::invariants;
     use crate::manifest::Manifest;
     use crate::model::account::{Reading, UsageWindow};
-    use crate::model::attempt::{EnvDetail, Markers};
+    use crate::model::attempt::{EnvDetail, Markers, Outcome};
     use crate::model::run::{StepSpec, StepState};
     use crate::model::ticket::{TicketKind, TicketState};
     use crate::output::{
@@ -131,6 +131,8 @@ auto_deploy = true
         Restart(u8),
         Pause(bool),
         Probe(bool),
+        /// Store (true) or remove the scripted account's credential.
+        Credential(bool),
         Settle(u8),
         StartRun(u8),
         Approve {
@@ -144,6 +146,8 @@ auto_deploy = true
         },
         Schedule(bool),
         MainMoved(u8),
+        /// Ask for a draft (true) or for a project to be read.
+        Ask(bool),
     }
 
     fn op() -> impl Strategy<Value = Op> {
@@ -156,7 +160,7 @@ auto_deploy = true
             4 => (0_u8..2, 0_u8..6, 0_u8..4, 0_u8..8).prop_map(|(project, title, priority, kind)| Op::Create { project, title, priority, kind }),
             5 => (0_u8..2).prop_map(Op::Claim),
             3 => (0_u8..2, any::<bool>()).prop_map(|(runner, progress)| Op::Heartbeat { runner, progress }),
-            8 => (any::<u8>(), 0_u8..14, 0_u8..4, any::<bool>()).prop_map(|(pick, how, cost, twice)| Op::Report { pick, how, cost, twice }),
+            8 => (any::<u8>(), 0_u8..15, 0_u8..4, any::<bool>()).prop_map(|(pick, how, cost, twice)| Op::Report { pick, how, cost, twice }),
             1 => (any::<u8>(), 0_u8..2).prop_map(|(pick, runner)| Op::LateReport { pick, runner }),
             1 => any::<u8>().prop_map(Op::Cancel),
             1 => (0_u8..101, 0_u8..8).prop_map(|(percent, hours)| Op::Usage { percent, hours }),
@@ -168,6 +172,7 @@ auto_deploy = true
             1 => any::<u8>().prop_map(Op::Restart),
             1 => any::<bool>().prop_map(Op::Pause),
             1 => any::<bool>().prop_map(Op::Probe),
+            1 => any::<bool>().prop_map(Op::Credential),
             3 => any::<u8>().prop_map(Op::Settle),
             2 => any::<u8>().prop_map(Op::StartRun),
             2 => (any::<u8>(), any::<bool>()).prop_map(|(pick, yes)| Op::Approve { pick, yes }),
@@ -175,6 +180,28 @@ auto_deploy = true
             3 => (any::<bool>(), any::<bool>()).prop_map(|(healthy, new)| Op::Observe { healthy, new }),
             1 => any::<bool>().prop_map(Op::Schedule),
             1 => any::<u8>().prop_map(Op::MainMoved),
+        ]
+    }
+
+    /// The same, with drafts and project setups among the work, and reports often enough
+    /// that their steps fail outside as often as is allowed.
+    fn asking_op() -> impl Strategy<Value = Op> {
+        let report =
+            (any::<u8>(), prop_oneof![Just(12_u8), Just(14), 0_u8..15]).prop_map(|(pick, how)| {
+                Op::Report {
+                    pick,
+                    how,
+                    cost: 1,
+                    twice: false,
+                }
+            });
+        prop_oneof![
+            8 => op(),
+            1 => any::<bool>().prop_map(Op::Ask),
+            4 => report,
+            4 => (0_u8..2).prop_map(Op::Claim),
+            2 => Just(Op::Tick),
+            2 => (1_500_u32..3_600).prop_map(Op::Jump),
         ]
     }
 
@@ -226,7 +253,28 @@ auto_deploy = true
                 .filter(|v| self.only.is_none_or(|n| v.invariant == n))
                 .collect();
             assert!(broken.is_empty(), "invariants broke: {broken:?}");
+            self.nobody_waits_past_the_limit();
             reply
+        }
+
+        /// A step a person waits for is given up once it has failed outside the work as
+        /// often as is allowed: it is never left to be tried for ever.
+        fn nobody_waits_past_the_limit(&self) {
+            let state = &self.world.state;
+            let limit = state.policy().backoff.incident_after;
+            for step in state.steps().values().filter(|s| !s.state.is_terminal()) {
+                let run = state.run(&step.run);
+                if run.is_some_and(crate::apply::drafts::is_waited_for) {
+                    // Counted from the attempts: the step's own counter starts again.
+                    let outside = step
+                        .attempts
+                        .iter()
+                        .filter_map(|a| state.attempt(a)?.outcome())
+                        .filter(|o| matches!(o, Outcome::Environment(_)))
+                        .count();
+                    assert!(outside < limit as usize, "{step:?}");
+                }
+            }
         }
 
         fn pick<T: Clone>(items: &[T], n: u8) -> Option<T> {
@@ -291,6 +339,16 @@ auto_deploy = true
                     self.send(Command::Prune);
                 }
                 Op::Tick => {
+                    // As the engine does: whatever has not been looked at today is, and works.
+                    for due in self.world.state.probes_due(self.world.now) {
+                        if !self.world.state.is_refused(&due.subject) {
+                            self.send(Command::CredentialProbe {
+                                subject: due.subject,
+                                epoch: due.epoch,
+                                outcome: crate::command::ProbeOutcome::Passed,
+                            });
+                        }
+                    }
                     self.send(Command::Tick);
                 }
                 Op::Answer { pick, choice } => {
@@ -329,10 +387,44 @@ auto_deploy = true
                 Op::Observe { healthy, new } => self.observe(healthy, new),
                 Op::Schedule(enabled) => self.schedule(enabled),
                 Op::MainMoved(n) => self.main_moved(n),
+                Op::Ask(draft) => {
+                    // Work without code waits for it: the project has some from here on.
+                    self.main_moved(0);
+                    let project = self.projects[1].clone();
+                    self.send(if draft {
+                        let text = "say what it costs".to_string();
+                        Command::CreateDraft { project, text }
+                    } else {
+                        Command::StartOnboard { project }
+                    });
+                }
+                Op::Credential(set) => {
+                    let name = "runtime.scripted.api_key".to_string();
+                    self.send(if set {
+                        Command::CredentialSet(Box::new(crate::command::NewCredential {
+                            name,
+                            kind: "api_key".to_string(),
+                            subject: crate::command::ProbeSubject::Account(AccountId::scripted()),
+                            fingerprint: "c0ffee".to_string(),
+                            expires_at: None,
+                            revoke_hint: "the keys page".to_string(),
+                        }))
+                    } else {
+                        Command::CredentialRemoved { name }
+                    });
+                }
                 Op::Probe(ok) => {
+                    let subject = crate::command::ProbeSubject::Account(AccountId::scripted());
+                    let outcome = if ok {
+                        crate::command::ProbeOutcome::Passed
+                    } else {
+                        crate::command::ProbeOutcome::Rejected
+                    };
+                    let epoch = self.world.state.probe_epoch(&subject);
                     self.send(Command::CredentialProbe {
-                        subject: crate::command::ProbeSubject::Account(AccountId::scripted()),
-                        ok,
+                        subject,
+                        epoch,
+                        outcome,
                     });
                 }
             }
@@ -417,6 +509,7 @@ auto_deploy = true
                             Markers {
                                 log_bytes: n,
                                 workspace_changed: None,
+                                ..Markers::default()
                             },
                         )
                     })
@@ -451,12 +544,34 @@ auto_deploy = true
             let cost = Money::from_micros(i64::from(cost) * 250_000);
             let report = self.build_report(&a.work, how, cost);
             for _ in 0..if twice { 2 } else { 1 } {
-                self.send(Command::RunnerReport {
+                let reply = self.send(Command::RunnerReport {
                     runner: runner.clone(),
                     attempt: a.attempt,
                     report: Box::new(report.clone()),
                 });
+                if let (Reply::Done | Reply::Late(_), Report::Agent(agent)) = (&reply, &report) {
+                    // The row of a late one may be older than what is kept.
+                    let kept = self
+                        .world
+                        .state
+                        .spend()
+                        .iter()
+                        .any(|r| r.attempt == a.attempt);
+                    if kept || reply == Reply::Done {
+                        self.counted_once(a.attempt, agent.cost);
+                    }
+                }
             }
+        }
+
+        /// What an agent says it spent is in one row, however its step ended.
+        fn counted_once(&self, attempt: AttemptId, cost: Money) {
+            let spend = self.world.state.spend().iter();
+            let rows: Vec<Money> = spend
+                .filter(|row| row.attempt == attempt)
+                .map(|row| row.cost)
+                .collect();
+            assert_eq!(rows, vec![cost], "{attempt}");
         }
 
         /// A report of one of the outcome classes, in the shape the assigned work calls for.
@@ -472,8 +587,11 @@ auto_deploy = true
                     tokens_in: 1,
                     tokens_out: 1,
                     inputs_opened: Vec::new(),
+                    inputs_offered: Vec::new(),
+                    notes_cut: false,
                     files: Vec::new(),
                     usage: Vec::new(),
+                    cost_known: true,
                 }))
             };
             match (work, how) {
@@ -488,6 +606,7 @@ auto_deploy = true
                 (Work::Agent(_), 9) => agent(AgentEnd::TimedOut { no_progress: true }),
                 (Work::Agent(_), 10) => agent(AgentEnd::Finished),
                 (Work::Agent(_), 11) => blocked(cost),
+                (Work::Agent(_), 14) => agent(AgentEnd::CutOff(EnvDetail::EngineError)),
                 (Work::Command(_), _) => Report::Command {
                     exit_code: 1,
                     outputs: Vec::new(),
@@ -524,7 +643,7 @@ auto_deploy = true
                         )),
                     })
                 }
-                (Work::MergeCandidate(_), _) => ok,
+                (Work::MergeCandidate(_) | Work::Probe(_), _) => ok,
                 (Work::Agent(a), 13) => self.agent_verdict(a.role, ok),
                 (Work::Agent(_), _) => ok,
             }
@@ -552,6 +671,7 @@ auto_deploy = true
                         why: "unclear".into(),
                         body: "clearer".into(),
                         criteria: command_criterion(),
+                        effort: None,
                     },
                     1 => DiagnoseOutput::Split {
                         why: "two pieces".into(),
@@ -577,6 +697,7 @@ auto_deploy = true
                             options: vec!["a".into(), "b".into()],
                             recommended: 0,
                             reversible: true,
+                            effects: Vec::new(),
                         },
                     },
                 }),
@@ -661,6 +782,7 @@ auto_deploy = true
             options: vec!["left".into(), "right".into()],
             recommended: 0,
             reversible: true,
+            effects: Vec::new(),
         };
         Report::Agent(Box::new(AgentReport {
             end: AgentEnd::Finished,
@@ -678,8 +800,11 @@ auto_deploy = true
             tokens_in: 1,
             tokens_out: 1,
             inputs_opened: Vec::new(),
+            inputs_offered: Vec::new(),
+            notes_cut: false,
             files: Vec::new(),
             usage: Vec::new(),
+            cost_known: true,
         }))
     }
 
@@ -722,6 +847,11 @@ auto_deploy = true
         #[test]
         fn inv10_self_work_stays_within_its_share_by_at_most_one_attempt(ops in prop::collection::vec(op(), 1..90)) {
             play(ops, Some(10));
+        }
+
+        #[test]
+        fn l03_nobody_waits_past_the_limit_for_a_draft_or_a_reading(ops in prop::collection::vec(asking_op(), 1..200)) {
+            play(ops, None);
         }
 
         #[test]
@@ -850,7 +980,7 @@ auto_deploy = true
             mut refused,
         ) = (0, 0, 0, 0, 0, 0, 0);
         let mut workflows = [0_usize; 6];
-        for _ in 0..3000 {
+        for _ in 0..6000 {
             let ops = strategy.new_tree(&mut runner).unwrap().current();
             let mut p = Play::new(None);
             for op in ops {

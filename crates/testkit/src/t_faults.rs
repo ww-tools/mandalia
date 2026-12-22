@@ -5,11 +5,13 @@
 
 use crate::chaos::Chaos;
 use crate::world::World;
+use domain::model::draft::{DraftState, OnboardState};
+use domain::model::infra::IncidentState;
 use std::ops::Range;
 
 /// One run: `steps` steps of faults over three projects, then the faults stop and the work
 /// has to come to rest.
-fn run(seed: u64, steps: u32) {
+fn run(seed: u64, steps: u32) -> Asked {
     let mut world = World::new(seed);
     let a = world.gated_project("alpha", "ALP");
     let b = world.gated_project("beta", "BET");
@@ -19,21 +21,70 @@ fn run(seed: u64, steps: u32) {
         world.ticket(&b, &format!("beta {n}"));
         world.ticket(&c, &format!("gamma {n}"));
     }
-    let mut chaos = Chaos::new(50, 6);
+    let mut chaos = Chaos::new(50, 12);
     for _ in 0..steps {
         world.chaos(&mut chaos);
     }
     world.heal();
     // The slow fakes of the last steps have finished by now.
     std::thread::sleep(std::time::Duration::from_millis(450));
+    // A person answers what is still asked; a report that could not be saved may ask more.
+    for _ in 0..20 {
+        world.round();
+        world.answer_one();
+    }
     world.converge(400);
+    // The code host answers again: what was said about its silence has ended.
+    world.round();
+    let still_open = world.read(|s| {
+        let open = s.incidents().values();
+        let open = open.filter(|i| i.state == IncidentState::Open);
+        open.map(|i| i.fingerprint.clone())
+            .filter(|f| f.starts_with("outage:") || f.starts_with("main-refused:"))
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        still_open.is_empty(),
+        "{}",
+        world.context(&format!("incidents left open: {still_open:?}"))
+    );
+    let unsettled = world.read(|s| {
+        let drafting = s.drafts().values();
+        let reading = s.onboardings().values();
+        let drafting = drafting.filter(|d| matches!(d.state, DraftState::Drafting { .. }));
+        let reading = reading.filter(|o| matches!(o.state, OnboardState::Reading { .. }));
+        drafting.count() + reading.count()
+    });
+    assert_eq!(
+        unsettled,
+        0,
+        "{}",
+        world.context("a person is still waiting")
+    );
+    Asked {
+        drafts: world.events(vec!["draft.started".to_string()]).len(),
+        setups: world
+            .events(vec!["project.onboard_accepted".to_string()])
+            .len(),
+    }
+}
+
+/// What the faults did not stop a person from getting done.
+struct Asked {
+    drafts: usize,
+    setups: usize,
 }
 
 #[test]
 fn invariants_hold_through_faults_for_a_few_seeds() {
+    let (mut drafts, mut setups) = (0, 0);
     for seed in 1..=4 {
-        run(seed, 120);
+        let asked = run(seed, 120);
+        drafts += asked.drafts;
+        setups += asked.setups;
     }
+    assert!(drafts > 0, "no draft was started under faults");
+    assert!(setups > 0, "no setup was accepted under faults");
 }
 
 /// How many steps each seed of the long soak plays.

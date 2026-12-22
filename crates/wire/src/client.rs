@@ -13,10 +13,10 @@ use tokio::runtime::{Builder, Runtime};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
-struct Inner {
-    rt: Runtime,
-    dialer: Dialer,
-    limits: ClientLimits,
+pub(crate) struct Inner {
+    pub(crate) rt: Runtime,
+    pub(crate) dialer: Dialer,
+    pub(crate) limits: ClientLimits,
 }
 
 /// A client. Cheap to clone; clones share one small runtime. Secure connections check the
@@ -24,7 +24,7 @@ struct Inner {
 /// switch the check off.
 #[derive(Clone)]
 pub struct Client {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
 impl std::fmt::Debug for Client {

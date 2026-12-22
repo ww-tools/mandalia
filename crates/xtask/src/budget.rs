@@ -2,11 +2,12 @@
 //! lines, decision points, public items and the longest function, measured and
 //! held to `budget.toml`. `--update` rewrites the file from the tree.
 
-use crate::{Check, production_code, read, rust_files};
-use std::collections::BTreeMap;
+use crate::source::{production_code, test_files};
+use crate::{Check, look, rust_files};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Measure {
@@ -67,10 +68,13 @@ pub(crate) fn measure_text(text: &str) -> Measure {
     m
 }
 
-fn measure_crate(dir: &Path) -> Result<Measure, Vec<String>> {
+fn measure_crate(dir: &Path, tests: &BTreeSet<PathBuf>) -> Result<Measure, Vec<String>> {
     let mut total = Measure::default();
-    for file in rust_files(&dir.join("src")) {
-        let one = measure_text(&read(&file)?);
+    for file in rust_files(&dir.join("src"))? {
+        if tests.contains(&file) {
+            continue;
+        }
+        let one = measure_text(&look::text(&file)?);
         total.lines += one.lines;
         total.branches += one.branches;
         total.public += one.public;
@@ -82,19 +86,20 @@ fn measure_crate(dir: &Path) -> Result<Measure, Vec<String>> {
 pub(crate) fn measure_all(root: &Path) -> Result<BTreeMap<String, Measure>, Vec<String>> {
     let mut all = BTreeMap::new();
     let crates = root.join("crates");
-    let mut dirs: Vec<_> = fs::read_dir(&crates)
-        .map_err(|e| vec![format!("{}: {e}", crates.display())])?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.join("Cargo.toml").is_file())
-        .collect();
-    dirs.sort();
+    let mut dirs = Vec::new();
+    for entry in look::folder(&crates)? {
+        if entry.is_dir && look::is_file(&entry.path.join("Cargo.toml"))? {
+            dirs.push(entry.path);
+        }
+    }
+    let dirs = look::not_empty(dirs, &crates, "crate")?;
+    let tests = test_files(root)?;
     for dir in dirs {
         let name = dir
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        all.insert(name, measure_crate(&dir)?);
+        all.insert(name, measure_crate(&dir, &tests)?);
     }
     Ok(all)
 }
@@ -102,10 +107,15 @@ pub(crate) fn measure_all(root: &Path) -> Result<BTreeMap<String, Measure>, Vec<
 pub(crate) fn run(root: &Path, update: bool) -> Check {
     let measured = measure_all(root)?;
     let path = root.join("budget.toml");
-    let old: toml::Table = fs::read_to_string(&path)
-        .unwrap_or_default()
+    // Only `--update` may start without the file.
+    let text = if update {
+        look::text_if_there(&path)?.unwrap_or_default()
+    } else {
+        look::text(&path)?
+    };
+    let old: toml::Table = text
         .parse()
-        .unwrap_or_default();
+        .map_err(|e| vec![format!("{}: {e}", path.display())])?;
     let fast = old
         .get("fast_check_seconds")
         .and_then(toml::Value::as_integer)
@@ -192,6 +202,30 @@ mod tests {
                 longest_fn: 6
             }
         );
+    }
+
+    #[test]
+    fn a_test_item_in_the_middle_does_not_end_the_count() {
+        let m = measure_text("#[cfg(test)]\nfn t() {\n    if a {}\n}\npub fn b() {}\n");
+        assert_eq!((m.lines, m.branches, m.public), (1, 0, 1));
+    }
+
+    #[test]
+    fn a_test_module_file_is_not_counted() {
+        let root = std::env::temp_dir().join(format!("xtask-budget-{}", std::process::id()));
+        let src = root.join("crates/a/src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(root.join("crates/a/Cargo.toml"), "").unwrap();
+        fs::write(
+            src.join("lib.rs"),
+            "#[cfg(test)]\nmod helpers;\npub fn a() {}\n",
+        )
+        .unwrap();
+        fs::write(src.join("helpers.rs"), "pub fn h() {\n    if x {}\n}\n").unwrap();
+        let measured = measure_all(&root);
+        fs::remove_dir_all(&root).unwrap();
+        let m = measured.unwrap()["a"];
+        assert_eq!((m.lines, m.branches, m.public), (1, 0, 1));
     }
 
     #[test]

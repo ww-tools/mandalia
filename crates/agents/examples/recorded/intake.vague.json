@@ -1,0 +1,12 @@
+{
+  "outcome": "ask",
+  "questions": [
+    {
+      "text": "What should be faster: opening the shop page or paying?",
+      "options": ["Opening the shop page", "Paying"],
+      "recommended": 0,
+      "reversible": true,
+      "effects": ["The page is made to open sooner.", "The steps to pay are made quicker."]
+    }
+  ]
+}

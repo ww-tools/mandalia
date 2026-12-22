@@ -1,6 +1,6 @@
 // Folders: where new projects go (a generated field), each project's folder with "stop using" (the folder itself is
 // left alone), and where the application is kept.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from '../../app/router.tsx';
 import { useAction, useResource } from '../../api/hooks.ts';
 import type { Project } from '../../api/types.ts';
@@ -18,6 +18,12 @@ export function FoldersSection(): React.JSX.Element {
   const stop = useAction((c, id: string) => c.call('DELETE /projects/{id}', { params: { id } }));
   const appFolder = form.savedValueOf('instance.data_dir');
 
+  const tried = useRef('');
+  const stopLooking = (id: string): void => {
+    if (stop.action.state === 'running') return;
+    tried.current = id;
+    void stop.run(id).then(reload);
+  };
   let list: React.JSX.Element;
   if (resource.state === 'loading') list = <Loading />;
   else if (resource.state === 'error') list = <ErrorState error={resource.error} onRetry={reload} />;
@@ -42,6 +48,7 @@ export function FoldersSection(): React.JSX.Element {
               <Button
                 variant="text"
                 onClick={() => {
+                  stop.reset();
                   setStopping(p);
                 }}
               >
@@ -63,10 +70,15 @@ export function FoldersSection(): React.JSX.Element {
           <ErrorState
             error={stop.action.error}
             onRetry={() => {
-              stop.reset();
-              reload();
+              stopLooking(tried.current);
             }}
-            handlers={{ dismiss: stop.reset }}
+            handlers={{
+              dismiss: stop.reset,
+              reload: () => {
+                stop.reset();
+                reload();
+              },
+            }}
           />
         )}
       </section>
@@ -83,7 +95,7 @@ export function FoldersSection(): React.JSX.Element {
           onConfirm={() => {
             const id = stopping.id;
             setStopping(null);
-            void stop.run(id).then(reload);
+            stopLooking(id);
           }}
         />
       )}

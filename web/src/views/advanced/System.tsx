@@ -153,7 +153,7 @@ function ProblemLine({ incident, onChanged }: { incident: Incident; onChanged: (
         {status.state === 'open' && (
           <Button
             variant="main"
-            disabled={action.state === 'running'}
+            off={action.state === 'running'}
             onClick={() => {
               void clear();
             }}
@@ -173,7 +173,19 @@ function ProblemLine({ incident, onChanged }: { incident: Incident; onChanged: (
           </Button>
         )}
       </div>
-      {action.state === 'failed' && <Failure error={action.error} onRetry={reset} />}
+      {action.state === 'failed' && (
+        <Failure
+          error={action.error}
+          onRetry={() => {
+            void clear();
+          }}
+          onDismiss={reset}
+          onReload={() => {
+            reset();
+            onChanged();
+          }}
+        />
+      )}
       {replay && <Replay incident={incident.id} />}
     </Entry>
   );
@@ -225,7 +237,7 @@ function Workers(): React.JSX.Element {
       <div className="adv__buttons">
         <Button
           variant="second"
-          disabled={token.action.state === 'running'}
+          off={token.action.state === 'running'}
           onClick={() => {
             void token.run();
           }}
@@ -245,7 +257,19 @@ function Workers(): React.JSX.Element {
           </Button>
         </div>
       )}
-      {token.action.state === 'failed' && <Failure error={token.action.error} onRetry={token.reset} />}
+      {token.action.state === 'failed' && (
+        <Failure
+          error={token.action.error}
+          onRetry={() => {
+            void token.run();
+          }}
+          onDismiss={token.reset}
+          onReload={() => {
+            token.reset();
+            reload();
+          }}
+        />
+      )}
     </Part>
   );
 }
@@ -373,7 +397,7 @@ function CheckLine({ check, onRepaired }: { check: DoctorCheck; onRepaired: () =
           <div className="adv__buttons">
             <Button
               variant="main"
-              disabled={action.state === 'running'}
+              off={action.state === 'running'}
               onClick={() => {
                 void repair();
               }}
@@ -383,7 +407,19 @@ function CheckLine({ check, onRepaired }: { check: DoctorCheck; onRepaired: () =
           </div>
         </>
       )}
-      {action.state === 'failed' && <Failure error={action.error} onRetry={reset} />}
+      {action.state === 'failed' && (
+        <Failure
+          error={action.error}
+          onRetry={() => {
+            void repair();
+          }}
+          onDismiss={reset}
+          onReload={() => {
+            reset();
+            onRepaired();
+          }}
+        />
+      )}
     </Entry>
   );
 }

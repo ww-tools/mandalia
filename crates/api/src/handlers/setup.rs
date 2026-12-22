@@ -4,11 +4,10 @@
 use crate::auth::write_private;
 use crate::dispatch::{Answer, App, Call};
 use crate::error::ApiError;
-use crate::handlers::projects;
+use crate::handlers::{accounts, projects, secrets};
 use crate::types::*;
-use config::Config;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const FILE: &str = "setup-state.json";
@@ -39,7 +38,7 @@ fn marks(app: &App) -> Marks {
         .unwrap_or_default()
 }
 
-fn mark(app: &App, step: &str, done: bool, summary: &str) -> Result<(), ApiError> {
+pub(crate) fn mark(app: &App, step: &str, done: bool, summary: &str) -> Result<(), ApiError> {
     let _held = app.files();
     let mut all = marks(app);
     let summary = summary.to_string();
@@ -58,28 +57,56 @@ fn status(state: &str) -> SetupStatus {
     }
 }
 
-fn accounts(config: &Config) -> Vec<SetupAccount> {
-    let runtime = config
-        .runtime_account
-        .iter()
-        .filter(|a| a.runtime != config::RuntimeKind::Scripted)
-        .map(|a| SetupAccount {
-            id: a.id.clone(),
-            provider: a.provider.clone().unwrap_or_default(),
-            mode: a.auth.map_or("", config::Auth::as_str).to_string(),
-            probe: None::<Value>,
-        });
-    let forges = config
-        .forge
-        .iter()
-        .filter(|f| f.kind != config::ForgeKind::Local)
-        .map(|f| SetupAccount {
-            id: f.id.clone(),
-            provider: f.kind.as_str().to_string(),
-            mode: "token".to_string(),
-            probe: None,
-        });
-    runtime.chain(forges).collect()
+/// What the person would install for this program, on the computer the kernel runs on.
+fn program(p: &providers::Program) -> ProgramView {
+    let copy: Result<providers::CheckedCopy<'_>, String> =
+        p.checked_copy(providers::platform_here());
+    ProgramView {
+        name: p.name.clone(),
+        version: p.version.clone(),
+        terms_link: p.terms_link.clone(),
+        size: copy.as_ref().ok().map(|c| c.size),
+        blocked: copy.err(),
+    }
+}
+
+/// What can be signed in to. It is what the adapters declare and nothing else.
+pub fn catalogue(app: &App, _: &mut Call) -> Result<Answer, ApiError> {
+    let shown = |kind: providers::OptionKind| {
+        app.vault
+            .catalogue()
+            .options()
+            // What is always there is not something a person signs in to.
+            .filter(|o| o.kind == kind && !o.always_on())
+            .map(|o| AuthOption {
+                id: o.id.clone(),
+                adapter: o.adapter.clone(),
+                provider: o.label.clone(),
+                mode: o.mode.as_str().to_string(),
+                summary: o.summary.clone(),
+                recommended: o.recommended,
+                not_yet: o.not_yet.clone(),
+                terms_note: Some(o.terms_note().to_string()).filter(|n| !n.is_empty()),
+                terms_link: o.terms.as_ref().map(|t| t.link.clone()),
+                login: json!(o.login),
+                probe: ProbeDescription {
+                    description: o.probe_says.clone(),
+                },
+                revoke_hint: secrets::shown_hint(o.revoke_hint.clone()),
+                expiry: json!(o.expiry),
+                program: app
+                    .vault
+                    .catalogue()
+                    .adapter(&o.adapter)
+                    .and_then(|a| a.program.as_ref())
+                    .map(program),
+            })
+            .collect()
+    };
+    Answer::json(&Catalogue {
+        runtime: shown(providers::OptionKind::Runtime),
+        forge: shown(providers::OptionKind::Forge),
+    })
 }
 
 fn state(app: &App) -> Result<SetupState, ApiError> {
@@ -111,7 +138,9 @@ fn state(app: &App) -> Result<SetupState, ApiError> {
         first_run: current.is_some(),
         steps,
         current,
-        accounts: accounts(&effective.config),
+        accounts: accounts::accounts(app, &effective.config),
+        programs: accounts::programs(app),
+        sign_ins: accounts::sign_ins(app, &effective.config),
         prove: status("not_started"),
     })
 }
@@ -164,9 +193,10 @@ pub fn run(app: &App, call: &mut Call) -> Result<Answer, ApiError> {
         (_, "skip") => mark(app, step, false, "")?,
         ("runners", "confirm") => confirm_workers(app, body.capacity)?,
         ("project", "add") => add_project(app, call, body.source)?,
-        ("runtime", "add_account" | "probe" | "map_effort")
-        | ("forge", "add_connection" | "probe")
-        | ("prove", "start" | "live_run") => return Err(not_yet()),
+        ("runtime", _) if accounts::run(app, call, &body)? => {}
+        ("forge", "add_connection" | "probe") | ("prove", "start" | "live_run") => {
+            return Err(not_yet());
+        }
         _ => {
             return Err(ApiError::bad_request(
                 "That cannot be done at this setup step.",

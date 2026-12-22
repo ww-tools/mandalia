@@ -1,8 +1,8 @@
 // The setup pages from Welcome to Finish (spec 10 section 1 and 3.7, spec 11-app section 7), against the mock of the
 // setup server that `serve-mock.mjs` serves. A first visit is sent to setup by the interface itself.
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { fresh } from './kit.ts';
+import { fresh, test } from './kit.ts';
 
 const heading = (page: Page, name: string) => page.getByRole('heading', { level: 1, name });
 

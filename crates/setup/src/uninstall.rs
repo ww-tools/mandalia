@@ -96,6 +96,14 @@ fn deletes(instance: &str, delete_data: Option<&str>) -> bool {
     delete_data == Some(instance)
 }
 
+/// The programs folder of an instance that is kept, when the instance is one setup made: it
+/// may hold programs the engine installed, which the manifest does not list.
+fn downloads(host: &Host, instance: &str) -> Option<PathBuf> {
+    let dir = host.instance_dir(instance);
+    let folder = dir.join(providers::PROGRAMS_FOLDER);
+    (host.is_file(&dir.join("instance.json")) && host.is_dir(&folder)).then_some(folder)
+}
+
 fn credentials(host: &Host, manifest: &Manifest) -> Vec<SecretMeta> {
     manifest
         .entries
@@ -110,7 +118,8 @@ fn credentials(host: &Host, manifest: &Manifest) -> Vec<SecretMeta> {
             | Entry::PathEntry { .. }
             | Entry::ResumeAtLogin { .. }
             | Entry::Dependency { .. }
-            | Entry::OsFeature { .. } => None,
+            | Entry::OsFeature { .. }
+            | Entry::Program { .. } => None,
         })
         .flatten()
         .collect()
@@ -140,7 +149,8 @@ pub fn plan(host: &Host, delete_data: Option<&str>) -> Result<Plan, String> {
             | Entry::PathEntry { .. }
             | Entry::ResumeAtLogin { .. }
             | Entry::Dependency { .. }
-            | Entry::OsFeature { .. } => None,
+            | Entry::OsFeature { .. }
+            | Entry::Program { .. } => None,
         })
         .collect();
     for entry in manifest.entries.iter().rev() {
@@ -148,21 +158,28 @@ pub fn plan(host: &Host, delete_data: Option<&str>) -> Result<Plan, String> {
         match entry {
             // A folder that holds kept data stays with it.
             Entry::Folder { path } if kept.iter().any(|dir| dir.starts_with(path)) => {}
-            Entry::Instance { name, .. } if !deletes(name, delete_data) => plan.keep.push(format!(
-                "{text}: its configuration and stored credentials. To delete it too, add --delete-data {name}"
-            )),
-            Entry::Dependency { .. } | Entry::OsFeature { .. } => plan.keep.push(format!(
-                "{text}: other software may rely on it by now"
-            )),
-            Entry::ProjectsFolder { path } if host.has_contents(Path::new(path)) => plan
+            Entry::Instance { name, .. } if !deletes(name, delete_data) => {
+                if let Some(folder) = downloads(host, name) {
+                    plan.remove
+                        .push(format!("The downloaded programs in {}", folder.display()));
+                }
+                plan.keep.push(format!(
+                    "{text}: its configuration and stored credentials. To delete it too, add --delete-data {name}"
+                ));
+            }
+            Entry::Dependency { .. } | Entry::OsFeature { .. } => plan
                 .keep
-                .push(format!("{text}: your projects are in it")),
+                .push(format!("{text}: other software may rely on it by now")),
+            Entry::ProjectsFolder { path } if host.has_contents(Path::new(path)) => {
+                plan.keep.push(format!("{text}: your projects are in it"))
+            }
             Entry::ProjectsFolder { .. } => plan.remove.push(format!("{text}, which is empty")),
             Entry::Instance { .. }
             | Entry::Folder { .. }
             | Entry::File { .. }
             | Entry::PathEntry { .. }
-            | Entry::ResumeAtLogin { .. } => plan.remove.push(text),
+            | Entry::ResumeAtLogin { .. }
+            | Entry::Program { .. } => plan.remove.push(text),
         }
     }
     plan.remove.push(
@@ -270,11 +287,13 @@ fn walk_entries(
                     remove_instance(host, name, &text, outcome)
                 } else {
                     let dir = host.instance_dir(name);
+                    let removed = downloads(host, name)
+                        .map_or(Ok(()), |folder| gone(machine.remove_tree(&folder)));
                     if host.is_dir(&dir) {
                         outcome.kept.push(text.clone());
                         kept_data.push(dir);
                     }
-                    Ok(())
+                    removed.map_err(|e| e.to_string())
                 }
             }
             Entry::File { path } => {
@@ -285,6 +304,9 @@ fn walk_entries(
                 } else {
                     gone(machine.remove_file(&file)).map_err(|e| e.to_string())
                 }
+            }
+            Entry::Program { path, .. } => {
+                gone(machine.remove_tree(Path::new(path))).map_err(|e| e.to_string())
             }
             Entry::Folder { path } => {
                 folders.push(PathBuf::from(path));

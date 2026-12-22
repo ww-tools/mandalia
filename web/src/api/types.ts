@@ -39,8 +39,13 @@ export const ERROR_CODES = [
   'project_exists',
   'address_unreachable',
   'onboard_failed',
-  'provider_probe_failed',
-  'secret_rejected',
+  /** A key or token the provider or code host turns down, is let do nothing with, or cannot be asked about. */
+  'key_refused',
+  'no_model_access',
+  'no_connection',
+  'code_not_copied',
+  'not_available_yet',
+  'busy',
   'setup_step_failed',
   'upgrade_refused',
   'backup_failed',
@@ -79,6 +84,8 @@ export type Effort = 'small' | 'standard' | 'large';
 export interface Money {
   amount: number;
   currency: string;
+  /** Set when a part of the cost is not known (an attempt ended before its cost was said): the figure reads "at least". */
+  at_least?: boolean;
 }
 
 /** The actor of an activity line: one of the six workers by name, or the person, or mandalia itself. */
@@ -173,6 +180,8 @@ export interface Project {
   onboarding: 'none' | 'proposed' | 'accepted';
   /** Whether anything checks changes to this project yet. */
   has_checks: boolean;
+  /** What the project's settings file holds that was not understood. */
+  warnings: string[];
   counts: { requests_open: number; needs_you: number };
 }
 
@@ -198,11 +207,14 @@ export interface FolderListing {
 export type CheckResult =
   | { state: 'passes'; summary: string }
   | { state: 'fails'; summary: string }
-  | { state: 'not_found' };
+  /** With a `command`, the check was proposed but could not be tried; `reason` says why in a plain sentence. */
+  | { state: 'not_found'; reason?: string };
 
 export interface OnboardCheck {
   id: Id;
-  /** For example "Tests", "Lint", "Type check". */
+  /** Three rows always exist (tests, lint, types); any further check is `other`. */
+  kind: 'tests' | 'lint' | 'types' | 'other';
+  /** What the check is, in plain words; shown for the `other` kind. */
   label: string;
   result: CheckResult;
   /** The exact command behind it; shown under Details only. */
@@ -220,8 +232,10 @@ export type OnboardProposal =
       note: string | null;
       /** True when no check could be found at all. */
       nothing_checks: boolean;
-      /** The manifest as text, for Details. */
+      /** The manifest as text (`[[gate]]`, `[brief]`), for Details and for changing the checks before saving. */
       manifest: string;
+      /** The image the project names that is not on this computer, when that is so. */
+      missing_image?: string;
     };
 
 export interface Manifest {
@@ -249,8 +263,8 @@ export interface DraftRequest {
 export interface ChoiceOption {
   id: string;
   label: string;
-  /** What happens if this is chosen, in a sentence. */
-  effect: string;
+  /** What happens if this is chosen, in a sentence; absent when nothing is known about it. */
+  effect?: string;
 }
 
 export interface DraftQuestion {
@@ -269,7 +283,7 @@ interface DraftBase {
 
 export type Draft =
   | (DraftBase & { state: 'drafting' })
-  /** `duplicate_of` is set when the request matches an open one; `requests` is then empty. */
+  /** `duplicate_of` names the open request that a dropped part repeats; `requests` holds what is left, maybe nothing. */
   | (DraftBase & { state: 'ready'; requests: DraftRequest[]; duplicate_of: { ticket: Id; title: string } | null })
   | (DraftBase & { state: 'question'; questions: DraftQuestion[] })
   | (DraftBase & { state: 'failed'; error: ApiErrorBody });
@@ -283,6 +297,8 @@ export interface ReviseDraftBody {
 }
 export interface StartDraftResponse {
   tickets: TicketSummary[];
+  /** Open requests that parts of the draft turned out to repeat; nothing new was filed for them. */
+  duplicates: TicketSummary[];
 }
 
 // ------------------------------------------------------------------ requests (tickets)
@@ -323,13 +339,16 @@ export type AttemptState = 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 export interface AttemptSummary {
   id: Id;
-  ticket: Id;
+  /** Null for work on a project that no request asked for. */
+  ticket: Id | null;
   run: Id;
   step: Id;
   number: number;
-  role: RoleName;
+  /** Null for a step no worker's role does, such as running the checks. */
+  role: RoleName | null;
   state: AttemptState;
-  started_at: Iso;
+  /** Null until a worker has taken it. */
+  started_at: Iso | null;
   ended_at: Iso | null;
   cost: Money;
   /** One sentence from the step's own progress. */
@@ -482,8 +501,9 @@ export interface ActivityLine {
   actor: Actor | null;
   /** The sentence without the actor's name; the view puts the name in front. */
   sentence: string;
-  project: Id;
-  project_name: string;
+  /** Null for a line about the whole of mandalia, such as a change of settings. */
+  project: Id | null;
+  project_name: string | null;
   ticket: Id | null;
   /** The exact command, file or change; null where there is none. */
   detail: ActivityDetail | null;
@@ -530,13 +550,17 @@ export interface StartPipelineBody {
 
 export interface AttemptDetail extends AttemptSummary {
   step_name: string;
-  workspace: string;
+  workspace: string | null;
   exit: { code: number } | { signal: string } | null;
 }
 
 /** `GET /attempts/{id}/log?from=<byte>`: text, redacted. */
 export interface AttemptLogChunk {
   attempt: Id;
+  step: Id;
+  run: Id;
+  /** Null for work on a project that no request asked for. */
+  ticket: Id | null;
   from: number;
   next: number;
   text: string;
@@ -553,11 +577,13 @@ export type ServiceState =
 
 export interface ServiceInfo {
   id: Id;
-  project: Id;
+  /** Null for a service of mandalia's own. */
+  project: Id | null;
   name: string;
   enabled: boolean;
-  route: string;
-  port: number;
+  /** Null for a service with no page to open. */
+  route: string | null;
+  port: number | null;
   status: ServiceState;
 }
 
@@ -587,24 +613,38 @@ export interface UsageWindow {
 }
 
 export interface MetricRow {
-  /** A brief version or an effort. */
+  /** 'all', a role, a role and the mark of its brief, or an effort. */
   key: string;
-  first_pass_rate: number;
-  attempts_per_change: number;
-  cost_per_merge: Money;
+  attempts: number;
+  /** Rates and costs are null while there is nothing to divide by. */
+  work_failure_rate: number | null;
+  first_pass_rate: number | null;
+  attempts_per_request: number | null;
+  cost_per_request: Money | null;
+  /** A cost behind the figure is not known, so it reads "at least". */
+  cost_at_least: boolean;
+  /** Finished requests. */
   samples: number;
 }
 
+interface InputRow {
+  role: string;
+  name: string;
+  given: number;
+  opened: number;
+  unused: boolean;
+}
+
 export interface Metrics {
-  first_pass_rate: number;
-  attempts_per_change: number;
-  cost_per_merge: Money;
+  total: MetricRow;
   queue_age_seconds: number;
   flake_rate: number;
   self_work_share: number;
   usage_windows: UsageWindow[];
-  by_brief_version: MetricRow[];
-  by_effort: MetricRow[];
+  by_role: MetricRow[];
+  by_brief: MetricRow[];
+  by_profile: MetricRow[];
+  inputs: InputRow[];
 }
 
 export type IncidentState =
@@ -816,21 +856,67 @@ export interface SetupState {
   /** The step the person should be on. */
   current: SetupStepId | null;
   /** The accounts and code host connected so far. */
-  accounts: { id: Id; provider: string; mode: AuthMode; probe: ProbeResult | null }[];
+  accounts: AccountState[];
+  /** The programs an AI provider needs on this computer, one for each that an option names. */
+  programs: ProgramState[];
+  /** The sign-ins going on, or ended since mandalia last started: at most one for each account. */
+  sign_ins: SignInState[];
   prove: ProveState;
 }
+
+type ModelRole = Effort | 'reviewer';
+
+/** Whether an account can still be used. `ending` is within 14 days of its end. */
+type AccountStanding = { state: 'ok' } | { state: 'refused'; reason: string } | { state: 'ending'; ends_at: Iso };
+
+export interface AccountState {
+  id: Id;
+  option: Id;
+  provider: string;
+  mode: AuthMode;
+  probe: ProbeResult | null;
+  /** A model for each kind of work; null when none matched, so nothing is proposed. */
+  proposed: Record<ModelRole, string> | null;
+  /** False for a subscription: its models cannot be listed, so the proposal is not checked. */
+  models_checked: boolean;
+  standing: AccountStanding;
+}
+
+export type ProgramState = { name: string; version: string } & (
+  | { state: 'not_installed'; size_bytes: number }
+  | { state: 'installing'; size_bytes: number; done_bytes: number }
+  | { state: 'installed'; size_bytes: number }
+  | { state: 'failed'; size_bytes: number; reason: string }
+  /** This release has no checksum for the program on this computer, so it cannot be installed. */
+  | { state: 'unnamed' }
+);
+
+export type SignInState = { account: Id; option: Id } & (
+  | { state: 'starting' }
+  | { state: 'waiting'; link: string }
+  | { state: 'checking' }
+  | { state: 'done' }
+  | { state: 'cancelled' }
+  | { state: 'timed_out' }
+  | { state: 'failed'; reason: string }
+);
 
 export type ProveState =
   | { state: 'not_started' }
   | { state: 'running'; message: string }
-  | { state: 'passed'; summary: string; report_available: boolean }
+  | { state: 'passed'; summary: string }
   | { state: 'failed'; error: ApiErrorBody };
 
 export type SetupStepBody =
-  | { step: 'runtime'; action: 'add_account'; option: Id; fields: Record<string, string> }
+  | { step: 'runtime'; action: 'add_account'; option: Id; fields: Record<string, string>; accept_terms: boolean }
+  | { step: 'runtime'; action: 'install_program'; option: Id; accept_terms: boolean }
+  /** `account` signs an account in again; without it mandalia names a new one. */
+  | { step: 'runtime'; action: 'sign_in'; option: Id; accept_terms: boolean; account?: Id }
+  | { step: 'runtime'; action: 'sign_in_code'; account: Id; code: string }
+  | { step: 'runtime'; action: 'cancel_sign_in'; account: Id }
   | { step: 'runtime'; action: 'probe'; account: Id }
   | { step: 'runtime'; action: 'map_effort'; account: Id; mapping: Record<Effort | 'reviewer', string> }
-  | { step: 'forge'; action: 'add_connection'; option: Id; fields: Record<string, string> }
+  | { step: 'forge'; action: 'add_connection'; option: Id; fields: Record<string, string>; accept_terms: boolean }
   | { step: 'forge'; action: 'probe'; account: Id }
   | { step: 'runners'; action: 'confirm'; capacity: number }
   | { step: 'project'; action: 'add'; source: ProjectSource }
@@ -862,7 +948,16 @@ export interface AuthOption {
   /** The adapter's label for the provider. */
   provider: string;
   mode: AuthMode;
+  recommended: boolean;
+  /** Null when the option can be used; otherwise the plain reason why not yet. */
+  not_yet: string | null;
+  /** One line under the name. */
+  summary: string;
+  /** The vendor's terms, which the person reads and agrees to first: a paragraph, a page, or both. */
   terms_note: string | null;
+  terms_link: string | null;
+  /** The program this option needs on this computer. */
+  program: { name: string; version: string; terms_link: string; size: number | null; blocked: string | null } | null;
   login: AuthLogin;
   probe: { description: string };
   revoke_hint: { page: string; menu_path: string };
@@ -886,7 +981,8 @@ export interface RoleInfo {
   may: string[];
   account: Id | null;
   model: string | null;
-  doing: { first_pass_rate: number | null; attempts: number };
+  brief: string;
+  doing: Omit<MetricRow, 'key' | 'samples'>;
   numbers: { brief_budget_bytes: number; max_turns: number; timeout_minutes: number };
 }
 
@@ -940,6 +1036,8 @@ export interface AboutInfo {
   flags: Record<string, boolean | string | number>;
   upgrade: UpgradeState;
   report_available: boolean;
+  /** What the installation checks found, as `GET /doctor` gives them. */
+  checks: DoctorCheck[];
   /** Kernel-side licences (the interface bundles its own: see about/licences.ts). */
   licences: { name: string; licence: string }[];
 }
@@ -968,12 +1066,16 @@ export interface DiffFile {
   removed: number;
   /** A unified diff of this file, redacted like a log. */
   patch: string;
+  /** True when the patch is not the whole of it. */
+  cut: boolean;
 }
 export interface TicketDiff {
   ticket: Id;
   /** The commit it was published as, or null while it is a branch. */
   commit: string | null;
   files: DiffFile[];
+  /** Changed files that are not listed. */
+  left_out: number;
 }
 
 /** `GET /runs/{id}/artifacts` */
@@ -986,6 +1088,8 @@ export interface RunArtifact {
 export interface RunArtifacts {
   run: Id;
   artifacts: RunArtifact[];
+  /** Files that are not listed, or are no longer kept. */
+  left_out: number;
 }
 
 /** `GET /heartbeat` */

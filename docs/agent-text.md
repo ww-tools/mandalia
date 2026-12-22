@@ -6,9 +6,10 @@ the text lives: a role's file for its brief, a `budget: N bytes` comment line ot
 
 | File | What | Bytes | Budget |
 |---|---|---:|---:|
-| crates/agents/briefs/diagnose.md | brief template of the diagnose role | 1010 | 1100 |
-| crates/agents/briefs/implement.md | brief template of the implement role | 1143 | 1200 |
-| crates/agents/briefs/intake.md | brief template of the intake role | 1308 | 1400 |
-| crates/agents/briefs/onboard.md | brief template of the onboard role | 888 | 1000 |
-| crates/agents/briefs/perform.md | brief template of the perform role | 693 | 800 |
-| crates/agents/briefs/review.md | brief template of the review role | 948 | 1050 |
+| CLAUDE.md | instruction file | 1158 | 2048 |
+| crates/agents/briefs/diagnose.md | brief template of the diagnose role | 1096 | 1100 |
+| crates/agents/briefs/implement.md | brief template of the implement role | 1421 | 1450 |
+| crates/agents/briefs/intake.md | brief template of the intake role | 1354 | 1400 |
+| crates/agents/briefs/onboard.md | brief template of the onboard role | 943 | 1000 |
+| crates/agents/briefs/perform.md | brief template of the perform role | 842 | 900 |
+| crates/agents/briefs/review.md | brief template of the review role | 1297 | 1300 |

@@ -1,6 +1,6 @@
 //! The help, `docs/cli.md` and the parity answer, all written from the table of commands.
 
-use crate::table::{COMMANDS, Cmd, Reach, Run};
+use crate::table::{COMMANDS, Cmd, Local, Reach, Run};
 use api::routes::{Control, ROUTES};
 use serde_json::{Value, json};
 
@@ -42,7 +42,11 @@ pub(crate) fn matching(words: &str) -> Vec<&'static Cmd> {
 pub(crate) fn overview() -> String {
     let width = COMMANDS.iter().map(|c| usage(c).len()).max().unwrap_or(0);
     let mut text = format!("{HEAD}\n\n");
-    for cmd in COMMANDS {
+    // The relay is a part of the workers, not a command anybody types.
+    for cmd in COMMANDS
+        .iter()
+        .filter(|c| !matches!(c.run, Run::Local(Local::Relay, _)))
+    {
         text.push_str(&format!("  {:<width$}  {}\n", usage(cmd), cmd.about));
     }
     text.push('\n');
@@ -135,7 +139,8 @@ mod tests {
         if std::env::var("MANDALIA_UPDATE_GOLDEN").is_ok() {
             std::fs::write(&path, got).unwrap();
         }
-        let kept = std::fs::read_to_string(&path).unwrap_or_default();
+        let kept =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert_eq!(
             got,
             kept,

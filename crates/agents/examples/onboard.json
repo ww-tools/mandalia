@@ -2,8 +2,8 @@
   "image": "node:26-bookworm",
   "setup": ["corepack enable", "pnpm install --frozen-lockfile"],
   "checks": [
-    { "id": "types", "stage": "fast", "run": "pnpm tsc --noEmit", "what": "The code's types are consistent." },
-    { "id": "tests", "stage": "full", "run": "pnpm vitest run", "what": "The project's own tests pass." }
+    { "id": "types", "stage": "fast", "kind": "types", "run": "pnpm tsc --noEmit", "what": "The code's types are consistent." },
+    { "id": "tests", "stage": "full", "kind": "tests", "run": "pnpm vitest run", "what": "The project's own tests pass." }
   ],
   "notes": "No style check was found, so nothing checks formatting."
 }

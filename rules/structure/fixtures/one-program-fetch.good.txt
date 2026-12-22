@@ -1,0 +1,3 @@
+fn install(programs: &Programs) {
+    programs.install(&row, &mut progress, &cancel);
+}

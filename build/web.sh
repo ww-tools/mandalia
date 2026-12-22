@@ -18,11 +18,14 @@ IMAGE=node@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c2
 PLAYWRIGHT=mcr.microsoft.com/playwright@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
 NM=mandalia-web-node-modules
 CACHE=mandalia-web-npm-cache
+# Set by build/stages.sh, so that it can stop what it started.
+LABEL=${MANDALIA_CHECK_RUN:+--label=mandalia.check=$MANDALIA_CHECK_RUN}
 
 run() {
   net=$1; shift
-  docker run --rm --network "$net" -e CI=1 -e TZ=UTC \
+  docker run --rm $LABEL --network "$net" -e CI=1 -e TZ=UTC \
     -v "$SRC/web:/src/web" -v "$NM:/src/web/node_modules" -v "$CACHE:/root/.npm" \
+    -v "$SRC/crates/api/golden:/src/crates/api/golden:ro" \
     -w /src/web "$IMAGE" "$@"
 }
 
@@ -33,14 +36,16 @@ case "${1:-check}" in
   audit)
     # Accepted advisory ids still in date, from stack.toml, via the toolchain image.
     TODAY=${MANDALIA_TODAY:-$(date -u +%F)}
-    ACCEPTED=$(docker run --rm --network none -v "$SRC:/src" -v mandalia-build-target:/target \
+    ACCEPTED=$(docker run --rm $LABEL --network none -v "$SRC:/src" -v mandalia-build-target:/target \
       -v mandalia-build-cargo:/usr/local/cargo/registry mandalia-toolchain \
-      cargo run -q --offline -p xtask -- stack --accepted --today "$TODAY" 2>/dev/null) || ACCEPTED=""
+      cargo run -q --offline -p xtask -- stack --accepted --today "$TODAY") \
+      || { echo "audit: the accepted advisories could not be read from stack.toml" >&2; exit 1; }
     # Only ids of the form the audit tools expect are passed on (second lock on the door).
-    ACCEPTED=$(printf '%s\n' "$ACCEPTED" | grep -E '^(RUSTSEC-[0-9]{4}-[0-9]{4,}|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}|[0-9]+)$' || true)
-    # npm audit exits non-zero when it finds something; audit.mjs decides.
+    ACCEPTED=$(printf '%s\n' "$ACCEPTED" | grep -E '^(RUSTSEC-[0-9]{4}-[0-9]{4,}|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}|[0-9]+)$' || [ $? -eq 1 ])
+    # npm audit exits non-zero when it finds something; audit.mjs decides, and fails on an
+    # answer that is missing or incomplete, so the lost status of the left side passes nothing.
     run bridge sh -c 'npm audit --package-lock-only --json > /tmp/audit.json || true; cat /tmp/audit.json' \
-      | docker run --rm -i --network none -v "$SRC/build:/src/build" -w /src/build "$IMAGE" node audit.mjs $ACCEPTED ;;
+      | docker run --rm $LABEL -i --network none -v "$SRC/build:/src/build" -w /src/build "$IMAGE" node audit.mjs $ACCEPTED ;;
   run)   shift; [ "${1:-}" = "--" ] && shift; run none "$@" ;;
   serve)
     PORT=${2:-5180}
@@ -50,7 +55,8 @@ case "${1:-check}" in
   browser)
     shift
     run none npm run build
-    docker run --rm --network none --ipc=host -e CI=1 -e TZ=UTC \
+    # A browser that crashes would dump gigabytes onto the disk; a limit of 1 stops the dump.
+    docker run --rm $LABEL --network none --ipc=host --ulimit core=1 -e CI=1 -e TZ=UTC -e MANDALIA_BROWSER_WORKERS \
       -v "$SRC/web:/src/web" -v "$NM:/src/web/node_modules" -w /src/web "$PLAYWRIGHT" \
       npx playwright test -c browser/playwright.config.ts "$@" ;;
   *) echo "usage: build/web.sh lock | fetch | check | audit | run -- <cmd> | browser [args] | pull-browsers | serve [port]" >&2; exit 2 ;;

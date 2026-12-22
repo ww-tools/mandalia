@@ -1,0 +1,3 @@
+fn show(engine: &Engine) -> usize {
+    engine.read_store(|store| store.outbox_counts())
+}

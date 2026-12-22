@@ -72,14 +72,14 @@ export function plan(state: MockState, project: string, text: string): Draft {
       state: 'question',
       questions: [
         {
-          id: nextId(state, 'DQ'),
+          // The kernel names a question by its draft and place, and a choice by its place.
+          id: `${base.id}.0`,
           text: 'What should be better about it?',
           options: [
-            { id: 'look', label: 'How it looks', effect: 'The request becomes a change to colours and layout.' },
-            { id: 'speed', label: 'How fast it is', effect: 'The request becomes a speed improvement, measured before and after.' },
-            { id: 'other', label: 'Something else', effect: 'You write one more sentence.' },
+            { id: '0', label: 'How it looks', effect: 'The request becomes a change to colours and layout.' },
+            { id: '1', label: 'How fast it is', effect: 'The request becomes a speed improvement, measured before and after.' },
           ],
-          recommended: 'look',
+          recommended: '0',
         },
       ],
     };
@@ -102,29 +102,39 @@ export function revise(state: MockState, draft: Draft, text: string): Draft {
 
 // ---------------------------------------------------------------- onboard
 
-export function onboardFor(project: Project): OnboardProposal {
+/** The saved setup with the checks appended, in the kernel's format. */
+export function withGates(text: string, checks: { id: string; run: string }[]): string {
+  const blocks = checks.map((c) => `[[gate]]\nid = ${JSON.stringify(c.id)}\nstage = "full"\nrun = ${JSON.stringify(c.run)}`);
+  return `${[text.trim(), ...blocks].join('\n\n')}\n`;
+}
+
+/** `noImage`: the image the project names is not on this computer, so its checks could not be tried. */
+export function onboardFor(project: Project, noImage = false): OnboardProposal {
   const name = project.folder.toLowerCase();
   if (name.includes('broken')) {
     return { state: 'failed', project: project.id, error: { code: 'onboard_failed', message: 'The build file names a tool that is not installed.' } };
   }
   const nothing = name.includes('docs') || name.includes('empty');
+  // The three kinds are always there; one that nothing was proposed for is named `no_<kind>`.
+  const passes = { state: 'passes', summary: 'It ran and passed.' } as const;
+  const found = (id: 'tests' | 'lint', label: string, command: string): OnboardCheck => ({ id, kind: id, label, result: passes, command });
+  const missing = (kind: 'tests' | 'lint' | 'types', label: string): OnboardCheck => ({ id: `no_${kind}`, kind, label, result: { state: 'not_found' }, command: null });
   const checks: OnboardCheck[] = nothing
-    ? [
-        { id: 'tests', label: 'Tests', result: { state: 'not_found' }, command: null },
-        { id: 'lint', label: 'Lint', result: { state: 'not_found' }, command: null },
-        { id: 'types', label: 'Type check', result: { state: 'not_found' }, command: null },
-      ]
-    : [
-        { id: 'tests', label: 'Tests', result: { state: 'passes', summary: 'found, 212 pass' }, command: 'npm test' },
-        { id: 'lint', label: 'Lint', result: { state: 'passes', summary: 'found, passes' }, command: 'npm run lint' },
-        { id: 'types', label: 'Type check', result: { state: 'not_found' }, command: null },
-      ];
+    ? [missing('tests', 'Tests'), missing('lint', 'Code style'), missing('types', 'Type check')]
+    : [found('tests', 'Tests', 'npm test'), found('lint', 'Code style', 'npm run lint'), missing('types', 'Type check')];
+  const why = 'It could not be run on this computer.';
+  const gaps = 'Some kinds of check were not found, so changes are not checked that way.';
+  const untried = 'Nothing could be tried, because what this project runs in is not on this computer.';
   return {
     state: 'ready',
     project: project.id,
-    checks,
-    note: nothing ? 'Nothing checks changes to this project yet, so each request will say how it will be checked.' : 'No type check found.',
+    checks: noImage ? checks.map((c) => (c.command === null ? c : { ...c, result: { state: 'not_found', reason: why } })) : checks,
+    ...(noImage ? { missing_image: 'node:24' } : {}),
+    note: noImage ? untried : gaps,
     nothing_checks: nothing,
-    manifest: `schema = 1\nkey = "${project.key}"\ndefault_branch = "${project.default_branch}"\n`,
+    manifest: withGates(
+      `schema = 1\nkey = "${project.key}"\ndefault_branch = "${project.default_branch}"\n`,
+      checks.flatMap((c) => (c.command === null ? [] : [{ id: c.id, run: c.command }])),
+    ),
   };
 }

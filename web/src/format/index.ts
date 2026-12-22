@@ -30,6 +30,11 @@ export function formatSince(iso: string, now: Date): string {
 }
 
 export function formatMoney(m: Money, formats: Formats): string {
+  const amount = plainMoney(m, formats);
+  return m.at_least === true ? t('fmt.at_least', { amount }) : amount;
+}
+
+function plainMoney(m: Money, formats: Formats): string {
   const sign = formats.currency_sign;
   if (sign === 'system') return new Intl.NumberFormat(undefined, { style: 'currency', currency: m.currency }).format(m.amount);
   return `${sign}${new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(m.amount)}`;

@@ -3,11 +3,11 @@
 //! beside the project's repository.
 
 use crate::git::{refused, safe_ref, unavailable};
-use crate::repos::{Repos, io_failed};
+use crate::repos::{Repos, io_failed, kept_ref};
 use domain::model::effect::{MergeRequest, StatusState};
 use domain::names::PRODUCT;
 use domain::types::{CommitSha, ProjectId, TicketId};
-use engine::{AdapterError, Forge, MainSeen, MergeAnswer};
+use engine::{AdapterError, Forge, MainSeen, MergeAnswer, RepoFile};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::fs;
@@ -133,8 +133,22 @@ impl LocalForge {
 }
 
 impl Forge for LocalForge {
+    /// A repository on this computer asks for no credential.
+    fn probe(&self) -> Result<bool, AdapterError> {
+        Ok(true)
+    }
+
     fn read_main(&self, project: &ProjectId) -> Result<MainSeen, AdapterError> {
         self.repos.main(project)
+    }
+
+    fn read_file(
+        &self,
+        project: &ProjectId,
+        commit: &CommitSha,
+        path: &str,
+    ) -> Result<RepoFile, AdapterError> {
+        self.repos.entry(project, commit, path)
     }
 
     fn merge(&self, request: &MergeRequest) -> Result<MergeAnswer, AdapterError> {
@@ -190,6 +204,13 @@ impl Forge for LocalForge {
             closed: None,
         };
         save(&path, &change)
+    }
+
+    fn keep_commit(&self, project: &ProjectId, commit: &CommitSha) -> Result<(), AdapterError> {
+        let name = kept_ref(commit);
+        self.repos
+            .on(project, &["update-ref", &name, commit.as_str()])
+            .map(|_| ())
     }
 
     fn close_change(

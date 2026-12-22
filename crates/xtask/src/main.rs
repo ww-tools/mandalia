@@ -2,24 +2,32 @@
 //!
 //!   xtask all [--today D] [--release]   every structural check, the stack table included
 //!   xtask stack [--today D] [--release] [--write]   the stack table; --write rewrites docs/stack.md
+//!   xtask programs         refuse a program without a checked copy (part of all --release)
 //!   xtask stack --accepted --today D     the advisory ids still accepted on that day
 //!   xtask budget --update  rewrite budget.toml from the tree as it is
 //!   xtask timing FILE      the time budget of the fast check
 //!   xtask trace            write docs/trace.md and fail on a rule with no check
 //!   xtask exports          unused exports and unreached modules
 //!   xtask agent-text [--write]  the inventory of agent-facing text and its budgets
+//!   xtask leaks            refuse a tracked file that holds something private (part of all)
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod agent_text;
 mod budget;
 mod exports;
+mod leaks;
+mod look;
+mod programs;
 mod rules;
+mod source;
 mod stack;
+#[cfg(all(test, unix))]
+mod stages;
 mod trace;
 
 use serde_json::Value;
+use source::{production_code, test_files};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -37,13 +45,15 @@ fn main() -> ExitCode {
         Some("unused") => unused(&root),
         Some("licences") => licences(&root),
         Some("budget") => budget::run(&root, args.iter().any(|a| a == "--update")),
-        Some("timing") => timing(args.get(1).map(String::as_str).unwrap_or("")),
+        Some("timing") => timing(&root, args.get(1).map(String::as_str).unwrap_or("")),
         Some("trace") => trace::run(&root),
         Some("exports") => exports::run(&root),
         Some("agent-text") => agent_text::run(&root, args.iter().any(|a| a == "--write")),
         Some("stack") => stack_command(&root, &args),
+        Some("programs") => programs::run(&root),
+        Some("leaks") => leaks::run(&root),
         Some(_) | None => Err(vec![
-            "usage: xtask all|deps|names|rules|unused|exports|agent-text|licences|budget|timing|trace|stack"
+            "usage: xtask all|deps|names|rules|unused|exports|agent-text|licences|budget|timing|trace|stack|programs|leaks"
                 .into(),
         ]),
     };
@@ -60,7 +70,7 @@ fn main() -> ExitCode {
 
 fn all(root: &Path, args: &[String]) -> Check {
     let mut problems = Vec::new();
-    let checks: [(&str, CheckFn); 9] = [
+    let checks: [(&str, CheckFn); 10] = [
         ("deps", deps),
         ("names", names),
         ("rules", rules::run),
@@ -70,6 +80,7 @@ fn all(root: &Path, args: &[String]) -> Check {
         ("licences", licences),
         ("budget", |root| budget::run(root, false)),
         ("trace", trace::run),
+        ("leaks", leaks::run),
     ];
     for (name, check) in checks {
         if let Err(found) = check(root) {
@@ -78,6 +89,11 @@ fn all(root: &Path, args: &[String]) -> Check {
     }
     if let Err(found) = stack_command(root, args) {
         problems.extend(found.into_iter().map(|p| format!("[stack] {p}")));
+    }
+    if args.iter().any(|a| a == "--release")
+        && let Err(found) = programs::run(root)
+    {
+        problems.extend(found.into_iter().map(|p| format!("[programs] {p}")));
     }
     if problems.is_empty() {
         Ok(())
@@ -101,97 +117,11 @@ fn stack_command(root: &Path, args: &[String]) -> Check {
     stack::run(root, &options, args.iter().any(|a| a == "--write"))
 }
 
-pub(crate) fn read(path: &Path) -> Result<String, Vec<String>> {
-    fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])
-}
-
-/// Every `.rs` file under a folder, in a fixed order.
-pub(crate) fn rust_files(dir: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(next) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&next) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "rs") {
-                found.push(path);
-            }
-        }
-    }
-    found.sort();
-    found
-}
-
-/// The source with its test-only items and its comments removed. Unit tests sit at
-/// the end of a file in `mod tests`, by the convention of this repository, and reading
-/// stops there; any other item under `#[cfg(test)]` is left out and what follows it counts.
-pub(crate) fn production_code(text: &str) -> String {
-    let mut out = String::new();
-    let mut lines = text.lines();
-    while let Some(line) = lines.next() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("#[cfg(test)]") || trimmed.starts_with("#[cfg(all(test") {
-            if skip_item(&mut lines) {
-                break;
-            }
-            continue;
-        }
-        if trimmed.starts_with("//") {
-            continue;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
-}
-
-/// Passes over the item after a test attribute; true when it is the module of tests.
-fn skip_item(lines: &mut std::str::Lines<'_>) -> bool {
-    let mut depth: i64 = 0;
-    for line in lines {
-        let code = without_literals(line.trim());
-        if depth == 0 && (code.starts_with("#[") || code.starts_with("//") || code.is_empty()) {
-            continue;
-        }
-        if depth == 0 && code.starts_with("mod tests {") {
-            return true;
-        }
-        let opened = |c: char| matches!(c, '{' | '(' | '[');
-        let closed = |c: char| matches!(c, '}' | ')' | ']');
-        depth += code.matches(opened).count() as i64 - code.matches(closed).count() as i64;
-        // A `where` clause or a signature over several lines has not opened its body yet.
-        if depth <= 0 && (code.ends_with(';') || code.ends_with('}') || code.ends_with(',')) {
-            return false;
-        }
-    }
-    false
-}
-
-/// A line without what stands in quotes, so that a brace in a text is not counted.
-fn without_literals(line: &str) -> String {
-    let mut out = String::new();
-    let mut chars = line.chars();
-    let mut quoted = false;
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if quoted => {
-                chars.next();
-            }
-            '"' => quoted = !quoted,
-            '\'' if !quoted && matches!(chars.clone().nth(1), Some('\'')) => {
-                chars.next();
-                chars.next();
-            }
-            '/' if !quoted && chars.clone().next() == Some('/') => break,
-            _ if !quoted => out.push(c),
-            _ => {}
-        }
-    }
-    out.trim_end().to_string()
+/// Every `.rs` file under a folder, in a fixed order. None at all is a failure.
+pub(crate) fn rust_files(dir: &Path) -> Result<Vec<PathBuf>, Vec<String>> {
+    let mut found = look::files_below(dir, &|_| true)?;
+    found.retain(|file| look::ends_in(file, "rs"));
+    look::not_empty(found, dir, "Rust file")
 }
 
 fn metadata(root: &Path) -> Result<Value, Vec<String>> {
@@ -206,11 +136,20 @@ fn metadata(root: &Path) -> Result<Value, Vec<String>> {
             String::from_utf8_lossy(&output.stderr)
         )]);
     }
-    serde_json::from_slice(&output.stdout).map_err(|e| vec![format!("cargo metadata output: {e}")])
+    let meta: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| vec![format!("cargo metadata output: {e}")])?;
+    for list in ["packages", "workspace_members"] {
+        if meta[list].as_array().is_none_or(Vec::is_empty) {
+            return Err(vec![format!(
+                "cargo metadata has no {list}, so nothing was checked"
+            )]);
+        }
+    }
+    Ok(meta)
 }
 
 fn table(root: &Path, file: &str) -> Result<toml::Table, Vec<String>> {
-    let text = read(&root.join(file))?;
+    let text = look::text(&root.join(file))?;
     text.parse::<toml::Table>()
         .map_err(|e| vec![format!("{file}: {e}")])
 }
@@ -295,8 +234,26 @@ fn names(root: &Path) -> Check {
     let product = strings(rules.get("product"));
     let product_home = strings(rules.get("product_home"));
     let product_once = strings(rules.get("product_once"));
+    for (list, words) in [
+        ("forbidden", &forbidden),
+        ("vendors", &vendors),
+        ("vendor_free", &vendor_free),
+        ("product", &product),
+        ("product_once", &product_once),
+    ] {
+        if words.is_empty() {
+            return Err(vec![format!(
+                "rules/names.toml: `{list}` is empty, so nothing was checked"
+            )]);
+        }
+    }
     let mut problems = Vec::new();
-    for file in rust_files(&root.join("crates")) {
+    let tests = test_files(root)?;
+    let mut looked = Vec::new();
+    for file in rust_files(&root.join("crates"))? {
+        if tests.contains(&file) {
+            continue;
+        }
         let shown = file
             .to_string_lossy()
             .replace('\\', "/")
@@ -305,7 +262,8 @@ fn names(root: &Path) -> Check {
         if shown.starts_with("crates/xtask") {
             continue;
         }
-        let text = read(&file)?;
+        looked.push(file.clone());
+        let text = look::text(&file)?;
         let lower = production_code(&text).to_lowercase();
         for word in &forbidden {
             if lower.contains(&word.to_lowercase()) {
@@ -335,6 +293,15 @@ fn names(root: &Path) -> Check {
             }
         }
     }
+    // Each listed folder by itself: one with nothing in it would be hidden by the others.
+    for dir in vendor_free.iter().chain(&product_once) {
+        if !looked.iter().any(|file| file.starts_with(root.join(dir))) {
+            problems.push(format!(
+                "rules/names.toml: `{dir}` holds no file, so nothing was checked there"
+            ));
+        }
+    }
+    look::not_empty(looked, &root.join("crates"), "Rust file of the product")?;
     if problems.is_empty() {
         Ok(())
     } else {
@@ -357,11 +324,14 @@ fn unused(root: &Path) -> Check {
         }
         let manifest = PathBuf::from(package["manifest_path"].as_str().unwrap_or(""));
         let Some(dir) = manifest.parent() else {
-            continue;
+            return Err(vec![format!(
+                "cargo metadata: no folder for the manifest `{}`",
+                manifest.display()
+            )]);
         };
         let mut source = String::new();
-        for file in rust_files(dir) {
-            source.push_str(&read(&file)?);
+        for file in rust_files(dir)? {
+            source.push_str(&look::text(&file)?);
         }
         for dep in package["dependencies"].as_array().into_iter().flatten() {
             let name = dep["rename"]
@@ -391,10 +361,12 @@ fn licences(root: &Path) -> Check {
     let allowed = strings(table(root, "rules/licences.toml")?.get("allowed"));
     let meta = metadata(root)?;
     let mut problems = Vec::new();
+    let mut looked = 0;
     for package in meta["packages"].as_array().into_iter().flatten() {
         if package["source"].is_null() {
             continue;
         }
+        looked += 1;
         let licence = package["license"].as_str().unwrap_or("");
         if !licence_ok(licence, &allowed) {
             problems.push(format!(
@@ -403,6 +375,9 @@ fn licences(root: &Path) -> Check {
                 package["version"].as_str().unwrap_or("")
             ));
         }
+    }
+    if looked == 0 {
+        problems.push("cargo metadata lists no outside crate, so no licence was checked".into());
     }
     if problems.is_empty() {
         Ok(())
@@ -474,12 +449,12 @@ fn term(tokens: &[&str], at: &mut usize, allowed: &[String]) -> Option<bool> {
 
 /// The time budget of `./check --fast` (spec 09 section 2.15): the median of the
 /// last five runs must stay under the number in budget.toml.
-fn timing(file: &str) -> Check {
-    let budget = table(Path::new("."), "budget.toml")?
+fn timing(root: &Path, file: &str) -> Check {
+    let budget = table(root, "budget.toml")?
         .get("fast_check_seconds")
         .and_then(toml::Value::as_integer)
         .unwrap_or(90);
-    let text = fs::read_to_string(file).unwrap_or_default();
+    let text = look::text(Path::new(file))?;
     let mut recent: Vec<i64> = text
         .lines()
         .rev()
@@ -487,7 +462,7 @@ fn timing(file: &str) -> Check {
         .filter_map(|l| l.trim().parse().ok())
         .collect();
     if recent.is_empty() {
-        return Ok(());
+        return Err(vec![format!("{file}: holds no timing of the fast check")]);
     }
     recent.sort_unstable();
     let median = recent[recent.len() / 2];
@@ -506,14 +481,112 @@ fn timing(file: &str) -> Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
-    fn an_item_only_tests_have_hides_itself_and_nothing_after_it() {
-        let text = "use a;\n#[cfg(test)]\nmod conformance;\n#[cfg(test)]\npub(crate) fn seen(\n    a: u8,\n) -> u8 {\n    let t = \"}\";\n    a\n}\nfn kept() {}\n#[cfg(all(test, unix))]\nstruct Gone {\n    id: u8,\n}\nstruct S {\n    #[cfg(test)]\n    only: u8,\n    stays: u8,\n}\n#[cfg(test)]\nmod tests {\n    fn b() {}\n}\nfn never() {}\n";
-        assert_eq!(
-            production_code(text),
-            "use a;\nfn kept() {}\nstruct S {\n    stays: u8,\n}\n"
+    fn a_check_with_nothing_to_look_at_fails() {
+        let root = std::env::temp_dir().join(format!("xtask-nothing-{}", std::process::id()));
+        for folder in ["crates/providers/data", "crates/core/src", "empty", "rules"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let lists =
+            "forbidden = []\nvendors = []\nvendor_free = []\nproduct = []\nproduct_once = []\n";
+        fs::write(root.join("rules/names.toml"), lists).unwrap();
+        fs::write(root.join("crates/core/src/lib.rs"), "").unwrap();
+        fs::write(root.join("budget.toml"), "fast_check_seconds = 90\n").unwrap();
+        fs::write(root.join("times"), "not a number\n").unwrap();
+        let times = root.join("times").display().to_string();
+        let found = [
+            names(&root),
+            programs::run(&root),
+            budget::run(&root, false),
+            rules::run(&root),
+            timing(&root, &times),
+            timing(&root, ""),
+        ];
+        let rust = rust_files(&root.join("empty"));
+        fs::remove_dir_all(&root).unwrap();
+        for (at, found) in found.iter().enumerate() {
+            assert!(found.is_err(), "check {at} passed");
+        }
+        assert!(rust.is_err());
+    }
+
+    #[test]
+    fn the_rules_and_the_names_check_see_the_code_the_budget_sees() {
+        let root = std::env::temp_dir().join(format!("xtask-seen-{}", std::process::id()));
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write(
+            "rules/names.toml",
+            "forbidden = [\"acme\"]\nvendors = [\"v\"]\nvendor_free = [\"crates/a\"]\n\
+             product = [\"p\"]\nproduct_once = [\"crates/a\"]\n",
         );
+        write(
+            "rules/structure/r.toml",
+            "id = \"r\"\npaths = [\"crates/a/src\"]\nforbid = [\"acme\"]\n",
+        );
+        write("rules/structure/fixtures/r.bad.txt", "acme();\n");
+        write("rules/structure/fixtures/r.good.txt", "ok();\n");
+        write("crates/a/src/lib.rs", "#[cfg(test)]\nmod helpers;\n");
+        write("crates/a/src/helpers.rs", "fn acme() {}\n");
+        let clean = (names(&root), rules::run(&root));
+        write(
+            "crates/a/src/lib.rs",
+            "#[cfg(test)]\nmod helpers;\n#[cfg(test)]\nfn t() {}\nfn acme() {}\n",
+        );
+        let dirty = (names(&root), rules::run(&root));
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(clean, (Ok(()), Ok(())));
+        assert_eq!(dirty.0.unwrap_err().len(), 1);
+        let hits = dirty.1.unwrap_err();
+        assert!(
+            hits.len() == 1 && hits[0].ends_with("lib.rs line 5: `acme`"),
+            "{hits:?}"
+        );
+    }
+
+    #[test]
+    fn one_listed_folder_without_a_file_fails_the_names_check() {
+        let root = std::env::temp_dir().join(format!("xtask-hollow-{}", std::process::id()));
+        for folder in ["crates/a/src", "crates/b", "crates/cc", "rules"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        fs::write(root.join("crates/a/src/lib.rs"), "").unwrap();
+        fs::write(root.join("crates/cc/x.rs"), "").unwrap();
+        let lists = "forbidden = [\"f\"]\nvendors = [\"v\"]\nvendor_free = [\"crates/a\", \"crates/b\"]\n\
+                     product = [\"p\"]\nproduct_once = [\"crates/a\", \"crates/c\"]\n";
+        fs::write(root.join("rules/names.toml"), lists).unwrap();
+        let found = names(&root);
+        fs::remove_dir_all(&root).unwrap();
+        let said = found.unwrap_err();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].contains("`crates/b`") && said[1].contains("`crates/c`"));
+    }
+
+    #[test]
+    fn a_tree_with_nothing_to_look_at_fails_every_walk() {
+        let root = std::env::temp_dir().join(format!("xtask-empty-{}", std::process::id()));
+        fs::create_dir_all(root.join("crates")).unwrap();
+        fs::create_dir_all(root.join("rules/structure")).unwrap();
+        let said = |check: Check| check.unwrap_err().join("\n");
+        let found = [
+            said(rust_files(&root).map(drop)),
+            said(rules::run(&root)),
+            said(budget::run(&root, false)),
+            said(programs::run(&root)),
+            said(trace::run(&root)),
+            said(exports::run(&root)),
+            said(agent_text::run(&root, false)),
+            said(timing(&root, "no-such-file")),
+        ];
+        fs::remove_dir_all(&root).unwrap();
+        for one in &found {
+            assert!(!one.is_empty(), "{found:?}");
+        }
     }
 
     fn allowed() -> Vec<String> {

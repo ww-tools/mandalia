@@ -5,10 +5,10 @@
 //! equal, so a field added to the policy without a decision about it fails the build.
 
 use crate::def::Def;
-use crate::model::{Config, MergeMode};
+use crate::model::{Config, MergeMode, RuntimeAccount, RuntimeKind};
 use crate::parse::{Problem, def_of};
 use domain::policy::{MergeMode as PolicyMerge, Policy, ProfileSettings};
-use domain::time::{Money, Span, Time};
+use domain::time::{Span, Time};
 use domain::types::AccountId;
 use serde_json::Value;
 
@@ -47,6 +47,8 @@ pub const MAPPED: &[(&str, &str)] = &[
     ("escalation.diagnose_at", "policy.work_failures_diagnose_at"),
     ("escalation.park_at", "policy.work_failures_park_at"),
     ("merge", "policy.merge"),
+    ("accounts_with_credential", "runtime_account.runtime"),
+    ("account_parallel", "runtime_account.parallel"),
     ("profiles.small.account", "profiles.account"),
     ("profiles.small.model", "profiles.model"),
     ("profiles.small.max_turns", "profiles.max_turns"),
@@ -74,10 +76,12 @@ pub const MAPPED: &[(&str, &str)] = &[
         "timeouts.command_silence_seconds",
     ),
     ("workspace_grace", "timeouts.workspace_grace_seconds"),
+    ("unopened_after", "telemetry.unopened_after"),
     ("retention.spend", "retention.spend_days"),
     ("retention.verdicts", "retention.verdicts_days"),
     ("retention.gate_results", "retention.gate_results_days"),
     ("retention.eval_cases", "retention.eval_cases_days"),
+    ("question_default_after", "questions.default_after_hours"),
 ];
 
 #[cfg(test)]
@@ -139,6 +143,16 @@ fn days(n: u32) -> Span {
     Span::from_days(i64::from(n))
 }
 
+/// The limit the provider's declaration gives the way this account signs in.
+fn declared(account: &RuntimeAccount) -> Option<u32> {
+    let mode = account.auth?.as_str();
+    let catalogue = providers::Catalogue::load().ok()?;
+    let found = catalogue
+        .options()
+        .find(|o| o.adapter == account.runtime.as_str() && o.mode.as_str() == mode)?;
+    found.parallel
+}
+
 fn profile(config: &Config, name: &str, into: &mut ProfileSettings) -> Result<(), Problem> {
     let Some(from) = config.profiles.get(name) else {
         return Ok(());
@@ -156,13 +170,11 @@ fn profile(config: &Config, name: &str, into: &mut ProfileSettings) -> Result<()
 }
 
 fn fill(config: &Config, policy: &mut Policy) -> Result<(), Problem> {
-    policy.limits.max_parallel = config.limits.max_parallel;
-    policy.limits.per_project = config.limits.per_project;
-    policy.limits.tick_seconds = config.limits.tick_seconds;
+    policy.limits = config.limits.clone();
     let (from, into) = (&config.budget, &mut policy.budget);
     into.reserve_for_human_percent = u32::from(from.reserve_for_human_percent);
     into.self_work_share_percent = u32::from(from.self_work_share_percent);
-    into.weekly_floor = Money::from_micros(from.weekly_floor.0);
+    into.weekly_floor = from.weekly_floor;
     into.self_work_sprint_until = match &from.self_work_sprint_until {
         Some(text) => Some(Time::parse_rfc3339(text).map_err(|_| {
             problem(
@@ -172,10 +184,7 @@ fn fill(config: &Config, policy: &mut Policy) -> Result<(), Problem> {
         })?),
         None => None,
     };
-    let ceiling = &from.ticket_cost_ceiling;
-    into.ticket_cost_ceiling.small = Money::from_micros(ceiling.small.0);
-    into.ticket_cost_ceiling.standard = Money::from_micros(ceiling.standard.0);
-    into.ticket_cost_ceiling.large = Money::from_micros(ceiling.large.0);
+    into.ticket_cost_ceiling = from.ticket_cost_ceiling.clone();
     policy.escalation.escalate_at = config.policy.work_failures_escalate_at;
     policy.escalation.diagnose_at = config.policy.work_failures_diagnose_at;
     policy.escalation.park_at = config.policy.work_failures_park_at;
@@ -183,6 +192,23 @@ fn fill(config: &Config, policy: &mut Policy) -> Result<(), Problem> {
         MergeMode::Auto => PolicyMerge::Auto,
         MergeMode::Approval => PolicyMerge::Approval,
     };
+    // A practice account signs in with nothing; every other one hands its steps a credential.
+    policy.accounts_with_credential = config
+        .runtime_account
+        .iter()
+        .filter(|a| a.runtime != RuntimeKind::Scripted)
+        .filter_map(|a| AccountId::parse(&a.id).ok())
+        .collect();
+    policy.account_parallel = config
+        .runtime_account
+        .iter()
+        .filter_map(|a| {
+            Some((
+                AccountId::parse(&a.id).ok()?,
+                a.parallel.or_else(|| declared(a))?,
+            ))
+        })
+        .collect();
     profile(config, "small", &mut policy.profiles.small)?;
     profile(config, "standard", &mut policy.profiles.standard)?;
     profile(config, "large", &mut policy.profiles.large)?;
@@ -201,6 +227,9 @@ fn fill(config: &Config, policy: &mut Policy) -> Result<(), Problem> {
     policy.retention.verdicts = days(r.verdicts_days);
     policy.retention.gate_results = days(r.gate_results_days);
     policy.retention.eval_cases = days(r.eval_cases_days);
+    policy.unopened_after = config.telemetry.unopened_after;
+    let hours = i64::from(config.questions.default_after_hours);
+    policy.question_default_after = Span::from_hours(hours);
     Ok(())
 }
 
@@ -294,6 +323,10 @@ mod tests {
     /// Every value of a policy that is not itself a table, by its path.
     fn leaves(value: &Value, at: &str, out: &mut Vec<(String, Value)>) {
         match value {
+            // One value of its own: an account is a key in it, not a field.
+            Value::Object(_) if at == "account_parallel" => {
+                out.push((at.to_string(), value.clone()));
+            }
             Value::Object(map) => {
                 for (k, v) in map {
                     let path = if at.is_empty() {
@@ -375,6 +408,24 @@ mod tests {
         assert_eq!(policy_of(&Config::defaults()), Ok(Policy::default()));
     }
 
+    #[test]
+    fn a_sign_in_account_takes_one_step_at_a_time_unless_the_settings_say_more() {
+        let of = |extra: &str| {
+            let text = format!(
+                "[[runtime_account]]\nid = \"plan\"\nruntime = \"claude-code\"\n\
+                 provider = \"claude-subscription\"\nauth = \"subscription\"\n{extra}"
+            );
+            let policy = policy_of(&crate::parse(&text).config).unwrap();
+            policy
+                .account_parallel
+                .values()
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of(""), [1]);
+        assert_eq!(of("parallel = 3\n"), [3]);
+    }
+
     /// One change for each mapped field, and the key it is made through.
     fn one_change_each() -> Vec<(&'static str, Vec<Change>)> {
         let other = Change::AddBlock {
@@ -386,7 +437,33 @@ mod tests {
                 f
             },
         };
+        let mut keyed = Map::new();
+        keyed.insert("id".to_string(), json!("keyed"));
+        keyed.insert("runtime".to_string(), json!("claude-code"));
+        keyed.insert("provider".to_string(), json!("anthropic"));
+        keyed.insert("auth".to_string(), json!("api_key"));
+        keyed.insert("api_key".to_string(), json!("secret:runtime.keyed.api_key"));
         let mut all = vec![
+            (
+                "accounts_with_credential",
+                vec![Change::AddBlock {
+                    kind: "runtime_account".to_string(),
+                    fields: keyed,
+                }],
+            ),
+            (
+                "account_parallel",
+                vec![Change::AddBlock {
+                    kind: "runtime_account".to_string(),
+                    fields: {
+                        let mut f = Map::new();
+                        f.insert("id".to_string(), json!("both"));
+                        f.insert("runtime".to_string(), json!("scripted"));
+                        f.insert("parallel".to_string(), json!(2));
+                        f
+                    },
+                }],
+            ),
             (
                 "limits.max_parallel",
                 vec![set("limits.max_parallel", json!(6))],
@@ -464,6 +541,10 @@ mod tests {
                 vec![set("timeouts.workspace_grace_seconds", json!(5))],
             ),
             (
+                "unopened_after",
+                vec![set("telemetry.unopened_after", json!(3))],
+            ),
+            (
                 "retention.spend",
                 vec![set("retention.spend_days", json!(100))],
             ),
@@ -478,6 +559,10 @@ mod tests {
             (
                 "retention.eval_cases",
                 vec![set("retention.eval_cases_days", json!(366))],
+            ),
+            (
+                "question_default_after",
+                vec![set("questions.default_after_hours", json!(0))],
             ),
         ];
         for effort in ["small", "standard", "large", "reviewer"] {

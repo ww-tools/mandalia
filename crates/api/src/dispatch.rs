@@ -21,7 +21,7 @@ use engine::Engine;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
@@ -148,6 +148,28 @@ pub struct App {
     me: Weak<App>,
     registering: Mutex<()>,
     files: Mutex<()>,
+    accounts: Mutex<()>,
+    /// The request numbers being worked on now, and the sign that one of them is done.
+    in_hand: (Mutex<BTreeSet<String>>, Condvar),
+}
+
+/// Holds a request number while its request is worked on.
+struct InHand<'a> {
+    app: &'a App,
+    key: String,
+}
+
+impl Drop for InHand<'_> {
+    fn drop(&mut self) {
+        let mut all = self
+            .app
+            .in_hand
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        all.remove(&self.key);
+        self.app.in_hand.1.notify_all();
+    }
 }
 
 impl App {
@@ -163,6 +185,8 @@ impl App {
             me: me.clone(),
             registering: Mutex::new(()),
             files: Mutex::new(()),
+            accounts: Mutex::new(()),
+            in_hand: (Mutex::new(BTreeSet::new()), Condvar::new()),
             engine,
             auth,
             logs,
@@ -186,6 +210,11 @@ impl App {
         self.registering
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// One change of the AI connection at a time, so that two never take one name.
+    pub(crate) fn accounts(&self) -> MutexGuard<'_, ()> {
+        self.accounts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// One writer at a time for the small files the interface keeps.
@@ -231,11 +260,12 @@ impl App {
     /// domain comes back in the interface's codes.
     pub fn submit(&self, call: &Call, command: Command) -> Result<Reply, ApiError> {
         match self.send(call, command)? {
-            Reply::Refused(refusal) => Err(ApiError::from(&refusal)),
+            Reply::Refused(refusal) | Reply::Late(refusal) => Err(ApiError::from(&refusal)),
             reply @ (Reply::Done
             | Reply::Created(_)
             | Reply::Duplicate(_)
             | Reply::RunStarted(_)
+            | Reply::Drafted(_)
             | Reply::Imported { .. }
             | Reply::Assignments(_)
             | Reply::Cancellations(_)) => Ok(reply),
@@ -250,6 +280,26 @@ impl App {
         }?;
         self.wake();
         Ok(reply)
+    }
+
+    /// Waits while the same request is in hand, so that a repeat sent meanwhile gets the
+    /// first answer and is not done a second time.
+    fn take_in_hand(&self, key: &str) -> InHand<'_> {
+        let all = self
+            .in_hand
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut all = self
+            .in_hand
+            .1
+            .wait_while(all, |all| all.contains(key))
+            .unwrap_or_else(PoisonError::into_inner);
+        all.insert(key.to_string());
+        InHand {
+            app: self,
+            key: key.to_string(),
+        }
     }
 
     fn recall(&self, key: &str, request: &str, call: &mut Call) -> Option<Recalled> {
@@ -423,6 +473,8 @@ fn render(answer: Answer) -> (u16, Response) {
         Answer::Bytes(content_type, bytes) => {
             let mut response = Response::bytes(200, content_type, bytes);
             response.headers.add("x-content-type-options", "nosniff");
+            // Saved, never shown: what agents made must not run as a page of ours.
+            response.headers.add("content-disposition", "attachment");
             (200, response)
         }
         Answer::Stream(chunks) => (200, Response::stream(200, "text/event-stream", chunks)),
@@ -718,6 +770,7 @@ fn run(
         sha256_hex(&text)
     });
     call.body = request.body;
+    let _held = call.key.as_deref().map(|key| app.take_in_hand(key));
     if let (Some(key), Some(print)) = (call.key.clone(), fingerprint.as_ref())
         && let Some(saved) = app.recall(&key, print, call)
     {

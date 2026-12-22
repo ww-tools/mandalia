@@ -3,6 +3,7 @@
 use super::world::{World, temp_root};
 use crate::history::{EventQuery, Order, SpendGroup};
 use domain::command::Command;
+use domain::model::attempt::Markers;
 use domain::time::{Money, Span, Time};
 
 fn world_with_history(name: &str) -> (std::path::PathBuf, World) {
@@ -140,6 +141,58 @@ fn events_are_found_by_stream_kind_and_time() {
 }
 
 #[test]
+fn l27_spend_is_counted_once_across_restarts() {
+    let root = temp_root("late-spend");
+    let mut w = World::new(&root);
+    let project = w.project("app", "APP");
+    let runner = w.runner("r1", 2);
+    let ticket = w.ticket(&project, "spend that stays").unwrap();
+    w.tick_once();
+    let a = w.claim(&runner).remove(0);
+    let spent = |w: &World| {
+        let rows = w
+            .store
+            .spend_totals(
+                Time::from_millis(0),
+                w.now.plus(Span::from_days(1)),
+                SpendGroup::Project,
+            )
+            .unwrap();
+        let total = &rows[0];
+        let on_ticket = w.state.ticket(&ticket).unwrap().cost;
+        assert_eq!(total.cost, on_ticket);
+        (total.cost.micros(), total.cost_known, total.attempts)
+    };
+    let seen = Markers {
+        cost: Money::from_micros(2_000),
+        ..Markers::default()
+    };
+    w.send(Command::RunnerHeartbeat {
+        runner: runner.clone(),
+        progress: vec![(a.attempt, seen)],
+        running: vec![a.attempt],
+    });
+    w.state = w.reloaded();
+    w.send(Command::CancelTicket {
+        ticket: ticket.clone(),
+    });
+    w.state = w.reloaded();
+    assert_eq!(spent(&w), (2_000, false, 1));
+    for cost in [3_000, 9_000] {
+        let report = w.report_for(&a.work, Money::from_micros(cost), 0);
+        w.send(Command::RunnerReport {
+            runner: runner.clone(),
+            attempt: a.attempt,
+            report: Box::new(report),
+        });
+        w.state = w.reloaded();
+        assert_eq!(spent(&w), (3_000, true, 1));
+    }
+    drop(w);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn spend_is_totalled_from_the_permanent_log_even_after_the_state_forgets_it() {
     let (root, mut w) = world_with_history("spend");
     let rows = w.state.spend().to_vec();
@@ -155,6 +208,7 @@ fn spend_is_totalled_from_the_permanent_log_even_after_the_state_forgets_it() {
     assert_eq!(by_project[0].key, "app");
     assert_eq!(by_project[0].cost, Money::from_micros(want));
     assert_eq!(by_project[0].attempts as usize, rows.len());
+    assert!(by_project[0].cost_known);
     assert_eq!(
         by_project[0].tokens_in,
         rows.iter().map(|r| r.tokens_in).sum::<u64>()
@@ -167,11 +221,7 @@ fn spend_is_totalled_from_the_permanent_log_even_after_the_state_forgets_it() {
         "{by_day:?}"
     );
     assert_eq!(by_day.iter().map(|d| d.cost.micros()).sum::<i64>(), want);
-    for group in [
-        SpendGroup::Account,
-        SpendGroup::Profile,
-        SpendGroup::BriefVersion,
-    ] {
+    for group in [SpendGroup::Account, SpendGroup::Profile, SpendGroup::Brief] {
         let t = w.store.spend_totals(start, end, group).unwrap();
         assert_eq!(t.iter().map(|d| d.cost.micros()).sum::<i64>(), want);
     }

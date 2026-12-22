@@ -180,6 +180,21 @@ export class ApiClient {
     return res.text();
   }
 
+  /** A kept file of a run, by its hash, as text. */
+  async blobText(hash: string, signal?: AbortSignal): Promise<string> {
+    const init: RequestInit = { credentials: 'same-origin' };
+    if (signal !== undefined) init.signal = signal;
+    let res: Response;
+    try {
+      res = await this.doFetch(`${this.baseUrl}${API_PREFIX}/blobs/${encodeURIComponent(hash)}`, init);
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') throw e;
+      throw new ApiRequestError(0, { code: 'kernel_unreachable', message: 'The kernel did not answer.' });
+    }
+    if (!res.ok) throw await readError(res);
+    return res.text();
+  }
+
   /**
    * The event stream, with resume: after a drop it reconnects with `Last-Event-ID` set to the last
    * sequence number seen, so no event is missed or repeated. `onState` reports connecting, open and dropped.

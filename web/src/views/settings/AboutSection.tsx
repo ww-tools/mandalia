@@ -1,6 +1,6 @@
 // About: the version, the engine digest (the same on every installation of this version, A29), the settings
 // fingerprint, upgrade state, Check for a new version, how to remove mandalia, the typeface licences, "not signed".
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAction, useResource } from '../../api/hooks.ts';
 import type { UpgradeState } from '../../api/types.ts';
 import { LICENCES } from '../../about/licences.ts';
@@ -49,6 +49,7 @@ export function AboutSection(): React.JSX.Element {
   const [installing, setInstalling] = useState<string | null>(null);
   const check = useAction((c, path: string) => c.call('POST /upgrade/check', { body: { path } }));
   const approve = useAction((c) => c.call('POST /upgrade/approve'));
+  const checked = useRef('');
   // What a check or an approval answered is shown at once, and only until the kernel's own state is read again
   // (an upgrade event reloads it), so a later change is never hidden behind an old answer.
   const fresh = resource.state === 'ready' ? resource.data : null;
@@ -89,8 +90,7 @@ export function AboutSection(): React.JSX.Element {
           <ErrorState
             error={check.action.error}
             onRetry={() => {
-              check.reset();
-              setChoosing(true);
+              void check.run(checked.current);
             }}
             handlers={{
               dismiss: () => {
@@ -100,7 +100,22 @@ export function AboutSection(): React.JSX.Element {
             }}
           />
         )}
-        {approve.action.state === 'failed' && <ErrorState error={approve.action.error} onRetry={approve.reset} handlers={{ dismiss: approve.reset }} />}
+        {approve.action.state === 'failed' && (
+          <ErrorState
+            error={approve.action.error}
+            // Reading the version again puts this away, so what is repeated is what was agreed to.
+            onRetry={() => {
+              void approve.run();
+            }}
+            handlers={{
+              dismiss: approve.reset,
+              reload: () => {
+                approve.reset();
+                reload();
+              },
+            }}
+          />
+        )}
         <div className="set-actions">
           <Button
             variant="second"
@@ -157,6 +172,7 @@ export function AboutSection(): React.JSX.Element {
           <FolderList
             onUse={(path) => {
               setChoosing(false);
+              checked.current = path;
               void check.run(path);
             }}
             onCancel={() => {

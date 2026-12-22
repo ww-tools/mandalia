@@ -43,6 +43,59 @@ fn reader(from: Option<impl Read + Send + 'static>, cap: usize) -> mpsc::Receive
     rx
 }
 
+/// Runs a program and hands what it prints to `on`, a piece at a time, so that nothing of it
+/// is kept. Answers with its exit code.
+pub(crate) fn stream(
+    mut command: Command,
+    input: Vec<u8>,
+    limit: Duration,
+    mut on: impl FnMut(&[u8]),
+) -> Result<Option<i32>, ProcError> {
+    let started = Instant::now();
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| ProcError::Start(e.to_string()))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+    }
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(4);
+    if let Some(mut out) = child.stdout.take() {
+        thread::spawn(move || {
+            let mut piece = vec![0_u8; 64 * 1024];
+            while let Ok(n) = out.read(&mut piece) {
+                if n == 0 || tx.send(piece[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let stopped = |child: &mut std::process::Child| {
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(ProcError::TimedOut)
+    };
+    loop {
+        match rx.recv_timeout(limit.saturating_sub(started.elapsed())) {
+            Ok(piece) => on(&piece),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => return stopped(&mut child),
+        }
+    }
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status.code()),
+            Ok(None) if started.elapsed() < limit => thread::sleep(Duration::from_millis(1)),
+            Ok(None) => return stopped(&mut child),
+            Err(e) => return Err(ProcError::Start(e.to_string())),
+        }
+    }
+}
+
 pub(crate) fn run(
     mut command: Command,
     input: Vec<u8>,

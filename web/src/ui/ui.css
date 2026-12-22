@@ -17,6 +17,9 @@
 .ui-btn--text:hover { background: var(--ui-plain-hover); }
 .ui-btn--block { width: 100%; }
 .ui-btn[aria-disabled='true'], .ui-btn:disabled { opacity: 0.6; cursor: default; }
+.ui-btn[aria-pressed='true'] { outline: var(--ui-focus-width) solid var(--ui-line); outline-offset: calc(-1 * var(--ui-focus-width)); }
+.ui-btn[aria-pressed='true']:focus-visible { outline-color: var(--ui-focus); outline-offset: var(--ui-focus-width); }
+a.ui-btn { text-decoration: none; }
 
 /* Fields */
 .ui-field { display: grid; gap: 0.25rem; margin-bottom: 1rem; max-width: 40rem; }
@@ -34,13 +37,18 @@
 .ui-masked__row .ui-field__control { flex: 1 1 14rem; width: auto; }
 .ui-masked__state { color: var(--ui-ink-muted); }
 
+/* A tick box with its words */
+.ui-tick { cursor: pointer; display: flex; align-items: center; gap: 0.6rem; min-height: var(--ui-control-h); }
+.ui-tick input { width: 1.4rem; height: 1.4rem; flex: none; accent-color: var(--ui-focus); }
+.ui-tick span { flex: 1 1 auto; }
+
 /* Choice: a question answered with buttons */
 .ui-choice__buttons { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: flex-start; }
 .ui-choice--stacked .ui-choice__buttons { flex-direction: column; align-items: stretch; max-width: 22rem; }
 .ui-choice__option { display: grid; gap: 0.15rem; justify-items: start; }
 .ui-choice--stacked .ui-choice__option { justify-items: stretch; }
 .ui-choice__mark { font-size: var(--ui-fs-small); color: var(--ui-ink-muted); font-style: var(--ui-ital); }
-.ui-choice__effect { font-size: var(--ui-fs-small); color: var(--ui-ink-muted); max-width: 22rem; }
+.ui-choice__effect { font-size: var(--ui-fs-small); color: var(--ui-ink-muted); max-width: 22rem; overflow-wrap: anywhere; }
 .ui-choice__nothing { margin-top: 0.75rem; color: var(--ui-ink-muted); }
 
 /* Ruled lists: entries on lines, as in a ledger */

@@ -2,12 +2,12 @@
 
 use crate::support::{As, Got, Kit};
 use domain::command::{
-    AgentEnd, AgentReport, Assignment, Command, Head, MergeReport, Reply, Report, Work,
+    AgentEnd, AgentReport, Assignment, Command, Head, MergeReport, NewProject, Reply, Report, Work,
 };
 use domain::output::{AgentClaim, AgentOutput, ImplementOutput, ReviewOutput};
 use domain::policy::MergeMode;
-use domain::time::Money;
-use domain::types::{CommitSha, PatchId, Role, TreeHash};
+use domain::time::{Money, Span};
+use domain::types::{CommitSha, ForgeId, PatchId, ProjectId, ProjectKey, Role, TreeHash};
 use domain::verify_plan::{
     CriterionFacts, DiffFacts, GateFacts, GateRun, JobFacts, VerifyFacts, VerifyInput,
 };
@@ -27,7 +27,8 @@ impl<'a> Worker<'a> {
             .unwrap()
             .to_string();
         let token = As::Bearer(token);
-        let body = json!({ "labels": ["linux", "docker"], "capacity": 4, "modes": ["container"] });
+        let body = json!({ "labels": ["linux", "docker"], "capacity": 4, "modes": ["container"],
+        "version": env!("CARGO_PKG_VERSION"), "holds_credentials": false });
         let id = kit
             .request(
                 "POST",
@@ -82,8 +83,11 @@ pub fn agent_report(result: Option<AgentOutput>, head: Option<Head>) -> AgentRep
         tokens_in: 10,
         tokens_out: 20,
         inputs_opened: vec![],
+        inputs_offered: Vec::new(),
+        notes_cut: false,
         files: vec![],
         usage: vec![],
+        cost_known: true,
     }
 }
 
@@ -154,7 +158,8 @@ fn a_whole_attempt_goes_through_the_protocol() {
     assert_eq!(rest["text"], "");
 
     let beat = json!({ "runner": worker.id, "running": [attempt],
-        "progress": [{ "attempt": attempt, "log_bytes": 44, "workspace_changed": null }] });
+        "progress": [{ "attempt": attempt, "log_bytes": 44, "workspace_changed": null,
+            "tokens_in": 5, "tokens_out": 6, "cost_micros": 250000, "cost_known": false }] });
     assert_eq!(
         worker.post("/runner/v1/heartbeat", &beat).ok()["cancel"],
         json!([])
@@ -296,20 +301,48 @@ fn a_worker_acts_only_for_itself() {
     );
     let again = first.post(
         "/runner/v1/register",
-        &json!({ "labels": [], "capacity": 1, "modes": ["native"] }),
+        &json!({ "labels": [], "capacity": 1, "modes": ["native"],
+            "version": env!("CARGO_PKG_VERSION"), "holds_credentials": false }),
     );
     assert_eq!(again.ok()["runner"], first.id.as_str());
     for body in [
-        json!({ "labels": [], "capacity": 0, "modes": [] }),
-        json!({ "labels": [], "capacity": 1, "modes": ["odd"] }),
-        json!({ "labels": [""], "capacity": 1, "modes": [] }),
+        json!({ "labels": [], "capacity": 0, "modes": [], "version": env!("CARGO_PKG_VERSION") }),
+        json!({ "labels": [], "capacity": 1, "modes": ["odd"], "version": env!("CARGO_PKG_VERSION") }),
+        json!({ "labels": [""], "capacity": 1, "modes": [], "version": env!("CARGO_PKG_VERSION") }),
     ] {
+        let mut body = body;
+        body["version"] = json!(env!("CARGO_PKG_VERSION"));
+        body["holds_credentials"] = json!(false);
         assert_eq!(
             first.post("/runner/v1/register", &body).status,
             400,
             "{body}"
         );
     }
+    let old = json!({ "labels": [], "capacity": 1, "modes": ["native"],
+        "version": "0.0.1", "holds_credentials": false });
+    let refused = first.post("/runner/v1/register", &old);
+    assert_eq!(refused.status, 409);
+    assert!(
+        String::from_utf8_lossy(&refused.body).contains("different version"),
+        "{:?}",
+        refused.body
+    );
+    // Another version may send other fields; it is still told what is wrong.
+    for other in [
+        json!({ "labels": [], "capacity": 1, "modes": [] }),
+        json!({ "version": "9.0.0", "something_new": 1 }),
+    ] {
+        let refused = first.post("/runner/v1/register", &other);
+        assert_eq!(refused.status, 409, "{other}");
+    }
+    let other = first.post(
+        "/runner/v1/register",
+        &json!({ "labels": [], "capacity": 1, "modes": [], "version": "0.0.0-old" }),
+    );
+    assert_eq!(other.status, 409);
+    let said = String::from_utf8_lossy(&other.body);
+    assert!(said.contains("This worker is version 0.0.0-old"), "{said}");
     assert_eq!(first.log("a-999", 0, b"x").status, 404);
     assert_eq!(first.log("nonsense", 0, b"x").status, 400);
     let listed = kit.get("/api/v1/runners").ok();
@@ -392,6 +425,7 @@ fn success(assignment: &Value) -> Value {
             base: merge.onto.clone(),
             facts: Box::new(passing(&merge.input)),
         }),
+        Work::Probe(_) => Report::Probe(Vec::new()),
         Work::Command(_) => Report::Command {
             exit_code: 0,
             outputs: vec![],
@@ -418,6 +452,8 @@ fn passing(input: &VerifyInput) -> VerifyFacts {
                 },
                 rerun: None,
                 base: None,
+                on_base: None,
+                excused: false,
             })
             .collect(),
         criteria: input
@@ -513,8 +549,24 @@ fn a_change_is_built_approved_published_and_taken_back() {
             .iter()
             .any(|t| t["attempt"].is_string())
     );
+    // enforces: L29 (the figures a person reads).
     let metrics = kit.get("/api/v1/metrics").ok();
-    assert_eq!(metrics["first_pass_rate"], 1.0, "{metrics}");
+    assert_eq!(metrics["total"]["first_pass_rate"], 1.0, "{metrics}");
+    assert_eq!(metrics["total"]["samples"], 1, "{metrics}");
+    assert_eq!(metrics["total"]["cost_at_least"], false, "{metrics}");
+    let brief = domain::brief_of(domain::types::Role::Implement);
+    assert!(
+        metrics["by_brief"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["key"] == format!("implement {brief}")),
+        "{metrics}"
+    );
+    let listed = kit.get("/api/v1/roles").ok();
+    let builder = &listed["items"][2];
+    assert_eq!(builder["brief"], brief, "{builder}");
+    assert_eq!(builder["doing"]["first_pass_rate"], 1.0, "{builder}");
 
     let undo = format!("/api/v1/tickets/{id}/undo");
     let filed = kit.post(&undo, &json!({})).ok()["ticket"]["id"].clone();
@@ -577,7 +629,7 @@ fn a_stuck_request_waits_for_the_person_and_is_tried_again() {
     let id = ticket["id"].as_str().unwrap();
     let worker = Worker::join(&kit);
     let mut failed = implemented();
-    failed["agent"]["result"]["result"]["claim"] = json!("failed");
+    failed["agent"]["result"]["result"]["outcome"] = json!("failed");
     failed["agent"]["head"] = Value::Null;
     // Whatever it is asked to do, it does not manage it.
     for _ in 0..20 {
@@ -609,4 +661,101 @@ fn a_stuck_request_waits_for_the_person_and_is_tried_again() {
         .post(&again, &json!({ "change": "Keep it small." }))
         .ok();
     assert_ne!(restarted["stage"], "stuck");
+}
+
+#[test]
+fn the_mark_of_each_brief_is_that_of_the_template_the_role_carries() {
+    for role in agents::roles().unwrap() {
+        let which: domain::types::Role =
+            serde_json::from_value(json!(role.id)).expect("a role the kernel knows");
+        assert_eq!(domain::brief_of(which), domain::brief_mark(&role.brief));
+    }
+}
+
+/// enforces: L29
+#[test]
+fn l29_the_figures_show_queue_age_flaky_share_and_self_work_share() {
+    let kit = Kit::new();
+    let theirs = kit.project();
+    let own = ProjectId::parse("own").unwrap();
+    kit.submit(Command::AddProject(Box::new(NewProject {
+        id: own.clone(),
+        key: ProjectKey::parse("OWN").unwrap(),
+        name: "own".to_string(),
+        forge: ForgeId::parse("local").unwrap(),
+        remote: None,
+        default_branch: None,
+        kernel_project: true,
+        folder: None,
+        manifest: None,
+    })));
+    kit.submit(Command::MainMoved {
+        project: own,
+        sha: CommitSha::parse(&"a".repeat(40)).unwrap(),
+        tree: TreeHash::parse(&"b".repeat(40)).unwrap(),
+    });
+    let mut policy = domain::policy::Policy::default();
+    policy.budget.self_work_share_percent = 100;
+    kit.submit(Command::SetPolicy(Box::new(policy)));
+
+    let tickets = [
+        kit.ticket(&theirs, "add a page"),
+        kit.ticket("own", "add a list"),
+    ];
+    kit.advance(Span::from_hours(1));
+    let figures = || kit.get("/api/v1/metrics").ok();
+    let waiting = figures()["queue_age_seconds"].as_u64().unwrap();
+    assert!((3600..3700).contains(&waiting), "{waiting}");
+
+    let published = |t: &Value| {
+        let id = t["id"].as_str().unwrap();
+        kit.get(&format!("/api/v1/tickets/{id}")).ok()["stage"] == "published"
+    };
+    let worker = Worker::join(&kit);
+    let mut flaked = false;
+    for _ in 0..80 {
+        if tickets.iter().all(published) {
+            break;
+        }
+        kit.tick();
+        for assignment in worker.claim(0) {
+            let mut said = success(&assignment);
+            let work: Assignment = serde_json::from_value(assignment.clone()).unwrap();
+            if let Work::Verify(verify) = &work.work
+                && !flaked
+            {
+                flaked = true;
+                said = serde_json::to_value(Report::Verify(one_flaky(&verify.input))).unwrap();
+            }
+            let report =
+                json!({ "runner": worker.id, "attempt": assignment["attempt"], "report": said });
+            worker.post("/runner/v1/report", &report).ok();
+        }
+    }
+    assert!(tickets.iter().all(published), "the work never got there");
+    let after = figures();
+    assert_eq!(after["queue_age_seconds"], 0, "{after}");
+    let share = after["self_work_share"].as_f64().unwrap();
+    assert!((0.3..0.7).contains(&share), "{after}");
+    let flaky = after["flake_rate"].as_f64().unwrap();
+    assert!(flaky > 0.0 && flaky < 0.5, "{after}");
+}
+
+/// Every gate green, but one that failed on a test once and passed when run again.
+fn one_flaky(input: &VerifyInput) -> VerifyFacts {
+    let mut facts = passing(input);
+    let run = |pass: bool| GateRun {
+        pass,
+        failing_tests: if pass {
+            Vec::new()
+        } else {
+            serde_json::from_value(json!(["suite::slow"])).unwrap()
+        },
+        reused: false,
+    };
+    let gate = facts.gates.first_mut().expect("the project has a gate");
+    gate.first = run(false);
+    gate.rerun = Some(run(true));
+    gate.base = Some(run(true));
+    facts
 }

@@ -6,8 +6,8 @@
 #[cfg(test)]
 mod tests {
     use crate::command::{
-        Assignment, Command, NewKind, NewProject, NewTicket, OutputFile, Refusal, RefusalCode,
-        Reply, Report, Work,
+        Assignment, Command, NewKind, NewProject, NewTicket, OutputFile, PROBE_COMMANDS,
+        PROBE_LINES, ProbeAnswer, ProbeRow, Refusal, RefusalCode, Reply, Report, Work,
     };
     use crate::manifest::Manifest;
     use crate::model::effect::{EffectKind, EffectResult};
@@ -17,6 +17,7 @@ mod tests {
     use crate::model::ticket::TicketState;
     use crate::output::{AgentClaim, AgentOutput, PerformOutput};
     use crate::policy::Policy;
+    use crate::sim::event_kinds;
     use crate::sim::*;
     use crate::time::{Money, Span};
     use crate::types::{
@@ -135,15 +136,6 @@ auto_deploy = AUTO
 
     fn runs_of(w: &World) -> Vec<RunId> {
         w.state.runs().keys().copied().collect()
-    }
-
-    fn event_kinds(w: &mut World) -> Vec<String> {
-        w.state
-            .take_changes()
-            .events
-            .into_iter()
-            .map(|e| e.kind)
-            .collect()
     }
 
     fn effects(w: &World) -> Vec<EffectKind> {
@@ -1000,5 +992,93 @@ auto_deploy = AUTO
         );
         let first = step_named(&w, &run, "first");
         assert_ne!(w.state.step(&first).unwrap().state, StepState::Failed);
+    }
+
+    fn probe(w: &mut World, p: &ProjectId, checks: &[&str]) -> Reply {
+        w.send(Command::StartProbe {
+            project: p.clone(),
+            env: Box::new(Manifest::default_for(&ProjectKey::parse("APP").unwrap()).env),
+            checks: checks.iter().map(ToString::to_string).collect(),
+        })
+    }
+
+    fn row(run: &str, answer: ProbeAnswer) -> ProbeRow {
+        ProbeRow {
+            run: run.to_string(),
+            setup: false,
+            answer,
+        }
+    }
+
+    #[test]
+    fn a_probe_needs_no_request_and_keeps_an_answer_for_each_command() {
+        let mut w = World::new();
+        let r = w.runner("r1", 4);
+        let p = project_with(&mut w, PIPELINES);
+        let main = CommitSha::parse(&"a".repeat(40)).unwrap();
+        w.send(Command::MainMoved {
+            project: p.clone(),
+            sha: main.clone(),
+            tree: TreeHash::parse(&"b".repeat(40)).unwrap(),
+        });
+        assert_eq!(
+            refusal(&probe(&mut w, &p, &[])),
+            RefusalCode::InvalidRequest
+        );
+        let many = vec!["true"; PROBE_COMMANDS + 1];
+        assert_eq!(
+            refusal(&probe(&mut w, &p, &many)),
+            RefusalCode::InvalidRequest
+        );
+        let Reply::RunStarted(run) = probe(&mut w, &p, &["make test", "nothing"]) else {
+            panic!("no run");
+        };
+        let lost = w.next_work(&r);
+        let Work::Probe(work) = &lost.work else {
+            panic!("{lost:?}");
+        };
+        assert_eq!((&work.at, lost.ticket.clone()), (&main, None));
+        // A worker that stopped in the middle: the probe is given out again.
+        w.report(
+            &r,
+            lost.attempt,
+            Report::Infra(crate::model::attempt::EnvDetail::EngineError),
+        );
+        w.pass(Span::from_hours(1));
+        let again = w.next_work(&r);
+        assert_eq!(again.work, lost.work);
+        let long = "x".repeat(PROBE_LINES * 2);
+        // Every command is answered, in order: fewer or other rows are not a result.
+        for wrong in [
+            Vec::new(),
+            vec![row("make test", ProbeAnswer::Passed)],
+            vec![row("make test", ProbeAnswer::Passed); 3],
+        ] {
+            let reply = w.report(&r, again.attempt, Report::Probe(wrong));
+            assert_eq!(refusal(&reply), RefusalCode::ReportMismatch);
+        }
+        let reply = w.report(
+            &r,
+            again.attempt,
+            Report::Probe(vec![
+                row("make test", ProbeAnswer::Failed { last_lines: long }),
+                row(
+                    "nothing",
+                    ProbeAnswer::CouldNotRun {
+                        reason: "it is not there".into(),
+                    },
+                ),
+            ]),
+        );
+        assert_eq!(reply, Reply::Done);
+        let step = step_named(&w, &run, "probe");
+        let step = w.state.step(&step).unwrap();
+        assert_eq!(step.state, StepState::Succeeded);
+        assert_eq!(step.probed.len(), 2);
+        let ProbeAnswer::Failed { last_lines } = &step.probed[0].answer else {
+            panic!("{:?}", step.probed);
+        };
+        assert_eq!(last_lines.len(), PROBE_LINES);
+        assert_eq!(w.state.run(&run).unwrap().state, RunState::Succeeded);
     }
 }

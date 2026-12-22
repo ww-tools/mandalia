@@ -77,6 +77,11 @@ pub enum EffectKind {
         head: CommitSha,
         title: String,
     },
+    /// Keeps a commit reachable, under `refs/kept/`, for a check that must fail on it.
+    KeepCommit {
+        project: ProjectId,
+        commit: CommitSha,
+    },
     ForgeCloseChange {
         project: ProjectId,
         ticket: TicketId,
@@ -111,6 +116,8 @@ pub enum EffectKind {
         name: String,
         payload: serde_json::Value,
     },
+    /// Fetch the program a runtime needs, at this version, and put it in the data folder.
+    ProgramInstall { name: String, version: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +187,7 @@ mod tests {
         let gate = GateId::parse("tests").unwrap();
         let config = ConfigHash::of(b"c");
         let result = GateResult {
+            excused: false,
             key: GateKey {
                 tree: tree.clone(),
                 gate: gate.clone(),
@@ -191,6 +199,7 @@ mod tests {
             attempt: None,
         };
         let verdict = Verdict::from_review(
+            TicketId::parse("APP-1").unwrap(),
             tree.clone(),
             patch.clone(),
             &ReviewOutput { findings: vec![] },

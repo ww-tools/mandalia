@@ -4,9 +4,41 @@ The folder is a git repository since 2026-12-21 (branch `main`). Local commits a
 
 ## Where it stands (2026-12-22)
 
-M0 to M3 are committed. M4 (API and CLI) and M5 (local forge, runner, scripted runtime) are built, connected and reviewed. `./check --fast`, the full `./check` (with the container end-to-end stage and the advisory checks) and `build/web.sh check` pass.
+M0 to M6 are built. M6 is the flow from a sentence to merged work (six roles, checks, review, merge queue, questions, budget) and the Claude Code adapter. It is shown with the practice agent, recorded fixtures and stand-ins; the real AI program has never been run.
 
-The gaps that the last round named (byte budget, unused exports, setup property tests, ids, gates offline, smart HTTP) are closed; what a test still does not show is written in the table. The app cannot yet be used to ask for work: the routes behind drafts are missing.
+## M6
+
+| Criterion | Shown by |
+|---|---|
+| The scenarios of 07 section 4 that M6 answers for | the tests named `r01_` to `r29_` (`docs/trace.md`). The supervisor half of R5, R21, R22, what R23 prints, R25 to R27, R30 and the installer's smoke run of R29 belong to M10 and M11 |
+| Role tests of 12 section 7 | the checker's defect tests and `every_role_and_variant_has_its_golden_brief` in `agents`, `fuzz_agent_results`, the role suite in `tests/e2e/tests/roles` |
+| Claude Code adapter passes the runtime and role suites | `claude_code_does_what_every_runtime_has_to`, `l08_every_role_is_held_to_its_limits_with_the_claude_code_runtime`, on fixtures written by hand. The live smoke test was skipped |
+| Set-up of an AI account: sign-in, probe, proposal, terms | `crates/api/tests/api/accounts.rs`, `crates/setup/tests/flow.rs`, against a stand-in |
+| The program is installed and signs in (A30, A31) | `a_program_is_installed_after_its_terms_and_says_why_when_it_cannot_be`, `a_sign_in_shows_the_link_takes_the_code_and_the_code_is_nowhere`, against a local server and a stand-in |
+| R24 | the `r24_` tests |
+| Merge queue model, fuzz of results and stream | `models/merge_queue.rs`, `fuzz_agent_results`, `fuzz_pieces_of_a_stream_are_read_the_same_however_they_arrive` |
+| Files a step opened; findings and eval cases; brief version | `a_file_nobody_opened_is_reported_once_for_the_kernel_project`, `l24_an_evaluation_case_keeps_every_rounds_findings_also_after_a_rewrite`, the other `l24_` tests, `r20_` |
+| In real containers | `tests/e2e`: a sentence becomes merged changes over two kernel kills; the built interface is driven in a browser against the real kernel |
+
+## Simplification pass (09 section 2.17)
+
+Lines / branches / public items, code outside tests, before and after:
+
+| Crate | Before | After |
+|---|---|---|
+| api | 9936 / 766 / 195 | 9931 / 765 / 195 |
+| config | 2805 / 297 / 101 | 2782 / 297 / 97 |
+| agents | 593 / 76 / 17 | 587 / 76 / 16 |
+| engine | 2380 / 185 / 71 | 2313 / 181 / 70 |
+| setup | 8138 / 818 / 249 | 8139 / 818 / 249 |
+| core | 16293 / 1499 / 472 | the same, one item made private |
+| adapters, cli, onefile, providers, runner, shell, store, testkit, wire, xtask | unchanged | unchanged |
+
+Interface lines outside tests: 21846 before, 21799 after.
+
+Deleted: replay of a note row no release wrote; a second money type, a second copy of the limits and cost ceilings, a second network type; the fake computer from the released set-up crate (now behind `test-hooks`); 37 words no page used and one unused style; helpers written twice in tests and in the API's shapes.
+
+Examined and kept: the result types and the brief version (already single); settings no one reads and traits with one implementation (none found); test pairs for one rule (each shows something of its own); the publishing choice, which the settings file and the engine each name in their own words; two helpers of one to three lines written twice in the interface; fields only serde or a page reads. Comments and unreachable branches were not searched file by file, so the pass is small.
 
 ## Exit criteria, M0 to M5
 
@@ -17,7 +49,7 @@ The gaps that the last round named (byte budget, unused exports, setup property 
 | M0 | `./check` passes; dependency-direction and no-names tests exist | Shown: `xtask all` (`deps`, `names`) inside `./check` |
 | M0 (determinism) | complexity budget, lint sets, unused dependencies, structural rules with fixtures, pinned images, tests without network, time budget | Shown: `xtask budget`, clippy with denied lints, `xtask unused`, `rules/structure`, `xtask stack`, `check --network none`, `xtask timing` |
 | M0 (determinism) | byte budget on agent-facing text | Shown in part: `a_text_over_its_budget_fails`, `a_text_without_a_budget_fails`, `a_stale_inventory_fails`; run by `xtask all` inside `./check`. Agent text written in Rust is not in the inventory |
-| M0 (determinism) | unused exports fail the check | Shown: `an_item_no_other_crate_names_is_reported`, `a_file_no_mod_line_leads_to_is_reported` (Rust, in `./check`); `web/scripts/unused.test.mjs` (interface, in `build/web.sh check` only, not in `./check`) |
+| M0 (determinism) | unused exports fail the check | Shown: `an_item_no_other_crate_names_is_reported`, `a_file_no_mod_line_leads_to_is_reported` (Rust, in `./check`); `web/scripts/unused.test.mjs` and `npm run lint:unused` (interface, run by `./check`) |
 | M1 | property tests for invariants 1 to 5 and 10; no I/O or clock in `core` | Shown: `crates/core/src/properties.rs`, `rules/structure/core-is-pure.toml` |
 | M1 (determinism) | newtypes, invalid transitions fail to compile, invariants written once | Shown: `compile_fail` doctests in `crates/core/src/model`, `crates/core/src/invariants.rs` |
 | M2 | round trips; restore into a scratch root matches; newer schema fails with one message; schema golden | Shown: `every_kind_of_row_round_trips`, the `l28_` and `r05_` tests, `the_schema_after_all_migrations_is_the_golden_file` |
@@ -44,36 +76,19 @@ R1, R10 and R11 also have container tests (`r01_`, `r10_`, `r11_` in `tests/e2e`
 
 ## Tests (container, 2026-12-22)
 
-Fast check: 1254 passed, 0 failed, 8 ignored (the long runs); median 123 to 144 s of the last five while other builds ran on the same machine, about 80 s on a quiet one (budget 240 s; the spec target is 90 s). Full check: 1273 passed, 0 failed (the fast ones, the 8 long runs and the 11 end-to-end tests). Interface: 589 tests in 42 files.
+`cargo test --workspace`: 1730 listed, of which 8 long runs are skipped; per crate: domain (core) 462, xtask 145, adapters 129, wire 128, api 123, testkit 125, setup 183, config 102, runner 86, engine 84, store 58, cli 48, agents 24, e2e 20, providers 9, shell 4. Interface: 732 tests in 48 files, and 110 page tests in a browser.
 
-Listed tests per crate: domain (core) 333, setup 176, config 101, xtask 101, api 89, wire 86, testkit 81 (8 of them long), adapters 69, engine 65, store 55, runner 43, cli 31, agents 15, e2e 11, shell 4, onefile 0.
+The fast check's time is judged by `xtask timing` against 240 s (the spec target is 90 s). The interface's checks now run beside the Rust ones; the median has not been measured again. One sample of the Rust stages after a change to `core`, with other builds running and without the interface checks beside them, took 137 s.
 
-The end-to-end stage takes three to five minutes. `sh build/e2e.sh chaos MINUTES` kills kernel, worker and steps at random; its last run (3 minutes) published all 9 changes once with every invariant holding. It is not part of `./check`; the 30-minute run of acceptance has not been done.
+The end-to-end stage takes five to six minutes. `sh build/e2e.sh chaos MINUTES` kills kernel, worker and steps at random; the 30-minute run of acceptance has not been done.
 
 ## Rule trace
 
-`rules/trace.toml`, `docs/trace.md`. Claimed in part: R4, R12, R19, R22, R26, L9, L28, L29. Pending: L1, L2, L13, L16, R30.
+`rules/trace.toml`, `docs/trace.md`. Claimed in part and pending are named there with the milestone that builds the rest.
 
-## Remaining differences between the kernel's API and the interface (web/CONTRACT.md, web/src/api/types.ts)
+## What the interface asks for that the kernel does not have
 
-| Route or field | The interface expects | The kernel |
-|---|---|---|
-| `POST /drafts`, `GET /drafts/{id}`, `/start`, `/revise`, `DELETE /drafts/{id}` | asking for work in plain words | missing |
-| `POST` and `GET /projects/{id}/onboard`, `/onboard/accept` | project setup proposal | missing |
-| `DELETE /projects/{id}` | stop using a project | missing |
-| `GET /catalogue`, `/themes`, `/modules`; `POST /modules/{id}/enable`, `/disable` | setup choices, themes, modules | missing |
-| `POST /upgrade/check`, `/upgrade/approve`, `POST /restart` | upgrades and restart | missing |
-| `GET /tickets/{id}/diff`, `/runs/{id}/artifacts`, `/heartbeat`, `/code-host/repos` | Advanced views, code host | missing |
-| module files, `/apps` and `/m` gateway | modules and services | missing |
-| `GET /status` `banners` | may include `upgrade_ready` | never sent |
-| `GET /needs-you` `files_changed` | a number | null |
-| `GET /activity` `project`, `project_name` | text | null for events with no project |
-| `GET /services` `project`, `route` | text | may be null |
-| `GET /attempts/{id}` `workspace`; ticket attempts `ticket`, `started_at` | text | may be null |
-| `GET /secrets` `fingerprint`, `GET /about` `checks` | not declared | sent as well |
-| errors `code` | the listed codes | also `not_available_yet` |
-
-The built interface has not been run against the real kernel.
+`GET /themes`, `GET /modules`, `POST /modules/{id}/enable` and `/disable` (M9); `POST /upgrade/check`, `/upgrade/approve`, `POST /restart` (M10); `GET /code-host/repos` (M7). `GET /needs-you` sends `files_changed` as null. Module files and the gateway for services come with M8 and M9.
 
 ## Open gaps
 
@@ -98,7 +113,7 @@ API, secrets, network:
 - `Settings::sync` and the doctor's repair ignore a refusal from the engine.
 - `personal.toml` keeps no history; a settings change is not an audit event (11-app section 5).
 - "Ask for changes" is two commands, not atomic.
-- A setup step marked not optional can be skipped (two of them cannot be completed yet).
+- A setup step marked not optional can be skipped (the code host and the live run of the last step cannot be completed yet).
 - A key named by an account that another account creates in a later setup step still depends on the order of the accounts. A run with changed answers and no name keeps the old name. `applied.json` holds a hash of the last answered name.
 - Some words shown to a person are not plain: "incident", "tick", "scenario", "git", "branch", "commit", "container engine", "Fingerprint".
 
@@ -111,7 +126,7 @@ Runner, forge, containers:
 - Import copies the source's `t/*` branches; salvage refs and moved-aside `.old-*` code copies are never removed. A timed-out `git` can leave helpers. A push of a damaged commit is retried until the deadline.
 - The workspaces and salvage refs of a worker with its own data folder are never cleaned. A worker that shares the data volume may hold `git` locks that the kernel clears at a restart.
 - A worker that cannot start only writes a log line; requests wait with no incident.
-- Code host services and accounts other than the practice one have no adapter.
+- A code host other than the local one has no adapter (M7). Claude Code is the only real AI runtime, and it has never run live.
 - A hard kill or an engine restart during the end-to-end stage leaves containers and volumes that nothing sweeps.
 - `web/mark-test.html` is built into `web/dist` and so goes into the kernel image.
 
@@ -120,8 +135,8 @@ Older:
 - `wire`: `stop()` cannot end a handler still running after its grace period, and waits for a half-sent body up to the read limit; no handler time limit; the Windows named pipe has never run.
 - config: cross-key rules run in a second round; the environment cannot override block fields.
 - models: no liveness under fairness; no scenario tests derived from model traces; no cancel or heartbeat-reply messages; no concurrent merge candidates; no failed rollback step.
-- `xtask`: does not catch a public type alias that leaks a confined crate; the unused-export check does not see a name shared by two items, unused fields and variants, or modules declared inside a function. Unused exports of the interface are not part of `./check`.
-- Agent text written in Rust (`runner/src/agent.rs`) is not in the inventory, per-brief manifest budgets have no upper bound, and the root instruction file has no ceiling.
+- `xtask`: does not catch a public type alias that leaks a confined crate; the unused-export check does not see a name shared by two items, unused fields and variants, or modules declared inside a function.
+- Agent text written in Rust (`runner/src/agent.rs`) is not in the inventory, per-brief manifest budgets have no upper bound, and a byte budget has no upper bound.
 - Advisory database: plain `git clone`, no signed commit; yanked-check errors do not fail.
 - `webpki-roots` carries CDLA-Permissive-2.0; accepted by the owner on 2026-12-21.
 - cargo warns about the unused `workspace.package.license`.
@@ -148,16 +163,15 @@ Older:
 
 ## Not verified
 
+- The real Claude Code program: every flag, sign-in, usage limit and download (ADR 0011 and 0013 list each).
 - Nothing ran on a real Windows host: the release build, the one-file installer, `wire`'s named pipe, the store's lock and rename behaviour, Windows-only setup code. Windows code is only linted for `x86_64-pc-windows-gnu`.
 - `check.ps1`, `build.ps1` and the release build were not run.
-- End to end ran on one machine (Docker 29.9 with the containerd image store); not with the older image store. A project's own step image and the interface inside the kernel image have no container test. `--listen-all` is not refused outside a container.
+- End to end ran on one machine (Docker 29.9 with the containerd image store); not with the older image store. A project's own step image has no container test. `--listen-all` is not refused outside a container.
 - Real HTTPS to a real provider; real forges.
-- The browser page tests (`web.sh browser`) were not run since the Node change.
 - Sign-in words absent from incidents; an assignment ending while a push runs or waits; a kernel restart during a fetch (unit test only); two pushes at once.
 - Long fuzz runs, the soak of 10,000 tickets and the 30-minute chaos run.
 
 ## Next
 
-- M6: the software-factory flow (the six roles, verify and review, merge queue, questions, budget) and the Claude Code runtime adapter; with it the draft and onboard routes.
 - M7: the GitHub forge and its setup step.
 - M8: workflows, schedules, service supervision and the gateway.

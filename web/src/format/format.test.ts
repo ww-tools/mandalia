@@ -18,4 +18,8 @@ describe('formats', () => {
     expect(formatMoney({ amount: 3.1, currency: 'USD' }, base)).toContain('3.10');
     expect(formatMoney({ amount: 3.1, currency: 'USD' }, { ...base, currency_sign: 'kr' })).toContain('kr');
   });
+  it('writes "at least" before a figure with a part that is not known', () => {
+    const base = { clock: 'system', week_starts: 'system', date: 'system', currency_sign: '$' } as const;
+    expect(formatMoney({ amount: 3.1, currency: 'USD', at_least: true }, base)).toBe('at least $3.10');
+  });
 });

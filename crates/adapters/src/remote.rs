@@ -150,25 +150,31 @@ impl Remote {
         fs::rename(&incoming, &bare).map_err(|e| io_failed("keeping the copy of the code", &e))
     }
 
-    /// Brings the worker's copy to what the kernel holds now of the main branch and of this
-    /// request's branch.
-    pub fn sync(&self, project: &ProjectId, ticket: &TicketId) -> Result<(), AdapterError> {
+    /// Brings the worker's copy to what the kernel holds now of the main branch and, with a
+    /// request, of that request's branch.
+    pub fn sync(&self, project: &ProjectId, ticket: Option<&TicketId>) -> Result<(), AdapterError> {
         let _one = self.fetching.lock().unwrap_or_else(PoisonError::into_inner);
         self.start_copy(project)?;
         let url = self.url(project);
         let listed = self.git(&["ls-remote", "--symref", "--", &url], TOO_LARGE_TO_FETCH)?;
         let held = parse_held(&listed);
-        let branch = format!("refs/heads/{}", ticket_branch(ticket));
+        let branch = ticket.map(|t| format!("refs/heads/{}", ticket_branch(t)));
         self.repos
             .on(project, &["symbolic-ref", "HEAD", &held.main])?;
-        let specs: Vec<String> = [&held.main, &branch]
+        let specs: Vec<String> = [Some(&held.main), branch.as_ref()]
             .into_iter()
-            .filter(|name| held.names.contains(name))
+            .flatten()
+            .filter(|name| held.names.contains(*name))
+            .chain(
+                held.names
+                    .iter()
+                    .filter(|n| n.starts_with("refs/kept/") && safe_ref(n)),
+            )
             .map(|name| format!("+{name}:{name}"))
             .collect();
-        if !held.names.contains(&branch) {
+        if let Some(branch) = branch.as_ref().filter(|b| !held.names.contains(*b)) {
             // Left from before the request was started again.
-            self.repos.on(project, &["update-ref", "-d", &branch])?;
+            self.repos.on(project, &["update-ref", "-d", branch])?;
         }
         if specs.is_empty() {
             return Ok(());

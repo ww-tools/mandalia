@@ -3,15 +3,16 @@
 //! point nothing looks at text again.
 //!
 //! An AI account names a runtime, a provider and a way of signing in; a code host
-//! names a kind and a way of signing in. Both must be a row the provider
-//! catalogue offers. The credential is a reference (`env:`, `file:`, `secret:`),
+//! names a kind and a way of signing in. Both must be an option an adapter
+//! declares. The credential is a reference (`env:`, `file:`, `secret:`),
 //! never the value: a value written there is refused, and no message repeats it.
 
-use crate::catalogue::{AuthOption, Catalogue};
 use crate::model::{
     AccountAnswers, Answers, DependencyAnswers, FolderAnswers, InstanceAnswers, LookAnswers,
-    OptionKind, ProfileAnswers, ProjectAnswers, ProveAnswers, RunnerAnswers, SCHEMA, check_schema,
+    OptionKind, ProfileAnswers, ProjectAnswers, ProveAnswers, REF_HELP, RunnerAnswers, SCHEMA,
+    check_schema,
 };
+use providers::{AuthOption, Catalogue};
 use serde::Deserialize;
 
 /// What the file holds. Unknown keys are refused: a misspelt key must not be
@@ -40,10 +41,8 @@ struct FileRuntime {
     provider: String,
     auth: String,
     accept_terms: bool,
-    /// For a mode that holds a key.
+    /// For a mode that holds a key. A sign-in with the program holds none.
     api_key: String,
-    /// For a mode that holds a long-lived login.
-    credentials: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -56,7 +55,51 @@ struct FileForge {
     token: String,
 }
 
-/// The catalogue row an account names, or why there is none.
+/// What to say of a key the file may not hold, from the reader's own words for it
+/// (``unknown field `x`, expected one of `a`, `b` ``). The key is repeated only when it is
+/// close to a right one or looks like a key: anything else may be a secret typed in the wrong
+/// place.
+fn unknown_key(message: &str) -> Option<String> {
+    let (key, rest) = message.strip_prefix("unknown field `")?.split_once("`, ")?;
+    let right: Vec<&str> = rest.split('`').skip(1).step_by(2).collect();
+    // A capital or a hyphen in place of the underline does not count as a difference.
+    let plain = key.to_ascii_lowercase().replace('-', "_");
+    let nearest = right
+        .iter()
+        .map(|candidate| (distance(&plain, candidate), *candidate))
+        .min()
+        .filter(|(far, _)| *far <= 2 && key.len() <= 32);
+    let looks_like_one =
+        key.len() <= 32 && key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    Some(match nearest {
+        Some((_, near)) => format!("there is no key \"{key}\" (did you mean \"{near}\"?)"),
+        None if !looks_like_one => "there is a key that does not belong".to_string(),
+        None => format!(
+            "there is no key \"{key}\" (the keys here are {})",
+            right.join(", ")
+        ),
+    })
+}
+
+/// How many single letters must be added, left out or changed to make one word the other.
+fn distance(a: &str, b: &str) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.bytes().enumerate() {
+        let mut before = i;
+        let mut left = i + 1;
+        let mut next = vec![left];
+        for (y, above) in b.bytes().zip(row.iter().skip(1)) {
+            left = (before + usize::from(x != y)).min(left + 1).min(above + 1);
+            before = *above;
+            next.push(left);
+        }
+        row = next;
+    }
+    row.last().copied().unwrap_or_default()
+}
+
+/// The option an account names, or why there is none. What is always there
+/// cannot be added.
 fn row<'a>(
     catalogue: &'a Catalogue,
     kind: OptionKind,
@@ -64,12 +107,24 @@ fn row<'a>(
     provider: &str,
     auth: &str,
 ) -> Option<&'a AuthOption> {
-    catalogue.option.iter().find(|row| {
+    catalogue.options().find(|row| {
         row.kind == kind
+            && !row.always_on()
             && row.adapter == adapter
-            && row.mode == auth
+            && row.mode.as_str() == auth
             && (provider.is_empty() || row.provider == provider)
     })
+}
+
+/// The reference the option needs, or why what stands there will not do.
+fn reference(option: &AuthOption, place: &str, given: String) -> Result<String, String> {
+    match (option.secret_field(), given.is_empty()) {
+        (Some(_), true) => Err(format!("{place}: {REF_HELP}")),
+        (None, false) => Err(format!(
+            "{place}: this way of signing in takes no reference: you sign in with the program itself"
+        )),
+        (Some(_), false) | (None, true) => Ok(given),
+    }
 }
 
 fn runtime_account(
@@ -89,22 +144,11 @@ fn runtime_account(
             "{place}: this version offers no such combination of runtime, provider and auth"
         ));
     };
-    // The key that holds the reference is the one the catalogue row names.
-    let (own, other) = match option.config_key.as_str() {
-        "credentials" => (file.credentials, file.api_key),
-        _ => (file.api_key, file.credentials),
-    };
-    if !other.is_empty() {
-        return Err(format!(
-            "{place}: this way of signing in keeps its reference under `{}`",
-            option.config_key
-        ));
-    }
     Ok(AccountAnswers {
         id: file.id,
         option: option.id.clone(),
         accept_terms: file.accept_terms,
-        secret: own,
+        secret: reference(option, &place, file.api_key)?,
     })
 }
 
@@ -123,7 +167,7 @@ fn forge_account(
         id: file.id,
         option: option.id.clone(),
         accept_terms: file.accept_terms,
-        secret: file.token,
+        secret: reference(option, &place, file.token)?,
     })
 }
 
@@ -156,15 +200,18 @@ impl Answers {
         if let Some(found) = newer {
             check_schema("The answers file", found)?;
         }
-        let file: FileAnswers = toml::from_str(text).map_err(|e| match e.span() {
-            Some(span) => {
-                let line = text
-                    .get(..span.start)
-                    .map_or(0, |before| before.matches('\n').count())
-                    + 1;
-                format!("answers file: cannot be read near line {line}")
+        let file: FileAnswers = toml::from_str(text).map_err(|e| {
+            let why = unknown_key(e.message()).unwrap_or_else(|| "cannot be read".to_string());
+            match e.span() {
+                Some(span) => {
+                    let line = text
+                        .get(..span.start)
+                        .map_or(0, |before| before.matches('\n').count())
+                        + 1;
+                    format!("answers file: {why} near line {line}")
+                }
+                None => format!("answers file: {why}"),
             }
-            None => "answers file: cannot be read".to_string(),
         })?;
         let mut problems = Vec::new();
         let runtime = keep_good(
@@ -301,6 +348,28 @@ live_run = false
     }
 
     #[test]
+    fn a_misspelt_key_is_named_with_the_nearest_right_one() {
+        let error = read("[[runtime_account]]\nid = \"main\"\nacept_terms = true\n").unwrap_err();
+        assert!(error.contains("line 3"), "{error}");
+        assert!(
+            error.contains("\"acept_terms\"") && error.contains("\"accept_terms\""),
+            "{error}"
+        );
+        let error = read("[look]\ncolors = \"x\"\n").unwrap_err();
+        assert!(error.contains("\"colours\""), "{error}");
+        // A hyphen, a capital or a stray number is the same slip.
+        for slip in ["accept-terms", "Accept_Terms", "accept_terms2"] {
+            let text = format!("[[runtime_account]]\nid = \"main\"\n{slip} = true\n");
+            let error = read(&text).unwrap_err();
+            assert!(error.contains(&format!("\"{slip}\"")), "{error}");
+            assert!(error.contains("\"accept_terms\""), "{error}");
+        }
+        // What does not look like a key may be a secret in the wrong place.
+        let error = read(&format!("\"{CANARY}\" = 1\n")).unwrap_err();
+        assert!(!error.contains(CANARY), "{error}");
+    }
+
+    #[test]
     fn the_form_of_version_0_3_is_refused() {
         let error = read(
             "[[runtime_account]]\nid = \"main\"\noption = \"claude-code.api_key\"\napi_key = \"env:X\"\n",
@@ -325,16 +394,20 @@ live_run = false
     }
 
     #[test]
-    fn the_reference_sits_under_the_key_the_sign_in_mode_names() {
+    fn a_sign_in_with_the_program_takes_no_reference_and_a_key_needs_one() {
+        let sign_in = "[[runtime_account]]\nid = \"main\"\nruntime = \"claude-code\"\nprovider = \"claude-subscription\"\nauth = \"subscription\"\naccept_terms = true\n";
+        assert_eq!(read(sign_in).unwrap().runtime_account[0].secret, "");
+        let error = read(&format!("{sign_in}api_key = \"env:X\"\n")).unwrap_err();
+        assert!(error.contains("takes no reference"), "{error}");
+        let error = read(&format!("{sign_in}credentials = \"env:X\"\n")).unwrap_err();
+        assert!(error.contains("line"), "the old key is unknown: {error}");
         let error = read(
-            "[[runtime_account]]\nid = \"main\"\nruntime = \"claude-code\"\nprovider = \"claude-subscription\"\nauth = \"subscription\"\napi_key = \"env:X\"\n",
+            "[[runtime_account]]\nid = \"main\"\nruntime = \"claude-code\"\nprovider = \"anthropic-api\"\nauth = \"api_key\"\n",
         )
         .unwrap_err();
-        assert!(error.contains("`credentials`"), "{error}");
-        let ok = read(
-            "[[runtime_account]]\nid = \"main\"\nruntime = \"claude-code\"\nprovider = \"claude-subscription\"\nauth = \"subscription\"\ncredentials = \"env:X\"\naccept_terms = true\n",
-        );
-        assert!(ok.is_ok(), "{ok:?}");
+        assert!(error.contains("reference"), "{error}");
+        let error = read("[[forge]]\nid = \"l\"\nkind = \"local\"\nauth = \"none\"\n").unwrap_err();
+        assert!(error.contains("no such kind"), "{error}");
     }
 
     #[test]

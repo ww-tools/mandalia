@@ -21,6 +21,7 @@ import type {
   WizardView,
 } from './types.ts';
 import { STEP_IDS } from './types.ts';
+import type { SignInState } from '../../api/types.ts';
 
 export interface Knobs {
   /** The container engine: found, installed but stopped, missing, or missing and needing a restart after install. */
@@ -39,6 +40,8 @@ export interface Knobs {
   noRestartAddress: boolean;
   /** The system check answers, but has found nothing to say. */
   emptyChecks: boolean;
+  /** Whether the server can install the vendor's program and sign in with it (proposed). */
+  ai: boolean;
 }
 
 export interface MockWizardOptions extends Partial<Knobs> {
@@ -93,8 +96,10 @@ const CATALOGUE: AuthOption[] = [
     label: 'Subscription login',
     summary: 'Use your own subscription.',
     terms_note: 'Using a subscription from an automated tool is covered by the provider\'s own terms. Read them first.',
-    field_label: 'Login token',
-    how_to: 'Sign in with the provider and paste the token.',
+    terms_link: 'https://example.com/terms',
+    program: 'ai-tool',
+    field_label: '',
+    how_to: '',
     revoke_hint: 'the provider\'s account page, under Devices',
     expiry: 'from_probe',
   },
@@ -171,6 +176,7 @@ export function createMockWizard(options: MockWizardOptions = {}): MockWizard {
     extras: options.extras ?? true,
     noRestartAddress: options.noRestartAddress ?? false,
     emptyChecks: options.emptyChecks ?? false,
+    ai: options.ai ?? false,
   };
   const os = options.os ?? 'windows';
   const defaultInstall = 'C:\\Users\\you\\AppData\\Local\\Programs';
@@ -190,6 +196,7 @@ export function createMockWizard(options: MockWizardOptions = {}): MockWizard {
   const record: SetupRecord = { schema: 1, answers, steps, dependency: null, terms: [], resume_pending: false };
   let engine: DepReport['state'] = knobs.engine === 'running' ? 'running' : knobs.engine === 'stopped' ? 'stopped' : 'missing';
   const credentials: SecretMeta[] = [];
+  const ai: NonNullable<WizardView['ai']> = { programs: [{ name: 'ai-tool', version: '1.0.0', size_bytes: 240_000_000, state: 'not_installed' }], sign_ins: [], accounts: [] };
   const changes: string[] = [];
   let installed = options.installed ?? false;
   const job: JobView = { running: false, what: '', error: '', log: [] };
@@ -291,6 +298,10 @@ export function createMockWizard(options: MockWizardOptions = {}): MockWizard {
     }
   };
 
+  const setSignIn = (next: SignInState): void => {
+    ai.sign_ins = [...ai.sign_ins.filter((s) => s.account !== next.account), next];
+  };
+
   const view = (): WizardView => {
     const dir = installTargetNow();
     const base: WizardView = {
@@ -306,7 +317,7 @@ export function createMockWizard(options: MockWizardOptions = {}): MockWizard {
       report_path: `${dir}\\report`,
       state: JSON.parse(JSON.stringify(record)) as SetupRecord,
       options: CATALOGUE,
-      notes: [{ kind: 'runtime', text: 'Logging in with a vendor command is not offered in this version.' }],
+      notes: [{ kind: 'runtime', text: 'A login through a cloud service is not offered in this version.' }],
       credentials: JSON.parse(JSON.stringify(credentials)) as SecretMeta[],
       changes: [...changes],
       job: JSON.parse(JSON.stringify(job)) as JobView,
@@ -314,6 +325,21 @@ export function createMockWizard(options: MockWizardOptions = {}): MockWizard {
     if (knobs.extras) {
       base.release = { version: '0.3.0', engine_digest: 'sha256:4f2a9c1d77e0b3a56c8d' };
       base.account_name = 'Wren';
+    }
+    if (knobs.ai) {
+      // Each look moves an install or a sign-in one step on.
+      ai.programs = ai.programs.map((p) => (p.state === 'installing' ? { name: p.name, version: p.version, size_bytes: p.size_bytes, state: 'installed' } : p));
+      for (const s of ai.sign_ins) {
+        const { account, option } = s;
+        if (s.state === 'starting') setSignIn({ account, option, state: 'waiting', link: 'https://example.com/sign-in' });
+        else if (s.state === 'checking') {
+          setSignIn({ account, option, state: 'done' });
+          answers.runtime_account.push({ id: account, option, accept_terms: true, secret: '' });
+          ai.accounts.push({ id: account, standing: { state: 'ok' }, proposed: { small: 'small-model', standard: 'large-model', large: 'large-model', reviewer: 'large-model' }, models_checked: false });
+        }
+      }
+      base.state = JSON.parse(JSON.stringify(record)) as SetupRecord;
+      base.ai = JSON.parse(JSON.stringify(ai)) as NonNullable<WizardView['ai']>;
     }
     if (options.currentPage !== undefined) base.current_page = options.currentPage;
     return base;
@@ -412,6 +438,30 @@ export function createMockWizard(options: MockWizardOptions = {}): MockWizard {
         });
         return reply(200, { ok: true });
       }
+      case '/api/program/install': {
+        if (!knobs.ai) return problem(404, 'There is no such address.');
+        if (asRecord['accept_terms'] !== true) return problem(422, 'Accept the note for this option first.');
+        ai.programs = ai.programs.map((p) => (p.state === 'not_installed' ? { name: p.name, version: p.version, size_bytes: p.size_bytes, state: 'installing', done_bytes: 0 } : p));
+        return reply(200, { ok: true });
+      }
+      case '/api/signin':
+      case '/api/signin/code':
+      case '/api/signin/cancel': {
+        if (!knobs.ai) return problem(404, 'There is no such address.');
+        const account = String(asRecord['account']);
+        if (path === '/api/signin') {
+          if (asRecord['accept_terms'] !== true) return problem(422, 'Accept the note for this option first.');
+          setSignIn({ account, option: String(asRecord['option']), state: 'starting' });
+          return reply(200, { ok: true });
+        }
+        const signIn = ai.sign_ins.find((s) => s.account === account);
+        if (signIn === undefined) return problem(422, 'No sign-in is going on.');
+        const { option } = signIn;
+        if (path === '/api/signin/cancel') setSignIn({ account, option, state: 'cancelled' });
+        else if (String(asRecord['code']).includes('bad')) setSignIn({ account, option, state: 'failed', reason: 'The page did not accept that code.' });
+        else setSignIn({ account, option, state: 'checking' });
+        return reply(200, { ok: true });
+      }
       case '/api/credential': {
         const kind = asRecord['kind'] as OptionKind;
         const option = CATALOGUE.find((o) => o.id === asRecord['option']);
@@ -419,6 +469,14 @@ export function createMockWizard(options: MockWizardOptions = {}): MockWizard {
         const account = typeof asRecord['account'] === 'string' ? asRecord['account'] : '';
         if (option === undefined) return problem(422, 'There is no such option.');
         if (option.terms_note !== '' && asRecord['accept_terms'] !== true) return problem(422, 'Accept the note for this option first.');
+        if (value.includes('nomodel')) {
+          const outcome = { result: 'rejected' as const, reason: 'The key reaches no model.', why: 'no_model_access' as const };
+          return reply(200, { stored: false, message: outcome.reason, outcome });
+        }
+        if (value.includes('offline')) {
+          const outcome = { result: 'unreachable' as const, reason: 'The provider did not answer.' };
+          return reply(200, { stored: false, message: outcome.reason, outcome });
+        }
         if (value.includes('bad')) {
           const outcome = { result: 'rejected' as const, reason: 'The provider did not accept that key. Check it and paste it again.' };
           const out: CredentialReply = { stored: false, message: outcome.reason, outcome };

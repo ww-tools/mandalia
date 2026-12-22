@@ -2,6 +2,8 @@
 // optional fields the new pages need (marked "proposed"; see "The setup server" in CONTRACT.md). A proposed field is
 // optional here, so the pages work against the server as it is.
 
+import type { AccountState, ProgramState, SignInState } from '../../api/types.ts';
+
 export const STEP_IDS = ['folders', 'preflight', 'dependencies', 'instance', 'runtime', 'forge', 'runners', 'look', 'project', 'prove'] as const;
 export type StepId = (typeof STEP_IDS)[number];
 
@@ -46,11 +48,14 @@ export interface DepReport {
 
 export type OptionKind = 'runtime' | 'forge';
 
+/** Why a key was not stored. Proposed; without it the server's own sentence is shown. */
+type ProbeFailure = 'wrong_key' | 'no_model_access' | 'no_connection';
+
 export type ProbeOutcome =
   | { result: 'proven'; identity: string; reach: string[]; note: string }
   | { result: 'unproven'; reason: string }
-  | { result: 'rejected'; reason: string }
-  | { result: 'unreachable'; reason: string };
+  | { result: 'rejected'; reason: string; why?: ProbeFailure }
+  | { result: 'unreachable'; reason: string; why?: ProbeFailure };
 
 export interface SecretMeta {
   name: string;
@@ -80,6 +85,12 @@ export interface AuthOption {
   expiry: string;
   /** Proposed: the one the page marks as recommended. */
   recommended?: boolean;
+  /** Proposed: where the vendor's terms are. */
+  terms_link?: string;
+  /** Proposed: the plain reason why this option cannot be used yet. */
+  unavailable?: string;
+  /** Proposed: the name of the program this option needs on this computer. */
+  program?: string;
 }
 
 interface Note {
@@ -148,6 +159,16 @@ export interface WizardView {
   credentials: SecretMeta[];
   changes: string[];
   job: JobView;
+  /**
+   * Proposed: the vendor's program and its sign-in, in the shapes of the kernel's `GET /setup`, with the addresses
+   * `/api/program/install`, `/api/signin`, `/api/signin/code` and `/api/signin/cancel`. Without it the page says that
+   * signing in comes after setup.
+   */
+  ai?: {
+    programs: ProgramState[];
+    sign_ins: SignInState[];
+    accounts: Pick<AccountState, 'id' | 'standing' | 'proposed' | 'models_checked'>[];
+  };
   /** Proposed: what this release is. */
   release?: { version: string; engine_digest: string };
   /** Proposed: the first name of this computer's account, for the suggested name. */

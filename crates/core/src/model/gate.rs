@@ -23,11 +23,16 @@ pub struct GateResult {
     pub failing_tests: Vec<TestName>,
     pub at: Time,
     pub attempt: Option<AttemptId>,
+    /// Passed only because of quarantined tests: it stands for the merge it was seen for,
+    /// and is never handed on as a known result.
+    pub excused: bool,
 }
 
 /// The kernel's verdict on a review, stored against the head's tree and patch id.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Verdict {
+    /// The ticket whose change was reviewed: a verdict counts for no other.
+    pub ticket: TicketId,
     pub tree: TreeHash,
     pub patch_id: PatchId,
     pub pass: bool,
@@ -42,6 +47,7 @@ pub struct Verdict {
 impl Verdict {
     /// Pass if and only if no blocking finding remains.
     pub(crate) fn from_review(
+        ticket: TicketId,
         tree: TreeHash,
         patch_id: PatchId,
         review: &ReviewOutput,
@@ -56,6 +62,7 @@ impl Verdict {
             .collect();
         let downgraded = review.findings.iter().filter(|f| f.is_downgraded()).count();
         Verdict {
+            ticket,
             tree,
             patch_id,
             pass: blocking.is_empty(),
@@ -164,9 +171,11 @@ pub struct Change {
     pub base: CommitSha,
     /// `verify` passed on this head: only then may a reviewer be paid for it (L15).
     pub verified: bool,
-    /// The last candidate built for it; the same base gives the same tree, so its gate
-    /// results are reused (L17).
+    /// The last candidate built for it.
     pub candidate: Option<Candidate>,
+    /// `verify` failed on a base that main has moved past: the next run brings the branch up
+    /// to date first.
+    pub behind: bool,
 }
 
 #[cfg(test)]
@@ -188,6 +197,7 @@ mod tests {
     }
     fn result(t: char, pass: bool) -> GateResult {
         GateResult {
+            excused: false,
             key: GateKey {
                 tree: tree(t),
                 gate: gate(),
@@ -203,14 +213,16 @@ mod tests {
         Finding {
             kind: FindingKind::Defect,
             blocking,
-            file: None,
-            line: None,
+            file: Some("a.rs".into()),
+            line: Some(1),
             claim: "c".into(),
             evidence: evidence.into(),
+            class: None,
         }
     }
     fn verdict(findings: Vec<Finding>) -> Verdict {
         Verdict::from_review(
+            TicketId::parse("APP-1").unwrap(),
             tree('a'),
             patch('c'),
             &ReviewOutput { findings },

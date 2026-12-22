@@ -15,7 +15,8 @@ fn logged(kit: &Kit) -> String {
 
 /// The files under `dir` that hold `text`, the key store left out.
 fn holding(dir: &Path, text: &[u8], found: &mut Vec<String>) {
-    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
         let path = entry.path();
         if path.is_dir() {
             if entry.file_name() != "secrets" {
@@ -41,6 +42,8 @@ fn put_key(kit: &Kit, name: &str, value: &str) -> u16 {
 fn working(kit: &Kit) -> (Worker<'_>, String) {
     let project = kit.project();
     kit.ticket(&project, "add a page");
+    // A stored key is tried before the first work that uses it.
+    kit.engine.poll_meters();
     let worker = Worker::join(kit);
     let attempt = worker.next()["attempt"].as_str().unwrap().to_string();
     (worker, attempt)
@@ -149,7 +152,12 @@ fn one_token_is_one_worker_however_many_ask_at_once() {
             let asking: Vec<_> = (0..8)
                 .map(|_| {
                     scope.spawn(|| {
-                        let body = br#"{"labels":[],"capacity":1,"modes":["native"]}"#;
+                        let body = concat!(
+    r#"{"labels":[],"capacity":1,"modes":["native"],"holds_credentials":false,"version":""#,
+    env!("CARGO_PKG_VERSION"),
+    r#""}"#
+)
+.as_bytes();
                         start.wait();
                         kit.request("POST", "/runner/v1/register", &token, &[], body)
                             .ok()["runner"]

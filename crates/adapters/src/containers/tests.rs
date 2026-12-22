@@ -92,6 +92,7 @@ fn spec() -> ContainerSpec {
         memory_bytes: 512 << 20,
         cpu_millis: 1500,
         network: Network::None,
+        behind: None,
         mounts: vec![
             Mount {
                 from: SubPath::parse("work/my-site/APP-1").unwrap(),
@@ -428,4 +429,182 @@ proptest! {
         }
         prop_assert!(ImageId::parse(&text).is_err() || text.starts_with("sha256:"));
     }
+}
+
+/// An engine that can hand a connection over, which the small server above cannot. `attach`
+/// is the answer to the attach call; after a switch it greets, echoes one line and closes.
+fn terminal_engine(attach: &'static str, start: &'static str, seen: Seen) -> (Temp, PathBuf) {
+    let temp = Temp::new();
+    let socket = temp.path().join("tty.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        let (typed_tx, typed_rx) = mpsc::channel::<()>();
+        let mut started = Some(typed_tx);
+        let mut start_seen = Some(typed_rx);
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut got = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            let (method, path, body) = loop {
+                let n = stream.read(&mut buffer).unwrap();
+                assert!(n > 0, "the request stopped early");
+                got.extend_from_slice(&buffer[..n]);
+                let text = String::from_utf8_lossy(&got).into_owned();
+                let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                    continue;
+                };
+                let length = head
+                    .lines()
+                    .filter_map(|l| l.split_once(": "))
+                    .find(|(n, _)| n.eq_ignore_ascii_case("content-length"))
+                    .map_or(0, |(_, v)| v.parse().unwrap());
+                if body.len() >= length {
+                    let mut words = head.split(' ');
+                    break (
+                        words.next().unwrap().to_string(),
+                        words.next().unwrap().to_string(),
+                        body.as_bytes().to_vec(),
+                    );
+                }
+            };
+            seen.lock().unwrap().push((method, path.clone(), body));
+            let answer = |status: &str, body: &str| {
+                format!(
+                    "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+            };
+            if path.contains("/attach?") {
+                stream.write_all(attach.as_bytes()).unwrap();
+                if attach.starts_with("HTTP/1.1 101") {
+                    let start_seen = start_seen.take().unwrap();
+                    std::thread::spawn(move || {
+                        // No greeting when the engine goes away without a start.
+                        if start_seen.recv().is_err() {
+                            return;
+                        }
+                        stream.write_all(b"code? ").unwrap();
+                        let mut line = [0_u8; 7];
+                        if stream.read_exact(&mut line).is_ok() {
+                            stream.write_all(&line).unwrap();
+                        }
+                    });
+                }
+                continue;
+            }
+            let reply = if path == "/version" {
+                answer("200 OK", VERSION)
+            } else if path.ends_with("/create") {
+                answer(
+                    "201 Created",
+                    include_str!("../../fixtures/engine/create.json"),
+                )
+            } else {
+                if path.ends_with("/start") {
+                    started.take().unwrap().send(()).unwrap();
+                    answer(start, "")
+                } else {
+                    answer("204 No Content", "")
+                }
+            };
+            stream.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+    (temp, socket)
+}
+
+const SWITCHED: &str = "HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n";
+
+fn lines(seen: &Seen) -> Vec<String> {
+    let seen = seen.lock().unwrap();
+    seen.iter().map(|(m, p, _)| format!("{m} {p}")).collect()
+}
+
+#[test]
+fn a_terminal_is_attached_before_it_starts_typed_into_and_removed() {
+    let seen: Seen = Arc::default();
+    let (_temp, socket) = terminal_engine(SWITCHED, "204 No Content", Arc::clone(&seen));
+    let engine = connect_to(&socket, CALL).unwrap();
+    let mut terminal = engine.open_terminal(&spec()).unwrap();
+    assert_eq!(terminal.id().as_str(), ID);
+    assert_eq!(
+        terminal.output(CALL).unwrap(),
+        TerminalOutput::Bytes(b"code? ".to_vec())
+    );
+    let input = terminal.input();
+    input.write(b"canary\r").unwrap();
+    let mut echoed = Vec::new();
+    loop {
+        match terminal.output(CALL).unwrap() {
+            TerminalOutput::Bytes(bytes) => echoed.extend(bytes),
+            TerminalOutput::Ended => break,
+            TerminalOutput::Quiet => panic!("silent"),
+        }
+    }
+    assert_eq!(echoed, b"canary\r");
+    assert!(!format!("{terminal:?}{input:?}").contains("canary"));
+    terminal.end().unwrap();
+
+    assert_eq!(
+        lines(&seen),
+        [
+            "GET /version".to_string(),
+            "POST /v1.45/containers/create".to_string(),
+            format!(
+                "POST /v1.45/containers/{ID}/attach?stream=true&stdin=true&stdout=true&stderr=true"
+            ),
+            format!("POST /v1.45/containers/{ID}/start"),
+            format!("DELETE /v1.45/containers/{ID}?force=true&v=true"),
+        ]
+    );
+    let sent: serde_json::Value = serde_json::from_slice(&seen.lock().unwrap()[1].2).unwrap();
+    assert!(sent["Tty"] == true && sent["OpenStdin"] == true && sent["AttachStdin"] == true);
+    assert_eq!(sent["HostConfig"]["CapDrop"][0], "ALL");
+    assert_eq!(
+        sent["HostConfig"]["ConsoleSize"],
+        serde_json::json!([50, 1000])
+    );
+}
+
+#[test]
+fn a_terminal_is_removed_when_dropped_and_when_attaching_or_starting_fails() {
+    for (attach, start, opens) in [
+        (SWITCHED, "204 No Content", true),
+        (
+            "HTTP/1.1 500 Oh\r\nContent-Length: 16\r\n\r\n{\"message\":\"no\"}",
+            "204 No Content",
+            false,
+        ),
+        (SWITCHED, "500 Oh", false),
+    ] {
+        let seen: Seen = Arc::default();
+        let (_temp, socket) = terminal_engine(attach, start, Arc::clone(&seen));
+        let engine = connect_to(&socket, CALL).unwrap();
+        let got = engine.open_terminal(&spec());
+        assert_eq!(got.is_ok(), opens, "{got:?}");
+        if !opens {
+            assert!(matches!(
+                got,
+                Err(ContainerError::Refused { status: 500, .. })
+            ));
+        }
+        drop(got);
+        let last = lines(&seen).pop().unwrap();
+        assert!(last.starts_with("DELETE "), "{last}");
+    }
+}
+
+#[test]
+fn a_step_behind_a_relay_is_put_on_that_network_and_one_with_an_open_network_never_is() {
+    let data = DataRoot::Volume("data".into());
+    let mut behind = spec();
+    behind.behind = Some("private".into());
+    let body = behind.request(&data, "one").unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["HostConfig"]["NetworkMode"], "private");
+    behind.network = Network::Open;
+    assert!(matches!(
+        behind.request(&data, "one"),
+        Err(ContainerError::NotAllowed(_))
+    ));
 }

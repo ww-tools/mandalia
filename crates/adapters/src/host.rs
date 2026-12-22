@@ -1,9 +1,13 @@
 //! This computer, as the engine sees it: ticket workspaces now; services and module events
 //! when they are built (milestones M8 and M9).
 
+use crate::program;
 use crate::workspace::Workspaces;
 use domain::types::{CommitSha, ProjectId, ServiceId, TicketId};
 use engine::{AdapterError, Host};
+use providers::Program;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
 pub(crate) const SERVICES_NOT_BUILT: &str = "Keeping services running is not built yet.";
 pub(crate) const MODULES_NOT_BUILT: &str = "Add-ons are not built yet.";
@@ -11,11 +15,31 @@ pub(crate) const MODULES_NOT_BUILT: &str = "Add-ons are not built yet.";
 #[derive(Debug)]
 pub struct LocalHost {
     workspaces: Workspaces,
+    programs: Programs,
+}
+
+/// The programs this release declares and where they are installed.
+#[derive(Debug, Default)]
+pub struct Programs {
+    pub data_root: PathBuf,
+    pub rows: Vec<Program>,
+    /// `host:port` of a test server that may be spoken to without encryption. The product
+    /// gives `None`.
+    pub test_server: Option<String>,
 }
 
 impl LocalHost {
     pub fn new(workspaces: Workspaces) -> LocalHost {
-        LocalHost { workspaces }
+        LocalHost {
+            workspaces,
+            programs: Programs::default(),
+        }
+    }
+
+    /// The same host, able to install these programs.
+    pub fn with_programs(mut self, programs: Programs) -> LocalHost {
+        self.programs = programs;
+        self
     }
 }
 
@@ -53,6 +77,24 @@ impl Host for LocalHost {
         _payload: &serde_json::Value,
     ) -> Result<(), AdapterError> {
         Err(AdapterError::Refused(MODULES_NOT_BUILT.to_string()))
+    }
+
+    fn install_program(
+        &self,
+        name: &str,
+        version: &str,
+        progress: &mut dyn FnMut(u64),
+        cancel: &AtomicBool,
+    ) -> Result<(), AdapterError> {
+        let row = self.programs.rows.iter().find(|p| p.name == name);
+        let Some(row) = row.filter(|p| p.version == version) else {
+            return Err(AdapterError::Refused(format!(
+                "This release does not use {name} {version}."
+            )));
+        };
+        let server = self.programs.test_server.as_deref();
+        program::install(&self.programs.data_root, row, server, progress, cancel)
+            .map_err(AdapterError::Refused)
     }
 }
 

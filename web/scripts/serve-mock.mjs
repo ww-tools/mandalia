@@ -9,10 +9,19 @@ import { createMockKernel } from '../src/api/mock/kernel.ts';
 import { isScenario } from '../src/api/mock/scenarios.ts';
 import { playToApproval } from '../src/api/mock/play.ts';
 import { createMockWizard } from '../src/views/setup/mock-server.ts';
+import { listFiles, retried } from './read.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const port = Number(process.env.PORT ?? 5180);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.json': 'application/json', '.png': 'image/png' };
+
+// The bundle is read once, here. Read for every request from a folder shared into a container, a read now and then
+// fails for want of memory (read.ts tries again), and one failed read in the middle of a page took the whole server down.
+const built = new Map(
+  listFiles(root)
+    .map((name) => path.join(root, name))
+    .map((file) => [file, retried(() => fs.readFileSync(file))]),
+);
 
 let kernel = createMockKernel();
 let wizard = createMockWizard({ ticks: 2 });
@@ -92,10 +101,10 @@ const server = http.createServer(async (req, res) => {
     res.end();
     return;
   }
-  let file = path.join(root, url.pathname === '/' ? 'index.html' : url.pathname);
-  if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(root, 'index.html');
+  const found = built.get(path.join(root, url.pathname));
+  const file = found === undefined ? path.join(root, 'index.html') : path.join(root, url.pathname);
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
-  fs.createReadStream(file).pipe(res);
+  res.end(found ?? built.get(file));
 });
 
 server.listen(port, '0.0.0.0', () => {

@@ -8,8 +8,8 @@ use crate::settings::Settings;
 use crate::vault::Vault;
 use domain::types::{ForgeId, ProjectId, RunnerId};
 use engine::{Clock, Engine};
+use providers::Catalogue;
 use serde_json::Value;
-use setup::catalogue::Catalogue;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -76,6 +76,8 @@ pub struct ApiConfig {
     pub forge: ForgeId,
     /// Run before a project is added, so that no project is added without its code.
     pub copy_code: CopyCode,
+    /// Where the sign-ins with a program's own sign-in run; `None`: nowhere on this computer.
+    pub sign_ins: Option<Arc<dyn crate::desk::SignInDesk>>,
     /// The fixed choices of this release, shown by `/about`.
     pub flags: BTreeMap<String, Value>,
     /// The same clock the engine has.

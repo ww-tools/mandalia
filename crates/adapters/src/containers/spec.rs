@@ -96,6 +96,9 @@ pub struct ContainerSpec {
     /// Thousandths of a processor.
     pub cpu_millis: u32,
     pub network: Network,
+    /// A private network with no way out, on which this container reaches a relay and
+    /// nothing else ([`super::Relayed::network`]). Only with `network` none.
+    pub behind: Option<String>,
     pub mounts: Vec<Mount>,
 }
 
@@ -130,7 +133,29 @@ impl ContainerSpec {
         if self.env.iter().any(bad_env) {
             return Err(no("a setting for the step is not named properly"));
         }
+        if self.behind.is_some() && self.network != Network::None {
+            return Err(no("a step with an open network has no relay"));
+        }
         Ok(())
+    }
+
+    /// The body of the create call for a container with a terminal that can be typed into.
+    pub(super) fn terminal_request(
+        &self,
+        data: &DataRoot,
+        instance: &str,
+    ) -> Result<Vec<u8>, ContainerError> {
+        let mut body: serde_json::Value = serde_json::from_slice(&self.request(data, instance)?)
+            .map_err(|_| no("the request for the step could not be built"))?;
+        for on in ["Tty", "OpenStdin", "StdinOnce"] {
+            body[on] = true.into();
+        }
+        for on in ["AttachStdin", "AttachStdout", "AttachStderr"] {
+            body[on] = true.into();
+        }
+        // Rows and columns: wide, so that a long link is not broken over lines.
+        body["HostConfig"]["ConsoleSize"] = serde_json::json!([50, 1000]);
+        Ok(body.to_string().into_bytes())
     }
 
     /// The body of the create call.
@@ -152,9 +177,10 @@ impl ContainerSpec {
             labels.insert(label("ticket"), ticket.to_string().into());
         }
         let env: Vec<String> = self.env.iter().map(|(n, v)| format!("{n}={v}")).collect();
-        let network = match self.network {
-            Network::None => "none",
-            Network::Open => "bridge",
+        let network = match (&self.behind, self.network) {
+            (Some(private), _) => private,
+            (None, Network::None) => "none",
+            (None, Network::Open) => "bridge",
         };
         let body = serde_json::json!({
             "Image": self.image.as_str(),

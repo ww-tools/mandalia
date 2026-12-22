@@ -150,7 +150,7 @@ line = "1"
 class = "stable"
 until = ""
 review_by = "2027-03-31"
-only_in = ["config", "agents", "setup", "xtask", "domain"]
+only_in = ["config", "agents", "setup", "xtask", "domain", "providers"]
 why = "Reads settings files."
 source = "https://crates.io/crates/toml"
 
@@ -175,7 +175,7 @@ line = "0.11"
 class = "pinned"
 until = ""
 review_by = "2027-03-31"
-only_in = ["config", "setup", "store", "engine", "domain"]
+only_in = ["config", "setup", "store", "engine", "domain", "wire", "adapters", "runner"]
 why = "Computes fingerprints (digests) that show a file has not changed."
 source = "https://crates.io/crates/sha2"
 
@@ -187,7 +187,7 @@ line = "0.4"
 class = "pinned"
 until = ""
 review_by = "2027-03-31"
-only_in = ["api", "setup"]
+only_in = ["api", "setup", "cli"]
 why = "Gives random bytes for access tokens."
 source = "https://crates.io/crates/getrandom"
 

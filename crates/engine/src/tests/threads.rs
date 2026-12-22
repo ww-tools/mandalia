@@ -62,6 +62,8 @@ fn a_hung_call_on_a_thread_is_timed_out_retried_and_goes_through() {
     rig.fake.set(Mode::Works);
     rig.clock.advance(Span::from_secs(31));
     wait_until("the retry to be applied", || {
+        // An effect that finds the hung call's thread not yet back is put back for a moment.
+        rig.clock.advance(Span::from_millis(10));
         engine.read(|s| {
             s.effect(&id)
                 .is_some_and(|e| e.state == EffectState::Applied)

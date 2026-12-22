@@ -5,75 +5,75 @@ enforces it, or the reason it rests on prose. Do not edit by hand.
 
 | Rule | Enforced by |
 |---|---|
-| L1 | not yet built: no test or rule claims it: the one owner of state is the engine, but nothing yet proves no other crate writes state |
-| L2 | not yet built: no test or rule claims it: the tick reconciles, but nothing yet shows each case is handled by reconciling rather than patching |
-| L3 | crates/core/src/attacks.rs, crates/core/src/invariants.rs, crates/core/src/model/wait.rs |
+| L1 | partly (the engine is shown to be the only writer of the records, and a second opener to be refused; nothing looks for pid files or for state kept in a home folder): crates/store/src/tests/schema.rs, rules/layers.toml, rules/structure/only-the-engine-writes.toml |
+| L2 | crates/testkit/src/t_rules.rs |
+| L3 | crates/core/src/attacks.rs, crates/core/src/draft_scenarios.rs, crates/core/src/finding_scenarios.rs, crates/core/src/invariants.rs, crates/core/src/model/wait.rs, crates/core/src/pipeline_scenarios.rs, crates/core/src/properties.rs, crates/testkit/src/t_creds.rs, crates/testkit/src/t_regress_a.rs, crates/testkit/src/t_work.rs |
 | L4 | crates/engine/src/tests/tick.rs |
-| L5 | crates/runner/src/t_flow.rs, crates/xtask/src/trace.rs |
+| L5 | crates/runner/src/t_flow.rs, crates/testkit/src/t_crash.rs |
 | L6 | crates/core/src/model/attempt.rs, crates/core/src/model/ticket.rs, crates/core/src/scenarios.rs |
-| L7 | tests/e2e/tests/scenarios/main.rs |
-| L8 | crates/runner/src/checks.rs, crates/runner/src/t_flow.rs, tests/e2e/tests/scenarios/main.rs |
-| L9 | partly (a worker of its own keeps its key out of the step container, the worker's files and the logs, against the practice forge; the GitHub forge and its credentials are M7): tests/e2e/tests/scenarios/main.rs |
+| L7 | crates/runner/src/t_flow.rs, tests/e2e/tests/scenarios/main.rs |
+| L8 | crates/adapters/src/leak.rs, crates/adapters/src/t_claude.rs, crates/adapters/src/t_workspace.rs, crates/cli/src/work.rs, crates/core/src/pipeline_scenarios.rs, crates/runner/src/checks.rs, crates/runner/src/credential.rs, crates/runner/src/t_flow.rs, crates/runner/src/t_netpath.rs, crates/wire/src/t_relay.rs, tests/e2e/tests/roles/main.rs, tests/e2e/tests/scenarios/boxes.rs, tests/e2e/tests/scenarios/main.rs |
+| L9 | partly (shown against the local forge; the GitHub forge and its credentials are M7): crates/runner/src/t_flow.rs, tests/e2e/tests/scenarios/main.rs |
 | L10 | crates/core/src/scenarios.rs |
-| L11 | rules/names.toml |
+| L11 | partly (the names check refuses vendor names and the retired suite's name and keeps the product name in one place; a person's or a machine's name in a source file is not looked for): rules/names.toml |
 | L12 | crates/core/src/model/event.rs |
-| L13 | not yet built: everything external is an adapter: the local forge, container engine and practice runtime are adapters behind traits, the GitHub forge and the Claude Code runtime are not built (M6, M7), and no test claims the rule |
+| L13 | crates/adapters/src/t_forge.rs, rules/layers.toml |
 | L14 | tests/e2e/tests/scenarios/main.rs |
 | L15 | crates/core/src/pipeline_scenarios.rs, crates/core/src/verify_plan.rs |
-| L16 | not yet built: acceptance is executable: the acceptance run needs the whole product (M12) |
-| L17 | crates/core/src/pipeline_scenarios.rs, crates/core/src/verify_plan.rs |
-| L18 | crates/core/src/verify_plan.rs |
-| L19 | crates/core/src/escalation.rs, crates/core/src/pipeline_scenarios.rs |
-| L20 | crates/core/src/pipeline_scenarios.rs |
-| L21 | crates/core/src/pipeline_scenarios.rs |
-| L22 | crates/core/src/pipeline_scenarios.rs |
-| L23 | rules/structure/core-is-pure.toml |
-| L24 | crates/config/tests/files.rs |
-| L25 | crates/config/src/parse.rs |
+| L16 | partly (a change's command and test criteria are run and the reviewer judges only the rest; a command or test criterion on a task is accepted and run by nothing): crates/core/src/pipeline_scenarios.rs |
+| L17 | crates/core/src/finding_scenarios.rs, crates/core/src/pipeline_scenarios.rs, crates/core/src/verify_plan.rs |
+| L18 | crates/core/src/pipeline_scenarios.rs, crates/core/src/verify_plan.rs, crates/runner/src/t_flow.rs, crates/testkit/src/t_work.rs |
+| L19 | crates/core/src/escalation.rs |
+| L20 | crates/core/src/pipeline_scenarios.rs, crates/core/src/scenarios.rs |
+| L21 | crates/core/src/pipeline_scenarios.rs, crates/runner/src/t_flow.rs, crates/testkit/src/t_queue.rs, crates/testkit/src/t_regress_b.rs, crates/testkit/src/t_work.rs, models/merge_queue.rs |
+| L22 | crates/core/src/pipeline_scenarios.rs, crates/core/src/scenarios.rs, crates/testkit/src/t_work.rs |
+| L23 | crates/testkit/src/t_regress_b.rs, rules/structure/core-is-pure.toml |
+| L24 | crates/adapters/src/t_smart_http.rs, crates/config/tests/files.rs, crates/core/src/finding_scenarios.rs, crates/core/src/model/registry.rs, crates/core/src/pipeline_scenarios.rs, crates/runner/src/t_flow.rs |
+| L25 | partly (unknown config keys are shown to be ignored and a newer schema to be refused; promotion through backup, self-test, canary and rollback is not claimed by a test (M10)): crates/config/src/parse.rs |
 | L26 | crates/testkit/src/t_regress_b.rs |
-| L27 | crates/testkit/src/t_regress_b.rs |
-| L28 | partly (the store restores a backup into a scratch root and compares it; the weekly job that runs it is not built): crates/store/src/tests/backups.rs |
-| L29 | partly (every attempt records duration, outcome class, cost and usage (shown in simulation); the dashboard that shows first-pass rate, cost per merge and the rest is not built): crates/testkit/src/t_regress_b.rs |
-| L30 | crates/core/src/attacks.rs, crates/core/src/model/attempt.rs, crates/core/src/scenarios.rs, crates/runner/src/sandbox.rs, crates/runner/src/t_flow.rs |
+| L27 | crates/api/src/views.rs, crates/core/src/attacks.rs, crates/core/src/scenarios.rs, crates/runner/src/agent.rs, crates/runner/src/t_flow.rs, crates/store/src/tests/history_tests.rs, crates/testkit/src/t_creds.rs, crates/testkit/src/t_regress_b.rs, crates/testkit/src/t_work.rs |
+| L28 | partly (the store restores a backup into a scratch root and compares it; the weekly job that runs it is not built (M8, M10)): crates/store/src/tests/backups.rs |
+| L29 | crates/api/tests/api/worker.rs, crates/testkit/src/t_creds.rs, crates/testkit/src/t_rules.rs |
+| L30 | crates/core/src/attacks.rs, crates/core/src/model/attempt.rs, crates/core/src/scenarios.rs, crates/runner/src/sandbox.rs, crates/runner/src/t_flow.rs, crates/testkit/src/t_creds.rs |
 | L31 | crates/setup/tests/fake.rs, crates/setup/tests/review.rs |
-| L32 | crates/setup/tests/fake.rs, crates/setup/tests/review.rs |
+| L32 | partly (a credential's name, fingerprint, expiry note and place to revoke it are recorded and listed; a working one is asked about once a day and a rejected one holds only its account; the credential of a code host is M7): crates/setup/tests/fake.rs, crates/setup/tests/review.rs, crates/testkit/src/t_creds.rs |
 | R1 | crates/core/src/attacks.rs, crates/core/src/scenarios.rs, crates/runner/src/t_flow.rs, crates/testkit/src/t_regress_a.rs, tests/e2e/tests/scenarios/main.rs |
 | R2 | crates/core/src/pipeline_scenarios.rs, crates/testkit/src/t_regress_a.rs |
 | R3 | crates/core/src/scenarios.rs, crates/testkit/src/t_regress_a.rs |
-| R4 | partly (the config crate warns on an unknown key; the kernel half (a bad value is refused, the old one kept) is shown in simulation; the warning is not shown there): crates/config/tests/files.rs, crates/testkit/src/t_regress_a.rs |
-| R5 | crates/store/src/tests/schema.rs |
+| R4 | partly (the config crate warns on an unknown key; the kernel half (a bad value is refused, the old one kept) is shown in simulation; the warning is not shown there): crates/config/tests/files.rs, crates/testkit/src/t_regress_a.rs, crates/testkit/src/t_reload.rs |
+| R5 | partly (an older and a newer schema are refused with one sentence; the supervisor's approved upgrade path is M10): crates/store/src/tests/schema.rs |
 | R6 | crates/core/src/pipeline_scenarios.rs, crates/core/src/scenarios.rs, crates/testkit/src/t_regress_a.rs |
-| R7 | crates/core/src/model/ticket.rs, crates/core/src/scenarios.rs, crates/testkit/src/t_regress_a.rs, crates/xtask/src/trace.rs |
-| R8 | crates/core/src/pipeline_scenarios.rs, crates/core/src/verify_plan.rs, crates/testkit/src/t_regress_a.rs |
+| R7 | crates/core/src/model/ticket.rs, crates/core/src/scenarios.rs, crates/testkit/src/t_regress_a.rs |
+| R8 | crates/core/src/verify_plan.rs, crates/testkit/src/t_regress_a.rs |
 | R9 | crates/core/src/escalation.rs, crates/core/src/policy.rs, crates/engine/src/tests/closing.rs, crates/engine/src/tests/outbox.rs, crates/testkit/src/t_regress_a.rs, crates/testkit/src/t_review.rs |
-| R10 | crates/adapters/src/t_workspace.rs, crates/core/src/workflow_scenarios.rs, crates/runner/src/t_flow.rs, crates/testkit/src/t_regress_a.rs, tests/e2e/tests/scenarios/main.rs |
+| R10 | crates/adapters/src/t_workspace.rs, crates/core/src/workflow_scenarios.rs, crates/runner/src/t_flow.rs, crates/runner/src/t_netpath.rs, crates/testkit/src/t_regress_a.rs, tests/e2e/tests/roles/main.rs, tests/e2e/tests/scenarios/boxes.rs, tests/e2e/tests/scenarios/main.rs |
 | R11 | crates/core/src/workflow_scenarios.rs, crates/runner/src/t_flow.rs, crates/testkit/src/t_regress_b.rs, tests/e2e/tests/scenarios/main.rs |
-| R12 | partly (the missed-backup incident and the restore-and-compare are shown; the weekly restore job and the scheduled backup of a real instance are not built): crates/engine/src/tests/closing.rs, crates/engine/src/tests/tick.rs, crates/testkit/src/t_regress_b.rs |
-| R13 | crates/core/src/scenarios.rs, crates/testkit/src/t_regress_b.rs |
+| R12 | partly (the missed-backup incident and the restore-and-compare are shown; the weekly restore job and the scheduled backup of a real instance are not built (M8, M10)): crates/engine/src/tests/closing.rs, crates/engine/src/tests/tick.rs, crates/testkit/src/t_regress_b.rs |
+| R13 | crates/core/src/scenarios.rs, crates/testkit/src/t_regress_b.rs, crates/testkit/src/t_work.rs |
 | R14 | crates/core/src/scenarios.rs, crates/testkit/src/t_regress_b.rs |
 | R15 | crates/core/src/pipeline_scenarios.rs, crates/testkit/src/t_regress_b.rs |
-| R16 | crates/core/src/pipeline_scenarios.rs, crates/testkit/src/t_regress_b.rs |
-| R17 | crates/core/src/pipeline_scenarios.rs, crates/testkit/src/t_regress_b.rs |
+| R16 | crates/core/src/attacks.rs, crates/core/src/pipeline_scenarios.rs, crates/testkit/src/t_regress_b.rs |
+| R17 | crates/core/src/finding_scenarios.rs, crates/core/src/pipeline_scenarios.rs, crates/testkit/src/t_regress_b.rs, crates/testkit/src/t_work.rs |
 | R18 | crates/core/src/scenarios.rs, crates/testkit/src/t_regress_b.rs |
-| R19 | partly (a truncated result and a lost workspace are shown; a damaged blob is found only by the store's own scan, which the engine does not run while ticking): crates/testkit/src/t_regress_b.rs |
-| R20 | crates/testkit/src/t_regress_b.rs |
-| R21 | crates/setup/tests/fake.rs |
-| R22 | partly (checked on the fake host; the container test of the spec is not built): crates/setup/tests/fake.rs |
-| R23 | crates/setup/tests/fake.rs |
-| R24 | crates/core/src/pipeline_scenarios.rs |
-| R25 | crates/setup/tests/fake.rs, crates/setup/tests/props.rs, crates/setup/tests/review.rs, crates/setup/tests/same.rs |
-| R26 | partly (setup installs and proves the engine on the fake host; the smoke run merged needs the kernel, not built): crates/setup/tests/fake.rs |
-| R27 | crates/setup/src/host.rs, crates/setup/tests/fake.rs, crates/setup/tests/props.rs |
+| R19 | crates/engine/src/tests/tick.rs, crates/testkit/src/t_creds.rs |
+| R20 | crates/testkit/src/t_creds.rs |
+| R21 | partly (shown on the fake host; a real computer is M11): crates/setup/tests/fake.rs |
+| R22 | partly (checked on the fake host; the container test of the spec is not built (M11)): crates/setup/tests/fake.rs |
+| R23 | partly (the uninstaller's result lists each credential and where to revoke it, on the fake host; what the real uninstaller prints is M11): crates/setup/tests/fake.rs |
+| R24 | crates/core/src/credential_scenarios.rs, crates/core/src/pipeline_scenarios.rs, crates/engine/src/tests/credentials.rs, crates/testkit/src/t_creds.rs, tests/e2e/tests/scenarios/boxes.rs |
+| R25 | partly (shown on the fake host; a real computer is M11): crates/setup/tests/fake.rs, crates/setup/tests/props.rs, crates/setup/tests/review.rs, crates/setup/tests/same.rs |
+| R26 | partly (setup installs and proves the engine on the fake host; the smoke run merged is not built (M11)): crates/setup/tests/fake.rs |
+| R27 | partly (shown on the fake host; a real restart is M11): crates/setup/src/host.rs, crates/setup/tests/fake.rs, crates/setup/tests/props.rs |
 | R28 | crates/config/tests/settings.rs, crates/setup/src/render/mod.rs, crates/setup/tests/props.rs, crates/setup/tests/pure.rs, crates/setup/tests/review.rs, crates/setup/tests/same.rs, rules/structure/setup-render-is-pure.toml |
-| R29 | crates/setup/tests/same.rs |
+| R29 | partly (shown in simulation and on the fake host; the installer's smoke run is M11): crates/setup/tests/same.rs, crates/testkit/src/t_creds.rs |
 | R30 | not yet built: two installations running different kernels: needs the release pipeline and the supervisor (M10) |
 | INV1 | crates/core/src/invariants.rs, crates/core/src/properties.rs, models/attempt.rs |
 | INV2 | crates/core/src/invariants.rs, crates/core/src/properties.rs |
 | INV3 | crates/core/src/invariants.rs, crates/core/src/model/attempt.rs, crates/core/src/properties.rs |
 | INV4 | crates/core/src/invariants.rs, crates/core/src/model/wait.rs, crates/core/src/properties.rs |
 | INV5 | crates/core/src/invariants.rs, crates/core/src/properties.rs, crates/core/src/task_scenarios.rs, crates/core/src/workflow_scenarios.rs, crates/testkit/src/world.rs |
-| INV6 | crates/core/src/invariants.rs, crates/core/src/model/gate.rs, crates/core/src/pipeline_scenarios.rs, crates/testkit/src/t_review.rs, models/merge_queue.rs |
-| INV7 | crates/engine/src/tests/outbox.rs, crates/testkit/src/t_crash.rs, crates/testkit/src/world.rs, models/attempt.rs, models/merge_queue.rs |
-| INV8 | crates/engine/src/tests/outbox.rs, crates/testkit/src/t_crash.rs, crates/xtask/src/trace.rs, models/attempt.rs, models/merge_queue.rs, models/upgrade.rs |
+| INV6 | crates/core/src/attacks.rs, crates/core/src/draft_scenarios.rs, crates/core/src/invariants.rs, crates/core/src/model/gate.rs, crates/core/src/pipeline_scenarios.rs, crates/testkit/src/t_queue.rs, crates/testkit/src/t_reload.rs, crates/testkit/src/t_review.rs, models/merge_queue.rs |
+| INV7 | crates/engine/src/tests/outbox.rs, crates/testkit/src/t_crash.rs, crates/testkit/src/t_queue.rs, crates/testkit/src/world.rs, models/attempt.rs, models/merge_queue.rs |
+| INV8 | crates/engine/src/tests/outbox.rs, crates/testkit/src/t_crash.rs, crates/testkit/src/t_drafts.rs, crates/testkit/src/t_queue.rs, models/attempt.rs, models/merge_queue.rs, models/upgrade.rs |
 | INV9 | crates/core/src/invariants.rs, crates/core/src/workflow_scenarios.rs, crates/testkit/src/t_review.rs |
 | INV10 | crates/core/src/invariants.rs, crates/core/src/properties.rs |

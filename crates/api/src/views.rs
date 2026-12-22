@@ -27,6 +27,7 @@ pub fn sentence(kind: &str) -> String {
     use EventKind as K;
     let text = match kind {
         K::ProjectAdded => "A project was added.",
+        K::ProjectRemoved => "A project is no longer used.",
         K::ProjectManifestSet => "The way a project is checked was changed.",
         K::ProjectBaseBroken => "The project stopped passing its own checks.",
         K::ProjectBaseRestored => "The project passes its own checks again.",
@@ -44,11 +45,23 @@ pub fn sentence(kind: &str) -> String {
         K::TicketSplit => "A request was split into smaller ones.",
         K::DiscoveredFiled => "A new request was noted along the way.",
         K::QuestionAsked => "A question was asked.",
+        K::DraftCreated => "A new request is being written up.",
+        K::DraftRevised => "A request is being written up again.",
+        K::DraftReady => "A request is written up and ready to start.",
+        K::DraftQuestion => "There is a question about a new request.",
+        K::DraftFailed => "A new request could not be written up.",
+        K::DraftStarted => "A written-up request was started.",
+        K::DraftDropped => "A written-up request was thrown away.",
+        K::ProjectOnboardStarted => "A project is being read.",
+        K::ProjectOnboardReady => "A way to check the project is ready to look at.",
+        K::ProjectOnboardFailed => "The project could not be read.",
+        K::ProjectOnboardAccepted => "The way to check the project was chosen.",
         K::RunStarted => "A set of steps started.",
         K::RunFinished => "A set of steps ended.",
         K::StepAppended => "A step was added.",
         K::AttemptLeased => "A worker took on a step.",
         K::AttemptFinished => "A worker finished a step.",
+        K::BriefNotesCut => "The project notes were too long, so only their start was used.",
         K::AttemptCancelRequested => "A worker was asked to stop.",
         K::WaitExpired => "Waiting took too long.",
         K::VerifyGateResult => "A check ran.",
@@ -74,6 +87,9 @@ pub fn sentence(kind: &str) -> String {
         K::UsageHold => "Work is waiting because an account is nearly used up.",
         K::UsageReleased => "An account can be used again.",
         K::CredentialProbe => "A sign-in was checked.",
+        K::CredentialSet => "A sign-in was saved.",
+        K::CredentialRemoved => "A sign-in was removed.",
+        K::TermsAccepted => "Terms were accepted.",
         K::ServiceDesired => "A service was switched on or off.",
         K::ServiceHealth => "A service's health changed.",
         K::ServiceRestarted => "A service was started again.",
@@ -98,6 +114,15 @@ pub(crate) fn money(amount: Micros) -> Money {
     Money {
         amount: amount.micros() as f64 / 1_000_000.0,
         currency: "USD".to_string(),
+        at_least: None,
+    }
+}
+
+/// A cost: "at least" when part of it was never said.
+pub fn cost(amount: Micros, known: bool) -> Money {
+    Money {
+        at_least: (!known).then_some(true),
+        ..money(amount)
     }
 }
 
@@ -224,9 +249,11 @@ pub fn stage(state: &State, ticket: &Ticket) -> &'static str {
                         "asked"
                     }
                     Executor::Agent(_) | Executor::Approval => "writing",
-                    Executor::Command | Executor::Gates | Executor::Merge | Executor::Publish => {
-                        "checking"
-                    }
+                    Executor::Command
+                    | Executor::Gates
+                    | Executor::Merge
+                    | Executor::Publish
+                    | Executor::Probe => "checking",
                 },
             }
         }
@@ -358,7 +385,7 @@ pub fn attempt(app: &App, state: &State, attempt: &Attempt) -> Result<AttemptSum
         state: how.to_string(),
         started_at: leased.map(|e| time(e.event.at)),
         ended_at: ended.map(time),
-        cost: money(attempt.cost),
+        cost: cost(attempt.cost, attempt.cost_known),
         summary: attempt_summary_text(how).to_string(),
     })
 }
@@ -384,7 +411,7 @@ fn criteria(ticket: &Ticket) -> Vec<CriterionResult> {
         .map(|(index, criterion)| {
             let (kind, sentence, detail) = match criterion {
                 Criterion::Command { run, says } => ("command", says, run),
-                Criterion::Test { selector, says } => ("test", says, selector),
+                Criterion::Test { selector, says, .. } => ("test", says, selector),
                 Criterion::Artifact { name, shows } => ("artifact", shows, name),
                 Criterion::Judgement { text } => ("judgement", text, text),
             };
@@ -530,7 +557,7 @@ pub fn detail(app: &App, state: &State, ticket: &Ticket) -> Result<TicketDetail,
         plain_summary: Some(ticket.plain_summary.clone()).filter(|p| !p.is_empty()),
         timeline: timeline(app, state, &ticket.id, &runs)?,
         attempts,
-        cost: money(ticket.cost),
+        cost: cost(ticket.cost, ticket.cost_unknown == 0),
         merged_commit: ticket.merged_commit.as_ref().map(ToString::to_string),
         criteria: criteria(ticket),
         try_it: None,
@@ -573,7 +600,8 @@ pub(crate) fn step_summary(run: &Run, step: &Step) -> StepSummary {
         | Executor::Review
         | Executor::Merge
         | Executor::Approval
-        | Executor::Publish) => format!("{other:?}").to_lowercase(),
+        | Executor::Publish
+        | Executor::Probe) => format!("{other:?}").to_lowercase(),
     };
     StepSummary {
         id: step.id.to_string(),
@@ -628,4 +656,17 @@ pub fn about(state: &State, stream: &str, payload: &Value) -> About {
             .map(|t| t.project.clone());
     }
     about
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn l27_a_cost_says_at_least_only_when_part_of_it_was_never_said() {
+        let part = serde_json::to_value(cost(Micros::from_micros(5), false)).unwrap();
+        assert_eq!(part["at_least"], serde_json::Value::Bool(true));
+        let all = serde_json::to_value(cost(Micros::from_micros(5), true)).unwrap();
+        assert!(all.get("at_least").is_none());
+    }
 }

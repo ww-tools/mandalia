@@ -2,8 +2,9 @@
 //! a volume of its own, and the calls a script would make. Everything it makes is removed
 //! again.
 
+use crate::program;
 use domain::model::attempt::Outcome;
-use domain::names::{ENV_PREFIX, PRODUCT};
+use domain::names::{ENV_PREFIX, MANIFEST_DIR, PRODUCT};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -17,6 +18,9 @@ use wire::{Client, ClientLimits, Method, Outgoing, Target};
 const PORT: u16 = 7700;
 const WORKER_PORT: u16 = 7701;
 const PROJECT: &str = "hello";
+/// Every container the tests start has this: a crash inside one then leaves no core dump
+/// of gigabytes on the person's disk.
+const NO_CORE: &str = "--ulimit=core=1";
 
 /// What `build/e2e.sh` tells the tests.
 #[derive(Clone)]
@@ -27,6 +31,12 @@ pub struct Suite {
     /// The start of the name of everything this run makes.
     pub run: String,
     pub sample: PathBuf,
+    /// The interface's folder, and the image with the browsers that drive it.
+    pub web: PathBuf,
+    pub page_image: String,
+    /// The file that stands in for the agent program, and its checksum.
+    pub stand_in: PathBuf,
+    pub stand_in_sha256: String,
     /// How long the chaos run lasts; the scenarios do not run then.
     pub chaos_minutes: Option<u64>,
 }
@@ -47,6 +57,10 @@ fn suite_from(look: impl Fn(&str) -> Option<String>) -> Option<Suite> {
         network: needed("NETWORK"),
         run,
         sample: PathBuf::from(needed("SAMPLE")),
+        web: PathBuf::from(needed("WEB")),
+        page_image: needed("PAGE_IMAGE"),
+        stand_in: PathBuf::from(needed("STAND_IN")),
+        stand_in_sha256: needed("STAND_IN_SHA256"),
         chaos_minutes: told("CHAOS_MINUTES").map(|m| m.parse().expect("a number of minutes")),
     };
     Some(suite)
@@ -180,13 +194,25 @@ pub struct Options {
     pub env: Vec<(&'static str, &'static str)>,
     /// The work runs on a worker in a container of its own.
     pub remote: bool,
+    /// The project says nothing about how it is checked.
+    pub no_checks: bool,
+    /// AI accounts run by the stand-in: their settings and keys.
+    pub claude: Option<Claude>,
+}
+
+/// Accounts of the Claude Code adapter, with the stand-in installed as its program.
+pub struct Claude {
+    /// The whole settings file.
+    pub settings: String,
+    /// Each account that has a key, with the key.
+    pub keys: Vec<(&'static str, &'static str)>,
 }
 
 impl Options {
     pub fn remote() -> Options {
         Options {
-            env: Vec::new(),
             remote: true,
+            ..Options::default()
         }
     }
 }
@@ -239,7 +265,7 @@ impl World {
             token: String::new(),
             remote: options.remote,
         };
-        world.install();
+        world.install(options.no_checks, options.claude.as_ref());
         world
     }
 
@@ -253,7 +279,7 @@ impl World {
         let data = format!("{volume}:/data");
         // Its step containers mount folders of its own volume.
         let mounted = format!("{ENV_PREFIX}RUNNER__BUILTIN__DATA_VOLUME={volume}");
-        let mut args = vec!["run", "-d", "--init", "--name", name];
+        let mut args = vec!["run", "-d", "--init", NO_CORE, "--name", name];
         args.extend(["--network", &self.suite.network]);
         args.extend(["-v", &data]);
         args.extend(["-v", "/var/run/docker.sock:/var/run/docker.sock"]);
@@ -279,6 +305,7 @@ impl World {
                 "run",
                 "--rm",
                 "-i",
+                NO_CORE,
                 "--name",
                 &name,
                 "--network",
@@ -296,13 +323,50 @@ impl World {
         .unwrap();
     }
 
-    fn install(&mut self) {
+    /// Puts the settings, the keys and the installed program into the volume, before the
+    /// kernel starts.
+    fn prepare_claude(&self, claude: &Claude) {
+        let scratch = scratch(&format!("{}-claude", self.name));
+        std::fs::write(scratch.join("config.toml"), &claude.settings).unwrap();
+        std::fs::create_dir_all(scratch.join("secrets")).unwrap();
+        for (account, key) in &claude.keys {
+            let file = scratch.join(format!("secrets/runtime.{account}.api_key"));
+            std::fs::write(&file, key).unwrap();
+            run("chmod", &["600", &file.display().to_string()], "").unwrap();
+        }
+        let body = std::fs::read(&self.suite.stand_in).unwrap();
+        let (address, _) = program::server(body);
+        let sha = &self.suite.stand_in_sha256;
+        let row = program::row(&self.suite.stand_in, sha, &address);
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        adapters::program::install(&scratch, &row, Some(&address), &mut |_| {}, &cancel).unwrap();
+        let name = format!("{}-prepare-claude", self.name);
+        let data = format!("{}:/data", self.volume);
+        let image = &self.suite.kernel_image;
+        docker(&[
+            "create",
+            "--name",
+            &name,
+            "--network",
+            "none",
+            "-v",
+            &data,
+            image,
+        ]);
+        let from = format!("{}/.", scratch.display());
+        docker(&["cp", &from, &format!("{name}:/data")]);
+        docker(&["rm", &name]);
+        let _ = std::fs::remove_dir_all(scratch);
+    }
+
+    fn install(&mut self, no_checks: bool, claude: Option<&Claude>) {
         docker(&["volume", "create", &self.volume]);
         let data = format!("{}:/data", self.volume);
         let setup = format!("{}-setup", self.name);
         docker(&[
             "run",
             "--rm",
+            NO_CORE,
             "--name",
             &setup,
             "--network",
@@ -315,12 +379,18 @@ impl World {
             "--data-root",
             "/data",
         ]);
+        if let Some(claude) = claude {
+            self.prepare_claude(claude);
+        }
         self.detached(&self.name, &self.volume, &[]);
         self.ready();
         self.exec(&["mkdir", "-p", "/projects", "/data/scripts"]);
         let scratch = scratch(&self.name);
         let folder = scratch.join(PROJECT);
         copy_folder(&self.suite.sample, &folder);
+        if no_checks {
+            std::fs::remove_dir_all(folder.join(MANIFEST_DIR)).unwrap();
+        }
         for args in [
             &["init", "-q", "--initial-branch=main"][..],
             &["add", "-A"],
@@ -443,6 +513,61 @@ impl World {
         self.call(Method::Post, path, body).unwrap()
     }
 
+    /// Runs the interface's tests of this config in a browser container of the tests'
+    /// network, signed in by a fresh single-use address.
+    pub fn drive_page(&self, config: &str) {
+        let page = Removed(format!("{}-page", self.name));
+        let enter = self.post("/api/v1/session/grant", None);
+        let kernel = format!("KERNEL={}", self.address());
+        let enter = format!("ENTER={}", enter["url"].as_str().unwrap());
+        let config = format!("browser/{config}");
+        let modules = "mandalia-web-node-modules:/src/web/node_modules:ro";
+        docker(&[
+            "create",
+            "--pull",
+            "never",
+            "--init",
+            "--name",
+            &page.0,
+            "--network",
+            &self.suite.network,
+            "-v",
+            modules,
+            "-w",
+            "/src/web",
+            "-e",
+            "CI=1",
+            "-e",
+            &kernel,
+            "-e",
+            &enter,
+            &self.suite.page_image,
+            "npx",
+            "playwright",
+            "test",
+            "-c",
+            &config,
+        ]);
+        for part in ["package.json", "tsconfig.json", "browser"] {
+            let from = self.suite.web.join(part).display().to_string();
+            docker(&["cp", &from, &format!("{}:/src/web/{part}", page.0)]);
+        }
+        let out = Command::new("docker")
+            .args(["start", "-a", &page.0])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        println!("{said}{}", String::from_utf8_lossy(&out.stderr));
+        if !out.status.success() {
+            let scratch = scratch(&page.0);
+            let at = scratch.join("results").display().to_string();
+            docker(&["cp", &format!("{}:/src/web/browser/results", page.0), &at]);
+            print_files(&scratch);
+            let _ = std::fs::remove_dir_all(scratch);
+        }
+        assert!(out.status.success(), "the page tests failed");
+    }
+
     /// Files a change and gives its id.
     pub fn file(&self, title: &str) -> String {
         self.try_file(title).unwrap()
@@ -460,6 +585,11 @@ impl World {
         Ok(made["id"].as_str().unwrap().to_string())
     }
 
+    /// The address its own page is served at, for a container of the tests' network.
+    pub fn address(&self) -> String {
+        format!("{}:{PORT}", self.name)
+    }
+
     pub fn ticket(&self, id: &str) -> Value {
         self.get(&format!("/api/v1/tickets/{id}"))
     }
@@ -469,6 +599,46 @@ impl World {
             let shown = self.try_get(&format!("/api/v1/tickets/{id}"))?;
             (shown["stage"] == "published").then_some(shown)
         })
+    }
+
+    /// Files a change of an effort, with a text and one command beside the project's check.
+    pub fn file_as(&self, title: &str, body: &str, effort: &str, also: &str) -> String {
+        let body = json!({
+            "project": PROJECT,
+            "title": title,
+            "body": body,
+            "effort": effort,
+            "criteria": [
+                {"kind": "command", "run": "sh check.sh", "says": "The checks pass."},
+                {"kind": "command", "run": also, "says": "This passes too."},
+            ],
+        });
+        let made = self.post("/api/v1/tickets", Some(&body));
+        made["id"].as_str().unwrap().to_string()
+    }
+
+    /// The containers and networks an installation, or a part of it, has now.
+    pub fn left(&self, part: &str) -> (Vec<String>, Vec<String>) {
+        let label = format!("label={PRODUCT}.instance={}{part}", self.name);
+        let lines = |args: &[&str]| docker(args).lines().map(str::to_string).collect();
+        (
+            lines(&["ps", "-aq", "--no-trunc", "--filter", &label]),
+            lines(&["network", "ls", "-q", "--filter", &label]),
+        )
+    }
+
+    /// The record of the last attempt at a change by that kind of agent; `None` for the last
+    /// one that was no agent's.
+    pub fn record_of(&self, id: &str, role: Option<&str>) -> String {
+        let shown = self.ticket(id);
+        let attempts = shown["attempts"].as_array().unwrap();
+        let found = attempts
+            .iter()
+            .rfind(|a| a["role"].as_str() == role)
+            .unwrap_or_else(|| panic!("no attempt of {role:?}: {shown}"));
+        let a = found["id"].as_str().unwrap();
+        let log = self.get(&format!("/api/v1/attempts/{a}/log"));
+        log["text"].as_str().unwrap_or_default().to_string()
     }
 
     /// The running step containers of this installation, of one ticket when named.
@@ -508,12 +678,40 @@ impl World {
     /// The saved code's main line holds its start and one merge for each of these changes,
     /// each holding the agent's one commit: nothing was merged twice.
     pub fn merged_once(&self, commits: &[String]) {
-        let line = self.repo_git(&["rev-list", "--count", "--first-parent", "main"]);
-        let log = self.repo_git(&["log", "--format=%s", "main"]);
-        assert_eq!(line.trim(), (commits.len() + 1).to_string(), "{log}");
+        let log = self.one_merge_each(commits.len());
         for message in commits {
             assert_eq!(log.lines().filter(|l| l == message).count(), 1, "{log}");
         }
+    }
+
+    /// The same when a step that could have committed was cut off. The step given out again
+    /// goes on from that commit (spec 04 section 3), and the practice agent, which commits
+    /// also when it finds its work done, then adds an empty one of the same name. So each
+    /// message is on one commit that changes something, and on at most one more.
+    pub fn merged_once_after_a_loss(&self, commits: &[String]) {
+        let log = self.one_merge_each(commits.len());
+        let changing = self.repo_git(&[
+            "log",
+            "--format=%s",
+            "--diff-filter=ADMR",
+            "--diff-merges=first-parent",
+            "--no-patch",
+            "main",
+        ]);
+        for message in commits {
+            let done = changing.lines().filter(|l| l == message).count();
+            assert_eq!(done, 1, "{log}");
+            let all = log.lines().filter(|l| l == message).count();
+            assert!(all <= 2, "{log}");
+        }
+    }
+
+    /// Main holds its start and this many merges. Returns every subject in its history.
+    fn one_merge_each(&self, changes: usize) -> String {
+        let line = self.repo_git(&["rev-list", "--count", "--first-parent", "main"]);
+        let log = self.repo_git(&["log", "--format=%s", "main"]);
+        assert_eq!(line.trim(), (changes + 1).to_string(), "{log}");
+        log
     }
 
     /// A practice script, read by the worker at its next step.
@@ -575,9 +773,32 @@ impl World {
     }
 }
 
+/// A container that is removed when the test is done with it, however it ends.
+struct Removed(String);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = run("docker", &["rm", "-f", "-v", &self.0], "");
+    }
+}
+
 impl Drop for World {
     fn drop(&mut self) {
         if std::thread::panicking() {
+            for n in 1..=4 {
+                let Some(shown) = self.try_get(&format!("/api/v1/tickets/HI-{n}")) else {
+                    continue;
+                };
+                println!("--- HI-{n} of {} ---\n{shown}", self.name);
+                let attempts = shown["attempts"].as_array().cloned().unwrap_or_default();
+                for id in attempts.iter().filter_map(|a| a["id"].as_str()) {
+                    let log = self.try_get(&format!("/api/v1/attempts/{id}/log"));
+                    println!(
+                        "--- {id} ---\n{}",
+                        log.map(|l| l["text"].to_string()).unwrap_or_default()
+                    );
+                }
+            }
             for name in [self.name.clone(), self.worker()] {
                 let args = ["logs", "--tail", "60", &name];
                 if let Ok(out) = Command::new("docker").args(args).output() {
@@ -630,6 +851,13 @@ impl Records {
             .work_failures()
     }
 
+    pub fn incidents(&self) -> usize {
+        self.events
+            .iter()
+            .filter(|(kind, _)| kind == "incident.opened")
+            .count()
+    }
+
     pub fn merges(&self, ticket: &str) -> usize {
         let stream = format!("ticket/{ticket}");
         self.events
@@ -664,6 +892,17 @@ impl Records {
     }
 }
 
+/// Prints the text files below a folder.
+fn print_files(folder: &Path) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.path().is_dir() {
+            print_files(&entry.path());
+        } else if let Ok(text) = std::fs::read_to_string(entry.path()) {
+            println!("--- {} ---\n{text}", entry.path().display());
+        }
+    }
+}
+
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(name);
     let _ = std::fs::remove_dir_all(&dir);
@@ -673,7 +912,8 @@ fn scratch(name: &str) -> PathBuf {
 
 fn copy_folder(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
         let next = to.join(entry.file_name());
         if entry.path().is_dir() {
             copy_folder(&entry.path(), &next);
@@ -702,7 +942,17 @@ mod tests {
     fn nothing_is_run_without_the_stage_and_everything_is_needed_within_it() {
         assert!(suite_from(|_| None).is_none());
         assert!(told("CHAOS_MINUTES", None).is_some());
-        for lost in ["KERNEL_IMAGE", "STEP_IMAGE", "NETWORK", "SAMPLE"] {
+        let all = [
+            "KERNEL_IMAGE",
+            "STEP_IMAGE",
+            "NETWORK",
+            "SAMPLE",
+            "WEB",
+            "PAGE_IMAGE",
+            "STAND_IN",
+            "STAND_IN_SHA256",
+        ];
+        for lost in all {
             for value in [None, Some("")] {
                 let got = std::panic::catch_unwind(|| told(lost, value).is_some());
                 assert!(got.is_err(), "{lost} {value:?} passed quietly");

@@ -9,10 +9,11 @@
 //! implementation of the runtime trait). Until that crate has it, only this test fake exists.
 
 use crate::repo::{Files, Repo};
+use domain::manifest::MANIFEST_MAX;
 use domain::model::account::Reading;
 use domain::model::effect::{MergeRequest, StatusState};
 use domain::types::{AccountId, CommitSha, ForgeId, ProjectId, ServiceId, TicketId};
-use engine::{AdapterError, Adapters, AgentRuntime, Forge, Host, MainSeen, MergeAnswer};
+use engine::{AdapterError, Adapters, AgentRuntime, Forge, Host, MainSeen, MergeAnswer, RepoFile};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -68,10 +69,14 @@ pub struct Universe {
     pub lag_base_moved: u32,
     /// Every call an adapter was asked to make, in order.
     pub calls: Vec<String>,
+    /// The words that went out with those calls: branch names, titles, reasons, payloads.
+    pub sent: Vec<String>,
     /// Calls the forge refused (it said no): their effect ends as failed and is not tried again.
     pub refused: BTreeSet<String>,
     pub readings: BTreeMap<AccountId, Reading>,
     pub credential_ok: BTreeMap<AccountId, bool>,
+    /// Forges whose probe says no.
+    pub forge_refused: BTreeSet<ForgeId>,
 }
 
 pub type Shared = Arc<Mutex<Universe>>;
@@ -147,6 +152,22 @@ impl Forge for SimForge {
         let tree = repo.tree(&commit);
         Ok(MainSeen { commit, tree })
     }
+    fn read_file(
+        &self,
+        project: &ProjectId,
+        commit: &CommitSha,
+        path: &str,
+    ) -> Result<RepoFile, AdapterError> {
+        let _late = self.enter(format!("manifest {project}"))?;
+        let files = lock(&self.world).repo(project).files(commit);
+        let folder = format!("{path}/");
+        Ok(match files.get(path) {
+            Some(content) if content.len() as u64 > MANIFEST_MAX => RepoFile::TooLarge,
+            Some(content) => RepoFile::File(content.clone().into_bytes()),
+            None if files.keys().any(|p| p.starts_with(&folder)) => RepoFile::Folder,
+            None => RepoFile::Missing,
+        })
+    }
     fn merge(&self, request: &MergeRequest) -> Result<MergeAnswer, AdapterError> {
         let _late = self.enter(format!("merge {}", request.ticket()))?;
         let mut u = lock(&self.world);
@@ -187,12 +208,13 @@ impl Forge for SimForge {
         &self,
         _project: &ProjectId,
         ticket: &TicketId,
-        _branch: &str,
+        branch: &str,
         _head: &CommitSha,
-        _title: &str,
+        title: &str,
     ) -> Result<(), AdapterError> {
         let _late = self.enter(format!("open {ticket}"))?;
         let mut u = lock(&self.world);
+        u.sent.extend([branch.to_string(), title.to_string()]);
         u.open_changes.insert(ticket.clone());
         if let Some(b) = u.branches.get_mut(ticket) {
             b.pushed = true;
@@ -200,13 +222,19 @@ impl Forge for SimForge {
         Ok(())
     }
 
+    fn keep_commit(&self, _project: &ProjectId, commit: &CommitSha) -> Result<(), AdapterError> {
+        let _late = self.enter(format!("keep {commit}"))?;
+        Ok(())
+    }
+
     fn close_change(
         &self,
         _project: &ProjectId,
         ticket: &TicketId,
-        _why: &str,
+        why: &str,
     ) -> Result<(), AdapterError> {
         let _late = self.enter(format!("close {ticket}"))?;
+        lock(&self.world).sent.push(why.to_string());
         lock(&self.world).open_changes.remove(ticket);
         Ok(())
     }
@@ -217,9 +245,15 @@ impl Forge for SimForge {
         commit: &CommitSha,
         name: &str,
         _state: StatusState,
-        _text: &str,
+        text: &str,
     ) -> Result<(), AdapterError> {
+        lock(&self.world).sent.push(text.to_string());
         self.enter(format!("status {name} {commit}")).map(|_| ())
+    }
+
+    fn probe(&self) -> Result<bool, AdapterError> {
+        let _late = self.enter(format!("probe {}", self.id))?;
+        Ok(!lock(&self.world).forge_refused.contains(&self.id))
     }
 }
 
@@ -285,8 +319,9 @@ impl Host for SimHost {
         &self,
         module: &str,
         name: &str,
-        _payload: &serde_json::Value,
+        payload: &serde_json::Value,
     ) -> Result<(), AdapterError> {
+        lock(&self.world).sent.push(payload.to_string());
         self.enter(format!("module {module} {name}")).map(|_| ())
     }
 }

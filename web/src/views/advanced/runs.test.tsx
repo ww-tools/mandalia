@@ -1,8 +1,9 @@
 // Runs and pipelines: the list, one run with its steps and artifacts, and an approval step's buttons.
 // enforces: U4, U5, U8
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { renderAdvanced } from './testing.tsx';
+import { held } from '../../test/failing.ts';
 
 describe('the run list', () => {
   it('shows every run with its state in words and opens one', async () => {
@@ -55,6 +56,22 @@ describe('one run', () => {
     expect(within(list).getAllByRole('listitem')).toHaveLength(2);
   });
 
+  it('shows a kept file as text when asked, and hides it again', async () => {
+    const { user } = renderAdvanced('/advanced/runs/RUN-SHOP-12');
+    await user.click(await screen.findByRole('button', { name: 'Show test-report.txt' }));
+    expect(await screen.findByLabelText('Contents of test-report.txt')).toHaveTextContent('All tests passed.');
+    await user.click(screen.getByRole('button', { name: 'Hide test-report.txt' }));
+    expect(screen.queryByLabelText('Contents of test-report.txt')).not.toBeInTheDocument();
+  });
+
+  it('says what happened when a kept file cannot be read', async () => {
+    const { user, kernel } = renderAdvanced('/advanced/runs/RUN-SHOP-12');
+    const show = await screen.findByRole('button', { name: 'Show test-report.txt' });
+    kernel.failNext('GET', /^\/blobs\//, 'not_found', 404);
+    await user.click(show);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+  });
+
   it('says when a run has no artifacts', async () => {
     renderAdvanced('/advanced/runs/RUN-401');
     expect(await screen.findByText('This run has made no artifacts.')).toBeInTheDocument();
@@ -103,6 +120,19 @@ describe('one run', () => {
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByRole('button')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Decide this step' })).toBeInTheDocument();
+  });
+
+  it('U6 does not open the note while an approval is on its way', async () => {
+    const { user, client } = renderAdvanced('/advanced/runs/RUN-SITE-26');
+    const group = await screen.findByRole('group', { name: 'Decide this step' });
+    const approval = held(client, 'POST /approvals/{step}/decide');
+    await user.click(within(group).getByRole('button', { name: /Approve/ }));
+    await user.click(within(group).getByRole('button', { name: /Ask for changes/ }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    act(() => {
+      approval.fail();
+    });
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
   });
 
   it('shows an error for a run that is not there, with a button', async () => {

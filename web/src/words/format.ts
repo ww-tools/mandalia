@@ -7,7 +7,6 @@ export const formatWords = {
   'fmt.hours': s('{n} h'),
   'fmt.days': s('{n} d'),
   'fmt.since': s('since {time}'),
-  'fmt.today': s('today'),
-  'fmt.yesterday': s('yesterday'),
   'fmt.unknown': s('unknown'),
+  'fmt.at_least': s('at least {amount}'),
 } as const;

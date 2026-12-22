@@ -8,22 +8,6 @@ import { useWords } from '../../words/index.ts';
 import type { Problem } from './problems.ts';
 import type { Check, JobView, Verdict } from './types.ts';
 
-export function Tick({ label, checked, onChange, describedBy }: { label: string; checked: boolean; onChange: (checked: boolean) => void; describedBy?: string }): React.JSX.Element {
-  return (
-    <label className="setup-tick">
-      <input
-        type="checkbox"
-        checked={checked}
-        aria-describedby={describedBy}
-        onChange={(e) => {
-          onChange(e.target.checked);
-        }}
-      />
-      <span>{label}</span>
-    </label>
-  );
-}
-
 interface PathFieldProps {
   label: string;
   value: string;

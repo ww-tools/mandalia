@@ -85,6 +85,8 @@ pub static KEYS: &[Def] = &[
     Def::settings("retention.verdicts_days", "Days to keep review verdicts", "How long the reviewers' verdicts on finished changes are kept.", Ty::Int { min: 1, max: 3650 }, D::Int(30), Section::Backups).advanced(),
     Def::settings("retention.gate_results_days", "Days to keep check results", "How long the results of the automatic checks are kept.", Ty::Int { min: 1, max: 3650 }, D::Int(30), Section::Backups).advanced(),
     Def::settings("retention.eval_cases_days", "Days to keep saved test cases", "How long the cases kept to test the agents are kept.", Ty::Int { min: 1, max: 3650 }, D::Int(365), Section::Backups).advanced(),
+    Def::settings("questions.default_after_hours", "Hours before a question answers itself", "A question whose answer can be changed later takes the recommended choice after this long. 0 means it always waits for you.", Ty::Int { min: 0, max: 9600 }, D::Int(24), Section::Automation),
+    Def::settings("telemetry.unopened_after", "Tries before an unread file is reported", "A file that no agent opened in this many tries is listed; for mandalia itself, a request to look at it is made.", Ty::Int { min: 1, max: 1000 }, D::Int(20), Section::Agents).advanced(),
     Def::settings("modules.enabled", "Modules switched on", "The modules of this release that are on. Empty means mandalia on its own.", Ty::List { choices: NO_LIST, max_items: 50 }, D::List(&[]), Section::Modules).restart(),
 ];
 
@@ -115,7 +117,7 @@ static ACCOUNT_FIELDS: &[Def] = &[
     Def::settings("runtime_account.provider", "AI provider", "Which AI provider this account uses, as named in the list setup shows.", Ty::Text { min: 1, max: 64 }, D::None, Section::AiProvider),
     Def::settings("runtime_account.auth", "How it signs in", "How this account proves who it is, such as a key or a login. It must be stated for every account but the practice kind.", Ty::OneOf(Auth::ALL), D::None, Section::AiProvider).required_unless_scripted(),
     Def::settings("runtime_account.api_key", "Key of the account", "A reference to where the key is stored. The key itself is never written here.", Ty::Secret, D::None, Section::AiProvider),
-    Def::settings("runtime_account.credentials", "Login of the account", "A reference to the stored login folder, for accounts that sign in with a login instead of a key.", Ty::Secret, D::None, Section::AiProvider),
+    Def::settings("runtime_account.parallel", "Steps at once on this account", "The most agent steps using this account at once. Left out, a subscription takes one.", Ty::Int { min: 1, max: 16 }, D::None, Section::AiProvider),
 ];
 
 static PROFILE_FIELDS: &[Def] = &[
@@ -303,6 +305,10 @@ pub(crate) static LAYOUT: &[Part] = &[
         "How many days old spending, verdicts, check results and test cases are kept.",
     ),
     Part::Table("modules", "Modules of this release that are switched on."),
+    Part::Table(
+        "questions",
+        "What happens to a question you have not answered.",
+    ),
     Part::Table(
         "timeouts",
         "How long to wait before a silent step is stopped and a finished work folder is cleared.",

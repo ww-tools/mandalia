@@ -13,7 +13,7 @@ use domain::command::{Command, NewIncident, Reply};
 use domain::escalation::{backoff, outage_exhausted};
 use domain::invariants;
 use domain::model::effect::{Effect, EffectKind, EffectResult};
-use domain::model::infra::{IncidentKind, ReplayRange};
+use domain::model::infra::{IncidentKind, IncidentState, ReplayRange};
 use domain::model::ticket::TicketState;
 use domain::state::State;
 use domain::time::{Span, Time};
@@ -68,6 +68,8 @@ struct Due {
     prune: Option<Time>,
     backup: Option<Time>,
     keys: Option<Time>,
+    /// The next reading of every saved file.
+    files: Option<Time>,
 }
 
 fn is_due(next: Option<Time>, now: Time) -> bool {
@@ -88,12 +90,20 @@ struct Outage {
     told: bool,
 }
 
+/// The fingerprint of the incident for a connection that is not answering.
+fn outage_name(forge: Option<&ForgeId>) -> String {
+    forge.map_or_else(
+        || "outage:this-computer".to_string(),
+        |id| format!("outage:{id}"),
+    )
+}
+
 /// Inputs that record what the engine itself saw. A panic while applying one of them must not
 /// record another incident for itself.
 fn is_bookkeeping(input: &Input) -> bool {
     matches!(
         input,
-        Input::Note(_) | Input::Command(Command::RecordIncident(_) | Command::CaptureReplay { .. })
+        Input::Command(Command::RecordIncident(_) | Command::CaptureReplay { .. })
     )
 }
 
@@ -113,8 +123,13 @@ pub(crate) struct Core {
     ring: VecDeque<ReplayRow>,
     /// Connections that are not answering (`None` is this computer's own calls).
     outages: BTreeMap<Option<ForgeId>, Outage>,
+    /// Actions that got no answer and have had none since, each with its connection. An
+    /// outage is not over while there is one, whatever else the connection answers.
+    unanswered: BTreeMap<EffectId, Option<ForgeId>>,
     /// When each project's forge was last asked where `main` is.
     pub main_polled: BTreeMap<ProjectId, Time>,
+    /// When a forge last refused to give a project's manifest file.
+    pub manifest_refused: BTreeMap<ProjectId, Time>,
     needs_reload: bool,
     pub last_tick: Option<crate::phases::TickReport>,
     house: Option<Housekeeping>,
@@ -141,13 +156,17 @@ impl Core {
         if let Some(h) = house {
             due.prune = Some(now.plus(h.prune_every));
             due.keys = Some(now.plus(Span::from_days(1)));
+            // Soon after the start, not a day later: the program may never run that long.
+            due.files = Some(now.plus(Span::from_minutes(10)));
         }
         let mut core = Core {
             state,
             store,
             ring: VecDeque::new(),
             outages: BTreeMap::new(),
+            unanswered: BTreeMap::new(),
             main_polled: BTreeMap::new(),
+            manifest_refused: BTreeMap::new(),
             needs_reload: false,
             last_tick: None,
             house,
@@ -392,8 +411,43 @@ impl Core {
     }
 
     /// A call to a connection was answered (yes or no): it can be reached.
-    pub(crate) fn heard_from(&mut self, forge: Option<&ForgeId>) {
+    pub(crate) fn heard_from(&mut self, forge: Option<&ForgeId>, at: Time) {
         self.outages.remove(&forge.cloned());
+        if self.unanswered.values().all(|f| f.as_ref() != forge) {
+            self.end_incident(&outage_name(forge), at);
+        }
+    }
+
+    /// An action got no answer: the outage rule hears it, and remembers the action.
+    pub(crate) fn no_answer(
+        &mut self,
+        effect: EffectId,
+        forge: Option<&ForgeId>,
+        tries: u32,
+        at: Time,
+    ) {
+        self.unanswered.insert(effect, forge.cloned());
+        self.unreachable(forge, tries, at);
+    }
+
+    /// The action got its answer, or is no longer to be carried out.
+    pub(crate) fn answered(&mut self, effect: EffectId) {
+        self.unanswered.remove(&effect);
+    }
+
+    /// Closes the open incident with this fingerprint: what it was about is over.
+    pub(crate) fn end_incident(&mut self, fingerprint: &str, at: Time) {
+        let open = self
+            .state
+            .incidents()
+            .values()
+            .any(|i| i.fingerprint == fingerprint && i.state == IncidentState::Open);
+        if open {
+            let fingerprint = fingerprint.to_string();
+            let command = Command::EndIncident { fingerprint };
+            // If this cannot be saved the next answer says the same.
+            let _ = self.submit(command, at);
+        }
     }
 
     /// True when the connection may be asked now: it is not in an outage, or its wait is over.
@@ -439,6 +493,7 @@ impl Core {
             .state
             .projects()
             .values()
+            .filter(|p| !p.removed)
             .map(|p| p.forge.clone())
             .collect();
         self.outages
@@ -458,13 +513,11 @@ impl Core {
     }
 
     fn note_outage(&mut self, forge: Option<&ForgeId>, in_a_row: u32, down_for: Span, at: Time) {
-        let (name, place) = match forge {
-            Some(id) => (format!("outage:{id}"), format!("the connection \"{id}\"")),
-            None => (
-                "outage:this-computer".to_string(),
-                "this computer".to_string(),
-            ),
-        };
+        let name = outage_name(forge);
+        let place = forge.map_or_else(
+            || "this computer".to_string(),
+            |id| format!("the connection \"{id}\""),
+        );
         let minutes = down_for.secs() / 60;
         self.note_incident(
             IncidentKind::Environment,
@@ -531,10 +584,12 @@ impl Core {
                     vec![format!("effect/{effect}")],
                     at,
                 ),
-                Reply::Done
+                Reply::Late(_)
+                | Reply::Done
                 | Reply::Created(_)
                 | Reply::Duplicate(_)
                 | Reply::RunStarted(_)
+                | Reply::Drafted(_)
                 | Reply::Imported { .. }
                 | Reply::Assignments(_)
                 | Reply::Cancellations(_) => applied += 1,
@@ -568,11 +623,13 @@ impl Core {
             EffectKind::ForgeMerge(request) => (request.ticket(), false),
             EffectKind::ForgeOpenChange { ticket, .. } => (ticket, true),
             EffectKind::ForgeCloseChange { .. }
+            | EffectKind::KeepCommit { .. }
             | EffectKind::ForgePostStatus { .. }
             | EffectKind::WorkspaceRemove { .. }
             | EffectKind::ServiceStart { .. }
             | EffectKind::ServiceStop { .. }
-            | EffectKind::ModuleEvent { .. } => return None,
+            | EffectKind::ModuleEvent { .. }
+            | EffectKind::ProgramInstall { .. } => return None,
         };
         let how = match self.state.ticket(ticket)?.state {
             TicketState::Cancelled => "cancelled",
@@ -677,15 +734,37 @@ impl Core {
     }
 
     fn housekeeping(&mut self, at: Time) -> std::result::Result<(), String> {
-        let Some(h) = self.house else {
-            return Ok(());
-        };
+        let mut failed = Vec::new();
+        if let Some(h) = self.house {
+            self.chores(h, at, &mut failed);
+        }
+        // A read anywhere in the program may have found one since the last tick.
+        for hash in self.store.blobs().take_damaged() {
+            self.note_incident(
+                IncidentKind::Environment,
+                &format!("damaged-file:{}", hash.as_str()),
+                "A saved file was damaged on the disk, so it cannot be used. Restoring a recent backup brings it back.",
+                "",
+                vec![format!("blob/{}", hash.as_str())],
+                at,
+            );
+        }
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(failed.join(" "))
+        }
+    }
+
+    /// What is done now and then: pruning, forgetting old request keys, reading every saved
+    /// file, backing up.
+    fn chores(&mut self, h: Housekeeping, at: Time, failed: &mut Vec<String>) {
         // A clock that was set back must not put a job further off than one period.
         let within = |due: Option<Time>, period: Span| due.map(|t| t.min(at.plus(period)));
         self.due.prune = within(self.due.prune, h.prune_every);
         self.due.keys = within(self.due.keys, Span::from_days(1));
+        self.due.files = within(self.due.files, Span::from_days(1));
         self.due.backup = within(self.due.backup, h.backup_every);
-        let mut failed = Vec::new();
         if is_due(self.due.prune, at) {
             self.due.prune = Some(at.plus(h.prune_every));
             if let Err(e) = self.submit(Command::Prune, at) {
@@ -698,14 +777,33 @@ impl Core {
                 failed.push(e.plain());
             }
         }
+        if is_due(self.due.files, at) {
+            self.due.files = Some(at.plus(Span::from_days(1)));
+            if let Err(e) = self.store.blobs().check_all() {
+                failed.push(e.plain());
+            }
+        }
         if is_due(self.due.backup, at) {
+            self.check_files(at);
             self.backup(h, at);
         }
-        if failed.is_empty() {
-            Ok(())
-        } else {
-            Err(failed.join(" "))
-        }
+    }
+
+    /// Reads every stored file once a backup period: a damaged one is an incident (R19).
+    fn check_files(&mut self, at: Time) {
+        let why = match self.store.blobs().check_all() {
+            Ok(report) if report.damaged.is_empty() => return,
+            Ok(report) => format!("{} damaged", report.damaged.len()),
+            Err(e) => e.plain(),
+        };
+        self.note_incident(
+            IncidentKind::Environment,
+            "stored-file-damaged",
+            "A saved file is damaged, so what it held cannot be shown.",
+            &why,
+            vec!["files".to_string()],
+            at,
+        );
     }
 
     /// Makes a backup and keeps the newest few. A backup that fails is an incident at the

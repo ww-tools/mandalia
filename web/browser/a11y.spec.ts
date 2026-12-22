@@ -1,8 +1,12 @@
 // An automated accessibility check (axe, WCAG 2.1 A and AA) of every main view, in every built-in colour set, by day
 // and by lamplight, in both engines (spec 11-app section 6, spec 14 section 2 "Accessibility").
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
-import { COLOUR_SETS, fresh, mainRoutes, open } from './kit.ts';
+import { expect } from '@playwright/test';
+import { COLOUR_SETS, fresh, mainRoutes, open, test } from './kit.ts';
+
+// A change of look fades some backgrounds while the words change at once: a contrast check made in between would see
+// colours no look has. With less motion asked for, nothing fades.
+test.use({ contextOptions: { reducedMotion: 'reduce' } });
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 

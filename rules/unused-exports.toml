@@ -4,3 +4,6 @@
 #   "crates/<crate>/src/<file>.rs:<name>" = "the reason"
 
 [keep]
+"crates/adapters/src/containers/mod.rs:Terminal" = "the sign-in (6.5b) is its caller and is built after this"
+"crates/adapters/src/containers/terminal.rs:Terminal" = "the sign-in (6.5b) is its caller and is built after this"
+"crates/adapters/src/containers/terminal.rs:open_terminal" = "the sign-in (6.5b) is its caller and is built after this"

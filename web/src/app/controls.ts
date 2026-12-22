@@ -99,6 +99,8 @@ export const SETUP_CONTROLS: readonly { id: string; does: string; calls: readonl
   { id: 'setup.install', does: 'Install mandalia (after the terms)', calls: ['/api/install'] },
   { id: 'setup.credential.store', does: 'Connect an AI provider or a code host with a key', calls: ['/api/credential'] },
   { id: 'setup.credential.remove', does: 'Remove a key', calls: ['/api/credential/remove'] },
+  { id: 'setup.program.install', does: 'Install the program an AI provider needs', calls: ['/api/program/install'] },
+  { id: 'setup.signin', does: 'Sign in to an AI provider, send the code, or cancel', calls: ['/api/signin', '/api/signin/code', '/api/signin/cancel'] },
   { id: 'setup.folders.choose', does: 'Choose a folder', calls: ['/api/folders'] },
   { id: 'setup.finish', does: 'Open mandalia', calls: ['/api/finish'] },
   { id: 'setup.restart', does: 'Restart the computer', calls: ['/api/restart'] },

@@ -11,13 +11,6 @@ use serde_json::{Value, json};
 /// The example of `06-config-reference.md` section 2, comments and commented lines included.
 const SPEC: &str = include_str!("spec_example.toml");
 
-fn set(path: &str, value: Value) -> Change {
-    Change::Set {
-        path: path.to_string(),
-        value,
-    }
-}
-
 fn is_config_line(rest: &str) -> bool {
     if rest.starts_with("[[") || rest.starts_with('[') && rest.ends_with(']') {
         return true;
@@ -309,7 +302,8 @@ fn numbers_just_outside_their_range_are_refused_with_the_key_path() {
         for bad in [min - 1, max + 1, i64::MIN, i64::MAX] {
             let path = written_path(d, b);
             let err = patch(EXAMPLE, &[set(&path, json!(bad))])
-                .unwrap_err_or_else(|| panic!("{path} accepted {bad}"));
+                .err()
+                .unwrap_or_else(|| panic!("{path} accepted {bad}"));
             assert_eq!(err[0].path, path, "{bad}");
         }
         assert!(
@@ -318,19 +312,6 @@ fn numbers_just_outside_their_range_are_refused_with_the_key_path() {
             "{} refuses its own minimum",
             d.path
         );
-    }
-}
-
-trait UnwrapErrOr<T, E> {
-    fn unwrap_err_or_else(self, f: impl FnOnce() -> E) -> E;
-}
-
-impl<T, E> UnwrapErrOr<T, E> for Result<T, E> {
-    fn unwrap_err_or_else(self, f: impl FnOnce() -> E) -> E {
-        match self {
-            Ok(_) => f(),
-            Err(e) => e,
-        }
     }
 }
 
@@ -354,7 +335,7 @@ fn a_value_of_the_wrong_type_is_a_problem_against_its_key() {
         };
         for value in wrong {
             let r = patch(EXAMPLE, &[set(&path, value.clone())]);
-            let err = r.unwrap_err_or_else(|| panic!("{path} accepted {value}"));
+            let err = r.err().unwrap_or_else(|| panic!("{path} accepted {value}"));
             assert!(
                 err.iter().any(|p| p.path.starts_with(&path)),
                 "{path} {value}: {err:?}"
@@ -725,7 +706,7 @@ fn every_key_has_label_help_type_section_level_and_kind_and_a_default_unless_it_
         "runtime_account.provider",
         "runtime_account.auth",
         "runtime_account.api_key",
-        "runtime_account.credentials",
+        "runtime_account.parallel",
         "forge.id",
         "forge.kind",
         "forge.token",

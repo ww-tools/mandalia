@@ -75,6 +75,44 @@ fn setup_from_an_answers_file_is_served_and_a_second_run_keeps_what_was_changed_
 }
 
 #[test]
+fn setup_from_answers_stops_at_a_sign_in_with_the_command_to_run() {
+    let kit = Kit::empty();
+    let answers = kit.dir.join("answers.toml");
+    std::fs::write(
+        &answers,
+        "schema = 1\n[[runtime_account]]\nid = \"plan\"\nruntime = \"claude-code\"\nprovider = \"claude-subscription\"\nauth = \"subscription\"\naccept_terms = true\n",
+    )
+    .unwrap();
+    let ran = kit.run(&["setup", "--answers", &answers.display().to_string()]);
+    assert_eq!(ran.code, 3, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("asks again"), "{}", ran.out);
+    assert!(ran.out.contains("account sign-in plan"), "{}", ran.out);
+    // The program is not in this folder: the command that puts it there comes first.
+    let install = ran.out.find("runtime install_program").unwrap();
+    assert!(
+        install < ran.out.find("account sign-in").unwrap(),
+        "{}",
+        ran.out
+    );
+    assert!(ran.out.contains("--data-root"), "{}", ran.out);
+}
+
+#[test]
+fn setup_from_answers_stops_until_the_terms_of_each_account_are_accepted() {
+    let kit = Kit::empty();
+    let answers = kit.dir.join("answers.toml");
+    std::fs::write(
+        &answers,
+        "schema = 1\n[[runtime_account]]\nid = \"plan\"\nruntime = \"claude-code\"\nprovider = \"claude-subscription\"\nauth = \"subscription\"\n",
+    )
+    .unwrap();
+    let ran = kit.run(&["setup", "--answers", &answers.display().to_string()]);
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert!(ran.err.contains("accept_terms = true"), "{}", ran.err);
+    assert!(!kit.data.join("config.toml").exists());
+}
+
+#[test]
 fn serve_refuses_a_folder_that_is_not_set_up_and_records_from_a_newer_version() {
     let kit = Kit::empty();
     let ran = kit.run(&["serve"]);
@@ -341,4 +379,56 @@ fn a_log_line_about_a_run_or_a_step_names_its_request() {
         assert!(line.contains(" run="), "{line}");
         assert!(line.contains(" ticket="), "{line}");
     }
+}
+
+#[test]
+fn setup_with_a_data_folder_says_only_what_is_true_of_keys_and_terms() {
+    let kit = Kit::empty();
+    let answers = kit.dir.join("answers.toml");
+    std::fs::write(
+        &answers,
+        "schema = 1\n[[runtime_account]]\nid = \"paid\"\nruntime = \"claude-code\"\nprovider = \"anthropic-api\"\nauth = \"api_key\"\naccept_terms = true\napi_key = \"env:CLI_TEST_KEY\"\n",
+    )
+    .unwrap();
+    let out = kit
+        .run(&["setup", "--answers", &answers.display().to_string()])
+        .ok();
+    assert!(!out.contains("secrets test"), "{out}");
+    assert!(out.contains("mandalia checks"), "{out}");
+    assert!(out.contains("not written into the records"), "{out}");
+    // An account with a key never signs in, so nothing asks it again.
+    assert!(!out.contains("asks again"), "{out}");
+}
+
+#[test]
+fn a_first_sign_in_shows_the_terms_and_asks_before_it_records_them() {
+    let mut kit = Kit::empty();
+    let answers = kit.dir.join("answers.toml");
+    std::fs::write(
+        &answers,
+        "schema = 1\n[[runtime_account]]\nid = \"plan\"\nruntime = \"claude-code\"\nprovider = \"claude-subscription\"\nauth = \"subscription\"\naccept_terms = true\n",
+    )
+    .unwrap();
+    let ran = kit.run(&["setup", "--answers", &answers.display().to_string()]);
+    assert_eq!(ran.code, 3, "{}{}", ran.out, ran.err);
+    // Nothing can be recorded while nothing runs.
+    let ran = kit.run(&["account", "sign-in", "plan", "--accept-terms"]);
+    assert_eq!(ran.code, 2, "{}{}", ran.out, ran.err);
+    assert!(ran.err.contains("mandalia serve"), "{}", ran.err);
+    kit.serve(&[]);
+    for input in ["", "no\n"] {
+        let ran = kit.run_with(&["account", "sign-in", "plan"], input);
+        assert!(ran.out.contains("https://"), "{}{}", ran.out, ran.err);
+        assert!(
+            ran.err.contains("sign-in plan --accept-terms"),
+            "{}",
+            ran.err
+        );
+    }
+    // The program is not in this folder, so the sign-in itself goes no further.
+    let ran = kit.run_with(&["account", "sign-in", "plan"], "Yes\n");
+    assert!(!ran.err.contains("--accept-terms"), "{}", ran.err);
+    let ran = kit.run(&["account", "sign-in", "plan"]);
+    assert!(!ran.out.contains("agree"), "{}", ran.out);
+    assert!(!ran.err.contains("--accept-terms"), "{}", ran.err);
 }

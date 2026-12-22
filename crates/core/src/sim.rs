@@ -4,8 +4,9 @@
 
 use crate::apply::apply;
 use crate::command::{
-    AccountReading, AgentEnd, AgentReport, Assignment, Command, Head, MergeReport, NewKind,
-    NewProject, NewRunner, NewTicket, OutputFile, Reply, Report, Work,
+    AccountReading, AgentEnd, AgentReport, Assignment, Command, Head, MergeReport, NewCredential,
+    NewKind, NewProject, NewRunner, NewTicket, OutputFile, ProbeAnswer, ProbeOutcome, ProbeRow,
+    ProbeSubject, RefusalCode, Reply, Report, Work,
 };
 use crate::invariants;
 use crate::model::account::{Reading, UsageWindow};
@@ -13,8 +14,8 @@ use crate::model::attempt::Markers;
 use crate::model::infra::ExecMode;
 use crate::model::ticket::TicketKind;
 use crate::output::{
-    AgentClaim, AgentOutput, Criterion, DiagnoseOutput, ImplementOutput, PerformOutput,
-    ReviewOutput,
+    AgentClaim, AgentOutput, Criterion, DiagnoseOutput, ImplementOutput, IntakeOutput,
+    OnboardOutput, PerformOutput, Question, ReviewOutput,
 };
 use crate::policy::Policy;
 use crate::state::State;
@@ -23,7 +24,7 @@ use crate::types::{
     AccountId, AttemptId, BlobHash, CommitSha, ForgeId, PatchId, ProjectId, ProjectKey, Role,
     RunnerId, TicketId, TreeHash,
 };
-use crate::verify_plan::{DiffFacts, VerifyFacts};
+use crate::verify_plan::{BaseUpdate, DiffFacts, VerifyFacts};
 
 pub(crate) struct World {
     pub state: State,
@@ -52,6 +53,16 @@ pub(crate) fn command_criterion() -> Vec<Criterion> {
         run: "true".to_string(),
         says: "it passes".to_string(),
     }]
+}
+
+fn yes_or_no() -> Question {
+    Question {
+        text: "Should it also send mail?".to_string(),
+        options: vec!["Yes".to_string(), "No".to_string()],
+        recommended: 1,
+        reversible: true,
+        effects: Vec::new(),
+    }
 }
 
 impl World {
@@ -133,6 +144,7 @@ impl World {
             labels: vec!["linux".to_string()],
             capacity,
             modes: vec![ExecMode::Container],
+            holds_credentials: false,
         }));
         assert_eq!(reply, Reply::Done);
         runner
@@ -192,6 +204,32 @@ impl World {
         })
     }
 
+    /// A probe answers for the epoch the subject is in now.
+    pub fn probe(&mut self, subject: ProbeSubject, outcome: ProbeOutcome) -> Reply {
+        let epoch = self.state.probe_epoch(&subject);
+        self.send(Command::CredentialProbe {
+            subject,
+            epoch,
+            outcome,
+        })
+    }
+
+    /// Records a credential named after its subject, with a canary fingerprint.
+    pub fn credential(&mut self, subject: ProbeSubject, fingerprint: &str) -> Reply {
+        let name = match &subject {
+            ProbeSubject::Account(id) => format!("runtime.{id}.api_key"),
+            ProbeSubject::Forge(id) => format!("forge.{id}"),
+        };
+        self.send(Command::CredentialSet(Box::new(NewCredential {
+            name,
+            kind: "api_key".to_string(),
+            subject,
+            fingerprint: fingerprint.to_string(),
+            expires_at: None,
+            revoke_hint: "the keys page".to_string(),
+        })))
+    }
+
     pub fn usage(&mut self, account: &str, percent: u32, resets: Time) {
         self.send(Command::UsageReading(AccountReading {
             account: AccountId::parse(account).unwrap(),
@@ -244,12 +282,20 @@ impl World {
                         why: "the request was unclear".to_string(),
                         body: "a clearer request".to_string(),
                         criteria: command_criterion(),
+                        effort: None,
                     }),
-                    Role::Review | Role::Intake | Role::Onboard => {
-                        AgentOutput::Review(ReviewOutput {
-                            findings: Vec::new(),
-                        })
-                    }
+                    Role::Review => AgentOutput::Review(ReviewOutput {
+                        findings: Vec::new(),
+                    }),
+                    Role::Intake => AgentOutput::Intake(IntakeOutput::Ask {
+                        questions: vec![yes_or_no()],
+                    }),
+                    Role::Onboard => AgentOutput::Onboard(OnboardOutput {
+                        image: "toy:1".to_string(),
+                        setup: Vec::new(),
+                        checks: Vec::new(),
+                        notes: "No checks were found.".to_string(),
+                    }),
                 };
                 let head = (agent.role == Role::Implement).then(|| Head {
                     sha: CommitSha::parse(&hex(n)).unwrap(),
@@ -269,11 +315,14 @@ impl World {
                     tokens_in: 10,
                     tokens_out: 10,
                     inputs_opened: Vec::new(),
+                    inputs_offered: Vec::new(),
+                    notes_cut: false,
                     files: vec![OutputFile {
                         blob: BlobHash::of(artifact.as_bytes()),
                         name: artifact,
                     }],
                     usage: Vec::new(),
+                    cost_known: true,
                 }))
             }
             Work::Command(c) => Report::Command {
@@ -287,7 +336,19 @@ impl World {
                     })
                     .collect(),
             },
-            Work::Verify(v) => Report::Verify(passing_facts_for(&v.input)),
+            Work::Verify(v) => {
+                let mut facts = passing_facts_for(&v.input);
+                if v.workspace.merge_base_first {
+                    facts.update = Some(BaseUpdate::Merged(Head {
+                        sha: CommitSha::parse(&hex(n + 5000)).unwrap(),
+                        tree: TreeHash::parse(&hex(n + 6000)).unwrap(),
+                        patch_id: PatchId::parse(&hex(n + 7000)).unwrap(),
+                        base: v.workspace.base.clone(),
+                    }));
+                }
+                Report::Verify(facts)
+            }
+            Work::Probe(p) => Report::Probe(passing_rows(p)),
             Work::MergeCandidate(m) => Report::MergeCandidate(MergeReport::Candidate {
                 commit: CommitSha::parse(&hex(n + 3000)).unwrap(),
                 tree: TreeHash::parse(&hex(n + 4000)).unwrap(),
@@ -311,9 +372,11 @@ impl World {
                 EffectKind::ForgeMerge(request) => (e.id, Some(request.project().clone())),
                 EffectKind::ForgeOpenChange { .. }
                 | EffectKind::ForgeCloseChange { .. }
+                | EffectKind::KeepCommit { .. }
                 | EffectKind::ForgePostStatus { .. }
                 | EffectKind::WorkspaceRemove { .. }
                 | EffectKind::ServiceStart { .. }
+                | EffectKind::ProgramInstall { .. }
                 | EffectKind::ServiceStop { .. }
                 | EffectKind::ModuleEvent { .. } => (e.id, None),
             })
@@ -440,6 +503,8 @@ pub(crate) fn failing_gate(
         first: gate_run(false, failing),
         rerun: rerun.map(|pass| gate_run(pass, if pass { &[] } else { failing })),
         base: base.map(|pass| gate_run(pass, if pass { &[] } else { failing })),
+        on_base: None,
+        excused: false,
     }
 }
 
@@ -458,10 +523,11 @@ pub(crate) fn finding(claim: &str, evidence: &str) -> Finding {
     Finding {
         kind: FindingKind::Defect,
         blocking: true,
-        file: None,
-        line: None,
+        file: Some("src/a.rs".to_string()),
+        line: Some(7),
         claim: claim.to_string(),
         evidence: evidence.to_string(),
+        class: None,
     }
 }
 
@@ -475,8 +541,11 @@ pub(crate) fn agent_report(result: Option<AgentOutput>, head: Option<Head>) -> R
         tokens_in: 1,
         tokens_out: 1,
         inputs_opened: Vec::new(),
+        inputs_offered: Vec::new(),
+        notes_cut: false,
         files: Vec::new(),
         usage: Vec::new(),
+        cost_known: true,
     }))
 }
 
@@ -488,7 +557,40 @@ pub(crate) fn diagnose_report(output: DiagnoseOutput) -> Report {
     agent_report(Some(AgentOutput::Diagnose(output)), None)
 }
 
+/// A report of an agent that ended this way and left nothing.
+pub(crate) fn ended(end: AgentEnd) -> Report {
+    Report::Agent(Box::new(AgentReport {
+        end,
+        result: None,
+        invalid: Vec::new(),
+        head: None,
+        cost: Money::ZERO,
+        tokens_in: 0,
+        tokens_out: 0,
+        inputs_opened: Vec::new(),
+        notes_cut: false,
+        inputs_offered: Vec::new(),
+        files: Vec::new(),
+        usage: Vec::new(),
+        cost_known: true,
+    }))
+}
+
 /// The name of the step an assignment is for.
+/// Every command of a probe passed.
+fn passing_rows(work: &crate::command::ProbeWork) -> Vec<ProbeRow> {
+    let setup = work.env.setup.iter().map(|run| (run, true));
+    let checks = work.checks.iter().map(|run| (run, false));
+    setup
+        .chain(checks)
+        .map(|(run, setup)| ProbeRow {
+            run: run.clone(),
+            setup,
+            answer: ProbeAnswer::Passed,
+        })
+        .collect()
+}
+
 pub(crate) fn kind_of(a: &Assignment) -> &'static str {
     match &a.work {
         Work::Agent(agent) => match agent.role {
@@ -502,6 +604,7 @@ pub(crate) fn kind_of(a: &Assignment) -> &'static str {
         Work::Command(_) => "command",
         Work::Verify(_) => "verify",
         Work::MergeCandidate(_) => "merge",
+        Work::Probe(_) => "probe",
     }
 }
 
@@ -565,6 +668,8 @@ pub(crate) fn passing_facts_for(input: &crate::verify_plan::VerifyInput) -> Veri
                 first: gate_run(true, &[]),
                 rerun: None,
                 base: None,
+                on_base: None,
+                excused: false,
             })
             .collect(),
         ..pass_facts()
@@ -589,4 +694,24 @@ pub(crate) fn failing_facts(
         }
     }
     facts
+}
+
+/// A world with one project that has all three gates, and one runner with room.
+pub(crate) fn rig() -> (World, ProjectId, RunnerId) {
+    let mut w = World::new();
+    let p = w.gated_project("app", "APP");
+    let r = w.runner("r1", 8);
+    (w, p, r)
+}
+
+pub(crate) fn refusal(reply: &Reply) -> RefusalCode {
+    let Reply::Refused(r) = reply else {
+        panic!("expected a refusal, got {reply:?}");
+    };
+    r.code
+}
+
+pub(crate) fn event_kinds(w: &mut World) -> Vec<String> {
+    let events = w.state.take_changes().events;
+    events.into_iter().map(|e| e.kind).collect()
 }

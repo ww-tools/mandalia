@@ -6,15 +6,18 @@
 //! setup owns on it, so two runs can be compared for equality.
 //!
 //! Paths on a fake are plain `/`-separated paths on every system, so the same
-//! tests run on a Linux build host; a Windows fake looks like `C:/Users/wren`.
+//! tests run on a Linux build host; a Windows fake looks like `C:/Users/example`.
 
 use crate::checks::Network;
 use crate::deps::{EngineRow, Facts};
 use crate::host::{
-    APP_NAME, BINARY_NAME, DECLINED, DirItem, Host, Identity, KILLED, Lock, Machine, PathKind,
-    Stat, SysInfo, System,
+    APP_NAME, BINARY_NAME, DECLINED, DirItem, Host, Identity, Lock, Machine, PathKind, Stat,
+    SysInfo, System,
 };
 use crate::model::Log;
+
+/// The message of the error a fake gives once it has been "killed".
+const KILLED: &str = "the program was stopped here (test)";
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -77,20 +80,26 @@ impl Place {
     pub fn new(system: System) -> Place {
         let (user, home, local_data, locale, time_zone) = match system {
             System::Windows => (
-                "Wren",
-                "C:/Users/Wren",
-                "C:/Users/Wren/AppData/Local",
+                "Example",
+                "C:/Users/Example",
+                "C:/Users/Example/AppData/Local",
                 "en-GB",
                 "GMT Standard Time",
             ),
             System::Macos => (
-                "wren",
-                "/Users/wren",
-                "/Users/wren",
+                "example",
+                "/Users/example",
+                "/Users/example",
                 "en_US",
                 "America/New_York",
             ),
-            System::Linux => ("wren", "/home/wren", "/home/wren", "de_DE", "Europe/Berlin"),
+            System::Linux => (
+                "example",
+                "/home/example",
+                "/home/example",
+                "de_DE",
+                "Europe/Berlin",
+            ),
         };
         let mut existing: Vec<PathBuf> = [home, local_data, "/volume", "/tmp"]
             .iter()
@@ -100,14 +109,13 @@ impl Place {
         match system {
             System::Macos => existing.extend(
                 [
-                    "/Users/wren/Library",
-                    "/Users/wren/Library/Application Support",
+                    "/Users/example/Library",
+                    "/Users/example/Library/Application Support",
                 ]
                 .map(PathBuf::from),
             ),
-            System::Linux => {
-                existing.extend(["/home/wren/.local", "/home/wren/.local/share"].map(PathBuf::from))
-            }
+            System::Linux => existing
+                .extend(["/home/example/.local", "/home/example/.local/share"].map(PathBuf::from)),
             System::Windows => {}
         }
         if system == System::Windows {
@@ -984,7 +992,7 @@ mod tests {
         let machine = FakeMachine::new(Place::linux());
         machine.fail_at(2);
         let host = machine.host();
-        let dir = PathBuf::from("/home/wren/a");
+        let dir = PathBuf::from("/home/example/a");
         assert!(host.machine().make_dir(&dir).is_ok());
         assert!(host.machine().make_dir(&dir.join("b")).is_err());
         assert!(machine.is_dead());
@@ -1000,10 +1008,10 @@ mod tests {
         let host = machine.host();
         let before = machine.dump();
         assert!(!before.keys().any(|k| k.starts_with("dir:")));
-        host.write_atomic(Path::new("C:/Users/Wren/x.txt"), b"hi")
+        host.write_atomic(Path::new("C:/Users/Example/x.txt"), b"hi")
             .unwrap();
         let after = machine.dump();
-        assert_eq!(after["file:C:/Users/Wren/x.txt"], b"hi");
+        assert_eq!(after["file:C:/Users/Example/x.txt"], b"hi");
         assert!(!after.keys().any(|k| k.contains(crate::host::TEMP_MARK)));
     }
 }

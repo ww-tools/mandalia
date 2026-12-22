@@ -1,7 +1,7 @@
 // Fails on an unused export or file of the interface: `node scripts/unused.mjs`. Run by `npm run check`.
-import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listFiles, readText, someOf } from './read.ts';
 import { unused } from './unused-lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -12,8 +12,8 @@ const CONTRACT = [
   'ChoiceOption CreateDraftBody ReviseDraftBody StartDraftResponse UndoState TicketQuery CreateTicketBody RestartTicketBody',
   'CancelTicketResponse UndoTicketResponse AnswerButton AnswerQuestionBody DecideApprovalBody ActivityQuery StartPipelineBody AttemptDetail',
   'AttemptLogChunk UsageWindow IncidentState IncidentReplay WorkerTokenResponse CONFIG_SECTIONS ConfigPatch SecretTestResult',
-  'SetupStepState SetupStepInfo ProveState SetupStepBody AuthLogin ProbeResult Catalogue BackupRestoreResponse',
-  'UpgradeCheckBody ParityRow ParityTable TicketDiff RunArtifact RunArtifacts TickPhase Heartbeat',
+  'SetupStepState SetupStepInfo ProveState AuthLogin ProbeResult Catalogue BackupRestoreResponse',
+  'UpgradeCheckBody ParityRow ParityTable TicketDiff RunArtifacts TickPhase Heartbeat',
   'DoctorReport HostRepo RestartResponse',
 ].join(' ').split(' ');
 
@@ -27,24 +27,18 @@ const KEEP = {
 /** Folders that hold no source of the interface: generated types, themes, lint fixtures, test output. */
 const NOT_SOURCE = ['themes', 'extension-types', 'scripts/fixtures', 'browser/results'];
 
-const files = new Map();
-function gather(dir) {
-  for (const entry of readdirSync(path.join(root, dir), { withFileTypes: true })) {
-    const at = dir === '' ? entry.name : `${dir}/${entry.name}`;
-    if (entry.isDirectory()) {
-      if (!['node_modules', 'dist'].includes(entry.name) && !NOT_SOURCE.includes(at)) gather(at);
-    } else if (/\.(ts|tsx|mjs|js|jsx|cjs)$/.test(entry.name)) files.set(at, readFileSync(path.join(root, at), 'utf8'));
-  }
-}
-gather('');
+const all = listFiles(root, (at, name) => !['node_modules', 'dist'].includes(name) && !NOT_SOURCE.includes(at));
+const sources = all.filter((at) => /\.(ts|tsx|mjs|js|jsx|cjs)$/.test(at));
+someOf(sources.filter((at) => at.startsWith('src/')), 'source file of the interface', path.join(root, 'src'));
+const files = new Map(sources.map((at) => [at, readText(path.join(root, at))]));
 
 // What is used by being there: the pages' scripts, tests, tool configuration and scripts.
-const pages = readdirSync(root).filter((name) => name.endsWith('.html'));
-const scripts = pages.flatMap((page) => [...readFileSync(path.join(root, page), 'utf8').matchAll(/<script[^>]*\ssrc="\/?([^"]+)"/g)].map((m) => m[1]));
+const pages = someOf(all.filter((name) => !name.includes('/') && name.endsWith('.html')), 'page', root);
+const scripts = pages.flatMap((page) => [...readText(path.join(root, page)).matchAll(/<script[^>]*\ssrc="\/?([^"]+)"/g)].map((m) => m[1]));
 // A script is used when `npm run`, the browser tests or the build run it.
 const commands = [
-  ...Object.values(JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).scripts),
-  files.get('browser/playwright.config.ts') ?? '',
+  ...Object.values(JSON.parse(readText(path.join(root, 'package.json'))).scripts),
+  readText(path.join(root, 'browser/playwright.config.ts')),
 ].join('\n');
 const run = [...commands.matchAll(/scripts\/[\w.-]+\.mjs/g)].map((m) => m[0]);
 const entries = new Set([

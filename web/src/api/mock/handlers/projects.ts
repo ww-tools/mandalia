@@ -1,7 +1,7 @@
 // Projects, the folder chooser, and the project-setup (onboard) role. Owned by the projects view.
 import type { FolderEntry, FolderListing, Project, ProjectSource, TicketSummary } from '../../types.ts';
 import type { MockKernel } from '../kernel.ts';
-import { onboardFor } from '../planner.ts';
+import { onboardFor, withGates } from '../planner.ts';
 import { nextId } from '../state.ts';
 import { refreshProjectCounts } from './home.ts';
 import { fail, paginate, route } from './types.ts';
@@ -59,12 +59,6 @@ function nameFor(source: ProjectSource): string {
   }
 }
 
-/** Appends the checks as blocks of the saved setup. */
-function withChecks(text: string, checks: { name: string; command: string }[]): string {
-  const blocks = checks.map((c) => `[[checks]]\nname = ${JSON.stringify(c.name)}\ncommand = ${JSON.stringify(c.command)}`);
-  return `${[text.trim(), ...blocks].join('\n\n')}\n`;
-}
-
 function fileRequest(k: MockKernel, p: Project, title: string): TicketSummary {
   const id = nextId(k.state, p.key, 40);
   return { id, project: p.id, project_name: p.name, kind: 'change', title, stage: 'asked', column: 'asked', effort: 'small', who: null, since: k.state.now.toISOString(), note: null, waiting_on_you: null, published_at: null };
@@ -102,6 +96,7 @@ export const projects: HandlerGroup = [
       default_branch: 'main',
       onboarding: 'none',
       has_checks: false,
+      warnings: [],
       counts: { requests_open: 0, needs_you: 0 },
     };
     k.state.projects.push(p);
@@ -111,8 +106,10 @@ export const projects: HandlerGroup = [
   route('DELETE /projects/{id}', (r, k) => {
     const i = k.state.projects.findIndex((p) => p.id === r.params['id']);
     if (i < 0) return fail(404, 'not_found', 'There is no such project.');
+    // Unfinished work is not thrown away: the person ends it first. The history stays.
+    const open = k.state.tickets.filter((t) => t.project === r.params['id'] && t.stage !== 'published' && t.stage !== 'cancelled').length;
+    if (open > 0) return fail(409, 'conflict', `${open === 1 ? '1 request is' : `${open} requests are`} not finished. Cancel or finish ${open === 1 ? 'it' : 'them'} first, then stop using the project. Nothing was changed.`);
     k.state.projects.splice(i, 1);
-    k.state.tickets = k.state.tickets.filter((t) => t.project !== r.params['id']);
     k.audit('project.removed', r.params['id'] ?? '', 'A project was removed. Its folder was left alone.');
     return { removed: r.params['id'] ?? '' };
   }),
@@ -135,7 +132,7 @@ export const projects: HandlerGroup = [
       k.state.onboard.set(p.id, reading);
       return reading;
     }
-    const proposal = onboardFor(p);
+    const proposal = onboardFor(p, k.state.ext.get('scenario:onboardNoImage') === true);
     k.state.onboard.set(p.id, proposal);
     p.onboarding = 'proposed';
     return proposal;
@@ -150,15 +147,17 @@ export const projects: HandlerGroup = [
       p.onboarding = 'proposed';
       return proposal;
     }
-    return found ?? fail(404, 'not_found', 'Nothing has been proposed yet.');
+    return found ?? fail(404, 'not_found', 'Nothing has been proposed for this project.');
   }),
   route('POST /projects/{id}/onboard/accept', (r, k) => {
     const p = k.state.projects.find((x) => x.id === r.params['id']);
     const proposal = k.state.onboard.get(r.params['id'] ?? '');
-    if (p === undefined || proposal === undefined || proposal.state !== 'ready') return fail(409, 'conflict', 'There is nothing to accept.');
+    if (p === undefined || proposal === undefined || proposal.state !== 'ready') return fail(409, 'conflict', 'There is no proposal waiting to be used.');
+    // A proposal that was used is gone.
+    k.state.onboard.delete(p.id);
     p.onboarding = 'accepted';
     p.has_checks = !proposal.nothing_checks;
-    k.state.manifests.set(p.id, { text: withChecks(proposal.manifest, proposal.checks.filter((c) => c.result.state !== 'not_found').map((c) => ({ name: c.label, command: c.command ?? '' }))), version: 1 });
+    k.state.manifests.set(p.id, { text: proposal.manifest, version: 1 });
     const id = nextId(k.state, p.key, 40);
     const t = { id, project: p.id, project_name: p.name, kind: 'change' as const, title: `Set up ${p.name}`, stage: 'asked' as const, column: 'asked' as const, effort: 'small' as const, who: null, since: k.state.now.toISOString(), note: null, waiting_on_you: null, published_at: null };
     k.state.tickets.unshift({ ...t, body: 'Saves how this project is checked.', plain_summary: null, stage_sentence: 'Waiting for a worker to pick it up.', timeline: [], attempts: [], cost: { amount: 0, currency: 'USD' }, merged_commit: null, criteria: [], try_it: null, undo: { available: false, reason: 'It is not published yet.' }, needs_you: [], deps: [], run: null });
@@ -172,18 +171,25 @@ export const projects: HandlerGroup = [
     let m = k.state.manifests.get(id);
     if (m === undefined && p.onboarding === 'accepted') {
       // an accepted project from the seed: give it a saved setup of its own, once
-      const checks = p.has_checks ? [{ name: 'Tests', command: 'npm test' }, { name: 'Lint', command: 'npm run lint' }] : [];
-      m = { text: withChecks(`schema = 1\nkey = "${p.key}"\ndefault_branch = "${p.default_branch}"\n`, checks), version: 1 };
+      const checks = p.has_checks ? [{ id: 'tests', run: 'npm test' }, { id: 'lint', run: 'npm run lint' }] : [];
+      m = { text: withGates(`schema = 1\nkey = "${p.key}"\ndefault_branch = "${p.default_branch}"\n`, checks), version: 1 };
       k.state.manifests.set(id, m);
     }
-    return m === undefined ? fail(404, 'not_found', 'This project has no saved setup yet.') : { project: id, ...m };
+    // With nothing saved yet the text is empty.
+    return { project: id, ...(m ?? { text: '', version: 0 }) };
   }),
   route('POST /projects/{id}/manifest', (r, k) => {
     const p = k.state.projects.find((x) => x.id === r.params['id']);
     if (p === undefined) return fail(404, 'not_found', 'There is no such project.');
     const m = k.state.manifests.get(p.id);
-    if (m !== undefined && m.version !== r.body.version) return fail(409, 'conflict', 'The saved setup changed after you opened it.');
+    if ((m?.version ?? 0) !== r.body.version) return fail(409, 'config_changed', 'This was changed in the meantime. Load it again.');
+    if (!r.body.text.includes(`key = "${p.key}"`)) return fail(422, 'validation_failed', 'Some values are not right.', [{ key: 'key', message: 'The key must stay the same.' }]);
     k.state.manifests.set(p.id, { text: r.body.text, version: (m?.version ?? 0) + 1 });
+    if (p.onboarding === 'proposed') {
+      k.state.onboard.delete(p.id);
+      p.onboarding = 'accepted';
+      p.has_checks = r.body.text.includes('[[gate]]');
+    }
     return fileRequest(k, p, `Change how ${p.name} is checked`);
   }),
   hostRepos,

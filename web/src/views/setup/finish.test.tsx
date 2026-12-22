@@ -2,9 +2,8 @@
 // Spec 10 section 3.9: the test run, the report, what was left for later, and the keys to cancel.
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { renderSetup } from './test-harness.tsx';
+import { renderSetup, h1 } from './test-harness.tsx';
 
-const h1 = (name: string | RegExp): Promise<HTMLElement> => screen.findByRole('heading', { level: 1, name });
 const ALL = ['folders', 'preflight', 'dependencies', 'instance', 'runtime', 'forge', 'runners', 'look', 'project'] as const;
 
 describe('Finish', () => {
@@ -21,7 +20,7 @@ describe('Finish', () => {
     await h1('AI provider');
     await user.click(screen.getByRole('button', { name: /^API key/ }));
     await user.type(screen.getByLabelText('API key'), 'sk-abc');
-    await user.click(screen.getByRole('button', { name: 'Test and save' }));
+    await user.click(screen.getByRole('button', { name: 'Check and connect' }));
     await screen.findByText('API key (main)');
     await user.click(screen.getByRole('button', { name: 'Save and continue' }));
     await h1('Code host');

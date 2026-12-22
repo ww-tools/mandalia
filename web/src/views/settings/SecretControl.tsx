@@ -40,6 +40,8 @@ function Stored({ field, secret }: { field: ConfigField; secret: SecretInfo | un
             // The value goes straight to the kernel as plain text and is never kept by the page.
             await api.call('PUT /secrets/{name}', { params: { name: field.key }, body: value });
             test.reset();
+            // A "remove" that failed earlier must not remove the value just stored.
+            remove.reset();
             reload();
           } catch (e) {
             const view = describeError(toApiError(e).serverCode);
@@ -92,6 +94,7 @@ function Stored({ field, secret }: { field: ConfigField; secret: SecretInfo | un
           <Button
             variant="text"
             onClick={() => {
+              remove.reset();
               setConfirmRemove(true);
             }}
           >
@@ -119,8 +122,8 @@ function Stored({ field, secret }: { field: ConfigField; secret: SecretInfo | un
 }
 
 export function SecretControl({ field }: { field: ConfigField }): React.JSX.Element {
-  const { secrets } = useSecrets();
+  const { secrets, reload } = useSecrets();
   if (secrets.state === 'loading') return <Loading />;
-  if (secrets.state === 'error') return <ErrorState error={secrets.error} />;
+  if (secrets.state === 'error') return <ErrorState error={secrets.error} onRetry={reload} />;
   return <Stored field={field} secret={secrets.data.find((s) => s.name === field.key)} />;
 }

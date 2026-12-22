@@ -10,6 +10,32 @@ import { renderWithApi } from '../test/render.tsx';
 import { Button, Choice, ConfirmDialog, Dialog, EmptyState, Entry, ErrorState, Field, FolderList, Loading, MaskedField, Meter, RuledList, Tabs } from './index.ts';
 
 describe('Button', () => {
+  it('u4: when off, keeps the keyboard, says so, and neither calls nor sends its form', async () => {
+    const onClick = vi.fn();
+    const onSubmit = vi.fn();
+    render(
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSubmit();
+        }}
+      >
+        <input aria-label="Name" />
+        <Button type="submit" off onClick={onClick}>
+          Send
+        </Button>
+      </form>,
+    );
+    const b = screen.getByRole('button', { name: 'Send' });
+    await userEvent.type(screen.getByRole('textbox'), 'x{Enter}');
+    b.focus();
+    await userEvent.keyboard('{Enter} ');
+    await userEvent.click(b);
+    expect(b).toHaveFocus();
+    expect(b).toHaveAttribute('aria-disabled', 'true');
+    expect(onClick).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
   it('is a real button that does nothing by itself and calls onClick', async () => {
     const onClick = vi.fn();
     render(<Button onClick={onClick}>Approve</Button>);
@@ -335,5 +361,34 @@ describe('Entry that opens', () => {
     const b = screen.getByRole('button', { name: 'a' });
     expect(b).toHaveAttribute('aria-expanded', 'true');
     expect(b).not.toHaveAttribute('aria-pressed');
+  });
+});
+
+describe('A dialog with a button that cannot be used', () => {
+  it('keeps Tab inside all the same', async () => {
+    const user = userEvent.setup();
+    render(
+      <Dialog title="Pick" onClose={() => undefined}>
+        <button type="button" disabled data-may-be-disabled="">
+          Not ready
+        </button>
+        <button type="button">Ready</button>
+      </Dialog>,
+    );
+    expect(screen.getByRole('button', { name: 'Ready' })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Ready' })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Ready' })).toHaveFocus();
+  });
+});
+
+describe('a secret field pressed twice', () => {
+  it('sends the value once while the first send is on its way', async () => {
+    const onSave = vi.fn(() => new Promise<void>(() => undefined));
+    const h = renderWithApi(<MaskedField label="Key" isSet={false} saveLabel="Save" onSave={onSave} />);
+    await h.user.type(screen.getByLabelText('Key'), 'canary{Enter}{Enter}');
+    await h.user.dblClick(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave).toHaveBeenCalledTimes(1);
   });
 });

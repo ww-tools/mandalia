@@ -7,10 +7,13 @@ use super::attempts::is_kernel_side;
 use crate::model::attempt::Attempt;
 const STALL: &str = "stall";
 use super::budget;
+use super::drafts::is_waited_for;
+use crate::command::ProbeSubject;
 use crate::model::event::{Actor, EventKind};
-use crate::model::infra::{IncidentKind, Runner};
+use crate::model::infra::{IncidentKind, Project, Runner};
 use crate::model::run::{Step, StepState};
 use crate::model::ticket::{Ticket, TicketKind};
+use crate::model::wait::WaitSubject;
 use crate::state::{Hold, HoldReason, State};
 use crate::time::Time;
 use crate::types::{Priority, RunnerId, StepId};
@@ -96,7 +99,14 @@ fn order_key(
 ) -> (Priority, bool, std::cmp::Reverse<usize>, Time, StepId) {
     let ticket = ticket_of(state, step);
     (
-        ticket.map_or(Priority::P2, |t| t.priority),
+        // A person waits for a run without a ticket that drafts or reads a project.
+        ticket.map_or_else(
+            || match state.run(&step.run) {
+                Some(run) if is_waited_for(run) => Priority::P1,
+                Some(_) | None => Priority::P2,
+            },
+            |t| t.priority,
+        ),
         !ticket.is_some_and(|t| t.repair),
         std::cmp::Reverse(unblocks(state, ticket)),
         ticket.map_or_else(
@@ -112,8 +122,21 @@ fn runners_for<'a>(state: &'a State, step: &Step, now: Time) -> Vec<&'a Runner> 
     state
         .runners()
         .values()
-        .filter(|r| connected(state, r, now) && r.has_labels(&step.labels))
+        .filter(|r| connected(state, r, now) && can_run(state, r, step))
         .collect()
+}
+
+/// True when the step's account needs a credential to start.
+fn needs_credential(state: &State, step: &Step) -> bool {
+    step.agent_role().is_some_and(|role| {
+        let account = &state.policy().settings_for(role, step.profile).account;
+        state.policy().accounts_with_credential.contains(account)
+    })
+}
+
+/// The labels the step asks for, and the credential its account needs.
+fn can_run(state: &State, runner: &Runner, step: &Step) -> bool {
+    runner.has_labels(&step.labels) && (runner.holds_credentials || !needs_credential(state, step))
 }
 
 fn has_room(state: &State, runner: &Runner, step: &Step) -> bool {
@@ -144,26 +167,47 @@ fn hold_for(state: &State, step: &Step, now: Time) -> Option<Hold> {
     }
     let ticket = ticket_of(state, step);
     let project = state.run(&step.run).map(|r| r.project.clone());
+    if let Some(forge) = project.as_ref().and_then(|p| state.project(p))
+        && let Some(found) = sign_in_hold(state, ProbeSubject::Forge(forge.forge.clone()), now)
+    {
+        return Some(found);
+    }
+    // There is no code to read until the forge has said what the main branch holds.
+    let no_code = state.run(&step.run).is_some_and(|r| {
+        is_waited_for(r) && state.project(&r.project).is_some_and(|p| p.main.is_none())
+    });
+    if no_code {
+        return hold(
+            HoldReason::NotBefore,
+            Some(now.plus(state.policy().timeouts.lease_ttl)),
+        );
+    }
     if is_agent_step(step)
         && let Some(found) = agent_hold(state, step, ticket, project.as_ref(), now)
     {
         return Some(found);
     }
-    if let (Some(t), Some(p)) = (ticket, project.as_ref().and_then(|p| state.project(p))) {
-        let fix_ticket = p.base_broken.as_ref();
-        if matches!(t.kind, TicketKind::Change) && fix_ticket.is_some_and(|fix| fix != &t.id) {
-            return hold(
-                HoldReason::BaseBroken,
-                Some(now.plus(state.policy().timeouts.incident_wait)),
-            );
-        }
+    if let (Some(t), Some(p)) = (ticket, project.as_ref().and_then(|p| state.project(p)))
+        && held_by_broken_base(p, t)
+    {
+        let wait = state.policy().timeouts.incident_wait;
+        let until = since_start(state, step, HoldReason::BaseBroken, now.plus(wait));
+        return hold(HoldReason::BaseBroken, Some(until));
     }
     let runners = runners_for(state, step, now);
     if runners.is_empty() {
-        return hold(
-            HoldReason::NoRunner,
-            Some(now.plus(state.policy().timeouts.lease_ttl)),
-        );
+        let labelled = state
+            .runners()
+            .values()
+            .any(|r| connected(state, r, now) && r.has_labels(&step.labels));
+        let reason = if labelled {
+            HoldReason::NoRunnerWithCredential
+        } else {
+            HoldReason::NoRunner
+        };
+        let ttl = state.policy().timeouts.lease_ttl;
+        let until = since_start(state, step, reason.clone(), now.plus(ttl));
+        return hold(reason, Some(until));
     }
     if !runners.iter().any(|r| has_room(state, r, step)) {
         let ids: Vec<&RunnerId> = runners.iter().map(|r| &r.id).collect();
@@ -178,6 +222,28 @@ fn hold_for(state: &State, step: &Step, now: Time) -> Option<Hold> {
         return hold(HoldReason::PathOverlap, Some(until));
     }
     None
+}
+
+/// True for change work that waits because the project's base is broken: everything but
+/// the repairs.
+pub(crate) fn held_by_broken_base(project: &Project, ticket: &Ticket) -> bool {
+    matches!(ticket.kind, TicketKind::Change)
+        && !ticket.repair
+        && project
+            .base_broken
+            .as_ref()
+            .is_some_and(|fix| fix != &ticket.id)
+}
+
+/// A hold that lasts from now for a while keeps the end it was first given: an end that
+/// moved with the clock would hide a step that never runs from the stall check (L3).
+fn since_start(state: &State, step: &Step, reason: HoldReason, end: Time) -> Time {
+    state
+        .holds()
+        .get(&step.id)
+        .filter(|h| h.reason == reason)
+        .and_then(|h| h.until)
+        .unwrap_or(end)
 }
 
 /// The filters that apply to agent steps only: pause, the account's budget, the self-work
@@ -203,11 +269,20 @@ fn agent_hold(
             .filter(|t| *t > now)
             .or_else(|| {
                 state
-                    .wait_for(&crate::model::wait::WaitSubject::Account(account.clone()))
+                    .wait_for(&WaitSubject::Account(account.clone()))
                     .map(|w| w.deadline())
             })
             .or(Some(now.plus(state.policy().timeouts.incident_wait)));
         return hold(HoldReason::Budget(account.clone()), until);
+    }
+    if let Some(found) = sign_in_hold(state, ProbeSubject::Account(account.clone()), now) {
+        // A refused account reads as its budget hold does: nothing starts on it.
+        let reason = if state.is_refused(&ProbeSubject::Account(account.clone())) {
+            HoldReason::Budget(account.clone())
+        } else {
+            found.reason
+        };
+        return hold(reason, found.until);
     }
     let kernel = project
         .and_then(|p| state.project(p))
@@ -228,6 +303,20 @@ fn agent_hold(
     if total >= state.policy().limits.max_parallel as usize {
         return hold(HoldReason::GlobalLimit, earliest_end(state, now, running));
     }
+    let on_account = |a: &Attempt| running(a) && a.account.as_ref() == Some(account);
+    if let Some(most) = state.policy().account_parallel.get(account)
+        && state
+            .attempts()
+            .values()
+            .filter(|a| a.is_live() && on_account(a))
+            .count()
+            >= *most as usize
+    {
+        return hold(
+            HoldReason::AccountBusy(account.clone()),
+            earliest_end(state, now, on_account),
+        );
+    }
     let in_project = state
         .attempts()
         .values()
@@ -240,6 +329,23 @@ fn agent_hold(
         );
     }
     None
+}
+
+/// A refused sign-in holds until its wait ends; one not looked at today holds until the
+/// probe answers, which the engine asks for at once.
+fn sign_in_hold(state: &State, subject: ProbeSubject, now: Time) -> Option<Hold> {
+    if !state.sign_in_blocks(&subject, now) {
+        return None;
+    }
+    let until = state
+        .wait_for(&WaitSubject::Credential(subject.clone()))
+        .map(|w| w.deadline())
+        .filter(|at| *at > now)
+        .unwrap_or_else(|| now.plus(state.policy().timeouts.lease_ttl));
+    Some(Hold {
+        reason: HoldReason::SignIn(subject),
+        until: Some(until),
+    })
 }
 
 fn hints_overlap(a: &[String], b: &[String]) -> bool {
@@ -286,7 +392,7 @@ pub(crate) fn next_for(state: &mut State, runner_id: &RunnerId, now: Time) -> Op
             continue;
         };
         match &item.hold {
-            None if runner.has_labels(&step.labels) && has_room(state, &runner, step) => {
+            None if can_run(state, &runner, step) && has_room(state, &runner, step) => {
                 chosen = Some(item.step);
                 break;
             }
@@ -314,7 +420,7 @@ fn too_heavy_for_all(state: &State, step: &Step) -> Option<u32> {
     let biggest = state
         .runners()
         .values()
-        .filter(|r| r.has_labels(&step.labels))
+        .filter(|r| can_run(state, r, step))
         .map(|r| r.capacity)
         .max()?;
     (biggest < step.weight).then_some(biggest)

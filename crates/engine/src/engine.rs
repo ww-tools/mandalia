@@ -55,7 +55,8 @@ pub(crate) struct Shared {
     pub clock: Arc<dyn Clock>,
     pub adapters: Adapters,
     pub config: EngineConfig,
-    stop: AtomicBool,
+    pub stop: AtomicBool,
+    pub installs: executor::Installs,
     dead: AtomicBool,
     pub in_flight: Arc<AtomicUsize>,
     /// The calls in flight that must not run beside themselves.
@@ -124,6 +125,7 @@ impl Engine {
             adapters,
             config,
             stop: AtomicBool::new(false),
+            installs: executor::Installs::default(),
             dead: AtomicBool::new(false),
             in_flight: Arc::new(AtomicUsize::new(0)),
             calls: executor::Calls::default(),
@@ -176,8 +178,16 @@ impl Engine {
             let built = std::thread::Builder::new()
                 .name("engine-meters".to_string())
                 .spawn(move || {
+                    // Woken early for a probe that has fallen due; usage keeps its pace.
+                    let mut usage_read: Option<Instant> = None;
                     while !shared.stopping() {
-                        executor::poll_meters(&shared);
+                        if usage_read.is_none_or(|at| at.elapsed() >= every) {
+                            usage_read = Some(Instant::now());
+                            executor::read_usage(&shared);
+                        }
+                        // A sign-in made meanwhile is recorded before its probe.
+                        executor::follow_sign_ins(&shared);
+                        executor::poll_probes(&shared);
                         shared.meters.wait(every);
                     }
                 });
@@ -279,7 +289,12 @@ impl Engine {
         executor::step(&self.shared)
     }
 
-    /// Reads usage and probes rejected credentials once, on the calling thread.
+    /// The bytes that have arrived of an install of this program that is running now.
+    pub fn program_progress(&self, name: &str) -> Option<u64> {
+        self.shared.installs.progress(name)
+    }
+
+    /// Reads usage and makes the probes that are due once, on the calling thread.
     pub fn poll_meters(&self) -> usize {
         executor::poll_meters(&self.shared)
     }
@@ -323,8 +338,12 @@ impl Engine {
         self.shared.meters.notify();
         let handles: Vec<JoinHandle<()>> =
             std::mem::take(&mut *self.threads.lock().unwrap_or_else(PoisonError::into_inner));
+        // A thread that stopped with a panic has nothing more to say.
         for handle in handles {
-            // A thread that stopped with a panic has nothing more to say.
+            let _ = handle.join();
+        }
+        // Only now: an executor thread may have been starting one.
+        for handle in self.shared.installs.take_threads() {
             let _ = handle.join();
         }
     }
@@ -353,7 +372,6 @@ impl Engine {
         self.shared.lock().store.fail_at_statement(n);
     }
 
-    /// Makes recording the result of an action fail until turned off (see the store's hook).
     /// Waits for calls that were given up on to come back, which is when the next one
     /// for the same thing may be made.
     #[cfg(test)]
@@ -368,6 +386,7 @@ impl Engine {
         }
     }
 
+    /// Makes recording the result of an action fail until turned off (see the store's hook).
     #[cfg(test)]
     pub(crate) fn fail_recording_results(&self, fail: bool) {
         self.shared.lock().store.fail_recording_results(fail);
@@ -405,6 +424,7 @@ fn run_tick(shared: &Shared) -> TickReport {
         if phase == Phase::Ingest {
             // The forge is asked outside the lock; what it says goes in as commands.
             executor::poll_main(shared);
+            executor::reload_manifests(shared);
         }
         let outcome = shared.lock().run_phase(phase, at);
         if phase == Phase::Outbox {
@@ -419,6 +439,9 @@ fn run_tick(shared: &Shared) -> TickReport {
     let mut core = shared.lock();
     core.watch_outages(at);
     core.capture_incidents(at);
+    if !core.state.probes_due(at).is_empty() {
+        shared.meters.notify();
+    }
     let report = TickReport {
         tick: core.state.tick_number(),
         at,

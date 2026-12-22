@@ -14,6 +14,7 @@ $rest = if ($args.Count -gt 1) { $args[1..($args.Count - 1)] } else { @() }
 function Invoke-Web([string]$net, [string[]]$cmd) {
   docker run --rm --network $net -e CI=1 -e TZ=UTC `
     -v "${root}/web:/src/web" -v "${nm}:/src/web/node_modules" -v "${cache}:/root/.npm" `
+    -v "${root}/crates/api/golden:/src/crates/api/golden:ro" `
     -w /src/web $image @cmd
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
@@ -28,12 +29,12 @@ switch ($stage) {
     # Windows PowerShell 5.1 throws on any stderr text when stderr is redirected under 'Stop'
     # (cargo prints warnings there), so the redirect is made under 'Continue'.
     $ErrorActionPreference = 'Continue'
-    $accepted = @(docker run --rm --network none -v "${root}:/src" -v mandalia-build-target:/target -v mandalia-build-cargo:/usr/local/cargo/registry mandalia-toolchain cargo run -q --offline -p xtask -- stack --accepted --today $today 2>$null)
+    $accepted = @(docker run --rm --network none -v "${root}:/src" -v mandalia-build-target:/target -v mandalia-build-cargo:/usr/local/cargo/registry mandalia-toolchain cargo run -q --offline -p xtask -- stack --accepted --today $today)
     $acceptedCode = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
+    if ($acceptedCode -ne 0) { Write-Host 'audit: the accepted advisories could not be read from stack.toml'; exit 1 }
     # Only ids of the form the audit tools expect are passed on (second lock on the door).
     $accepted = @($accepted | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^(RUSTSEC-\d{4}-\d{4,}|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}|\d+)$' })
-    if ($acceptedCode -ne 0) { $accepted = @() }
     $json = docker run --rm --network bridge -e CI=1 -e TZ=UTC -v "${root}/web:/src/web" -w /src/web $image sh -c 'npm audit --package-lock-only --json || true'
     $json | docker run --rm -i --network none -v "${root}/build:/src/build" -w /src/build $image node audit.mjs @accepted
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -42,7 +43,8 @@ switch ($stage) {
   'pull-browsers' { docker pull $playwright; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
   'browser' {
     Invoke-Web 'none' @('npm', 'run', 'build')
-    docker run --rm --network none --ipc=host -e CI=1 -e TZ=UTC -v "${root}/web:/src/web" -v "${nm}:/src/web/node_modules" -w /src/web $playwright npx playwright test -c browser/playwright.config.ts @rest
+    # A browser that crashes would dump gigabytes onto the disk; a limit of 1 stops the dump.
+    docker run --rm --network none --ipc=host --ulimit core=1 -e CI=1 -e TZ=UTC -e MANDALIA_BROWSER_WORKERS -v "${root}/web:/src/web" -v "${nm}:/src/web/node_modules" -w /src/web $playwright npx playwright test -c browser/playwright.config.ts @rest
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   }
   'serve' {

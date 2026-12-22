@@ -6,7 +6,9 @@
 
 use crate::args::Args;
 use crate::failure::Failure;
+use crate::failure::SIGN_IN;
 use crate::output::out;
+use crate::sign_in;
 use setup::host::Host;
 use setup::model::Answers;
 use setup::render::{render_personal_text, render_settings_text, settings_changes};
@@ -58,11 +60,57 @@ fn answers(args: &mut Args, tables: &Tables) -> Result<Answers, Failure> {
             .filter(|r| !Path::new(r).is_dir())
             .map(|r| format!("There is no folder {r}.")),
     );
+    problems.extend(unaccepted(&answers, &tables.catalogue));
     if problems.is_empty() {
         Ok(answers)
     } else {
         Err(Failure::refused(problems.join(" ")))
     }
+}
+
+/// Setup never accepts terms for the person: an account whose terms the file does not accept
+/// stops it.
+fn unaccepted<'a>(
+    answers: &'a Answers,
+    catalogue: &'a providers::Catalogue,
+) -> impl Iterator<Item = String> + 'a {
+    let accounts = answers.runtime_account.iter().chain(&answers.forge);
+    accounts.filter_map(|account| {
+        let terms = catalogue.find(&account.option)?.terms.as_ref()?;
+        (!account.accept_terms).then(|| {
+            format!(
+                "Account {}: read the terms at {}, then set accept_terms = true for it.",
+                account.id, terms.link
+            )
+        })
+    })
+}
+
+/// What this run did not do with the accounts of the file, each said only where it is so.
+fn not_done(answers: &Answers, catalogue: &providers::Catalogue) -> Vec<&'static str> {
+    let accounts = || answers.runtime_account.iter().chain(&answers.forge);
+    let kept = |start: &str| accounts().any(|a| a.secret.starts_with(start));
+    let mut lines = Vec::new();
+    if kept("secret:") {
+        lines.push(
+            "No key was tried. Test a stored key once mandalia runs: mandalia secrets test NAME",
+        );
+    }
+    if kept("env:") || kept("file:") {
+        lines.push("A key kept in a variable or a file is not tried. To see that it is there once mandalia runs: mandalia checks");
+    }
+    let with_terms = || {
+        accounts()
+            .filter_map(|a| catalogue.find(&a.option))
+            .filter(|o| o.terms.is_some())
+    };
+    if with_terms().next().is_some() {
+        lines.push("What the file accepted is not written into the records.");
+    }
+    if with_terms().any(|o| matches!(o.login, providers::Login::InteractiveCommand { .. })) {
+        lines.push("The first sign-in of an account asks again.");
+    }
+    lines
 }
 
 /// The settings text the folder should hold now; `None` when it holds it already.
@@ -136,9 +184,12 @@ pub(crate) fn setup(mut args: Args, data: &Path, root: Option<String>) -> Result
     if !changed {
         out("This data folder is set up already. Nothing was changed.");
     }
-    if !answers.runtime_account.is_empty() || !answers.forge.is_empty() {
-        out("No key was tried. Test each one once mandalia runs: mandalia secrets test NAME");
+    for line in not_done(&answers, &tables.catalogue) {
+        out(line);
     }
     out("Start it with: mandalia serve --data-root FOLDER");
+    if sign_in::still_needed(data, &answers, &tables.catalogue) {
+        return Ok(SIGN_IN);
+    }
     Ok(0)
 }
