@@ -1,0 +1,14 @@
+{
+  "outcome": "done",
+  "summary": "Added dark colour variables and a media query. Chose to reuse the existing variable names so no component needed a change.",
+  "plain_summary": "The site now turns dark when your device is set to dark. Open it with your device in dark mode to see it.",
+  "evidence": [
+    { "claim": "The new theme test passes.", "command": "pnpm vitest run tests/theme.spec.ts", "output": "1 passed" }
+  ],
+  "questions": [
+    { "text": "Should the dark scheme also apply to the printed version of pages?", "options": ["No, print stays light", "Yes"], "recommended": 0, "reversible": true }
+  ],
+  "discovered": [
+    { "kind": "change", "title": "Footer links fail contrast in the light scheme", "body": "Measured 3.1:1 against the 4.5:1 the project's own guide asks for." }
+  ]
+}

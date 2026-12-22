@@ -1,0 +1,1 @@
+let c = rusqlite::Connection::open_in_memory();

@@ -1,0 +1,17 @@
+/* The mark's colours come from the pack: --ui-mark-wash-light, --ui-mark-wash-deep, --ui-mark-leaf, --ui-mark-gold. */
+.mk-light { fill: var(--ui-mark-wash-light); }
+.mk-deep { fill: var(--ui-mark-wash-deep); }
+.mk-leaf { fill: var(--ui-mark-leaf); }
+.mk-leaf2 { fill: color-mix(in srgb, var(--ui-mark-leaf) 70%, var(--ui-surface-ground)); }
+.mk-gold { fill: var(--ui-mark-gold); }
+.mk-wash { mix-blend-mode: var(--ui-mark-blend); }
+.mk-stroke-cut { stroke: var(--ui-surface-ground); }
+/* A2, block print: one colour, with the petals cut out in the ground's colour. */
+.mk-a2 .mk-light, .mk-a2 .mk-deep { fill: var(--ui-focus); }
+.mk-a2 .mk-cutout { fill: var(--ui-surface-ground); }
+/* A4, cut paper: four tones made from the two washes. */
+.mk-paper1 { fill: color-mix(in srgb, var(--ui-mark-wash-light) 40%, var(--ui-surface-ground)); }
+.mk-paper2 { fill: color-mix(in srgb, var(--ui-mark-wash-light) 85%, var(--ui-mark-wash-deep)); }
+.mk-paper3 { fill: var(--ui-mark-wash-deep); }
+.mk-paper4 { fill: color-mix(in srgb, var(--ui-mark-wash-deep) 70%, var(--ui-ink)); }
+.mk-cutout { fill: var(--ui-surface-ground); }

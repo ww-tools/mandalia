@@ -1,0 +1,8 @@
+# enforces: L11
+# The no-names rules read by `xtask names`.
+forbidden = ["ww-tools", "ww_tools"]
+vendors = ["anthropic", "claude", "openai", "codex", "gemini", "github", "gitlab"]
+vendor_free = ["crates/core", "crates/store", "crates/engine", "crates/api", "crates/runner", "crates/testkit"]
+product = ["mandalia"]
+product_home = ["crates/core/src/names.rs"]
+product_once = ["crates/core", "crates/store", "crates/engine", "crates/api", "crates/runner", "crates/adapters", "crates/testkit"]

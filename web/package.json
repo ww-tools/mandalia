@@ -1,0 +1,58 @@
+{
+  "name": "mandalia-web",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "The mandalia interface: React, Vite, TypeScript (strict), plain CSS on --ui- custom properties.",
+  "engines": {
+    "node": ">=26 <27"
+  },
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p browser/tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "lint:strings": "node scripts/lint-all.mjs",
+    "test": "vitest run",
+    "gen": "node scripts/gen-licences.mjs && node scripts/gen-themes.mjs && node scripts/gen-expected.mjs && node scripts/gen-extension-types.mjs && node scripts/gen-contract.mjs",
+    "gen:check": "node scripts/gen-licences.mjs --check && node scripts/gen-themes.mjs --check && node scripts/gen-expected.mjs --check && node scripts/gen-extension-types.mjs --check && node scripts/gen-contract.mjs --check",
+    "serve-mock": "node scripts/serve-mock.mjs",
+    "check": "npm run gen:check && npm run typecheck && npm run lint && npm run lint:strings && npm run test && npm run build",
+    "browser": "playwright test -c browser/playwright.config.ts"
+  },
+  "dependencies": {
+    "@fontsource/alegreya": "5.3.1",
+    "@fontsource/alegreya-sans": "5.3.1",
+    "@fontsource/atkinson-hyperlegible": "5.3.1",
+    "@fontsource/averia-sans-libre": "5.3.1",
+    "@fontsource/averia-serif-libre": "5.3.1",
+    "@fontsource/courier-prime": "5.3.1",
+    "@fontsource/fredoka": "5.3.1",
+    "@fontsource/literata": "5.3.1",
+    "@fontsource/nunito": "5.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "smol-toml": "1.9.1"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.66.1",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.0",
+    "jsdom": "31.3.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}

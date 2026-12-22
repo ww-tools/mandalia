@@ -1,0 +1,83 @@
+# The complexity budget (spec 09 section 2.16). `./check` fails when a crate
+# passes its line here. Raise a number only in the change that needs it, with a
+# reason in the change; `cargo run -p xtask -- budget --update` rewrites the
+# file from the tree, which is how a number goes down.
+# The reference runner is a Windows host bind mount, and the spec target is 90 s.
+fast_check_seconds = 240
+longest_function_lines = 120
+
+[crates.adapters]
+lines = 1
+branches = 0
+public = 0
+
+[crates.agents]
+lines = 813
+branches = 87
+public = 47
+
+[crates.api]
+lines = 1
+branches = 0
+public = 0
+
+[crates.cli]
+lines = 392
+branches = 60
+public = 0
+
+[crates.config]
+lines = 2757
+branches = 291
+public = 108
+
+[crates.core]
+lines = 13099
+branches = 1115
+public = 517
+
+[crates.engine]
+lines = 3602
+branches = 201
+public = 98
+
+[crates.onefile]
+lines = 57
+branches = 5
+public = 0
+
+[crates.runner]
+lines = 1
+branches = 0
+public = 0
+
+[crates.setup]
+lines = 7633
+branches = 738
+public = 325
+
+[crates.shell]
+lines = 191
+branches = 19
+public = 0
+
+[crates.store]
+lines = 4325
+branches = 238
+public = 84
+
+[crates.testkit]
+lines = 3989
+branches = 234
+public = 148
+
+[crates.wire]
+lines = 1745
+branches = 139
+public = 45
+
+[crates.xtask]
+lines = 2253
+branches = 371
+public = 22
+

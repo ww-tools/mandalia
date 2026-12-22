@@ -1,0 +1,8 @@
+{
+  "outcome": "done",
+  "summary": "Compared three charting libraries on size, licence and maintenance. Could not measure render speed without a browser.",
+  "plain_summary": "The report recommends one charting library and says why. It is ready to read.",
+  "artifacts": ["charting-options.md"],
+  "questions": [],
+  "discovered": []
+}

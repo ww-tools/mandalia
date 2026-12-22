@@ -1,0 +1,59 @@
+# Built-in theme pack: Gold and rose, by day.
+# Written by scripts/gen-themes.mjs from the owner's drawn tokens (themes/source/tokens.css).
+# Format: themes/README.md (spec 05 section 3, plus the optional [extra] table of named colours).
+id = "gold-and-rose-day"
+name = "Gold and rose, by day"
+scheme = "light"
+
+[brand]
+product_name = "mandalia"
+
+[color]
+surface_ground = "#fdf8ee"
+surface_panel = "#f5ecd9"
+surface_raised = "#fffefb"
+ink = "#2c211b"
+ink_muted = "#5e4f44"
+line = "#8a7866"
+accent = "#f0c56a"
+accent_ink = "#2b1d05"
+focus = "#c2456b"
+status_ok = "#4a5a25"
+status_warn = "#a23358"
+status_danger = "#a23358"
+status_info = "#2a556b"
+
+[extra]
+btn_2 = "rgba(120,78,46,.11)"
+btn_hover = "#f4d697"
+mark_gold = "#e3b341"
+mark_leaf = "#5f6f33"
+mark_wash_deep = "#e8809a"
+mark_wash_light = "#f5b1c0"
+margin = "#eaaebf"
+need = "#fbe2e6"
+need_btn = "#fffefb"
+need_hover = "#f4d694"
+need_rule = "#e3a6b6"
+plain_hover = "#f6e2b0"
+rule = "#d8ccb7"
+sheet = "#f9f2e4"
+tab = "#f6e2b0"
+tab_hover = "#f9eccc"
+
+[type]
+family_ui = "'Averia Sans Libre', 'Segoe UI', 'Trebuchet MS', sans-serif"
+family_mono = "'Courier Prime', 'Courier New', monospace"
+size_base_px = 16
+scale = 1.2
+
+[shape]
+radius_px = 5
+border_px = 1
+
+[space]
+unit_px = 4
+
+[motion]
+duration_ms = 120
+reduce = "respect"

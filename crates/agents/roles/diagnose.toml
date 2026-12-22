@@ -1,0 +1,12 @@
+id = "diagnose"
+title = "Troubleshooter"
+does = "Works out why a request keeps failing and chooses what happens next."
+step = "change.diagnose"
+effort = "large"
+workspace = "read_only"
+network = "none"
+may = []
+inputs = ["brief.md", "history.json"]
+vars = ["request_id", "title", "body", "criteria", "failures"]
+result = "diagnose"
+brief_budget_bytes = 1100

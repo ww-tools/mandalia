@@ -1,0 +1,8 @@
+use tokio::runtime::Runtime;
+let client = hyper_util::client::legacy::Client::builder(exec);
+hyper-rustls = { workspace = true }
+hyper.workspace = true
+[dependencies.hyper]
+db = { workspace = true, package = "hyper" }
+extern crate hyper;
+use ::hyper::Request;

@@ -1,0 +1,59 @@
+# Built-in theme pack: Plum and blush, by lamplight.
+# Written by scripts/gen-themes.mjs from the owner's drawn tokens (themes/source/tokens.css).
+# Format: themes/README.md (spec 05 section 3, plus the optional [extra] table of named colours).
+id = "plum-and-blush-lamplight"
+name = "Plum and blush, by lamplight"
+scheme = "dark"
+
+[brand]
+product_name = "mandalia"
+
+[color]
+surface_ground = "#2c2529"
+surface_panel = "#211b1f"
+surface_raised = "#382f34"
+ink = "#f2e7d8"
+ink_muted = "#c5b5a4"
+line = "#8a7969"
+accent = "#d3a6c0"
+accent_ink = "#2a1222"
+focus = "#d3a6c0"
+status_ok = "#a9c594"
+status_warn = "#f0b8d7"
+status_danger = "#f0b8d7"
+status_info = "#9fcadd"
+
+[extra]
+btn_2 = "rgba(255,236,218,.12)"
+btn_hover = "#e0c1d3"
+mark_gold = "#e6b54a"
+mark_leaf = "#7f9d6b"
+mark_wash_deep = "#dba6c4"
+mark_wash_light = "#b0618f"
+margin = "#70405f"
+need = "#48263c"
+need_btn = "rgba(255,236,218,.14)"
+need_hover = "#7c546e"
+need_rule = "#70405f"
+plain_hover = "#57314b"
+rule = "#4d4038"
+sheet = "#2e2520"
+tab = "#57314b"
+tab_hover = "#442c3c"
+
+[type]
+family_ui = "'Averia Sans Libre', 'Segoe UI', 'Trebuchet MS', sans-serif"
+family_mono = "'Courier Prime', 'Courier New', monospace"
+size_base_px = 16
+scale = 1.2
+
+[shape]
+radius_px = 5
+border_px = 1
+
+[space]
+unit_px = 4
+
+[motion]
+duration_ms = 120
+reduce = "respect"

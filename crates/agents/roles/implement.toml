@@ -1,0 +1,12 @@
+id = "implement"
+title = "Builder"
+does = "Writes the change a request asks for. The only role that changes a project."
+step = "change.implement"
+effort = "request"
+workspace = "read_write"
+network = "open"
+may = ["commit", "run_named_tasks", "ask_questions", "report_discovered_work"]
+inputs = ["brief.md", "findings.json"]
+vars = ["request_id", "title", "body", "criteria", "branch", "checks", "tasks", "project_notes", "previous_findings"]
+result = "implement"
+brief_budget_bytes = 1200

@@ -1,0 +1,173 @@
+{
+  "name": "a-failing-phase-makes-one-incident",
+  "what": "One phase of the tick fails once; the kernel notes it and goes on.",
+  "incident": "phase:advance",
+  "rows": [
+    {
+      "tick": 0,
+      "at": 1800000000000,
+      "input": "{\"command\":{\"runner_register\":{\"id\":\"r1\",\"labels\":[\"linux\"],\"capacity\":8,\"modes\":[\"container\"]}}}"
+    },
+    {
+      "tick": 0,
+      "at": 1800000000000,
+      "input": "{\"command\":{\"add_project\":{\"id\":\"app\",\"key\":\"APP\",\"name\":\"app\",\"forge\":\"local\",\"remote\":null,\"default_branch\":null,\"kernel_project\":false,\"folder\":null,\"manifest\":null}}}"
+    },
+    {
+      "tick": 0,
+      "at": 1800000000000,
+      "input": "{\"command\":{\"create_ticket\":{\"project\":\"app\",\"kind\":\"change\",\"title\":\"first job\",\"body\":\"\",\"criteria\":[{\"kind\":\"command\",\"run\":\"true\",\"says\":\"it passes\"}],\"priority\":\"p2\",\"profile\":\"standard\",\"deps\":[],\"parent\":null,\"discovered_from\":null,\"assignee\":\"agent\",\"path_hints\":[],\"plain_summary\":\"\",\"repair\":false}}}"
+    },
+    {
+      "tick": 0,
+      "at": 1800000000000,
+      "input": "{\"command\":{\"create_ticket\":{\"project\":\"app\",\"kind\":\"change\",\"title\":\"second job\",\"body\":\"\",\"criteria\":[{\"kind\":\"command\",\"run\":\"true\",\"says\":\"it passes\"}],\"priority\":\"p2\",\"profile\":\"standard\",\"deps\":[],\"parent\":null,\"discovered_from\":null,\"assignee\":\"agent\",\"path_hints\":[],\"plain_summary\":\"\",\"repair\":false}}}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"ingest\"}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"expire\"}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"advance\"}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"schedule\"}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"services\"}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"garbage\"}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"invariants\"}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"phase\":\"ingest\"}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"phase\":\"expire\"}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"note\":{\"incident\":{\"kind\":\"phase\",\"fingerprint\":\"phase:advance\",\"summary\":\"The step of the regular check that is moving finished work on to what comes next failed, so it was skipped this time and the other steps went on.\",\"subjects\":[\"phase/advance\"],\"ticks\":[0,2]}}}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"phase\":\"schedule\"}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"phase\":\"services\"}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"phase\":\"garbage\"}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"phase\":\"invariants\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"ingest\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"expire\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"advance\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"schedule\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"services\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"garbage\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"invariants\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"note\":{\"capture\":{\"incident\":\"i-2\",\"from_tick\":0,\"to_tick\":3}}}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"ingest\"}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"expire\"}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"advance\"}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"schedule\"}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"services\"}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"garbage\"}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"invariants\"}"
+    }
+  ],
+  "digest": "381759d4e2c51ee0622c3f6236cf85f1f69d2e3309b4d9835aacaae1077fa58c"
+}

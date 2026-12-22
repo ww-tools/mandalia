@@ -1,0 +1,2 @@
+let args = strings(&["run", "--rm", image]);
+let v = strings(&["volume", "rm", "-f", name]);

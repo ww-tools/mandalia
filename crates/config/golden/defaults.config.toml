@@ -1,0 +1,108 @@
+# The version of this file's layout. A file from a newer version is refused.
+schema = 1
+
+# This installation: its name, where it listens and where it lives.
+[instance]
+name = "home"
+timezone = "UTC"
+port = 7700
+data_dir = "/data"
+
+# Where new projects go, one folder each.
+[projects]
+home = "/data/projects"
+
+# A folder you assigned as a project. One block for each. No agent ever works in one of these folders.
+
+# How much runs at once.
+[limits]
+max_parallel = 4
+per_project = 2
+tick_seconds = 5
+
+# Spending: the reserve for you, the share for improving mandalia, a normal week.
+[budget]
+reserve_for_human_percent = 20
+self_work_share_percent = 20
+weekly_floor = 100
+
+# The most a job may cost at each size, in the currency the runtime reports.
+[budget.ticket_cost_ceiling]
+small = 3
+standard = 10
+large = 25
+
+# AI accounts. The scripted account needs no credentials; a key is always a reference.
+
+[[runtime_account]]
+id = "scripted"
+runtime = "scripted"
+
+# Efforts: which account and model do the work, and how long a step may take.
+
+[profiles.large]
+account = "scripted"
+model = "scripted"
+max_turns = 300
+timeout_minutes = 90
+
+[profiles.reviewer]
+account = "scripted"
+model = "scripted"
+max_turns = 100
+timeout_minutes = 20
+
+[profiles.small]
+account = "scripted"
+model = "scripted"
+max_turns = 150
+timeout_minutes = 30
+
+[profiles.standard]
+account = "scripted"
+model = "scripted"
+max_turns = 300
+timeout_minutes = 60
+
+# Code host connections. The local one is always available.
+
+[[forge]]
+id = "local"
+kind = "local"
+
+# The worker that runs on this computer. Workers on other computers use tokens.
+[runner.builtin]
+enabled = true
+labels = ["linux", "docker"]
+capacity = 8
+engine_socket = "/var/run/docker.sock"
+
+# Merging and when a job that keeps failing is escalated, diagnosed or set aside.
+[policy]
+merge = "auto"
+work_failures_escalate_at = 2
+work_failures_diagnose_at = 3
+work_failures_park_at = 6
+
+# What happens to a release package you opened. Nothing is fetched unasked.
+[upgrade]
+mode = "auto"
+canary_minutes = 15
+require_approval_for = ["schema", "module_api"]
+
+# How often backups are made, how many are kept and how they are proved.
+[backup]
+every_hours = 6
+keep = 14
+verify_restore = "weekly"
+
+# How many days old spending, verdicts, check results and test cases are kept.
+[retention]
+spend_days = 90
+verdicts_days = 30
+gate_results_days = 30
+eval_cases_days = 365
+
+# Modules of this release that are switched on.
+[modules]
+enabled = []

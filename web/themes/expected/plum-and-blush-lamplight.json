@@ -1,0 +1,258 @@
+{
+  "id": "plum-and-blush-lamplight",
+  "ok": true,
+  "checks": [
+    {
+      "fg": "color.ink",
+      "bg": "color.surface_ground",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 12.25
+    },
+    {
+      "fg": "color.ink_muted",
+      "bg": "color.surface_ground",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 7.49
+    },
+    {
+      "fg": "color.ink",
+      "bg": "color.surface_panel",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 13.86
+    },
+    {
+      "fg": "color.ink_muted",
+      "bg": "color.surface_panel",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 8.48
+    },
+    {
+      "fg": "color.ink",
+      "bg": "color.surface_raised",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 10.59
+    },
+    {
+      "fg": "color.ink_muted",
+      "bg": "color.surface_raised",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 6.48
+    },
+    {
+      "fg": "color.accent_ink",
+      "bg": "color.accent",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 8.27
+    },
+    {
+      "fg": "color.line",
+      "bg": "color.surface_ground",
+      "role": "boundary",
+      "required": 3,
+      "ratio": 3.58
+    },
+    {
+      "fg": "color.line",
+      "bg": "color.surface_panel",
+      "role": "boundary",
+      "required": 3,
+      "ratio": 4.04
+    },
+    {
+      "fg": "color.status_ok",
+      "bg": "color.surface_ground",
+      "role": "boundary",
+      "required": 3,
+      "ratio": 7.91
+    },
+    {
+      "fg": "color.status_ok",
+      "bg": "color.surface_panel",
+      "role": "boundary",
+      "required": 3,
+      "ratio": 8.94
+    },
+    {
+      "fg": "color.status_warn",
+      "bg": "color.surface_ground",
+      "role": "boundary",
+      "required": 3,
+      "ratio": 8.94
+    },
+    {
+      "fg": "color.status_warn",
+      "bg": "color.surface_panel",
+      "role": "boundary",
+      "required": 3,
+      "ratio": 10.1
+    },
+    {
+      "fg": "color.status_danger",
+      "bg": "color.surface_ground",
+      "role": "boundary",
+      "required": 3,
+      "ratio": 8.94
+    },
+    {
+      "fg": "color.status_danger",
+      "bg": "color.surface_panel",
+      "role": "boundary",
+      "required": 3,
+      "ratio": 10.1
+    },
+    {
+      "fg": "color.status_info",
+      "bg": "color.surface_ground",
+      "role": "boundary",
+      "required": 3,
+      "ratio": 8.52
+    },
+    {
+      "fg": "color.status_info",
+      "bg": "color.surface_panel",
+      "role": "boundary",
+      "required": 3,
+      "ratio": 9.64
+    },
+    {
+      "fg": "color.focus",
+      "bg": "color.surface_ground",
+      "role": "boundary",
+      "required": 3,
+      "ratio": 7.11
+    },
+    {
+      "fg": "color.focus",
+      "bg": "color.surface_panel",
+      "role": "boundary",
+      "required": 3,
+      "ratio": 8.04
+    },
+    {
+      "fg": "color.focus",
+      "bg": "color.surface_raised",
+      "role": "boundary",
+      "required": 3,
+      "ratio": 6.15
+    },
+    {
+      "fg": "color.status_warn",
+      "bg": "color.surface_ground",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 8.94
+    },
+    {
+      "fg": "color.status_warn",
+      "bg": "color.surface_panel",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 10.1
+    },
+    {
+      "fg": "color.status_info",
+      "bg": "color.surface_ground",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 8.52
+    },
+    {
+      "fg": "color.status_info",
+      "bg": "color.surface_panel",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 9.64
+    },
+    {
+      "fg": "color.ink",
+      "bg": "extra.need",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 10.63
+    },
+    {
+      "fg": "color.ink_muted",
+      "bg": "extra.need",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 6.5
+    },
+    {
+      "fg": "color.status_warn",
+      "bg": "extra.need",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 7.75
+    },
+    {
+      "fg": "color.status_info",
+      "bg": "extra.need",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 7.4
+    },
+    {
+      "fg": "color.ink",
+      "bg": "extra.btn_2",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 8.64
+    },
+    {
+      "fg": "color.ink",
+      "bg": "extra.plain_hover",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 8.84
+    },
+    {
+      "fg": "color.accent_ink",
+      "bg": "extra.btn_hover",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 10.54
+    },
+    {
+      "fg": "color.ink",
+      "bg": "extra.need_btn",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 7.14
+    },
+    {
+      "fg": "color.ink",
+      "bg": "extra.need_hover",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 5.13
+    },
+    {
+      "fg": "color.ink",
+      "bg": "extra.tab",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 8.84
+    },
+    {
+      "fg": "color.ink",
+      "bg": "extra.tab_hover",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 10.29
+    },
+    {
+      "fg": "color.ink_muted",
+      "bg": "extra.tab_hover",
+      "role": "text",
+      "required": 4.5,
+      "ratio": 6.29
+    }
+  ]
+}

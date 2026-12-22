@@ -1,0 +1,12 @@
+id = "review"
+title = "Reviewer"
+does = "Checks a finished change against what was asked and reports problems with proof."
+step = "change.review"
+effort = "reviewer"
+workspace = "read_only"
+network = "none"
+may = []
+inputs = ["brief.md", "diff.patch", "findings.json"]
+vars = ["request_id", "title", "body", "criteria_results", "base", "head", "previous_findings", "decided_by_tools"]
+result = "review"
+brief_budget_bytes = 1050

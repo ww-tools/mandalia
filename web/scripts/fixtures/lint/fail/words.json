@@ -1,0 +1,9 @@
+[
+  { "key": "fixture.bad.ticket", "level": "simple", "text": "Your ticket is ready." },
+  { "key": "fixture.bad.merge", "level": "simple", "text": "The change was merged." },
+  { "key": "fixture.bad.file", "level": "simple", "text": "Open config.toml and edit it." },
+  { "key": "fixture.bad.command", "level": "simple", "text": "Run npm test to see." },
+  { "key": "fixture.bad.flag", "level": "simple", "text": "Start it again with --force." },
+  { "key": "fixture.bad.env", "level": "simple", "text": "Set MANDALIA_DATA_DIR first." },
+  { "key": "fixture.bad.long", "level": "simple", "text": "This sentence goes on and on and on and on and on and on and on and on and on and on and on and on and on and on." }
+]

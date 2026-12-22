@@ -1,0 +1,61 @@
+# enforces: R28
+# The settings and the personal file are a function of the answers and the
+# tables of the release, and of nothing else (10-installer.md section 11.3).
+# The code that renders them may not import the clock, randomness, the
+# environment, the file system, the network, the process or the computer.
+id = "setup-render-is-pure"
+paths = ["crates/setup/src/render"]
+forbid = [
+  "std::time",
+  "SystemTime",
+  "Instant",
+  "std::env",
+  "std::fs",
+  "std::net::Tcp",
+  "std::net::Udp",
+  "std::process",
+  "std::thread",
+  "std::io",
+  "getrandom",
+  "rand::",
+  "ureq",
+  "tiny_http",
+  "crate::host",
+  "crate::real",
+  "crate::fake",
+  "crate::settings",
+  "crate::steps::run",
+  "env!(",
+  "option_env!(",
+  # Ways round a text rule: a grouped or renamed import, a glob, a call by a
+  # short path, an impure module of this crate. The unit test in
+  # crates/setup/src/render/mod.rs checks the other direction: what the folder
+  # may name, and nothing else.
+  "std::{",
+  "std::*",
+  "use std as",
+  "extern crate",
+  "::now(",
+  "env::",
+  "fs::",
+  "process::",
+  "thread::",
+  "File::",
+  "Command::",
+  "TcpStream",
+  "TcpListener",
+  "UdpSocket",
+  "crate::*",
+  "crate::{",
+  "crate::deps",
+  "crate::checks",
+  "crate::doctor",
+  "crate::uninstall",
+  "crate::wizard",
+  "crate::secrets",
+  "crate::manifest",
+  "crate::record",
+  "crate::windows",
+  "crate::catalogue",
+  "crate::answers",
+]

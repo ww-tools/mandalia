@@ -1,0 +1,36 @@
+{
+  "action": "split",
+  "why": "Every attempt changed the colour scheme and the switch together and broke one while fixing the other. They are two changes.",
+  "children": [
+    {
+      "title": "Add a dark colour scheme",
+      "plain_summary": "The site gets a dark look that follows the visitor's device setting.",
+      "body": "Dark scheme only, driven by prefers-color-scheme.",
+      "criteria": [
+        {
+          "kind": "test",
+          "selector": "tests/theme.spec.ts",
+          "says": "A new test proves the dark colours apply when the device asks for dark."
+        }
+      ],
+      "effort": "standard",
+      "after": []
+    },
+    {
+      "title": "Add a switch for the colour scheme",
+      "plain_summary": "Visitors can choose light or dark themselves, and the site remembers the choice.",
+      "body": "A header toggle that overrides the device setting and stores the choice locally.",
+      "criteria": [
+        {
+          "kind": "test",
+          "selector": "tests/theme-toggle.spec.ts",
+          "says": "A new test proves the switch changes the look and the choice survives a reload."
+        }
+      ],
+      "effort": "small",
+      "after": [
+        0
+      ]
+    }
+  ]
+}

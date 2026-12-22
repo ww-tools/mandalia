@@ -1,0 +1,88 @@
+# What setup offers for AI providers and code hosts.
+# In the finished kernel each adapter declares these; until the adapters exist
+# they live here as data. Step logic holds no provider name of its own.
+#
+# Checked against the vendors' documentation on the date below:
+#   https://code.claude.com/docs/en/authentication.md
+#   https://code.claude.com/docs/en/headless.md
+#   https://platform.claude.com/docs/en/api/models/list
+#   https://platform.claude.com/docs/en/manage-claude/api-keys
+checked = "2026-12-20"
+
+[[note]]
+kind = "runtime"
+text = "Cloud platform routes (Amazon Bedrock, Google Cloud) are not in this version."
+
+[[note]]
+kind = "forge"
+text = "A GitHub app is not in this version."
+
+[[option]]
+id = "claude-code.api_key"
+kind = "runtime"
+adapter = "claude-code"
+provider = "anthropic-api"
+mode = "api_key"
+label = "Claude API key"
+summary = "Metered. Billed per use to your Claude Console account."
+field_label = "API key"
+how_to = "Create a key in the Claude Console, on the API keys page."
+secret_name = "api_key"
+config_key = "api_key"
+env_var = "ANTHROPIC_API_KEY"
+revoke_hint = "Claude Console, API keys page: https://platform.claude.com/keys/api-keys. Disable can be undone; Delete cannot."
+expiry = "Set when the key is created, if at all. Shown in the Console."
+
+[option.probe]
+type = "http"
+url = "https://api.anthropic.com/v1/models"
+auth_header = "x-api-key"
+headers = [["anthropic-version", "2026-10-21"]]
+list_pointer = "/data"
+list_key = "id"
+
+[[option]]
+id = "claude-code.subscription"
+kind = "runtime"
+adapter = "claude-code"
+provider = "claude-subscription"
+mode = "subscription"
+label = "Claude subscription token"
+summary = "Uses a Pro, Max, Team or Enterprise plan through a long-lived token."
+terms_note = "This runs Claude Code unattended on your subscription. Whether your plan's terms allow that use is your decision to make; setup does not decide it for you."
+field_label = "Token"
+how_to = "On any machine with Claude Code, run: claude setup-token. It opens a browser sign-in and prints a token that lasts one year."
+secret_name = "oauth_token"
+config_key = "credentials"
+env_var = "CLAUDE_CODE_OAUTH_TOKEN"
+revoke_hint = "Your Claude account settings, where signed-in sessions and tokens are listed."
+expiry = "One year after it was created."
+
+[option.probe]
+type = "unproven"
+reason = "This version cannot test a subscription token. It is stored and first tested when the kernel runs an agent step."
+
+[[option]]
+id = "github.token"
+kind = "forge"
+adapter = "github"
+provider = "github"
+mode = "token"
+label = "GitHub token"
+summary = "A fine-grained or classic personal access token."
+field_label = "Token"
+how_to = "Create one at github.com/settings/tokens. Give it access only to the repositories mandalia should work on."
+secret_name = "token"
+config_key = "token"
+env_var = "GITHUB_TOKEN"
+revoke_hint = "GitHub, Settings, Developer settings, Personal access tokens: https://github.com/settings/tokens"
+expiry = "Shown beside the token on that page."
+
+[option.probe]
+type = "http"
+url = "https://api.github.com/user"
+auth_header = "Authorization"
+auth_prefix = "Bearer "
+headers = [["Accept", "application/vnd.github+json"], ["X-GitHub-Api-Version", "2022-11-28"]]
+identity_pointer = "/login"
+scopes_header = "x-oauth-scopes"

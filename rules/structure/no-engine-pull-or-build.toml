@@ -1,0 +1,25 @@
+# The setup program probes the container engine by running a small image
+# that is already there, given by its id, with `--pull never` (see
+# `prove_args` in crates/setup/src/real.rs and its test). It must never pull,
+# build, load or create an image or a container on its own, and a `create`
+# or a `run` of a missing image would pull implicitly. The only `"run"` is in
+# real.rs (rule `engine-run-only-in-the-proof`).
+id = "no-engine-pull-or-build"
+paths = ["crates/setup/src", "crates/shell/src", "crates/setup/data"]
+extensions = ["rs", "toml"]
+forbid = [
+  "\"pull\"",
+  "\"build\"",
+  "\"buildx\"",
+  "\"compose\"",
+  "\"create\"",
+  "\"load\"",
+  "\"import\"",
+  "\"always\"",
+  "\"missing\"",
+  "\"--build\"",
+  "docker pull",
+  "docker build",
+  "docker create",
+  "docker compose",
+]

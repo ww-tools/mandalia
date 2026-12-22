@@ -1,0 +1,27 @@
+{
+  "outcome": "draft",
+  "requests": [
+    {
+      "title": "Add a dark colour scheme",
+      "plain_summary": "The site gets a dark look that follows the visitor's device setting.",
+      "body": "Add a dark colour scheme driven by prefers-color-scheme. Use the existing colour variables in src/styles/tokens.css.",
+      "criteria": [
+        { "kind": "test", "selector": "tests/theme.spec.ts", "says": "A new test proves the dark colours apply when the device asks for dark." },
+        { "kind": "command", "run": "pnpm lint", "says": "The project's style checks still pass." },
+        { "kind": "artifact", "name": "dark-home.png", "shows": "The home page in the dark scheme with readable text." }
+      ],
+      "effort": "standard",
+      "after": []
+    },
+    {
+      "title": "Add a switch for the colour scheme",
+      "plain_summary": "Visitors can choose light or dark themselves, and the site remembers the choice.",
+      "body": "Add a toggle in the header that overrides the device setting and stores the choice locally.",
+      "criteria": [
+        { "kind": "test", "selector": "tests/theme-toggle.spec.ts", "says": "A new test proves the switch changes the look and the choice survives a reload." }
+      ],
+      "effort": "small",
+      "after": [0]
+    }
+  ]
+}

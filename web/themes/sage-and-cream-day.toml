@@ -1,0 +1,59 @@
+# Built-in theme pack: Sage and cream, by day.
+# Written by scripts/gen-themes.mjs from the owner's drawn tokens (themes/source/tokens.css).
+# Format: themes/README.md (spec 05 section 3, plus the optional [extra] table of named colours).
+id = "sage-and-cream-day"
+name = "Sage and cream, by day"
+scheme = "light"
+
+[brand]
+product_name = "mandalia"
+
+[color]
+surface_ground = "#fbf9f1"
+surface_panel = "#f0eedc"
+surface_raised = "#fffefb"
+ink = "#2c211b"
+ink_muted = "#5e4f44"
+line = "#8a7866"
+accent = "#b7cf9c"
+accent_ink = "#1c2a12"
+focus = "#4f6b3a"
+status_ok = "#3b5631"
+status_warn = "#9e2c55"
+status_danger = "#9e2c55"
+status_info = "#2a556b"
+
+[extra]
+btn_2 = "rgba(120,78,46,.11)"
+btn_hover = "#cdddba"
+mark_gold = "#e0b24a"
+mark_leaf = "#4d6a3f"
+mark_wash_deep = "#dc6a8e"
+mark_wash_light = "#f09db5"
+margin = "#c3d3aa"
+need = "#fbe3e7"
+need_btn = "#fffefb"
+need_hover = "#cedfb6"
+need_rule = "#e3a9b8"
+plain_hover = "#dde9c8"
+rule = "#d8ccb7"
+sheet = "#f6f3e6"
+tab = "#dde9c8"
+tab_hover = "#eaf0da"
+
+[type]
+family_ui = "'Averia Sans Libre', 'Segoe UI', 'Trebuchet MS', sans-serif"
+family_mono = "'Courier Prime', 'Courier New', monospace"
+size_base_px = 16
+scale = 1.2
+
+[shape]
+radius_px = 5
+border_px = 1
+
+[space]
+unit_px = 4
+
+[motion]
+duration_ms = 120
+reduce = "respect"

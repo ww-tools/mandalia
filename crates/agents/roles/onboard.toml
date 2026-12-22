@@ -1,0 +1,12 @@
+id = "onboard"
+title = "Project setup"
+does = "Reads a new project and proposes how to build and check it."
+step = "project.onboard"
+effort = "standard"
+workspace = "read_only"
+network = "none"
+may = []
+inputs = ["brief.md"]
+vars = ["project"]
+result = "onboard"
+brief_budget_bytes = 1000

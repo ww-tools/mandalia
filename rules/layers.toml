@@ -1,0 +1,19 @@
+# Allowed internal dependencies per crate (spec 03 section 2). Read by `xtask deps`.
+domain = []
+agents = []
+config = ["domain"]
+store = ["domain"]
+engine = ["domain", "store", "agents", "config"]
+adapters = ["domain", "engine", "agents", "wire"]
+runner = ["domain", "agents", "adapters", "engine", "wire"]
+api = ["domain", "store", "engine", "agents", "adapters", "setup", "config", "wire"]
+setup = ["domain", "agents", "config", "wire"]
+cli = ["domain", "agents", "store", "engine", "adapters", "api", "runner", "setup", "config", "wire"]
+shell = ["domain", "setup", "config", "wire"]
+testkit = ["domain", "store", "engine", "agents", "adapters", "runner", "api", "config"]
+wire = []
+xtask = []
+
+# Outside crates a pure crate may use.
+[outside]
+domain = ["serde", "serde_json", "sha2", "toml"]

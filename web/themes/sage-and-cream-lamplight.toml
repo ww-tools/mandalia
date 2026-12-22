@@ -1,0 +1,60 @@
+# Built-in theme pack: Sage and cream, by lamplight.
+# Written by scripts/gen-themes.mjs from the owner's drawn tokens (themes/source/tokens.css).
+# Format: themes/README.md (spec 05 section 3, plus the optional [extra] table of named colours).
+id = "sage-and-cream-lamplight"
+name = "Sage and cream, by lamplight"
+scheme = "dark"
+
+[brand]
+product_name = "mandalia"
+
+[color]
+surface_ground = "#2a2a22"
+surface_panel = "#1f1f19"
+surface_raised = "#36372c"
+ink = "#f2e7d8"
+ink_muted = "#c5b5a4"
+line = "#8a7969"
+accent = "#b7cf9c"
+accent_ink = "#1c2a12"
+focus = "#b7cf9c"
+status_ok = "#b9d39f"
+status_warn = "#f6b4c6"
+status_danger = "#f6b4c6"
+status_info = "#9fcadd"
+
+[extra]
+# need_hover adjusted: drawn #647351 measured 4.18:1 with the ink on it.
+btn_2 = "rgba(255,236,218,.12)"
+btn_hover = "#cdddba"
+mark_gold = "#e6b54a"
+mark_leaf = "#7f9d6b"
+mark_wash_deep = "#f09db5"
+mark_wash_light = "#dc6a8e"
+margin = "#5d6b48"
+need = "#4b2634"
+need_btn = "rgba(255,236,218,.14)"
+need_hover = "#5f6d4d"
+need_rule = "#7c4254"
+plain_hover = "#414c31"
+rule = "#4d4038"
+sheet = "#2e2520"
+tab = "#414c31"
+tab_hover = "#373d2a"
+
+[type]
+family_ui = "'Averia Sans Libre', 'Segoe UI', 'Trebuchet MS', sans-serif"
+family_mono = "'Courier Prime', 'Courier New', monospace"
+size_base_px = 16
+scale = 1.2
+
+[shape]
+radius_px = 5
+border_px = 1
+
+[space]
+unit_px = 4
+
+[motion]
+duration_ms = 120
+reduce = "respect"

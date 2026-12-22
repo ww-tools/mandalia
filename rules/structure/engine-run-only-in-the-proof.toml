@@ -1,0 +1,8 @@
+# `run` on the container engine pulls an image that is missing unless it is
+# told not to. The one place setup runs a container is `prove_args` in
+# crates/setup/src/real.rs, which always says `--pull never` and is tested.
+# Nowhere else in setup or the shell may name the subcommand.
+id = "engine-run-only-in-the-proof"
+paths = ["crates/setup/src", "crates/shell/src"]
+forbid = ["\"run\""]
+allow_files = ["crates/setup/src/real.rs"]

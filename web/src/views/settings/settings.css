@@ -1,0 +1,65 @@
+/* Settings. Only --ui- values: no card, shadow, gradient or pill. Entries sit on ruled lines. */
+.set-page { max-width: 64rem; }
+.set-page h1 { margin-bottom: 1rem; }
+.set-layout { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 1.5rem 2rem; align-items: start; }
+@media (max-width: 760px) { .set-layout { grid-template-columns: minmax(0, 1fr); } }
+.set-nav ul { list-style: none; margin: 0; padding: 0; border-top: var(--ui-rule-width) solid var(--ui-rule); }
+.set-nav__link {
+  display: flex; align-items: center; min-height: var(--ui-control-h); padding: 0.25rem 0.75rem;
+  border-bottom: var(--ui-rule-width) solid var(--ui-rule); color: var(--ui-ink); text-decoration: none;
+}
+.set-nav__link:hover { background: var(--ui-plain-hover); }
+.set-nav__link[aria-current='page'] { background: var(--ui-tab); font-weight: 700; }
+.set-main { min-width: 0; }
+.set-main h2 { margin-bottom: 0.25rem; }
+.set-lead { color: var(--ui-ink-muted); margin-bottom: 1rem; }
+
+.set-fields { margin-top: 1rem; }
+.set-field { margin-bottom: 0.5rem; padding-bottom: 0.5rem; border-bottom: var(--ui-rule-width) dotted var(--ui-rule); max-width: 40rem; }
+.set-field .ui-field { margin-bottom: 0.25rem; }
+.set-more { margin-top: 1rem; }
+.set-more summary { cursor: pointer; min-height: var(--ui-control-h); display: flex; align-items: center; font-weight: 700; }
+.set-notes { display: grid; gap: 0.15rem; margin-bottom: 0.25rem; }
+.set-note { margin: 0; color: var(--ui-ink-muted); font-size: var(--ui-fs-small); }
+.set-note--care { color: var(--ui-ink); font-weight: 700; }
+
+.set-choice { border: 0; margin: 0 0 0.5rem; padding: 0; min-width: 0; }
+.set-choice legend { padding: 0; margin-bottom: 0.25rem; }
+.set-choice__list { display: grid; gap: 0; margin-top: 0.25rem; }
+.set-radio, .set-check { display: flex; align-items: center; gap: 0.75rem; min-height: var(--ui-control-h); cursor: pointer; }
+.set-radio input, .set-check input { width: 1.25rem; height: 1.25rem; flex: none; accent-color: var(--ui-accent); }
+.set-check-row { margin-bottom: 0.5rem; }
+.set-folder { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.set-folder__path { font-family: var(--ui-family-mono); overflow-wrap: anywhere; }
+
+.set-block { margin-top: 1.5rem; }
+.set-block h3 { margin-bottom: 0.5rem; }
+.set-facts { display: grid; gap: 0.15rem; padding: 0 0.5rem 0.75rem; }
+.set-facts p { margin: 0; }
+.set-state { display: flex; align-items: center; gap: 0.4rem; }
+.set-result { display: flex; align-items: center; gap: 0.5rem; margin: 0.5rem 0; font-weight: 700; }
+.set-actions { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; margin: 0.5rem 0; }
+.set-secret { margin-bottom: 0.5rem; }
+.set-code { font-family: var(--ui-family-mono); font-size: 1.1rem; overflow-wrap: anywhere; padding: 0.5rem 0; border-top: var(--ui-rule-width) solid var(--ui-rule); border-bottom: var(--ui-rule-width) solid var(--ui-rule); }
+.set-mono { font-family: var(--ui-family-mono); overflow-wrap: anywhere; margin: 0 0 0.25rem; }
+.set-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.set-preview { margin: 1rem 0; padding: 0.5rem 0 1rem; border-top: var(--ui-rule-heavy) solid var(--ui-rule); border-bottom: var(--ui-rule-heavy) solid var(--ui-rule); max-width: 40rem; }
+.set-preview h3 { margin-bottom: 0.5rem; }
+
+.set-restart { padding: 0.75rem 1rem; margin-bottom: 1rem; background: var(--ui-need); border-bottom: var(--ui-rule-width) solid var(--ui-need-rule); }
+.set-restart h2 { font-size: 1.1rem; }
+.set-restart p { margin: 0.25rem 0 0.5rem; }
+
+.set-savebar { position: sticky; bottom: 0; margin-top: 1.5rem; padding: 0.75rem 0; background: var(--ui-surface-ground); border-top: var(--ui-rule-heavy) solid var(--ui-rule); }
+.set-savebar p { margin: 0 0 0.25rem; }
+.set-problems ul { margin: 0.5rem 0; padding-left: 1.25rem; }
+
+.set-flags { margin: 0; }
+.set-flags__row { display: flex; gap: 1rem; padding: 0.4rem 0; border-bottom: var(--ui-rule-width) solid var(--ui-rule); }
+.set-flags dt { font-family: var(--ui-family-mono); min-width: 14rem; }
+.set-flags dd { margin: 0; }
+.set-raw { font-family: var(--ui-family-mono); font-size: var(--ui-fs-small); overflow: auto; max-height: 20rem; padding: 0.5rem; margin: 0.5rem 0; background: var(--ui-surface-panel); white-space: pre-wrap; overflow-wrap: anywhere; }
+.set-audit { padding-left: 1.25rem; }
+.set-licence { border-bottom: var(--ui-rule-width) solid var(--ui-rule); }
+.set-licence summary { cursor: pointer; min-height: var(--ui-control-h); display: flex; align-items: center; }

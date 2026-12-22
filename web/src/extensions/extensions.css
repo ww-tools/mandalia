@@ -1,0 +1,10 @@
+/* Extension slots and the error card. Entries on ruled lines, no cards; only --ui- custom properties. */
+.ext-slot { border-top: var(--ui-rule-width) solid var(--ui-rule); margin-block: 1rem; }
+.ext-slot__item { padding-block: 0.75rem; border-bottom: var(--ui-rule-width) solid var(--ui-rule); }
+.ext-slot__label { margin: 0 0 0.5rem; }
+.ext-slot__element { display: block; }
+.ext-error { padding-block: 0.5rem; }
+.ext-error__title { margin: 0 0 0.25rem; }
+.ext-error p { margin: 0 0 0.5rem; }
+.ext-error__details { margin-top: 0.5rem; color: var(--ui-ink-muted); }
+.ext-error__details summary { min-height: var(--ui-control-h); display: flex; align-items: center; cursor: pointer; }

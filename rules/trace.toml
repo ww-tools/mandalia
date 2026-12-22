@@ -1,0 +1,27 @@
+# Every rule of the spec and where it is enforced (spec 09 section 4).
+lessons = 32
+scenarios = 30
+invariants = 10
+
+# Claimed by a test or rule, but the claim covers only part of the rule.
+[partial]
+R4 = "the config crate warns on an unknown key; the kernel half (a bad value is refused, the old one kept) is shown in simulation; the warning is not shown there"
+R11 = "the kernel half (cancelling one of four stops exactly one attempt) is shown; the container half needs the runner"
+R12 = "the missed-backup incident and the restore-and-compare are shown; the weekly restore job and the scheduled backup of a real instance are not built"
+R19 = "a truncated result and a lost workspace are shown; a damaged blob is found only by the store's own scan, which the engine does not run while ticking"
+R22 = "checked on the fake host; the container test of the spec is not built"
+R26 = "setup installs and proves the engine on the fake host; the smoke run merged needs the kernel, not built"
+L28 = "the store restores a backup into a scratch root and compares it; the weekly job that runs it is not built"
+L29 = "every attempt records duration, outcome class, cost and usage (shown in simulation); the dashboard that shows first-pass rate, cost per merge and the rest is not built"
+
+# Not claimed by any test or rule yet. The reason names the milestone that builds it.
+[pending]
+L1 = "no test or rule claims it: the one owner of state is the engine, but nothing yet proves no other crate writes state"
+L2 = "no test or rule claims it: the tick reconciles, but nothing yet shows each case is handled by reconciling rather than patching"
+L7 = "the container as the unit of supervision needs the runner (M5)"
+L8 = "the sandbox needs the runner (M5)"
+L9 = "agents hold no forge credentials: needs the runner and the real forge adapter (M5, M7)"
+L13 = "everything external is an adapter: the real adapters are not built (M5, M7); the engine side is behind traits"
+L14 = "no hosted CI or registry: needs the local forge and runner (M5)"
+L16 = "acceptance is executable: the acceptance run needs the whole product (M12)"
+R30 = "two installations running different kernels: needs the release pipeline and the supervisor (M10)"

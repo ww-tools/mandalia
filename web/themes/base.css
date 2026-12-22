@@ -1,0 +1,87 @@
+/*
+  The token layer that sits beside the colour packs. This is a theme file (spec 05 section 3): the only place
+  besides the packs where a font family, a pixel radius or a literal value may be written. The interface's own
+  CSS (src/**) reads only --ui- properties.
+
+  A colour pack (themes/*.toml, compiled to :root { --ui-... }) supplies the colours. This file supplies what a
+  person chooses separately from colour: the typeface pair, the size of the words, roomy or compact rows,
+  movement, stronger contrast, paper grain. `:root[data-...]` outranks the pack's `:root`.
+*/
+:root {
+  --ui-fs: 16px;
+  --ui-fs-small: 0.875rem;
+  --ui-control-h: max(44px, 2.75rem);
+  --ui-radius-field: 3px;
+  --ui-focus-width: 2px;
+  --ui-focus-offset: 2px;
+  --ui-rule-width: 1px;
+  --ui-rule-heavy: 1.5px;
+  --ui-topbar-h: 4.125rem;
+  --ui-status-h: max(46px, 2.875rem);
+  --ui-activity-w: 25rem;
+  --ui-notes-w: 23.25rem;
+  --ui-page-margin: 1.75rem;
+  --ui-family-heading: 'Averia Serif Libre', Georgia, 'Times New Roman', serif;
+  --ui-family-ui: 'Averia Sans Libre', 'Segoe UI', 'Trebuchet MS', sans-serif;
+  --ui-ital: italic;
+  --ui-row-gap: 0.5rem;
+  --ui-mark-blend: multiply;
+  --ui-grain: none;
+}
+
+:root[data-mode='eve'] {
+  --ui-mark-blend: screen;
+}
+
+:root[data-type='averia'] {
+  --ui-family-heading: 'Averia Serif Libre', Georgia, 'Times New Roman', serif;
+  --ui-family-ui: 'Averia Sans Libre', 'Segoe UI', 'Trebuchet MS', sans-serif;
+  --ui-ital: italic;
+}
+:root[data-type='alegreya'] {
+  --ui-family-heading: 'Alegreya', Georgia, 'Times New Roman', serif;
+  --ui-family-ui: 'Alegreya Sans', 'Segoe UI', sans-serif;
+  --ui-ital: italic;
+}
+:root[data-type='clear'] {
+  --ui-family-heading: 'Literata', Georgia, 'Times New Roman', serif;
+  --ui-family-ui: 'Atkinson Hyperlegible', 'Segoe UI', sans-serif;
+  --ui-ital: italic;
+}
+:root[data-type='round'] {
+  --ui-family-heading: 'Fredoka', 'Trebuchet MS', sans-serif;
+  --ui-family-ui: 'Nunito', 'Segoe UI', sans-serif;
+  --ui-ital: normal;
+}
+:root[data-type='system'] {
+  --ui-family-heading: Georgia, 'Times New Roman', serif;
+  --ui-family-ui: system-ui, 'Segoe UI', sans-serif;
+  --ui-ital: italic;
+}
+
+:root[data-size='s'] { --ui-fs: 15px; }
+:root[data-size='m'] { --ui-fs: 16px; }
+:root[data-size='l'] { --ui-fs: 18px; }
+:root[data-size='xl'] { --ui-fs: 20px; }
+
+:root[data-rows='roomy'] { --ui-row-gap: 0.5rem; }
+:root[data-rows='compact'] { --ui-row-gap: 0.25rem; }
+
+:root[data-motion='still'] { --ui-duration: 0ms; }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion='system'] { --ui-duration: 0ms; }
+}
+
+/* Stronger contrast: the muted ink becomes the ink and the rules become the strong rule. */
+:root[data-contrast='stronger'] {
+  --ui-ink-muted: var(--ui-ink);
+  --ui-rule: var(--ui-line);
+}
+
+/* Paper grain: a faint speckle over the ground, dark by day and light by lamplight. */
+:root[data-grain='on'] {
+  --ui-grain: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27180%27%20height%3D%27180%27%3E%3Cfilter%20id%3D%27n%27%3E%3CfeTurbulence%20type%3D%27fractalNoise%27%20baseFrequency%3D%270.85%27%20numOctaves%3D%272%27%20stitchTiles%3D%27stitch%27%2F%3E%3CfeColorMatrix%20values%3D%270%200%200%200%200.25%20%200%200%200%200%200.17%20%200%200%200%200%200.1%20%200.14%200%200%200%200%27%2F%3E%3C%2Ffilter%3E%3Crect%20width%3D%27180%27%20height%3D%27180%27%20filter%3D%27url%28%23n%29%27%2F%3E%3C%2Fsvg%3E");
+}
+:root[data-grain='on'][data-mode='eve'] {
+  --ui-grain: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27180%27%20height%3D%27180%27%3E%3Cfilter%20id%3D%27n%27%3E%3CfeTurbulence%20type%3D%27fractalNoise%27%20baseFrequency%3D%270.85%27%20numOctaves%3D%272%27%20stitchTiles%3D%27stitch%27%2F%3E%3CfeColorMatrix%20values%3D%270%200%200%200%201%20%200%200%200%200%200.9%20%200%200%200%200%200.78%20%200.1%200%200%200%200%27%2F%3E%3C%2Ffilter%3E%3Crect%20width%3D%27180%27%20height%3D%27180%27%20filter%3D%27url%28%23n%29%27%2F%3E%3C%2Fsvg%3E");
+}

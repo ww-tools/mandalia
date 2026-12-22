@@ -1,0 +1,2 @@
+#!/bin/sh
+IMAGE=node@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

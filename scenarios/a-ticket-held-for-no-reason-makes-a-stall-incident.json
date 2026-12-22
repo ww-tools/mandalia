@@ -1,0 +1,173 @@
+{
+  "name": "a-ticket-held-for-no-reason-makes-a-stall-incident",
+  "what": "A ready ticket is held with no reason; within three ticks there is a stall incident.",
+  "incident": "stall",
+  "rows": [
+    {
+      "tick": 0,
+      "at": 1800000000000,
+      "input": "{\"command\":{\"runner_register\":{\"id\":\"r1\",\"labels\":[\"linux\"],\"capacity\":8,\"modes\":[\"container\"]}}}"
+    },
+    {
+      "tick": 0,
+      "at": 1800000000000,
+      "input": "{\"command\":{\"add_project\":{\"id\":\"app\",\"key\":\"APP\",\"name\":\"app\",\"forge\":\"local\",\"remote\":null,\"default_branch\":null,\"kernel_project\":false,\"folder\":null,\"manifest\":null}}}"
+    },
+    {
+      "tick": 0,
+      "at": 1800000000000,
+      "input": "{\"command\":{\"create_ticket\":{\"project\":\"app\",\"kind\":\"change\",\"title\":\"stuck for ever\",\"body\":\"\",\"criteria\":[{\"kind\":\"command\",\"run\":\"true\",\"says\":\"it passes\"}],\"priority\":\"p2\",\"profile\":\"standard\",\"deps\":[],\"parent\":null,\"discovered_from\":null,\"assignee\":\"agent\",\"path_hints\":[],\"plain_summary\":\"\",\"repair\":false}}}"
+    },
+    {
+      "tick": 0,
+      "at": 1800000000000,
+      "input": "{\"command\":{\"inject_stuck_hold\":{\"ticket\":\"APP-1\"}}}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"ingest\"}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"expire\"}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"advance\"}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"schedule\"}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"services\"}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"garbage\"}"
+    },
+    {
+      "tick": 1,
+      "at": 1800000005000,
+      "input": "{\"phase\":\"invariants\"}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"phase\":\"ingest\"}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"phase\":\"expire\"}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"phase\":\"advance\"}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"phase\":\"schedule\"}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"phase\":\"services\"}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"phase\":\"garbage\"}"
+    },
+    {
+      "tick": 2,
+      "at": 1800000010000,
+      "input": "{\"phase\":\"invariants\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"ingest\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"expire\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"advance\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"schedule\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"services\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"garbage\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"phase\":\"invariants\"}"
+    },
+    {
+      "tick": 3,
+      "at": 1800000015000,
+      "input": "{\"note\":{\"capture\":{\"incident\":\"i-1\",\"from_tick\":0,\"to_tick\":3}}}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"ingest\"}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"expire\"}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"advance\"}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"schedule\"}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"services\"}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"garbage\"}"
+    },
+    {
+      "tick": 4,
+      "at": 1800000020000,
+      "input": "{\"phase\":\"invariants\"}"
+    }
+  ],
+  "digest": "b2f59f25be13ae7a4298caf2236416cd09773c6ffff7418739f25f7a22482b51"
+}

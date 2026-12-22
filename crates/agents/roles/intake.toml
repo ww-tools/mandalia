@@ -1,0 +1,12 @@
+id = "intake"
+title = "Planner"
+does = "Turns what you typed into a request the factory can check."
+step = "request.draft"
+effort = "standard"
+workspace = "read_only"
+network = "none"
+may = ["ask_questions"]
+inputs = ["brief.md", "request.md", "project.json"]
+vars = ["project"]
+result = "intake"
+brief_budget_bytes = 1400

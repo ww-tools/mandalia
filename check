@@ -1,0 +1,21 @@
+#!/bin/sh
+# ./check [--fast]: the single definition of green. Needs git and a container
+# engine, nothing else. All logic is in build/check.sh, which runs in the
+# pinned toolchain container; dependencies are fetched first, then every
+# check runs with the network off.
+set -eu
+ROOT=$(cd "$(dirname "$0")" && pwd)
+MODE=full
+[ "${1:-}" = "--fast" ] && MODE=fast
+export MSYS_NO_PATHCONV=1
+SRC=$(cd "$ROOT" && (pwd -W 2>/dev/null || pwd))
+docker build -q -t mandalia-toolchain "$SRC/build" >/dev/null
+run() { net=$1; shift; docker run --rm $net -e MANDALIA_RELEASE -e MANDALIA_TODAY -e MANDALIA_ADVISORY_MAX_AGE -v "$SRC:/src" -v mandalia-build-target:/target \
+  -v mandalia-build-cargo:/usr/local/cargo/registry -v mandalia-advisory-db:/advisory-db "$@"; }
+run "--network bridge" mandalia-toolchain sh /src/build/check.sh fetch
+run "--network none" mandalia-toolchain sh /src/build/check.sh "$MODE"
+if [ "$MODE" = full ]; then
+  # Known vulnerabilities in the interface's packages (ADR 0006 section 6); needs the network.
+  sh "$ROOT/build/web.sh" audit
+  run "--network bridge" -v /var/run/docker.sock:/var/run/docker.sock mandalia-toolchain sh /src/build/check.sh e2e
+fi

@@ -1,0 +1,80 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/core",
+  "crates/agents",
+  "crates/config",
+  "crates/store",
+  "crates/engine",
+  "crates/adapters",
+  "crates/api",
+  "crates/runner",
+  "crates/setup",
+  "crates/cli",
+  "crates/shell",
+  "crates/testkit",
+  "crates/wire",
+  "crates/xtask",
+]
+# One file that carries the programs. It is built last, from their outputs.
+exclude = ["crates/onefile"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "LicenseRef-Proprietary"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+toml_edit = "0.25"
+sha2 = "0.11"
+getrandom = "0.4"
+rusqlite = { version = "0.44", features = ["bundled", "backup"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+tokio = { version = "~1.53", default-features = false, features = ["rt-multi-thread", "net", "io-util", "time", "sync"] }
+hyper = { version = "1", features = ["http1", "server", "client"] }
+hyper-util = "0.1"
+http-body-util = "0.1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "tls12", "webpki-roots"] }
+webpki-roots = "1"
+semver = "1"
+domain = { path = "crates/core" }
+agents = { path = "crates/agents" }
+config = { path = "crates/config" }
+store = { path = "crates/store" }
+engine = { path = "crates/engine" }
+adapters = { path = "crates/adapters" }
+api = { path = "crates/api" }
+runner = { path = "crates/runner" }
+setup = { path = "crates/setup" }
+testkit = { path = "crates/testkit" }
+wire = { path = "crates/wire" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+dbg_macro = "deny"
+wildcard_enum_match_arm = "deny"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
+opt-level = 1

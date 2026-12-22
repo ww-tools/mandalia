@@ -1,0 +1,60 @@
+# Built-in theme pack: Linen and ink, by day.
+# Written by scripts/gen-themes.mjs from the owner's drawn tokens (themes/source/tokens.css).
+# Format: themes/README.md (spec 05 section 3, plus the optional [extra] table of named colours).
+id = "linen-and-ink-day"
+name = "Linen and ink, by day"
+scheme = "light"
+
+[brand]
+product_name = "mandalia"
+
+[color]
+surface_ground = "#fbf8f2"
+surface_panel = "#f1ebdf"
+surface_raised = "#fffefb"
+ink = "#2c211b"
+ink_muted = "#5e4f44"
+line = "#8a7866"
+accent = "#4a3b31"
+accent_ink = "#fbf3e7"
+focus = "#6b4a2f"
+status_ok = "#3b5631"
+status_warn = "#7a4612"
+status_danger = "#7a4612"
+status_info = "#2a556b"
+
+[extra]
+# btn_hover adjusted: drawn #80766f measured 4.03:1 with the words on it.
+btn_2 = "rgba(120,78,46,.11)"
+btn_hover = "#776e67"
+mark_gold = "#e0b24a"
+mark_leaf = "#4d6a3f"
+mark_wash_deep = "#dc6a8e"
+mark_wash_light = "#f09db5"
+margin = "#d8c4a3"
+need = "#f6e6c9"
+need_btn = "#fffefb"
+need_hover = "#ab9c87"
+need_rule = "#dcc59b"
+plain_hover = "#ecdcc0"
+rule = "#d8ccb7"
+sheet = "#f6f1e7"
+tab = "#ecdcc0"
+tab_hover = "#f3e9d6"
+
+[type]
+family_ui = "'Averia Sans Libre', 'Segoe UI', 'Trebuchet MS', sans-serif"
+family_mono = "'Courier Prime', 'Courier New', monospace"
+size_base_px = 16
+scale = 1.2
+
+[shape]
+radius_px = 5
+border_px = 1
+
+[space]
+unit_px = 4
+
+[motion]
+duration_ms = 120
+reduce = "respect"

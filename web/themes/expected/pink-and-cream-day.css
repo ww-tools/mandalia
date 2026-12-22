@@ -1,0 +1,42 @@
+/* mandalia theme pack: pink-and-cream-day (light) */
+:root {
+  color-scheme: light;
+  --ui-surface-ground: #fffaf4;
+  --ui-surface-panel: #f9f0dc;
+  --ui-surface-raised: #fffefb;
+  --ui-ink: #2c211b;
+  --ui-ink-muted: #5e4f44;
+  --ui-line: #8a7866;
+  --ui-accent: #f3a3ba;
+  --ui-accent-ink: #2c0f1a;
+  --ui-focus: #b83b63;
+  --ui-status-ok: #3b5631;
+  --ui-status-warn: #9e2c55;
+  --ui-status-danger: #9e2c55;
+  --ui-status-info: #2a556b;
+  --ui-btn-2: rgba(120, 78, 46, 0.11);
+  --ui-btn-hover: #f7bfcf;
+  --ui-margin: #eab0c1;
+  --ui-mark-gold: #e0b24a;
+  --ui-mark-leaf: #4d6a3f;
+  --ui-mark-wash-deep: #dc6a8e;
+  --ui-mark-wash-light: #f09db5;
+  --ui-need: #fde4ea;
+  --ui-need-btn: #fffefb;
+  --ui-need-hover: #f8c0d0;
+  --ui-need-rule: #e4a9ba;
+  --ui-plain-hover: #fbd3de;
+  --ui-rule: #d8ccb7;
+  --ui-sheet: #fbf4ea;
+  --ui-tab: #fbd3de;
+  --ui-tab-hover: #fde5e8;
+  --ui-family-ui: 'Averia Sans Libre', 'Segoe UI', 'Trebuchet MS', sans-serif;
+  --ui-family-mono: 'Courier Prime', 'Courier New', monospace;
+  --ui-size-base: 16px;
+  --ui-scale: 1.2;
+  --ui-radius: 5px;
+  --ui-border: 1px;
+  --ui-space: 4px;
+  --ui-duration: 120ms;
+  --ui-motion-reduce: respect;
+}

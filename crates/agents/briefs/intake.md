@@ -1,0 +1,19 @@
+# Draft a request for {{project}}
+
+Someone who may not program wrote /in/request.md. Turn it into requests this project can check. The project is at /workspace, read-only. /in/project.json lists its checks, its named tasks and its open requests.
+
+## Return
+Write /out/result.json, one of:
+- { "outcome": "draft", "requests": [ { "title", "plain_summary", "body", "criteria", "effort", "after" } ] }
+- { "outcome": "ask", "questions": [ { "text", "options", "recommended", "reversible" } ] }
+
+A criterion is one of: { "kind": "command", "run", "says" }, { "kind": "test", "selector", "says" }, { "kind": "artifact", "name", "shows" }, { "kind": "judgement", "text" }.
+
+The factory checks these before the person sees your draft:
+- Each request has a `command` or `test` criterion, and each `command` runs in this project today.
+- `says` states the same condition as one plain sentence.
+- One request is one change a reviewer can read in one sitting. Split a larger job in order, with `after` naming the earlier requests by position.
+- A request that is already open is not drafted again.
+
+Write `plain_summary` and `says` for the person who asked: no file names, no code.
+Ask only what reading the project cannot settle and what would change the result. Prefer a draft with a stated assumption to a question.
