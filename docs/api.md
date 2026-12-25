@@ -1,0 +1,56 @@
+# HTTP API
+
+Base `/api/v1`, JSON. Types named below are generated from Rust into `web/src/api/types`.
+Errors: status 4xx/5xx with `{ "code", "message", "fix" }`; `message` can be shown to a person.
+Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_session`.
+`{key}` is a product key (`PDF`), `{ticket}` a ticket key (`PDF-12`).
+
+| Call | Body | Returns |
+| --- | --- | --- |
+| `GET /state` | | `State`: `{ version, settings: Settings, products: ProductCard[], questions: Question[], problems: Problem[], usage: Usage[], claude: { signed_in, checked, ends_at }, paused_until, usual: { plan, build, check, review } }` (`usual` in minutes or null) |
+| `GET /stream` | | server-sent events. Every message is `{ "topic": "state" \| "tickets" \| "plan" \| "attempt", "product": number \| null, "id": number \| null }`. Fetch again what it names |
+| `POST /products` | `{ idea }` | `Product` |
+| `GET /products/{key}` | | `{ product: Product, plans: PlanRow[], milestones: MilestoneRow[], components: Named[], releases: Named[], schedules: Schedule[], events: Event[], address }` |
+| `PATCH /products/{key}` | `{ name?, internet?, publish_auto? }` | `Product` |
+| `DELETE /products/{key}` | | `{}`. The person's folder is kept |
+| `POST /products/{key}/start` `/stop` `/publish` | | `{}` |
+| `POST /products/{key}/plans` | `{ request }` | `{ id }` |
+| `POST /products/{key}/milestones` `/components` `/releases` | `{ name }` | `{ id }` |
+| `PATCH /milestones/{id}` | `{ name, starts_on, due_on }` | `{}` |
+| `PATCH /schedules/{id}` | `{ enabled }` | `{}` |
+| `GET /plans/{id}` | | `{ plan: PlanRow, items: InterviewItem[], screens: string[], attempts: Attempt[] }` |
+| `GET /plans/{id}/screens/{screen}` | | HTML with a policy that blocks scripts and the network. Show in `<iframe sandbox="">` |
+| `POST /plans/{id}/answers` | `{ item, answer }` | `{}`. When every question of the round is answered, planning continues by itself |
+| `POST /plans/{id}/changes` | `{ note }` | `{}` |
+| `POST /plans/{id}/approve` | | `Product` (its key changes from the working one) |
+| `POST /plans/{id}/retry` `/cancel` | | `{}` |
+| `GET /tickets?product&status&type&priority&assignee&label&milestone&q` | | `Ticket[]`. `status`, `type`, `priority` take comma lists |
+| `POST /tickets` | `NewTicket` | `Ticket` |
+| `GET /tickets/{ticket}` | | `{ ticket: Ticket, links: Link[], comments: Comment[], attachments: Attachment[], attempts: Attempt[], events: Event[], children: Ticket[], question: Question \| null }` |
+| `PATCH /tickets/{ticket}` | `Edit` | `Ticket` |
+| `POST /tickets/{ticket}/move` | `{ status, resolution?, before? }` (`before`: ticket key to sit above) | `Ticket` |
+| `POST /tickets/bulk` | `{ tickets: string[], edit?: Edit, move?: Status }` | `{ failed: { ticket, message }[] }` |
+| `POST /tickets/{ticket}/links` | `{ to, kind }` | `{}` |
+| `DELETE /tickets/{ticket}/links` | `{ to, kind }` | `{}` |
+| `POST /tickets/{ticket}/comments` | `{ body }` | `{}` |
+| `POST /tickets/{ticket}/attachments` | multipart, field `file`, 20 MB at most | `{}` |
+| `GET /attachments/{id}` | | the file |
+| `POST /tickets/{ticket}/undo` | | `Ticket` |
+| `POST /questions/{id}/answer` | `{ option }` (position from 0) | `{}` |
+| `GET /attempts/{id}/log` | | plain text, last 200 KB |
+| `GET /reports/{key}?milestone&days` | | `Day[]` |
+| `GET, POST /views` | `{ name, query }` | `SavedView[]` |
+| `DELETE /views/{id}` | | `{}` |
+| `GET, POST /rules` | `{ id?, name, rule: Rule, enabled }` | `RuleRow[]` |
+| `DELETE /rules/{id}` | | `{}` |
+| `PATCH /settings` | any part of `Settings` | `Settings` |
+| `POST /pause` `/resume` | | `{}` |
+| `POST /claude/terms` | | `{}`. The person accepted Anthropic's terms |
+| `POST /claude/sign-in` | | `{}`. Starts Claude's own sign-in |
+| `GET /claude/sign-in` | | `{ state: "idle" \| "starting" \| "waiting_for_code" \| "checking" \| "done" \| "failed", link, message }` |
+| `POST /claude/sign-in/code` | `{ code }` | `{}`. Passed to Claude Code, never kept |
+| `POST /backup` | | `{ file }` |
+| `GET /backups` | | `{ file, size, at }[]` |
+| `GET /update` | | `{ current, latest, notes }`, asks the release address only when called |
+
+A running product is at `http://<slug>.localhost:7700` (`address` above).

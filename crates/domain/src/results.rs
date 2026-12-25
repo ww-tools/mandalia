@@ -1,0 +1,435 @@
+//! What each role must return. The limits here are the only copy: `check` enforces them and
+//! `rules` writes them into the brief, so Claude is always told what its answer is held to.
+use crate::{CriterionKind, Priority, ProductKind, TicketType};
+use serde::{Deserialize, Serialize};
+use std::fmt::Write;
+use ts_rs::TS;
+
+pub const TITLE: usize = 90;
+pub const PLAIN: usize = 500;
+pub const BODY: usize = 6000;
+pub const QUESTIONS: usize = 5;
+pub const OPTIONS: (usize, usize) = (2, 4);
+pub const TICKETS: usize = 60;
+pub const SPLIT: usize = 6;
+pub const POINTS: [i32; 5] = [1, 2, 3, 5, 8];
+pub const ROUNDS: i64 = 4;
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct Choice {
+    pub label: String,
+    pub effect: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct Ask {
+    pub text: String,
+    pub options: Vec<Choice>,
+    pub recommended: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct Screen {
+    pub id: String,
+    pub name: String,
+    pub shows: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct Milestone {
+    pub name: String,
+    pub try_it: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct Plan {
+    pub name: String,
+    pub key: String,
+    pub kind: ProductKind,
+    pub purpose: String,
+    pub audience: String,
+    pub features: Vec<String>,
+    pub left_out: Vec<String>,
+    pub screens: Vec<Screen>,
+    pub saves: String,
+    pub internet: bool,
+    pub milestones: Vec<Milestone>,
+    pub assumptions: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlanAnswer {
+    Questions { questions: Vec<Ask> },
+    Plan { plan: Box<Plan> },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct Criterion {
+    pub kind: CriterionKind,
+    pub text: String,
+    /// For `command`: what to run. For `test`: the exact test name.
+    #[serde(default)]
+    pub run: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DraftTicket {
+    pub title: String,
+    #[serde(rename = "type")]
+    pub kind: TicketType,
+    pub epic: String,
+    pub body: String,
+    pub priority: Priority,
+    pub estimate: i32,
+    pub milestone: usize,
+    #[serde(default)]
+    pub depends_on: Vec<usize>,
+    pub criteria: Vec<Criterion>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TicketsAnswer {
+    pub tickets: Vec<DraftTicket>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildOutcome {
+    Done,
+    Blocked,
+    Failed,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Discovered {
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildAnswer {
+    pub outcome: BuildOutcome,
+    pub summary: String,
+    pub plain_summary: String,
+    #[serde(default)]
+    pub question: Option<Ask>,
+    #[serde(default)]
+    pub discovered: Vec<Discovered>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct Finding {
+    pub blocking: bool,
+    pub claim: String,
+    pub proof: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewAnswer {
+    pub findings: Vec<Finding>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DiagnoseAnswer {
+    Rewrite { why: String, body: String, criteria: Vec<Criterion> },
+    Split { why: String, tickets: Vec<DraftTicket> },
+    Environment { why: String },
+    Ask { why: String, question: Ask },
+}
+
+/// Problems found, in words that can be handed straight back to Claude.
+#[derive(Default)]
+pub struct Problems(pub Vec<String>);
+
+impl Problems {
+    fn text(&mut self, what: &str, s: &str, max: usize) {
+        let n = s.chars().count();
+        if s.trim().is_empty() {
+            self.0.push(format!("{what} is empty."));
+        } else if n > max {
+            self.0.push(format!("{what} has {n} characters; the limit is {max}."));
+        }
+    }
+    fn ask(&mut self, what: &str, a: &Ask) {
+        self.text(&format!("{what} text"), &a.text, PLAIN);
+        if a.options.len() < OPTIONS.0 || a.options.len() > OPTIONS.1 {
+            self.0.push(format!("{what} has {} options; give {} to {}.", a.options.len(), OPTIONS.0, OPTIONS.1));
+        }
+        if a.recommended >= a.options.len() {
+            self.0.push(format!("{what} recommends option {}, which does not exist (they count from 0).", a.recommended));
+        }
+        for o in &a.options {
+            self.text(&format!("{what} option label"), &o.label, TITLE);
+        }
+    }
+    fn criteria(&mut self, what: &str, c: &[Criterion]) {
+        if !c.iter().any(|c| c.kind != CriterionKind::Judgement) {
+            self.0.push(format!("{what} needs at least one criterion of kind command, test or screen."));
+        }
+        for c in c {
+            self.text(&format!("{what} criterion"), &c.text, PLAIN);
+            let runs = matches!(c.kind, CriterionKind::Command | CriterionKind::Test);
+            if runs != c.run.as_deref().is_some_and(|r| !r.trim().is_empty()) {
+                self.0.push(format!("{what}: criterion \"{}\" of kind {} {} `run`.", c.text, c.kind, if runs { "needs" } else { "must not have" }));
+            }
+        }
+    }
+    fn tickets(&mut self, t: &[DraftTicket], max: usize, milestones: usize) {
+        if t.is_empty() || t.len() > max {
+            self.0.push(format!("{} tickets; give 1 to {max}.", t.len()));
+        }
+        for (i, x) in t.iter().enumerate() {
+            let what = format!("Ticket {i}");
+            self.text(&format!("{what} title"), &x.title, TITLE);
+            self.text(&format!("{what} body"), &x.body, BODY);
+            self.text(&format!("{what} epic"), &x.epic, TITLE);
+            self.criteria(&what, &x.criteria);
+            if !POINTS.contains(&x.estimate) {
+                self.0.push(format!("{what} estimate is {}; use one of {POINTS:?}. Split anything larger.", x.estimate));
+            }
+            if !matches!(x.kind, TicketType::Story | TicketType::Task | TicketType::Bug) {
+                self.0.push(format!("{what} type must be story, task or bug."));
+            }
+            if x.milestone >= milestones.max(1) {
+                self.0.push(format!("{what} names milestone {}, which does not exist (they count from 0).", x.milestone));
+            }
+            for d in x.depends_on.iter().filter(|d| **d >= i) {
+                self.0.push(format!("{what} depends on ticket {d}, which is not earlier in the list."));
+            }
+        }
+        for m in 0..milestones {
+            if !t.iter().any(|x| x.milestone == m) {
+                self.0.push(format!("Milestone {m} has no tickets."));
+            }
+        }
+    }
+    fn done(self) -> Result<(), Vec<String>> {
+        if self.0.is_empty() { Ok(()) } else { Err(self.0) }
+    }
+}
+
+/// An answer that can be checked beyond its shape. `n` is what the check needs to know from
+/// outside: the number of milestones in the plan, or the round of questions.
+pub trait Answer: for<'a> Deserialize<'a> {
+    fn check(&self, n: usize) -> Result<(), Vec<String>>;
+    fn rules() -> String;
+}
+
+/// Parses and checks one answer. Every reason is given at once.
+pub fn read<A: Answer>(json: &str, n: usize) -> Result<A, Vec<String>> {
+    let a: A = serde_json::from_str(json).map_err(|e| vec![format!("result.json does not have the right shape: {e}")])?;
+    a.check(n)?;
+    Ok(a)
+}
+
+fn ask_rules(out: &mut String) {
+    let _ = writeln!(out, "- A question: {{ \"text\", \"options\": [ {{ \"label\", \"effect\" }} ], \"recommended\" }}. `text` at most {PLAIN} characters, {} to {} options, `label` at most {TITLE} characters, `recommended` counts from 0.", OPTIONS.0, OPTIONS.1);
+}
+
+fn ticket_rules(out: &mut String) {
+    let _ = writeln!(out, "- A ticket: {{ \"title\", \"type\", \"epic\", \"body\", \"priority\", \"estimate\", \"milestone\", \"depends_on\", \"criteria\" }}.");
+    let _ = writeln!(out, "- `title` and `epic` at most {TITLE} characters, `body` at most {BODY}. `type` is story, task or bug. `priority` is highest, high, medium, low or lowest. `estimate` is one of {POINTS:?}.");
+    let _ = writeln!(out, "- `depends_on` lists positions, counted from 0, of earlier tickets only. `milestone` is a position in the plan's milestones, counted from 0, and every milestone has a ticket.");
+    criteria_rules(out);
+}
+
+fn criteria_rules(out: &mut String) {
+    let _ = writeln!(out, "- A criterion: {{ \"kind\", \"text\", \"run\" }}. `text` is one plain sentence of at most {PLAIN} characters.");
+    let _ = writeln!(out, "  - kind `test`: `run` is the exact name of an automated test that must exist and pass. kind `command`: `run` is a command that must exit 0.");
+    let _ = writeln!(out, "  - kind `screen` (something to see and try on screen) and kind `judgement` have no `run`.");
+    let _ = writeln!(out, "  - At least one criterion is `test`, `command` or `screen`.");
+}
+
+impl Answer for PlanAnswer {
+    /// `n` is the number of question rounds already answered.
+    fn check(&self, n: usize) -> Result<(), Vec<String>> {
+        let mut p = Problems::default();
+        match self {
+            PlanAnswer::Questions { questions } => {
+                if n as i64 >= ROUNDS {
+                    p.0.push("No more questions can be asked. Return the plan and state what is open as assumptions.".into());
+                }
+                if questions.is_empty() || questions.len() > QUESTIONS {
+                    p.0.push(format!("{} questions; ask 1 to {QUESTIONS}.", questions.len()));
+                }
+                for (i, q) in questions.iter().enumerate() {
+                    p.ask(&format!("Question {i}"), q);
+                }
+            }
+            PlanAnswer::Plan { plan } => {
+                p.text("name", &plan.name, 40);
+                p.text("purpose", &plan.purpose, PLAIN);
+                p.text("audience", &plan.audience, PLAIN);
+                p.text("saves", &plan.saves, PLAIN);
+                if !(2..=5).contains(&plan.key.len()) || !plan.key.chars().all(|c| c.is_ascii_uppercase()) {
+                    p.0.push("key must be 2 to 5 capital letters.".into());
+                }
+                if plan.features.is_empty() || plan.features.len() > 20 {
+                    p.0.push("Give 1 to 20 features.".into());
+                }
+                if plan.screens.is_empty() || plan.screens.len() > 8 {
+                    p.0.push("Give 1 to 8 screens.".into());
+                }
+                for s in &plan.screens {
+                    if s.id.is_empty() || !s.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+                        p.0.push(format!("Screen id \"{}\" may hold only a-z, 0-9 and -.", s.id));
+                    }
+                }
+                if plan.milestones.is_empty() || plan.milestones.len() > 6 {
+                    p.0.push("Give 1 to 6 milestones.".into());
+                }
+                for m in &plan.milestones {
+                    p.text("milestone try_it", &m.try_it, PLAIN);
+                }
+            }
+        }
+        p.done()
+    }
+    fn rules() -> String {
+        let mut o = String::new();
+        let _ = writeln!(o, "Either {{ \"outcome\": \"questions\", \"questions\": [...] }} with 1 to {QUESTIONS} questions, or {{ \"outcome\": \"plan\", \"plan\": {{...}} }}.");
+        ask_rules(&mut o);
+        let _ = writeln!(o, "- A plan: {{ \"name\" (at most 40 characters), \"key\" (2 to 5 capital letters), \"kind\" (app, artifact or website), \"purpose\", \"audience\", \"features\" (1 to 20 strings), \"left_out\" (strings), \"screens\" (1 to 8 of {{ \"id\", \"name\", \"shows\" }}), \"saves\", \"internet\" (true or false), \"milestones\" (1 to 6 of {{ \"name\", \"try_it\" }}), \"assumptions\" (strings) }}.");
+        let _ = writeln!(o, "- `purpose`, `audience`, `saves` and `try_it` at most {PLAIN} characters each and never empty. A screen `id` holds only a-z, 0-9 and -.");
+        o
+    }
+}
+
+impl Answer for TicketsAnswer {
+    fn check(&self, n: usize) -> Result<(), Vec<String>> {
+        let mut p = Problems::default();
+        p.tickets(&self.tickets, TICKETS, n);
+        p.done()
+    }
+    fn rules() -> String {
+        let mut o = format!("{{ \"tickets\": [...] }} with 1 to {TICKETS} tickets.\n");
+        ticket_rules(&mut o);
+        o
+    }
+}
+
+impl Answer for BuildAnswer {
+    fn check(&self, _: usize) -> Result<(), Vec<String>> {
+        let mut p = Problems::default();
+        p.text("plain_summary", &self.plain_summary, PLAIN);
+        p.text("summary", &self.summary, BODY);
+        if self.outcome == BuildOutcome::Blocked && self.question.is_none() {
+            p.0.push("A blocked outcome needs a question.".into());
+        }
+        if let Some(q) = &self.question {
+            p.ask("question", q);
+        }
+        for d in &self.discovered {
+            p.text("discovered title", &d.title, TITLE);
+        }
+        p.done()
+    }
+    fn rules() -> String {
+        let mut o = String::from("{ \"outcome\": \"done\" | \"blocked\" | \"failed\", \"summary\", \"plain_summary\", \"question\", \"discovered\": [ { \"title\", \"body\" } ] }\n");
+        let _ = writeln!(o, "- `plain_summary`: what is different now and how to see it, for someone who does not read code. At most {PLAIN} characters.");
+        let _ = writeln!(o, "- `summary` at most {BODY} characters. `question` is null unless the outcome is blocked. A discovered `title` is at most {TITLE} characters.");
+        ask_rules(&mut o);
+        o
+    }
+}
+
+impl Answer for ReviewAnswer {
+    fn check(&self, _: usize) -> Result<(), Vec<String>> {
+        let mut p = Problems::default();
+        for f in &self.findings {
+            p.text("claim", &f.claim, BODY);
+        }
+        p.done()
+    }
+    fn rules() -> String {
+        format!("{{ \"findings\": [ {{ \"blocking\": true | false, \"claim\", \"proof\" }} ] }}. An empty list means it passes.\n- `claim` at most {BODY} characters.\n- `proof` is a command you ran with its output, or a file and line with the criterion it breaks. A blocking finding with an empty `proof` is treated as a note.\n")
+    }
+}
+
+impl Answer for DiagnoseAnswer {
+    fn check(&self, _: usize) -> Result<(), Vec<String>> {
+        let mut p = Problems::default();
+        match self {
+            DiagnoseAnswer::Rewrite { why, body, criteria } => {
+                p.text("why", why, PLAIN);
+                p.text("body", body, BODY);
+                p.criteria("rewrite", criteria);
+            }
+            DiagnoseAnswer::Split { why, tickets } => {
+                p.text("why", why, PLAIN);
+                if tickets.len() < 2 {
+                    p.0.push("A split needs at least 2 tickets.".into());
+                }
+                p.tickets(tickets, SPLIT, 1);
+            }
+            DiagnoseAnswer::Environment { why } => p.text("why", why, PLAIN),
+            DiagnoseAnswer::Ask { why, question } => {
+                p.text("why", why, PLAIN);
+                p.ask("question", question);
+            }
+        }
+        p.done()
+    }
+    fn rules() -> String {
+        let mut o = String::from("Exactly one of:\n- { \"outcome\": \"rewrite\", \"why\", \"body\", \"criteria\" }: the request was unclear or wrong.\n");
+        let _ = writeln!(o, "- {{ \"outcome\": \"split\", \"why\", \"tickets\" }}: 2 to {SPLIT} smaller tickets that together replace it. `milestone` is 0 in each.");
+        o.push_str("- { \"outcome\": \"environment\", \"why\" }: the computer or the network is at fault, not the work.\n- { \"outcome\": \"ask\", \"why\", \"question\" }: only for a business decision.\n");
+        let _ = writeln!(o, "- `why` is plain words for someone who does not read code, at most {PLAIN} characters. `body` at most {BODY}.");
+        ticket_rules(&mut o);
+        ask_rules(&mut o);
+        o
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Plans were once refused for limits that no brief mentioned.
+    #[test]
+    fn every_limit_that_is_enforced_is_in_the_rules() {
+        let all = [PlanAnswer::rules(), TicketsAnswer::rules(), BuildAnswer::rules(), DiagnoseAnswer::rules()];
+        for r in &all {
+            assert!(r.contains(&PLAIN.to_string()), "{r}");
+        }
+        for word in ["highest", "story, task or bug", "earlier tickets only", "[1, 2, 3, 5, 8]", "every milestone has a ticket"] {
+            assert!(all[1].contains(word), "{word}");
+        }
+        assert!(all[0].contains("2 to 5 capital letters") && all[0].contains("a-z, 0-9"));
+    }
+
+    #[test]
+    fn a_bad_answer_is_told_every_reason_at_once() {
+        let json = r#"{"tickets":[{"title":"","type":"epic","epic":"A","body":"b","priority":"high","estimate":4,"milestone":3,"depends_on":[0],"criteria":[]}]}"#;
+        let Err(why) = read::<TicketsAnswer>(json, 1) else { panic!("accepted") };
+        assert!(why.len() >= 6, "{why:?}");
+    }
+
+    #[test]
+    fn a_fifth_round_of_questions_is_refused() {
+        let q = r#"{"outcome":"questions","questions":[{"text":"a","options":[{"label":"x","effect":""},{"label":"y","effect":""}],"recommended":1}]}"#;
+        assert!(read::<PlanAnswer>(q, 3).is_ok());
+        assert!(read::<PlanAnswer>(q, 4).is_err());
+    }
+}

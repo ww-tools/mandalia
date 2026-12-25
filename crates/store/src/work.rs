@@ -1,0 +1,182 @@
+//! Attempts: one run of one step.
+use crate::*;
+use chrono::{DateTime, Utc};
+use domain::ladder::Past;
+use domain::results::Finding;
+use domain::*;
+
+pub struct Start {
+    pub product: i64,
+    pub plan: Option<i64>,
+    pub ticket: Option<i64>,
+    pub kind: StepKind,
+    pub model: Option<Model>,
+    pub fresh: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct End {
+    pub detail: Option<String>,
+    pub fingerprint: Option<String>,
+    pub findings: Option<Vec<Finding>>,
+    pub output_commit: Option<String>,
+    pub returned: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Spent {
+    pub tokens_in: i64,
+    pub tokens_out: i64,
+    pub cost: Option<f64>,
+}
+
+impl Store {
+    /// None when that ticket or plan already has work running.
+    pub async fn start(&self, s: &Start) -> Result<Option<Attempt>> {
+        Ok(sqlx::query_as("insert into attempts (product_id, plan_id, ticket_id, kind, model, fresh) values ($1,$2,$3,$4,$5,$6) on conflict do nothing returning *")
+            .bind(s.product)
+            .bind(s.plan)
+            .bind(s.ticket)
+            .bind(s.kind)
+            .bind(s.model)
+            .bind(s.fresh)
+            .fetch_optional(&self.pool)
+            .await?)
+    }
+
+    pub async fn attempt(&self, id: i64) -> Result<Attempt> {
+        match sqlx::query_as("select * from attempts where id = $1").bind(id).fetch_optional(&self.pool).await? {
+            Some(a) => Ok(a),
+            None => refuse("not_found", "That attempt is gone."),
+        }
+    }
+
+    pub async fn running(&self) -> Result<Vec<Attempt>> {
+        Ok(sqlx::query_as("select * from attempts where state = 'running' order by id").fetch_all(&self.pool).await?)
+    }
+
+    pub async fn attempts_of(&self, ticket: i64) -> Result<Vec<Attempt>> {
+        Ok(sqlx::query_as("select * from attempts where ticket_id = $1 order by id").bind(ticket).fetch_all(&self.pool).await?)
+    }
+
+    pub async fn attempts_of_plan(&self, plan: i64) -> Result<Vec<Attempt>> {
+        Ok(sqlx::query_as("select * from attempts where plan_id = $1 order by id").bind(plan).fetch_all(&self.pool).await?)
+    }
+
+    /// What still counts for this ticket, oldest first.
+    pub async fn past(&self, t: &Ticket) -> Result<Vec<Past>> {
+        let rows: Vec<(StepKind, Outcome, Option<String>)> =
+            sqlx::query_as("select kind, outcome, fingerprint from attempts where ticket_id = $1 and id > $2 and state = 'finished' and not returned order by id").bind(t.id).bind(t.tried_since).fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().map(|(kind, outcome, fingerprint)| Past { kind, outcome, fingerprint }).collect())
+    }
+
+    pub async fn progress(&self, id: i64, text: Option<&str>) -> Result<()> {
+        sqlx::query("update attempts set last_progress_at = now(), progress = coalesce($2, progress) where id = $1 and state = 'running'").bind(id).bind(text).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn spent(&self, id: i64, s: Spent) -> Result<()> {
+        sqlx::query("update attempts set tokens_in = $2, tokens_out = $3, cost = $4 where id = $1").bind(id).bind(s.tokens_in).bind(s.tokens_out).bind(s.cost).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn input_commit(&self, id: i64, commit: &str) -> Result<()> {
+        sqlx::query("update attempts set input_commit = $2 where id = $1").bind(id).bind(commit).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// False when it had already ended, so that one result is never applied twice.
+    pub async fn finish(&self, id: i64, outcome: Outcome, e: &End) -> Result<bool> {
+        let n = sqlx::query("update attempts set state = 'finished', outcome = $2, detail = $3, fingerprint = $4, findings = $5, output_commit = $6, returned = $7, progress = null, finished_at = now() where id = $1 and state = 'running'")
+            .bind(id)
+            .bind(outcome)
+            .bind(&e.detail)
+            .bind(&e.fingerprint)
+            .bind(e.findings.as_ref().map(Json))
+            .bind(&e.output_commit)
+            .bind(e.returned)
+            .execute(&self.pool)
+            .await?;
+        Ok(n.rows_affected() == 1)
+    }
+
+    pub async fn branch(&self, ticket: i64, commit: &str) -> Result<()> {
+        sqlx::query("update tickets set branch_commit = $2 where id = $1").bind(ticket).bind(commit).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn plain_summary(&self, ticket: i64, text: &str) -> Result<()> {
+        sqlx::query("update tickets set plain_summary = $2 where id = $1").bind(ticket).bind(text).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn merged(&self, ticket: i64, product: i64, commit: &str) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("update tickets set merged_commit = $2 where id = $1").bind(ticket).bind(commit).execute(&mut *tx).await?;
+        sqlx::query("update products set main_commit = $2, updated_at = now() where id = $1").bind(product).bind(commit).execute(&mut *tx).await?;
+        event(&mut tx, Some(product), Some(ticket), "mandalia", "ticket.merged", json!({ "commit": commit })).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn main_commit(&self, product: i64, commit: &str) -> Result<()> {
+        sqlx::query("update products set main_commit = $2 where id = $1").bind(product).bind(commit).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn released(&self, product: i64, commit: &str) -> Result<()> {
+        sqlx::query("update products set released_commit = $2, run_state = 'running', crashes = 0, updated_at = now() where id = $1").bind(product).bind(commit).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn run_state(&self, product: i64, s: RunState) -> Result<()> {
+        sqlx::query("update products set run_state = $2, updated_at = now() where id = $1").bind(product).bind(s).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Counts a crash and returns how many there were in the last hour.
+    pub async fn crash(&self, product: i64) -> Result<i64> {
+        let mut c = self.pool.acquire().await?;
+        event(&mut c, Some(product), None, "mandalia", "product.crashed", json!({})).await?;
+        Ok(sqlx::query_scalar("select count(*) from events where product_id = $1 and kind = 'product.crashed' and at > now() - interval '1 hour'").bind(product).fetch_one(&mut *c).await?)
+    }
+
+    pub async fn folder_note(&self, product: i64, note: Option<&str>) -> Result<()> {
+        sqlx::query("update products set folder_note = $2 where id = $1 and folder_note is distinct from $2").bind(product).bind(note).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn publish_state(&self, product: i64, url: &str, auto: bool) -> Result<()> {
+        sqlx::query("update products set public_url = $2, publish_auto = $3, updated_at = now() where id = $1").bind(product).bind(url).bind(auto).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn check_result(&self, tree: &str, config: &str) -> Result<Option<(bool, String)>> {
+        Ok(sqlx::query_as("select passed, detail from check_results where tree_hash = $1 and config_hash = $2").bind(tree).bind(config).fetch_optional(&self.pool).await?)
+    }
+
+    pub async fn save_check(&self, tree: &str, config: &str, passed: bool, detail: &str) -> Result<()> {
+        sqlx::query("insert into check_results (tree_hash, config_hash, passed, detail) values ($1,$2,$3,$4) on conflict (tree_hash, config_hash) do update set passed = excluded.passed, detail = excluded.detail, at = now()")
+            .bind(tree)
+            .bind(config)
+            .bind(passed)
+            .bind(detail)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn usage(&self) -> Result<Vec<Usage>> {
+        Ok(sqlx::query_as("select * from usage_readings where resets_at is null or resets_at > now() order by name").fetch_all(&self.pool).await?)
+    }
+
+    pub async fn save_usage(&self, name: &str, used: f64, resets: Option<DateTime<Utc>>) -> Result<()> {
+        sqlx::query("insert into usage_readings (name, used, resets_at) values ($1,$2,$3) on conflict (name) do update set used = excluded.used, resets_at = excluded.resets_at, read_at = now()").bind(name).bind(used).bind(resets).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Median minutes for finished steps of a kind, once there are five to go by.
+    pub async fn usual_minutes(&self, kind: StepKind) -> Result<Option<f64>> {
+        Ok(sqlx::query_scalar("select case when count(*) >= 5 then percentile_cont(0.5) within group (order by extract(epoch from finished_at - started_at) / 60) end from attempts where kind = $1 and outcome = 'ok'").bind(kind).fetch_one(&self.pool).await?)
+    }
+}
