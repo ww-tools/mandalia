@@ -123,7 +123,7 @@ impl Engine {
                 self.store.problem("sign-in", "Claude's sign-in has ended, so building has stopped.", "Sign in again under Settings.").await?;
             }
             Outcome::Ok => self.store.solved("steps").await?,
-            Outcome::Work | Outcome::Usage | Outcome::Question | Outcome::Stopped => {}
+            Outcome::Work | Outcome::Usage | Outcome::Question | Outcome::Conflict | Outcome::Stopped => {}
         }
         Ok(())
     }
@@ -338,7 +338,11 @@ impl Engine {
             StepKind::Check => self.check(a, &t, &p).await,
             StepKind::Review => self.review(a, adopted, &t, &p).await,
             StepKind::Merge => self.merge(a, &t, &p).await,
-            StepKind::Release => self.release(&p).await,
+            StepKind::Release => {
+                let _turn = self.turn(p.id).await;
+                // Another ticket may have been added since; the newest version is the one to start.
+                self.release(&self.store.product_by_id(p.id).await?).await
+            }
             StepKind::Diagnose => self.diagnose(a, adopted, &t, &p).await,
             StepKind::Plan | StepKind::Tickets => anyhow::bail!("a planning step on a ticket"),
         }
@@ -370,7 +374,9 @@ impl Engine {
         let branch = format!("t/{}", t.key);
         let earlier = self.store.attempts_of(t.id).await?;
         if !(adopted && self.docker.exists(&self.step_name(a.id)).await?) {
+            let turn = self.turn(p.id).await;
             self.take_in(p).await?;
+            drop(turn);
             if !work.join(".git").exists() {
                 let _ = fs::remove_dir_all(&work).await;
                 fs::create_dir_all(work.parent().context("odd path")?).await?;
@@ -400,6 +406,11 @@ impl Engine {
             trouble.push_str(&Self::handed_back(&earlier, StepKind::Build));
             for (asked, chosen) in self.store.decisions(t.id).await? {
                 trouble.push_str(&format!("\n## Decided by the person\n{asked}\nTheir answer: {chosen}\n"));
+            }
+            if let Some(files) =
+                earlier.iter().rev().find(|x| x.id < a.id && x.state == AttemptState::Finished && !x.returned).filter(|x| x.outcome == Some(Outcome::Conflict)).and_then(|x| x.detail.as_deref())
+            {
+                trouble.push_str(&format!("\n## Your work is done, but another ticket changed the same places first\nThe places: {files}. Run `git merge origin/main`, keep what both sides meant, check, and commit. Change nothing else.\n"));
             }
             if t.reverts.is_some() {
                 trouble.push_str("\nThis ticket takes back an earlier change that later work built on. Remove that change and keep the later work.\n");
@@ -560,7 +571,13 @@ impl Engine {
         let repo = self.repo(&p.slug);
         let head = t.branch_commit.clone().context("nothing was built")?;
         let tree = must(&repo, &["rev-parse", &format!("{head}^{{tree}}")]).await?;
-        if self.store.attempts_of(t.id).await?.iter().rev().find(|x| x.kind == StepKind::Build).is_some_and(|x| x.detail.as_deref() == Some(TAKEN_BACK)) {
+        let past = self.store.attempts_of(t.id).await?;
+        // The work itself is as it was reviewed; only other finished work was joined in, and that passed the checks.
+        let written = past.iter().rev().find(|x| x.kind == StepKind::Build && x.model.is_some()).map_or(0, |x| x.id);
+        if past.iter().any(|x| x.kind == StepKind::Review && x.outcome == Some(Outcome::Ok) && x.id > written && x.id > t.tried_since) {
+            return Ok(Done::ok());
+        }
+        if past.iter().rev().find(|x| x.kind == StepKind::Build).is_some_and(|x| x.detail.as_deref() == Some(TAKEN_BACK)) {
             // A plain undo was already seen by the checks, and nothing new was written.
             return Ok(Done::ok());
         }
@@ -598,15 +615,17 @@ impl Engine {
     }
 
     async fn merge(&self, a: &Attempt, t: &Ticket, p: &Product) -> Result<Done> {
+        // Tickets of one product take turns here, however many are built side by side.
+        let _turn = self.turn(p.id).await;
         let repo = self.repo(&p.slug);
         let (_, work) = self.work(p, t);
         self.take_in(p).await?;
         let head = t.branch_commit.clone().context("nothing was built")?;
         let main = must(&repo, &["rev-parse", "main"]).await?;
         if !git::is_ancestor(&repo, &main, &head).await? {
-            // The person changed the product meanwhile. Their work is joined in, then checked again.
-            return match git::merge(&repo, &head, &main, "Join in the changes made by hand").await? {
-                Merged::Conflict(files) => Ok(Done::work("conflict", format!("Main changed the same places: {files}. Run `git merge origin/main`, keep what both sides meant, and commit."))),
+            // Another ticket, or the person, changed the product meanwhile. That is joined in, then checked again.
+            return match git::merge(&repo, &head, &main, "Join in the newest version").await? {
+                Merged::Conflict(files) => Ok(Done { outcome: Outcome::Conflict, end: End { detail: Some(files), ..End::default() } }),
                 Merged::Commit(joined) => {
                     must(&repo, &["update-ref", &format!("refs/heads/t/{}", t.key), &joined]).await?;
                     if work.exists() {
@@ -615,7 +634,7 @@ impl Engine {
                         must(&work, &["reset", "-q", "--hard", &joined]).await?;
                     }
                     self.store.branch(t.id, &joined).await?;
-                    self.store.finish(a.id, Outcome::Stopped, &End { detail: Some("Joined in your own changes; checking again.".into()), ..End::default() }).await?;
+                    self.store.finish(a.id, Outcome::Stopped, &End { detail: Some("Joined in the newest version; checking again.".into()), ..End::default() }).await?;
                     self.store.joined(p.id, t.id, &joined).await?;
                     Ok(Done::ok())
                 }

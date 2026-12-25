@@ -59,6 +59,7 @@ export const OUTCOME: Words<Outcome> = {
   usage: "It stopped because the Claude allowance ran low.",
   sign_in: "It stopped because Claude was signed out.",
   question: "It stopped to ask you something.",
+  conflict: "Another ticket changed the same places first, so the two are being joined.",
   stopped: "It was stopped.",
 };
 

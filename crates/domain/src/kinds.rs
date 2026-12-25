@@ -48,7 +48,7 @@ kind!(
     /// How an attempt ended. Only `Work` counts against a ticket.
     Outcome {
         Ok = "ok", Work = "work", Environment = "environment", Usage = "usage",
-        SignIn = "sign_in", Question = "question", Stopped = "stopped",
+        SignIn = "sign_in", Question = "question", Conflict = "conflict", Stopped = "stopped",
     }
 );
 kind!(Model { Fable = "claude-fable-5-2", Opus = "claude-opus-5-6", Sonnet = "claude-sonnet-5-6", Haiku = "claude-haiku-5-5" });

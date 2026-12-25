@@ -96,14 +96,12 @@ pub fn waiting(t: i64, all: &HashMap<i64, Candidate>, edges: &Edges) -> Wait {
     answer
 }
 
-/// Tickets to start now: at most one a product, at most `free` in all.
-pub fn choose(all: &HashMap<i64, Candidate>, edges: &Edges, busy: &HashSet<i64>, free: usize) -> Vec<i64> {
+/// Tickets to start now, side by side: every one that waits for nothing, up to `free`.
+pub fn choose(all: &HashMap<i64, Candidate>, edges: &Edges, free: usize) -> Vec<i64> {
     let unblocks = |id: i64| edges.iter().filter(|(_, d)| *d == id).count();
-    let mut ready: Vec<&Candidate> =
-        all.values().filter(|c| c.status == Status::Todo && c.assignee == Assignee::Claude && c.buildable && !busy.contains(&c.product) && waiting(c.id, all, edges) == Wait::Ready).collect();
+    let mut ready: Vec<&Candidate> = all.values().filter(|c| c.status == Status::Todo && c.assignee == Assignee::Claude && c.buildable && waiting(c.id, all, edges) == Wait::Ready).collect();
     ready.sort_by(|a, b| a.priority.cmp(&b.priority).then(unblocks(b.id).cmp(&unblocks(a.id))).then(a.rank.total_cmp(&b.rank)).then(a.id.cmp(&b.id)));
-    let mut taken = HashSet::new();
-    ready.into_iter().filter(|c| taken.insert(c.product)).take(free).map(|c| c.id).collect()
+    ready.into_iter().take(free).map(|c| c.id).collect()
 }
 
 #[cfg(test)]
@@ -127,7 +125,7 @@ mod tests {
     #[test]
     fn urgent_goes_first_then_what_unblocks_most() {
         let all = HashMap::from([(1, ticket(1, 1, Priority::Low)), (2, ticket(2, 1, Priority::High)), (3, ticket(3, 1, Priority::High)), (4, ticket(4, 1, Priority::Low))]);
-        assert_eq!(choose(&all, &[(4, 3)], &HashSet::new(), 3), vec![3]);
+        assert_eq!(choose(&all, &[(4, 3)], 1), vec![3]);
     }
 
     proptest! {
@@ -147,13 +145,15 @@ mod tests {
             }
         }
 
+        /// Independent tickets go side by side, and one that waits never starts before its turn.
         #[test]
-        fn never_two_tickets_of_one_product(n in 1usize..12, free in 0usize..5) {
+        fn everything_that_can_start_does(n in 1usize..12, free in 0usize..15, links in prop::collection::vec((0i64..12, 0i64..12), 0..10)) {
             let all: HashMap<i64, Candidate> = (0..n as i64).map(|i| (i, ticket(i, i % 3, Priority::Medium))).collect();
-            let got = choose(&all, &[], &HashSet::from([0]), free);
-            let products: HashSet<i64> = got.iter().map(|i| all[i].product).collect();
-            prop_assert_eq!(products.len(), got.len());
-            prop_assert!(got.len() <= free && !products.contains(&0));
+            let edges: Vec<(i64, i64)> = links.into_iter().filter(|(a, b)| a > b && *a < n as i64).collect();
+            let can = all.keys().filter(|i| !edges.iter().any(|(a, _)| a == *i)).count();
+            let got = choose(&all, &edges, free);
+            prop_assert_eq!(got.len(), can.min(free));
+            prop_assert!(got.iter().all(|i| !edges.iter().any(|(a, _)| a == i)));
         }
     }
 }

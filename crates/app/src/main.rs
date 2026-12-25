@@ -23,7 +23,6 @@ fn config() -> Result<Config> {
         step_image: var("MANDALIA_STEP_IMAGE", "mandalia/step"),
         template: PathBuf::from(var("MANDALIA_TEMPLATE", "/opt/mandalia/template")),
         scripted: var("MANDALIA_SCRIPTED", "") == "1",
-        claude_at_once: var("MANDALIA_CLAUDE_AT_ONCE", "2").parse().context("MANDALIA_CLAUDE_AT_ONCE is not a number")?,
         port: var("MANDALIA_PORT", "7700").parse().context("MANDALIA_PORT is not a number")?,
     })
 }

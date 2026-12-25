@@ -51,7 +51,7 @@ pub fn next(past: &[Past], start: usize) -> Next {
     let settled: Vec<&Past> = past
         .iter()
         .filter(|p| match p.outcome {
-            Outcome::Ok | Outcome::Work => true,
+            Outcome::Ok | Outcome::Work | Outcome::Conflict => true,
             Outcome::Environment | Outcome::Usage | Outcome::SignIn | Outcome::Question | Outcome::Stopped => false,
         })
         .collect();
@@ -60,6 +60,10 @@ pub fn next(past: &[Past], start: usize) -> Next {
     // after every failure would go round for ever.
     let diagnose = (DIAGNOSE..RUNGS).contains(&at) && start <= DIAGNOSE && !settled.iter().any(|p| p.kind == StepKind::Diagnose);
     let Some(last) = settled.last() else { return if diagnose { Next::Diagnose } else { build(at, at >= 2) } };
+    // Two tickets changed the same lines. That is nobody's failure, so the rung stays.
+    if last.outcome == Outcome::Conflict {
+        return build(at, false);
+    }
     if last.outcome == Outcome::Ok {
         return match last.kind {
             StepKind::Build => Next::Check,
@@ -131,6 +135,12 @@ mod tests {
     #[test]
     fn trouble_that_is_not_the_works_fault_never_raises_the_model() {
         let past = vec![p(StepKind::Build, Outcome::Environment, "x"); 9];
+        assert_eq!(next(&past, 0), Next::Build { model: Model::Sonnet, fresh: false });
+    }
+
+    #[test]
+    fn a_clash_with_another_ticket_is_not_a_failure() {
+        let past = vec![p(StepKind::Merge, Outcome::Conflict, ""); 9];
         assert_eq!(next(&past, 0), Next::Build { model: Model::Sonnet, fresh: false });
     }
 

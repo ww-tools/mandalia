@@ -7,7 +7,11 @@ export type Settings = { person_name: string, colors: string, light: string, typ
 /**
  * Percent of each usage window kept free for the person.
  */
-reserve_percent: number, products_at_once: number, paused: boolean, setup_done: boolean, terms_accepted_at: string | null, 
+reserve_percent: number, 
+/**
+ * Tickets built side by side. 0 lets mandalia choose what this computer can carry.
+ */
+tickets_at_once: number, paused: boolean, setup_done: boolean, terms_accepted_at: string | null, 
 /**
  * Set when the person chooses to use the reserve; it ends at this time.
  */

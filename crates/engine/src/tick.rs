@@ -97,8 +97,8 @@ impl Engine {
         }
         let running = self.store.running().await?;
         let mut claude = running.iter().filter(|a| a.kind.uses_claude()).count();
-        let mut busy: HashSet<i64> = running.iter().filter(|a| a.ticket_id.is_some()).map(|a| a.product_id).collect();
-        let may = |claude: usize| closed.is_none() && claude < self.config.claude_at_once;
+        let room = if s.tickets_at_once > 0 { s.tickets_at_once as usize } else { self.room() };
+        let may = |claude: usize| closed.is_none() && claude < room;
         let mut started = 0;
 
         for c in self.store.products().await? {
@@ -111,9 +111,10 @@ impl Engine {
         }
 
         let (all, edges) = self.store.board().await?;
-        let under_way: Vec<i64> = all.values().filter(|t| t.under_way() && t.buildable).map(|t| t.id).collect();
+        // What was begun goes on before anything new starts, oldest first.
+        let mut under_way: Vec<i64> = all.values().filter(|t| t.under_way() && t.buildable).map(|t| t.id).collect();
+        under_way.sort_unstable();
         for id in under_way {
-            busy.insert(all[&id].product);
             if running.iter().any(|a| a.ticket_id == Some(id)) {
                 continue;
             }
@@ -121,13 +122,9 @@ impl Engine {
                 started += 1;
             }
         }
-        // Tickets on hold keep their product busy too, so that work stays one at a time.
-        busy.extend(all.values().filter(|t| t.under_way()).map(|t| t.product));
-
-        let free = (s.products_at_once as usize).saturating_sub(busy.len());
-        let ready = choose(&all, &edges, &busy, free);
-        // Counted without `busy`, so that a wrong idea of what is busy is noticed too.
-        let some_ready = running.is_empty() && !all.values().any(|t| t.under_way()) && !choose(&all, &edges, &HashSet::new(), 1).is_empty();
+        let begun = all.values().filter(|t| t.under_way()).count();
+        let ready = choose(&all, &edges, room.saturating_sub(begun));
+        let some_ready = begun == 0 && !ready.is_empty();
         for id in ready {
             if !may(claude) {
                 break;

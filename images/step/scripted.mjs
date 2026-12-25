@@ -1,5 +1,5 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
-// FAIL-CHECK, FAIL-REVIEW-ONCE, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER.
+// FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER.
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -52,6 +52,21 @@ if (kind === "build") {
     give({ outcome: "done", nonsense: true });
     end();
   }
+  if (has("SLOW")) await new Promise((r) => setTimeout(r, 6000));
+  const git = (c) => execSync(`git -c user.name=t -c user.email=t@t ${c}`, { cwd: "/workspace", encoding: "utf8" });
+  if (has("another ticket changed the same places first")) {
+    const shared = "/workspace/src/shared.ts";
+    const both = readFileSync(shared, "utf8") + git("show origin/main:src/shared.ts");
+    try {
+      git("merge origin/main");
+    } catch {}
+    writeFileSync(shared, both);
+    git("add -A");
+    git("commit -qm joined");
+    give({ outcome: "done", summary: "s", plain_summary: "Joined.", question: null, discovered: [] });
+    end();
+  }
+  if (has("CLASH")) writeFileSync("/workspace/src/shared.ts", `export const from_${key.replace("-", "_")} = 1;\n`);
   const tried = has("The last try did not pass");
   const bad = (has("FAIL-CHECK-ONCE") && !tried) || has("NEVER");
   mkdirSync("/workspace/src/words", { recursive: true });

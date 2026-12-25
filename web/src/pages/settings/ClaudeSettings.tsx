@@ -45,16 +45,16 @@ export function ClaudeSettings({ state }: { state: State }) {
         </div>
         {settings.use_reserve_until !== null && <p>You let mandalia use this part too until {until(settings.use_reserve_until)}.</p>}
       </Section>
-      <Section name="Products built at once">
+      <Section name="Tickets built at once">
         <div className="narrow">
           <SelectBox
-            label="Products built at once"
+            label="Tickets built at once"
             quiet={false}
-            value={settings.products_at_once}
-            onPick={(v) => void saveSettings({ products_at_once: Number(v) })}>
-            {[1, 2, 3, 4].map((n) => (
+            value={settings.tickets_at_once}
+            onPick={(v) => void saveSettings({ tickets_at_once: Number(v) })}>
+            {[0, 1, 2, 3, 4, 6, 8, 12].map((n) => (
               <option key={n} value={n}>
-                {count(n, "product")}
+                {n === 0 ? "As many as this computer can carry" : count(n, "ticket")}
               </option>
             ))}
           </SelectBox>

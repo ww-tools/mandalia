@@ -3,4 +3,4 @@
 /**
  * How an attempt ended. Only `Work` counts against a ticket.
  */
-export type Outcome = "ok" | "work" | "environment" | "usage" | "sign_in" | "question" | "stopped";
+export type Outcome = "ok" | "work" | "environment" | "usage" | "sign_in" | "question" | "conflict" | "stopped";

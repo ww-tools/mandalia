@@ -40,9 +40,9 @@ pub fn command(model: Model, effort: &str) -> Vec<String> {
             "--setting-sources",
             "user",
             "--strict-mcp-config",
-            // Only work on files. Nothing that reaches into the person's account, such as making cloud tasks.
+            // Only work on files, and helpers for it. Nothing that reaches into the person's account, such as making cloud tasks.
             "--tools",
-            "Bash,Read,Write,Edit,Glob,Grep",
+            "Bash,Read,Write,Edit,Glob,Grep,Task",
             "--no-session-persistence",
         ]
         .map(String::from),

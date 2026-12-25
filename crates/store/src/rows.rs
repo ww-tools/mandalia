@@ -380,7 +380,8 @@ pub struct Settings {
     pub still: bool,
     /// Percent of each usage window kept free for the person.
     pub reserve_percent: i32,
-    pub products_at_once: i32,
+    /// Tickets built side by side. 0 lets mandalia choose what this computer can carry.
+    pub tickets_at_once: i32,
     pub paused: bool,
     pub setup_done: bool,
     pub terms_accepted_at: Option<Time>,
@@ -398,7 +399,7 @@ impl Default for Settings {
             text_size: "regular".into(),
             still: false,
             reserve_percent: 20,
-            products_at_once: 2,
+            tickets_at_once: 0,
             paused: false,
             setup_done: false,
             terms_accepted_at: None,
@@ -417,8 +418,8 @@ impl Settings {
         if !(0..=80).contains(&self.reserve_percent) {
             return Err("The part kept free must be from 0 to 80 percent.".into());
         }
-        if !(1..=4).contains(&self.products_at_once) {
-            return Err("From 1 to 4 products can be built at once.".into());
+        if !(0..=12).contains(&self.tickets_at_once) {
+            return Err("At most 12 tickets can be built at once.".into());
         }
         if self.person_name.chars().count() > 40 {
             return Err("The name can have at most 40 characters.".into());

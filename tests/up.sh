@@ -17,7 +17,7 @@ docker run -d --name "$name-engine" $l --network "$name-core" -p "127.0.0.1:$por
   -v mandalia-build-target:/target:ro -v "$root/web/dist:/opt/mandalia/web:ro" -v "$root/template:/opt/mandalia/template:ro" \
   -v "$name-data:/data" -v "$name-products:/products" -v /var/run/docker.sock:/var/run/docker.sock \
   -e DATABASE_URL="postgres://postgres:test@$name-db/mandalia" -e MANDALIA_NAME="$name" -e MANDALIA_PORT="$port" \
-  -e MANDALIA_SCRIPTED="${scripted:+1}" -e MANDALIA_CLAUDE_OF="${scripted:-mandalia}" -e MANDALIA_CLAUDE_AT_ONCE=2 \
+  -e MANDALIA_SCRIPTED="${scripted:+1}" -e MANDALIA_CLAUDE_OF="${scripted:-mandalia}" \
   --entrypoint /target/debug/mandalia mandalia/engine-base serve >/dev/null
 for i in $(seq 40); do docker exec "$name-engine" /target/debug/mandalia status >/dev/null 2>&1 && exit 0; sleep 0.5; done
 docker logs "$name-engine" | tail -20; exit 1

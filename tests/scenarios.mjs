@@ -82,6 +82,21 @@ const all = {
     if (!/nonsense/.test(t.attempts[0].detail)) throw new Error(t.attempts[0].detail);
     same(t.attempts[1].model, "claude-sonnet-5-6", "it does not raise the model");
   },
+  async "independent tickets are built at the same time"() {
+    const keys = [];
+    for (const n of [1, 2, 3]) keys.push(await add(`Side ${n}`, "SLOW"));
+    await until("three at once", async () => (await Promise.all(keys.map(ticket))).every((t) => t.ticket.working_on === "build"), 20);
+    for (const k of keys) same((await settled(k)).attempts.filter((a) => a.outcome === "work").length, 0, `${k} failures`);
+  },
+  async "two tickets that change the same place both land"() {
+    const keys = [await add("Clash 1", "SLOW CLASH"), await add("Clash 2", "SLOW CLASH")];
+    const done = [];
+    for (const k of keys) done.push(await settled(k));
+    const outcomes = done.flatMap((t) => t.attempts.map((a) => a.outcome));
+    same([outcomes.filter((o) => o === "conflict").length, outcomes.filter((o) => o === "work").length], [1, 0], "clashes and failures");
+    const file = sh(`docker exec ${name}-engine git -C /data/repos/${(await ready()).slug}.git show main:src/shared.ts`);
+    for (const k of keys) if (!file.includes(k.replace("-", "_"))) throw new Error(`${k} was lost: ${file}`);
+  },
   async "a question stops one ticket and its answer starts it again"() {
     const key = await add("Asks", "ASK");
     const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.ticket_key === key));

@@ -50,6 +50,13 @@ impl Docker {
         self.call(&["version", "--format", "{{.Server.Version}}"], Duration::from_secs(10)).await.is_ok_and(|o| o.ok)
     }
 
+    /// Processors and memory that containers may use.
+    pub async fn size(&self) -> Option<(u64, u64)> {
+        let o = self.call(&["info", "--format", "{{.NCPU}} {{.MemTotal}}"], SHORT).await.ok()?;
+        let (c, m) = o.stdout.trim().split_once(' ')?;
+        Some((c.parse().ok()?, m.parse().ok()?))
+    }
+
     pub fn args(&self, s: &Spec) -> Vec<String> {
         let mut a: Vec<String> = [
             "run",

@@ -450,7 +450,7 @@ export function newWorld(): World {
         text_size: "regular",
         still: false,
         reserve_percent: 20,
-        products_at_once: 2,
+        tickets_at_once: 0,
         paused: false,
         setup_done: true,
         terms_accepted_at: daysAgo(21),

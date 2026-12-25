@@ -8,6 +8,7 @@
 | Health check before merging | in the merge step | the last check | Same moment, one place. |
 | Docker library | a Rust client | the `docker` program | Less code, and its errors are ones people can look up. |
 | Crate `core` | `core` | `domain` | `core` is a name of the Rust language. |
+| Tickets at once | 1 in a product, 2 products | every ticket that waits for nothing, up to what the computer carries (1 to 8) | Asked for by the owner on 25 December 2026. Merging still takes turns; a ticket whose lines were changed meanwhile joins the two without it counting as a failure. |
 | Sprints | milestones or sprints | milestones | One idea for the same thing. |
 
 ## Not built yet
