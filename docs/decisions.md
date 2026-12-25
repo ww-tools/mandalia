@@ -18,5 +18,5 @@
 | A new test must fail on main | A named test must exist and pass; that it fails without the change is not checked. |
 | A check that also fails on main is main's fault | Main only moves after passing, so this can come only from changes made by hand. |
 | A finding seen twice files a ticket for a check | |
-| Publishing websites and artifacts | The button says so. |
+| Publishing Claude artifacts | The button says so. Websites go to Cloudflare Pages. |
 | One-click update | Needs a public place for releases. |

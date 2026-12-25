@@ -491,6 +491,7 @@ export function newWorld(): World {
         { name: "seven_day", used: 0.71, resets_at: new Date(Date.now() + 3 * DAY).toISOString(), read_at: ago(1) },
       ],
       claude: { signed_in: true, checked: true, ends_at: new Date(Date.now() + 200 * DAY).toISOString() },
+      publishing: null,
       paused_until: null,
       usual: { plan: 4, build: 11, check: 2, review: 5 },
     },

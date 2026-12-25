@@ -7,7 +7,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 
 | Call | Body | Returns |
 | --- | --- | --- |
-| `GET /state` | | `State`: `{ version, settings: Settings, products: ProductCard[], questions: Question[], problems: Problem[], usage: Usage[], claude: { signed_in, checked, ends_at }, paused_until, usual: { plan, build, check, review } }` (`usual` in minutes or null) |
+| `GET /state` | | `State`: `{ version, settings: Settings, products: ProductCard[], questions: Question[], problems: Problem[], usage: Usage[], claude: { signed_in, checked, ends_at }, publishing, paused_until, usual: { plan, build, check, review } }` (`usual` in minutes or null; `publishing` is null or `{ product, state: "preparing" \| "sign_in" \| "publishing" \| "done" \| "failed", since, link, code, message }`, where `message` is the address when done) |
 | `GET /stream` | | server-sent events. Every message is `{ "topic": "state" \| "tickets" \| "plan" \| "attempt", "product": number \| null, "id": number \| null }`. Fetch again what it names |
 | `POST /products` | `{ idea }` | `Product` |
 | `GET /products/{key}` | | `{ product: Product, plans: PlanRow[], milestones: MilestoneRow[], components: Named[], releases: Named[], schedules: Schedule[], events: Event[], address }` |
@@ -51,6 +51,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `POST /claude/sign-in/code` | `{ code }` | `{}`. Passed to Claude Code, never kept |
 | `POST /backup` | | `{ file }` |
 | `GET /backups` | | `{ file, size, at }[]` |
+| `DELETE /publishing` | | `{}`. Puts away the line about a finished or failed publishing |
 | `GET /update` | | `{ current, latest, notes }`, asks the release address only when called |
 
 A running product is at `http://<slug>.localhost:7700` (`address` above).

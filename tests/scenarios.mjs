@@ -133,6 +133,7 @@ const all = {
     await until("the relay beside it", async () => joined());
     sh(`docker network disconnect ${net} ${name}-relay && docker restart -t 1 ${name}-engine`);
     await until("the relay beside it again", async () => joined(), 30);
+    await until("the engine to answer", () => get("/state"), 30);
     await post(`/tickets/${key}/move`, { status: "done" });
   },
   async "the engine is killed in the middle and the work still finishes once"() {
@@ -211,6 +212,26 @@ const all = {
     await settled(await add("After the timer", "Plain"));
     const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at), 80);
     same(ran.last_ok, true, ran.last_output);
+  },
+  async "a website is published only after a yes, and through the person's own sign-in"() {
+    const p = await product("WEBSITE for a bakery");
+    await until("a finished website", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
+    const own = await ready();
+    same((await post(`/products/${own.key}/publish`).catch((e) => e)).code, "not_public", "an app");
+    await post(`/products/${p.key}/publish`);
+    const s = await get("/state");
+    const q = s.questions.find((q) => q.kind === "publish");
+    same(s.publishing, null, "nothing happens before the yes");
+    await post(`/questions/${q.id}/answer`, { option: 0 });
+    const asked = await until("the sign-in", async () => (await get("/state")).publishing?.code && (await get("/state")).publishing);
+    same([asked.link, asked.code], ["https://dash.cloudflare.com/oauth2/device/verify", "niaL9h9k"], "sign-in");
+    const done = await until("it to be published", async () => (await get("/state")).publishing.state === "done" && (await get("/state")).publishing);
+    same(done.message, "https://test-site.pages.dev", "address");
+    await call("PATCH", `/products/${p.key}`, { publish_auto: true });
+    await call("DELETE", "/publishing");
+    const key = (await post("/tickets", { product: p.key, title: "More", body: "Plain", status: "todo", priority: "highest" })).key;
+    await settled(key);
+    await until("the change to be published by itself", async () => (await get("/state")).publishing?.state === "done");
   },
   async "a backup can be restored"() {
     const { file } = await post("/backup");

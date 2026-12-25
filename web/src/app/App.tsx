@@ -19,6 +19,7 @@ import { knownHere, useLook } from "../theme/look.ts";
 import { Skeleton } from "../ui/Waiting.tsx";
 import { Banner } from "./Banner.tsx";
 import { NoticeLine } from "./NoticeLine.tsx";
+import { PublishLine } from "./PublishLine.tsx";
 import { StatusLine } from "./StatusLine.tsx";
 import { TopBar } from "./TopBar.tsx";
 import "./app.css";
@@ -84,6 +85,7 @@ export function App() {
     <div className="app">
       <TopBar address={address} waiting={state.questions.length} />
       <Banner state={state} />
+      <PublishLine now={state.publishing} />
       <Page state={state} address={address} />
       <NoticeLine />
       <StatusLine state={state} />

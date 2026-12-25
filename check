@@ -36,7 +36,7 @@ if [ -z "$fast" ] && [ ! -e "$tmp/failed" ]; then
   wait
   stage scenarios-1 scenarios mcheck1 7721 "an idea" "failed check" "failed review" "wrong answer" "a question stops" "stopping one" "after an update" "cannot wait" "dropping a ticket" "old version" &
   stage scenarios-2 scenarios mcheck2 7722 "killed" "never passes" "at the same time" "same place" &
-  stage scenarios-3 scenarios mcheck3 7723 "usage limit" "taken back" "by hand" "backup" "timed job" &
+  stage scenarios-3 scenarios mcheck3 7723 "usage limit" "taken back" "by hand" "backup" "timed job" "website" &
   stage browser web --ipc=host mcr.microsoft.com/playwright:v1.66.1-noble npx playwright test &
   wait
 fi

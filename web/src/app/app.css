@@ -120,6 +120,24 @@
   background: var(--ink);
 }
 
+.publish-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  margin: var(--s3) var(--edge) 0;
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--rule);
+}
+.publish-line .working {
+  flex: 1;
+}
+.publish-code {
+  user-select: all;
+  font-size: 1.25rem;
+}
+
 .alone {
   display: grid;
   gap: var(--s3);

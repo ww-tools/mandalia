@@ -56,6 +56,7 @@ pub struct Engine {
     pub docker: Docker,
     pub notes: broadcast::Sender<Note>,
     pub sign_in: sign_in::SignIn,
+    pub publisher: publish::Publisher,
     pub(crate) wake: Notify,
     /// Attempts this process is looking after.
     pub(crate) live: Mutex<HashSet<i64>>,
@@ -77,6 +78,7 @@ impl Engine {
             docker,
             notes: broadcast::channel(256).0,
             sign_in: sign_in::SignIn::default(),
+            publisher: publish::Publisher::default(),
             wake: Notify::new(),
             live: Mutex::default(),
             turns: Mutex::default(),

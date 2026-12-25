@@ -275,6 +275,11 @@ impl Engine {
                 s.use_reserve_until = q.default_at;
                 self.store.save_settings(&s).await?;
             }
+            (QuestionKind::Publish, _, 0) => {
+                if let Some(p) = q.product_id {
+                    self.start_publishing(&self.store.product_by_id(p).await?);
+                }
+            }
             (QuestionKind::Usage | QuestionKind::Publish | QuestionKind::Choice | QuestionKind::Stuck | QuestionKind::Dependency, _, _) => {}
         }
         self.tell("state", q.product_id, q.ticket_id);

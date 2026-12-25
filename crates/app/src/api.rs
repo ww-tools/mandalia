@@ -96,6 +96,7 @@ pub fn routes() -> Router<App> {
         .route("/views/{id}", delete(drop_view))
         .route("/rules", get(rules).post(save_rule))
         .route("/rules/{id}", delete(drop_rule))
+        .route("/publishing", delete(dismiss_publishing))
         .route("/settings", patch(edit_settings))
         .route("/pause", post(pause))
         .route("/resume", post(resume))
@@ -117,6 +118,7 @@ async fn state(State(a): S) -> Out {
         "problems": s.problems().await?,
         "usage": s.usage().await?,
         "claude": e.sign_in.status(),
+        "publishing": e.publisher.now(),
         "paused_until": e.held_until().await?,
         "usual": {
             "plan": s.usual_minutes(StepKind::Plan).await?,
@@ -489,6 +491,11 @@ struct Range {
 async fn report(State(a): S, Path(key): Path<String>, Query(r): Query<Range>) -> Out {
     let p: Product = a.engine.store.product(&key).await?;
     out(a.engine.store.burndown(p.id, r.milestone, r.days.unwrap_or(30).clamp(1, 365)).await?)
+}
+async fn dismiss_publishing(State(a): S) -> Out {
+    a.engine.publisher.dismiss();
+    a.engine.tell("state", None, None);
+    nothing()
 }
 async fn views(State(a): S) -> Out {
     out(a.engine.store.views().await?)

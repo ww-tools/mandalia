@@ -26,6 +26,17 @@ export interface Usual {
   review: number | null;
 }
 
+export interface Publishing {
+  product: string;
+  state: "preparing" | "sign_in" | "publishing" | "done" | "failed";
+  since: string;
+  /** Cloudflare's page and the code to enter there, while signing in. */
+  link: string | null;
+  code: string | null;
+  /** The public address when done, or what went wrong. */
+  message: string | null;
+}
+
 export interface State {
   version: string;
   settings: Settings;
@@ -35,6 +46,7 @@ export interface State {
   usage: Usage[];
   /** `checked` is false until Claude has been asked once, so `signed_in` means nothing before that. */
   claude: { signed_in: boolean; checked: boolean; ends_at: string | null };
+  publishing: Publishing | null;
   paused_until: string | null;
   usual: Usual;
 }

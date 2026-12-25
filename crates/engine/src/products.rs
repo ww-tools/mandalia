@@ -119,6 +119,9 @@ impl Engine {
                 let m = self.manifest(p, &commit).await?;
                 let timers: Vec<_> = m.schedules.into_iter().map(|t| (t.name, t.cron, t.timezone, t.command)).collect();
                 self.store.sync_schedules(p.id, &timers).await?;
+                if p.publish_auto && p.public_url.is_some() {
+                    self.start_publishing(&self.store.product_by_id(p.id).await?);
+                }
                 self.tell("state", Some(p.id), None);
                 Ok(Done::ok())
             }
@@ -131,7 +134,7 @@ impl Engine {
         }
     }
 
-    async fn manifest(&self, p: &Product, commit: &str) -> Result<manifest::Manifest> {
+    pub(crate) async fn manifest(&self, p: &Product, commit: &str) -> Result<manifest::Manifest> {
         manifest::read(&must(&self.repo(&p.slug), &["show", &format!("{commit}:mandalia.json")]).await?)
     }
 

@@ -150,8 +150,11 @@ impl Store {
         Ok(())
     }
 
-    pub async fn publish_state(&self, product: i64, url: &str, auto: bool) -> Result<()> {
-        sqlx::query("update products set public_url = $2, publish_auto = $3, updated_at = now() where id = $1").bind(product).bind(url).bind(auto).execute(&self.pool).await?;
+    pub async fn publish_state(&self, product: i64, url: &str) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("update products set public_url = $2, updated_at = now() where id = $1").bind(product).bind(url).execute(&mut *tx).await?;
+        event(&mut tx, Some(product), None, "mandalia", "product.published", json!({ "address": url })).await?;
+        tx.commit().await?;
         Ok(())
     }
 

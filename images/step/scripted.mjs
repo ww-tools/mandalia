@@ -33,7 +33,7 @@ if (kind === "plan") {
   const wish = readFileSync("/in/request.md", "utf8");
   give({
     outcome: "plan",
-    plan: { name: "Test product", key: "TST", kind: "app", purpose: wish.slice(0, 200), audience: "Testers", features: ["One"], left_out: [], screens: [{ id: "home", name: "Home", shows: "Words" }], saves: "Nothing", internet: false, milestones: [{ name: "First", try_it: "Open it" }], assumptions: [] },
+    plan: { name: "Test product", key: "TST", kind: wish.includes("WEBSITE") ? "website" : "app", purpose: wish.slice(0, 200), audience: "Testers", features: ["One"], left_out: [], screens: [{ id: "home", name: "Home", shows: "Words" }], saves: "Nothing", internet: false, milestones: [{ name: "First", try_it: "Open it" }], assumptions: [] },
   });
   end();
 }
