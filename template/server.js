@@ -18,7 +18,13 @@ const types = {
 };
 
 createServer((req, res) => {
-  const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname));
+  let path;
+  try {
+    path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname));
+  } catch {
+    res.statusCode = 400;
+    return res.end();
+  }
   if (path === "/healthz") return res.end("ok");
   let file = join(pages, path);
   if (!file.startsWith(pages) || !statSync(file, { throwIfNoEntry: false })?.isFile()) file = join(pages, "index.html");
