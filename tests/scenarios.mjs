@@ -125,6 +125,16 @@ const all = {
     same((await ticket(key)).ticket.resolution, "dropped", "resolution");
     if (!sh(`docker ps -q --filter name=${name}-app-`)) throw new Error("the product was stopped too");
   },
+  async "a running step can still reach Claude after an update"() {
+    const key = await add("Updated meanwhile", "HANG");
+    const a = await until("it to run", async () => (await ticket(key)).attempts.find((a) => a.state === "running"));
+    const net = `${name}-step-${a.id}`;
+    const joined = () => sh(`docker network inspect ${net}`).includes(`${name}-relay`);
+    await until("the relay beside it", async () => joined());
+    sh(`docker network disconnect ${net} ${name}-relay && docker restart -t 1 ${name}-engine`);
+    await until("the relay beside it again", async () => joined(), 30);
+    await post(`/tickets/${key}/move`, { status: "done" });
+  },
   async "the engine is killed in the middle and the work still finishes once"() {
     const key = await add("Survives", "Plain");
     for (const step of ["build", "check", "review", "merge", "release"]) {

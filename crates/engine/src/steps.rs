@@ -236,7 +236,10 @@ impl Engine {
     pub(crate) async fn ask_claude<A: Answer>(&self, a: &Attempt, adopted: bool, work: &str, read_only: bool, n: usize) -> Result<Said<A>> {
         let model = a.model.context("a Claude step without a model")?;
         let name = self.step_name(a.id);
-        if !(adopted && self.docker.exists(&name).await?) {
+        if adopted && self.docker.exists(&name).await? {
+            // An update replaces the relay, and the new one is not yet on this step's network.
+            self.docker.network(&name, true, &[(&format!("{}-relay", self.config.name), "relay")]).await?;
+        } else {
             self.docker.remove(&name).await;
             let command = if self.config.scripted { vec!["node".into(), "/opt/mandalia/scripted.mjs".into(), a.kind.to_string()] } else { claude::command(model, claude::effort(a.kind)) };
             let mut s = self.step_spec(a, work, read_only, command);

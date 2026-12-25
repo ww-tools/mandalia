@@ -139,7 +139,7 @@ impl Reader {
             Ending::SignIn
         } else if has(&["model_not_found", "not have access to", "issue with the selected model", "404"]) {
             Ending::NoModel
-        } else if has(&["overloaded", "api error: 5", "internal server", "econn", "timed out", "connection"]) {
+        } else if has(&["overloaded", "api error: 5", "internal server", "econn", "timed out", "connection", "eai_again", "can't reach", "internet"]) {
             Ending::Trouble(text)
         } else {
             Ending::GaveUp(if text.is_empty() { v["subtype"].as_str().unwrap_or("stopped").to_owned() } else { text })
@@ -202,6 +202,13 @@ mod tests {
     #[test]
     fn an_expired_sign_in_is_told_apart() {
         assert_eq!(end(&[r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}"#]), Some(Ending::SignIn));
+    }
+
+    /// Seen when an update cut a running step off; it was held against the ticket.
+    #[test]
+    fn a_lost_network_is_not_failed_work() {
+        let line = r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)"}"#;
+        assert!(matches!(end(&[line]), Some(Ending::Trouble(_))));
     }
 
     #[test]
