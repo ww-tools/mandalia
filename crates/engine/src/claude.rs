@@ -13,9 +13,22 @@ pub fn effort(kind: StepKind) -> &'static str {
 
 /// The container is the boundary, so nothing asks for permission. Never `--bare`: it ignores the sign-in.
 pub fn command(model: Model, effort: &str) -> Vec<String> {
-    let mut c: Vec<String> = ["/opt/claude/bin/claude", "-p", "Read /in/brief.md and do what it says.", "--output-format", "stream-json", "--verbose", "--model", model.as_str(), "--effort", effort]
-        .map(String::from)
-        .to_vec();
+    let mut c: Vec<String> = [
+        "/opt/claude/bin/claude",
+        "-p",
+        "Read /in/brief.md and do what it says.",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        // A long answer is otherwise silent until it is whole, and silence is taken for a hang.
+        "--include-partial-messages",
+        "--model",
+        model.as_str(),
+        "--effort",
+        effort,
+    ]
+    .map(String::from)
+    .to_vec();
     c.extend(
         [
             "--max-turns",

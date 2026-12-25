@@ -3,7 +3,8 @@
 Someone who may not be technical wants: /in/request.md
 Answers so far, if any: /in/answers.md. Changes they asked for in your last plan, if any: /in/notes.md and /in/plan.json.
 {{existing}}
-Work out what they really need. If something would change what gets built and only they can decide it, ask. Ask what a customer would be asked, never about technology. If you can make a sensible choice, make it and list it under assumptions. After {{rounds}} rounds of questions no more are possible; {{asked}} have been used.
+{{interview}}
+Ask what a customer would be asked, never about technology: who it is for, how they will use it, what matters most, what may be left out, how it should feel. Give each question answers they can click. If something open would not change what gets built, choose sensibly and list it under assumptions. After {{rounds}} rounds no more questions are possible; {{asked}} have been used.
 
 When you know enough, write the plan. Version one should be small, useful and finished: put nice extras in `left_out`. The first milestone is something they can already use.
 

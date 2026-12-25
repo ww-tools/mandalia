@@ -165,7 +165,7 @@ Copy-Item (Join-Path $here 'open.ps1') $bin -Force
   "if /i `"%~1`"==`"uninstall`" (powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0..\uninstall.ps1`" -Name $Name & exit /b)",
   "docker exec $Name-engine mandalia %*", '') -join "`r`n"))
 # The same for shells that do not read .cmd files, such as the one Claude Code uses.
-[IO.File]::WriteAllText((Join-Path $bin $Name), "#!/bin/sh`n[ `"`$1`" = open ] && exec cmd //c $Name.cmd open`nMSYS_NO_PATHCONV=1 exec docker exec $Name-engine mandalia `"`$@`"`n")
+[IO.File]::WriteAllText((Join-Path $bin $Name), "#!/bin/sh`n[ `"`$1`" = open ] && exec powershell -NoProfile -ExecutionPolicy Bypass -File `"`$(cygpath -w `"`$(dirname `"`$0`")`")/open.ps1`" -Name $Name`nMSYS_NO_PATHCONV=1 exec docker exec $Name-engine mandalia `"`$@`"`n")
 $userPath = [string][Environment]::GetEnvironmentVariable('Path', 'User')
 if (($userPath -split ';') -notcontains $bin) {
   Note "path $bin"

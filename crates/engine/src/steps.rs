@@ -194,8 +194,11 @@ impl Engine {
             let now = Utc::now();
             if let Some(l) = text {
                 heard = now;
-                log.write_all(l.as_bytes()).await?;
-                log.write_all(b"\n").await?;
+                // Pieces of an answer show that it is alive. The whole answer follows and is what is kept.
+                if !l.starts_with(r#"{"type":"stream_event""#) {
+                    log.write_all(l.as_bytes()).await?;
+                    log.write_all(b"\n").await?;
+                }
                 let said = line(&l);
                 if said.is_some() || now - saved > Span::seconds(5) {
                     saved = now;

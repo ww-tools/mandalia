@@ -13,6 +13,11 @@ use tokio::fs;
 
 const EXISTING: &str = "\nThe product already exists and is in /workspace, read-only. Look at it first. This is a change to it: plan only the change, keep its `name`, `key` and `kind`, and leave everything else as it is.\n";
 
+/// People expect to be asked before their idea is turned into a plan, and it is where they can still
+/// change its direction for free.
+const ASK_FIRST: &str = "This is the first look at a new idea. Do not plan yet: return the 3 to 5 questions whose answers would change the product most.";
+const MAY_ASK: &str = "Work out what they really need. Ask again only if something would change what gets built and only they can decide it; otherwise write the plan.";
+
 impl Engine {
     /// Starts planning work that is ready. True when a step was started.
     pub(crate) async fn plan_next(self: &Arc<Self>, p: &PlanRow) -> Result<bool> {
@@ -42,7 +47,7 @@ impl Engine {
         let product = self.store.product_by_id(p.product_id).await?;
         // The first full plan of a product is the heavy one.
         let first = product.main_commit.is_none();
-        let model = if failures > 0 || (first && kind == StepKind::Plan && !self.store.plan_items(p.id).await?.is_empty()) { Model::Fable } else { Model::Opus };
+        let model = if failures > 0 || (first && kind == StepKind::Plan) { Model::Fable } else { Model::Opus };
         let model = self.usable(model).await?;
         self.begin(Start { product: p.product_id, plan: Some(p.id), ticket: None, kind, model: Some(model), fresh: false }).await
     }
@@ -77,7 +82,8 @@ impl Engine {
             let seen = if existing { EXISTING } else { "" };
             let text = if a.kind == StepKind::Plan {
                 let asked = items.iter().map(|i| i.round).max().unwrap_or(0).to_string();
-                fill(brief::PLAN, &[("existing", seen), ("rounds", &ROUNDS.to_string()), ("asked", &asked), ("rules", &PlanAnswer::rules())])
+                let interview = if existing || !items.is_empty() { MAY_ASK } else { ASK_FIRST };
+                fill(brief::PLAN, &[("existing", seen), ("interview", interview), ("rounds", &ROUNDS.to_string()), ("asked", &asked), ("rules", &PlanAnswer::rules())])
             } else {
                 for s in self.store.screen_ids(id).await? {
                     if let Some(html) = self.store.screen(id, &s).await? {
