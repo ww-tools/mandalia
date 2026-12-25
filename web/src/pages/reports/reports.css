@@ -1,0 +1,102 @@
+.reports {
+  display: grid;
+  gap: var(--s3);
+  align-content: start;
+}
+.report-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.report-choices .select-box {
+  width: 240px;
+}
+.report-summary {
+  font-family: var(--serif);
+  font-size: 1.375rem;
+  text-wrap: pretty;
+}
+.charts {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--s3) var(--s5);
+}
+.charts svg {
+  display: block;
+  margin-top: var(--s2);
+}
+.charts text {
+  fill: var(--soft);
+  font-size: var(--small);
+}
+.charts .told {
+  fill: var(--ink);
+  font-weight: 700;
+}
+.charts .guide {
+  stroke: var(--rule);
+}
+.charts .axis {
+  stroke: var(--rule-2);
+}
+.charts .line {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+.charts .line-end {
+  fill: var(--line);
+}
+.charts .week {
+  fill: var(--btn);
+}
+.figures-table summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--row);
+  text-decoration: underline;
+  text-decoration-color: var(--rule-2);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.figures-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.figures-table :is(th, td) {
+  padding: 6px 0;
+  border-bottom: var(--light-rule);
+  text-align: left;
+  font-weight: 400;
+}
+.progress-row {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 5fr) 10rem 8rem;
+  gap: var(--s1) var(--s4);
+  align-items: center;
+  min-height: var(--control);
+}
+.progress-line {
+  height: 10px;
+  background: var(--rule);
+}
+.progress-line span {
+  display: block;
+  height: 100%;
+  background: var(--btn);
+}
+@media (max-width: 860px) {
+  .charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .progress-row {
+    grid-template-columns: 1fr auto;
+    padding-block: var(--s2);
+  }
+  .progress-line {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

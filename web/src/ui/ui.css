@@ -1,0 +1,169 @@
+.help {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-block: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--soft);
+  cursor: pointer;
+}
+.help:hover {
+  background: var(--tab-hover);
+  color: var(--ink);
+}
+.help-text {
+  inset: auto 0 var(--s5);
+  width: min(560px, calc(100vw - 32px));
+  margin: 0 auto;
+  padding: var(--s3);
+  border: 1px solid var(--rule-2);
+  border-radius: 3px;
+  background: var(--aside);
+  color: var(--ink);
+  font: 400 1rem / 1.45 var(--sans);
+  text-wrap: wrap;
+}
+@supports (position-area: bottom) {
+  .help-text {
+    inset: auto;
+    margin: var(--s1) var(--s3);
+    position-area: bottom;
+  }
+}
+
+.working {
+  display: grid;
+  gap: var(--s1);
+}
+.working-words {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--s3);
+}
+.working-words .figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.3em;
+}
+.track {
+  height: 4px;
+  overflow: hidden;
+  background: var(--rule);
+}
+.track span {
+  display: block;
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  background: var(--line);
+}
+.track span::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 12px;
+  background: var(--btn-hover);
+  animation: pass 1.8s linear infinite;
+}
+.track.open-ended span {
+  width: 30%;
+  animation: sweep 2.2s ease-in-out infinite alternate;
+}
+.track.open-ended span::after {
+  display: none;
+}
+@keyframes pass {
+  from {
+    left: -24px;
+  }
+  to {
+    left: 100%;
+  }
+}
+@keyframes sweep {
+  from {
+    margin-left: 0;
+  }
+  to {
+    margin-left: 70%;
+  }
+}
+
+.busy {
+  display: grid;
+  justify-items: center;
+}
+.busy > span {
+  grid-area: 1 / 1;
+}
+.busy > span:first-child {
+  visibility: hidden;
+}
+.busy > .track {
+  align-self: end;
+  width: 100%;
+  margin-bottom: -6px;
+}
+
+.skeleton > div {
+  display: flex;
+  align-items: center;
+  border-bottom: var(--light-rule);
+}
+.skeleton > div span {
+  height: 10px;
+  background: var(--btn-2);
+}
+.skeleton > p {
+  padding-block: var(--s2);
+}
+.gone {
+  padding-block: var(--s4);
+}
+
+.menu-button {
+  min-height: var(--row);
+  padding: 0 var(--s2);
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--soft);
+  font-size: var(--small);
+  cursor: pointer;
+}
+.menu-button:hover {
+  background: var(--tab);
+  color: var(--ink);
+}
+.menu {
+  position: fixed;
+  inset: auto;
+  min-width: 180px;
+  max-height: calc(100vh - 16px);
+  margin: 0;
+  padding: var(--s1) 0;
+  overflow-y: auto;
+  border: 1px solid var(--rule-2);
+  border-radius: 3px;
+  background: var(--field);
+  color: var(--ink);
+}
+.menu button {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--s3);
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.menu button:is(:hover, :focus-visible) {
+  background: var(--tab);
+  outline: none;
+}

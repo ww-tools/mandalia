@@ -39,6 +39,8 @@ pub struct Candidate {
     pub priority: Priority,
     pub rank: f64,
     pub buildable: bool,
+    /// Only gathers other tickets; never built itself.
+    pub epic: bool,
 }
 
 /// `depends_on` pairs: (ticket, the ticket it waits for).
@@ -65,6 +67,13 @@ pub fn cycle(edges: &Edges, from: i64, to: i64) -> Option<Vec<i64>> {
         }
     }
     None
+}
+
+impl Candidate {
+    /// Claude has begun this and not finished it, also while it is on hold.
+    pub fn under_way(&self) -> bool {
+        !self.epic && self.assignee == Assignee::Claude && matches!(self.status, Status::InProgress | Status::InReview)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,7 +126,7 @@ mod tests {
     use proptest::prelude::*;
 
     fn ticket(id: i64, product: i64, priority: Priority) -> Candidate {
-        Candidate { id, product, status: Status::Todo, resolution: None, assignee: Assignee::Claude, priority, rank: id as f64, buildable: true }
+        Candidate { id, product, status: Status::Todo, resolution: None, assignee: Assignee::Claude, priority, rank: id as f64, buildable: true, epic: false }
     }
 
     #[test]

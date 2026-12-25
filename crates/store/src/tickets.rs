@@ -328,14 +328,18 @@ impl Store {
             }
         }
         sqlx::query("insert into ticket_links values ($1,$2,$3) on conflict do nothing").bind(from).bind(to).bind(kind).execute(&mut *tx).await?;
-        let product: i64 = sqlx::query_scalar("select product_id from tickets where id = $1").bind(from).fetch_one(&mut *tx).await?;
-        event(&mut tx, Some(product), Some(from), actor, "ticket.linked", json!({ "kind": kind, "to": to })).await?;
+        link_event(&mut tx, from, to, kind, actor, "ticket.linked").await?;
         tx.commit().await?;
         Ok(())
     }
 
-    pub async fn unlink(&self, from: i64, to: i64, kind: LinkKind) -> Result<()> {
-        sqlx::query("delete from ticket_links where from_ticket = $1 and to_ticket = $2 and kind = $3").bind(from).bind(to).bind(kind).execute(&self.pool).await?;
+    pub async fn unlink(&self, from: i64, to: i64, kind: LinkKind, actor: &str) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let n = sqlx::query("delete from ticket_links where from_ticket = $1 and to_ticket = $2 and kind = $3").bind(from).bind(to).bind(kind).execute(&mut *tx).await?;
+        if n.rows_affected() == 1 {
+            link_event(&mut tx, from, to, kind, actor, "ticket.unlinked").await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -395,11 +399,12 @@ impl Store {
             priority: Priority,
             rank: f64,
             buildable: bool,
+            epic: bool,
         }
         let rows: Vec<Row> = sqlx::query_as(
             "select t.id, t.product_id, t.status, t.resolution, t.assignee, t.priority, t.rank,
               t.type <> 'epic' and (t.hold_until is null or t.hold_until <= now())
-              and exists (select 1 from jsonb_array_elements(t.criteria) c where c->>'kind' <> 'judgement') as buildable
+              and exists (select 1 from jsonb_array_elements(t.criteria) c where c->>'kind' <> 'judgement') as buildable, t.type = 'epic' as epic
              from tickets t join products p on p.id = t.product_id where p.removed_at is null",
         )
         .fetch_all(&self.pool)
@@ -407,7 +412,7 @@ impl Store {
         let edges = sqlx::query_as("select from_ticket, to_ticket from ticket_links where kind = 'depends_on'").fetch_all(&self.pool).await?;
         Ok((
             rows.into_iter()
-                .map(|r| (r.id, Candidate { id: r.id, product: r.product_id, status: r.status, resolution: r.resolution, assignee: r.assignee, priority: r.priority, rank: r.rank, buildable: r.buildable }))
+                .map(|r| (r.id, Candidate { id: r.id, product: r.product_id, status: r.status, resolution: r.resolution, assignee: r.assignee, priority: r.priority, rank: r.rank, buildable: r.buildable, epic: r.epic }))
                 .collect(),
             edges,
         ))
@@ -562,4 +567,9 @@ pub(crate) async fn set_status(c: &mut PgConnection, t: &Ticket, to: Status, res
 async fn restart(c: &mut PgConnection, id: i64, rung: i32) -> Result<()> {
     sqlx::query("update tickets set tried_since = coalesce((select max(id) from attempts where ticket_id = $1), 0), start_rung = $2, hold_until = null, hold_reason = null where id = $1").bind(id).bind(rung).execute(c).await?;
     Ok(())
+}
+
+async fn link_event(c: &mut PgConnection, from: i64, to: i64, kind: LinkKind, actor: &str, what: &str) -> Result<()> {
+    let (product, key): (i64, String) = sqlx::query_as("select f.product_id, p.key || '-' || t.number from tickets f, tickets t join products p on p.id = t.product_id where f.id = $1 and t.id = $2").bind(from).bind(to).fetch_one(&mut *c).await?;
+    event(c, Some(product), Some(from), actor, what, json!({ "kind": kind, "to": key })).await
 }

@@ -410,7 +410,7 @@ async fn link(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
 async fn unlink(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
     let l: LinkTo = body(v)?;
     let (t, to) = (a.engine.store.ticket_by_key(&key).await?, a.engine.store.ticket_by_key(&l.to).await?);
-    a.engine.store.unlink(t.id, to.id, l.kind).await?;
+    a.engine.store.unlink(t.id, to.id, l.kind, PERSON).await?;
     ticket_changed(&a, &t);
     nothing()
 }

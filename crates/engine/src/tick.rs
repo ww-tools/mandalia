@@ -111,7 +111,7 @@ impl Engine {
         }
 
         let (all, edges) = self.store.board().await?;
-        let under_way: Vec<i64> = all.values().filter(|t| matches!(t.status, Status::InProgress | Status::InReview) && t.assignee == Assignee::Claude && t.buildable).map(|t| t.id).collect();
+        let under_way: Vec<i64> = all.values().filter(|t| t.under_way() && t.buildable).map(|t| t.id).collect();
         for id in under_way {
             busy.insert(all[&id].product);
             if running.iter().any(|a| a.ticket_id == Some(id)) {
@@ -122,11 +122,12 @@ impl Engine {
             }
         }
         // Tickets on hold keep their product busy too, so that work stays one at a time.
-        busy.extend(all.values().filter(|t| matches!(t.status, Status::InProgress | Status::InReview) && t.assignee == Assignee::Claude).map(|t| t.product));
+        busy.extend(all.values().filter(|t| t.under_way()).map(|t| t.product));
 
         let free = (s.products_at_once as usize).saturating_sub(busy.len());
         let ready = choose(&all, &edges, &busy, free);
-        let some_ready = !ready.is_empty();
+        // Counted without `busy`, so that a wrong idea of what is busy is noticed too.
+        let some_ready = running.is_empty() && !all.values().any(|t| t.under_way()) && !choose(&all, &edges, &HashSet::new(), 1).is_empty();
         for id in ready {
             if !may(claude) {
                 break;
@@ -253,7 +254,7 @@ impl Engine {
                 for l in self.store.links(t).await?.into_iter().filter(|l| l.kind == LinkKind::DependsOn && l.outgoing) {
                     let d = self.store.ticket_by_key(&l.key).await?;
                     if d.resolution.is_some_and(|r| r != Resolution::Done) {
-                        self.store.unlink(t, d.id, LinkKind::DependsOn).await?;
+                        self.store.unlink(t, d.id, LinkKind::DependsOn, actor).await?;
                     }
                 }
                 self.store.resume(t, 0, false).await?;

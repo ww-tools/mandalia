@@ -4,9 +4,17 @@ use anyhow::{Context, Result, bail};
 use std::path::Path;
 use std::time::Duration;
 
+/// Our own settings, in a file because git drops the ones on its command line for the half of a
+/// fetch that reads another repository.
+const SETTINGS: &str = "/tmp/mandalia.gitconfig";
+
+pub async fn prepare() -> Result<()> {
+    Ok(tokio::fs::write(SETTINGS, "[safe]\n\tdirectory = *\n[core]\n\thooksPath = /dev/null\n\tfsmonitor = false\n[gc]\n\tauto = 0\n[protocol]\n\tallow = never\n[protocol \"file\"]\n\tallow = always\n").await?)
+}
+
 const ENV: &[(&str, &str)] = &[
     ("GIT_CONFIG_NOSYSTEM", "1"),
-    ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ("GIT_CONFIG_GLOBAL", SETTINGS),
     ("GIT_TERMINAL_PROMPT", "0"),
     ("GIT_AUTHOR_NAME", "mandalia"),
     ("GIT_AUTHOR_EMAIL", "mandalia@localhost"),
@@ -16,7 +24,7 @@ const ENV: &[(&str, &str)] = &[
 
 pub async fn git(dir: &Path, args: &[&str]) -> Result<Out> {
     let d = dir.to_str().context("odd path")?;
-    let mut a = vec!["-c", "safe.directory=*", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-C", d];
+    let mut a = vec!["-C", d];
     a.extend(args);
     run_with("git", &a, ENV, Duration::from_secs(120)).await
 }

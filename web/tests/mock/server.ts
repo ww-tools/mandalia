@@ -1,0 +1,263 @@
+// Stands in for the engine: the calls of docs/api.md over the fixtures, the built page, and a few switches for tests.
+import { readFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { extname } from "node:path";
+import type { StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
+import type { Ticket } from "../../src/api/types/Ticket.ts";
+import { ago, countProducts, days, newWorld, productDetail } from "./fixtures.ts";
+import { SCREENS, thinking } from "./plans.ts";
+
+const DIST = new URL("../../dist/", import.meta.url);
+const KINDS: Record<string, string> = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html" };
+
+/** The engine's own, so that a page it would refuse is refused here too. */
+const POLICY =
+  "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+type Body = Record<string, unknown>;
+interface Seen {
+  method: string;
+  path: string;
+  body: Body;
+}
+
+let world = newWorld();
+let seen: Seen[] = [];
+let mode: "up" | "down" | "no_session" = "up";
+let signIn = { state: "idle", link: null as string | null, message: null };
+const streams = new Set<ServerResponse>();
+
+class Refused extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function tell(topic: StreamMessage["topic"]): void {
+  for (const s of streams) s.write(`data: ${JSON.stringify({ topic, product: null, id: null } satisfies StreamMessage)}\n\n`);
+}
+
+function find(key: string): Ticket {
+  const t = world.tickets.find((x) => x.key === key);
+  if (t === undefined) throw new Refused(404, "not_found", `There is no ticket ${key}.`);
+  return t;
+}
+
+function change(key: string, part: Partial<Ticket>): Ticket {
+  const next = { ...find(key), ...part, version: find(key).version + 1, updated_at: new Date().toISOString() };
+  world.tickets = world.tickets.map((t) => (t.key === key ? next : t));
+  countProducts(world);
+  tell("tickets");
+  return next;
+}
+
+function moveTicket(key: string, b: Body): Ticket {
+  const t = find(key);
+  const status = b.status as Ticket["status"];
+  const done = status === "done";
+  let rank = t.rank;
+  if (typeof b.before === "string") {
+    const next = find(b.before);
+    const lower = world.tickets.filter((x) => x.product_id === next.product_id && x.rank < next.rank && x.key !== key).map((x) => x.rank);
+    rank = (Math.max(next.rank - 2, ...lower) + next.rank) / 2;
+  }
+  const resolution = done ? ((b.resolution as Ticket["resolution"] | undefined) ?? (t.assignee === "person" ? "done" : "dropped")) : null;
+  return change(key, { status, rank, resolution, closed_at: done ? new Date().toISOString() : null, working_on: status === t.status ? t.working_on : null });
+}
+
+function editTicket(key: string, b: Body): Ticket {
+  const { version, ...rest } = b;
+  if (version !== undefined && version !== find(key).version) throw new Refused(409, "stale", "This ticket changed while you were editing it.");
+  return change(key, rest as Partial<Ticket>);
+}
+
+function detail(key: string): TicketDetail {
+  const t = find(key);
+  const known = world.details.get(key) ?? {
+    links: [],
+    comments: [],
+    attachments: [],
+    attempts: [],
+    events: [{ id: t.id, product_id: t.product_id, ticket_id: t.id, kind: "ticket.created", actor: "mandalia", payload: {}, at: t.created_at }],
+  };
+  return {
+    ticket: t,
+    ...known,
+    children: world.tickets.filter((x) => x.parent_id === t.id),
+    question: world.state.questions.find((q) => q.ticket_key === key) ?? null,
+  };
+}
+
+function listTickets(q: URLSearchParams): Ticket[] {
+  const among = (name: string, value: string): boolean => (q.get(name) ?? value).split(",").includes(value);
+  const words = (q.get("q") ?? "").toLowerCase();
+  return world.tickets
+    .filter(
+      (t) =>
+        among("product", t.key.split("-")[0] ?? "") &&
+        among("status", t.status) &&
+        among("type", t.type) &&
+        among("priority", t.priority) &&
+        among("assignee", t.assignee),
+    )
+    .filter((t) => !q.has("milestone") || String(t.milestone_id) === q.get("milestone"))
+    .filter((t) => `${t.key} ${t.title} ${t.body}`.toLowerCase().includes(words))
+    .sort((a, b) => a.rank - b.rank || a.id - b.id);
+}
+
+function planCall(id: number, what: string, b: Body): unknown {
+  const p = world.plans.get(id);
+  if (p === undefined) throw new Refused(404, "not_found", "That plan is gone.");
+  if (what === "") return p;
+  if (what === "answers") {
+    p.items = p.items.map((i) => (i.id === b.item ? { ...i, answer: String(b.answer) } : i));
+    if (p.items.every((i) => i.answer !== null)) p.attempts = thinking(ago, id, p.plan.product_id);
+  }
+  if (what === "changes") p.plan = { ...p.plan, state: "planning", notes: [...p.plan.notes, String(b.note)] };
+  if (what === "approve") p.plan = { ...p.plan, state: "ticketing" };
+  if (p.plan.state === "planning" || p.plan.state === "ticketing") p.attempts = thinking(ago, id, p.plan.product_id);
+  world.state.products = world.state.products.map((x) => (x.plan_id === id ? { ...x, plan_state: p.plan.state } : x));
+  tell("plan");
+  return what === "approve" ? world.state.products.find((x) => x.id === p.plan.product_id) : {};
+}
+
+function ticketCall(method: string, key: string, what: string, b: Body): unknown {
+  if (method === "GET") return detail(key);
+  if (method === "PATCH") return editTicket(key, b);
+  if (what === "move") return moveTicket(key, b);
+  const known = detail(key);
+  if (what === "comments")
+    world.details.set(key, {
+      ...known,
+      comments: [...known.comments, { id: Date.now(), author: "person", body: String(b.body), created_at: new Date().toISOString() }],
+    });
+  if (what === "undo") return { ...find(key), key: "PDF-18" };
+  tell("tickets");
+  return {};
+}
+
+function answer(method: string, url: URL, b: Body): unknown {
+  const [, , , area = "", id = "", what = "", last = ""] = url.pathname.split("/");
+  const { state } = world;
+  switch (area) {
+    case "state":
+      return state;
+    case "settings":
+      state.settings = { ...state.settings, ...b };
+      tell("state");
+      return state.settings;
+    case "pause":
+    case "resume":
+      state.settings = { ...state.settings, paused: area === "pause" };
+      return {};
+    case "products":
+      if (method === "GET") return productDetail(world, id) ?? new Refused(404, "not_found", "There is no such product.");
+      if (what === "start" || what === "stop")
+        state.products = state.products.map((p) => (p.key === id ? { ...p, run_state: what === "start" ? "running" : "stopped" } : p));
+      if (what === "plans") return { id: 3 };
+      return id === "" ? state.products[2] : state.products.find((p) => p.key === id);
+    case "plans":
+      return planCall(Number(id), what === "screens" ? "" : what, b);
+    case "tickets":
+      if (id === "bulk") {
+        for (const key of b.tickets as string[]) {
+          if (b.edit !== undefined) editTicket(key, b.edit as Body);
+          if (b.move !== undefined) moveTicket(key, { status: b.move });
+        }
+        return { failed: [] };
+      }
+      if (id !== "") return ticketCall(method, id, what, b);
+      return method === "GET" ? listTickets(url.searchParams) : find("PDF-12");
+    case "questions":
+      state.questions = state.questions.filter((q) => q.id !== Number(id));
+      countProducts(world);
+      tell("state");
+      return {};
+    case "reports":
+      return days(world, state.products.find((p) => p.key === id)?.id ?? 0, Number(url.searchParams.get("days") ?? 30));
+    case "views":
+      if (method === "POST") world.views.push({ id: Date.now(), name: String(b.name), query: String(b.query) });
+      return world.views;
+    case "rules":
+      return world.rules;
+    case "claude":
+      if (id === "terms") state.settings = { ...state.settings, terms_accepted_at: new Date().toISOString() };
+      if (id === "sign-in" && method === "POST") signIn = { state: "waiting_for_code", link: "https://claude.ai/oauth/authorize", message: null };
+      if (what === "code") {
+        signIn = { state: "done", link: null, message: null };
+        state.claude = { ...state.claude, signed_in: true };
+      }
+      return method === "GET" ? signIn : {};
+    case "backups":
+      return [2, 26, 50].map((h) => ({ file: `mandalia-${h}.dump`, size: 4_200_000 + h * 1000, at: ago(h * 60) }));
+    case "backup":
+      return { file: "mandalia-now.dump" };
+    case "update":
+      return { current: "1.0.0", latest: "1.1.0", notes: "Plans are written faster." };
+    default:
+      throw new Refused(404, "not_found", `${area} ${last} is not here.`);
+  }
+}
+
+async function bodyOf(request: IncomingMessage): Promise<Body> {
+  const parts: Buffer[] = [];
+  for await (const part of request) parts.push(part as Buffer);
+  const text = Buffer.concat(parts).toString();
+  return text.startsWith("{") ? (JSON.parse(text) as Body) : {};
+}
+
+function json(response: ServerResponse, status: number, value: unknown): void {
+  response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value ?? {}));
+}
+
+function test(what: string, b: Body): unknown {
+  if (what === "reset") {
+    world = newWorld();
+    seen = [];
+    mode = "up";
+    signIn = { state: "idle", link: null, message: null };
+    tell("state");
+  }
+  if (what === "mode") {
+    mode = b.mode as typeof mode;
+    if (mode !== "up") for (const s of streams) s.destroy();
+  }
+  if (what === "state") world.state = { ...world.state, ...b, settings: { ...world.state.settings, ...(b.settings as Body | undefined) } };
+  if (what === "ticket") change(String(b.key), b.part as Partial<Ticket>);
+  return what === "seen" ? seen : {};
+}
+
+createServer((request, response) => {
+  void (async () => {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    const method = request.method ?? "GET";
+    const body = await bodyOf(request);
+    if (url.pathname.startsWith("/test/")) return json(response, 200, test(url.pathname.slice(6), body));
+    if (!url.pathname.startsWith("/api/")) {
+      const asset = extname(url.pathname);
+      response.writeHead(200, { "Content-Type": KINDS[asset] ?? "text/html", "Content-Security-Policy": POLICY });
+      return response.end(readFileSync(new URL(asset === "" ? "index.html" : url.pathname.slice(1), DIST)));
+    }
+    if (mode === "down") return request.socket.destroy();
+    if (mode === "no_session") return json(response, 401, { code: "no_session", message: "Open mandalia from its shortcut.", fix: "" });
+    if (url.pathname.endsWith("/stream")) {
+      response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" }).write(":\n\n");
+      streams.add(response);
+      return response.on("close", () => streams.delete(response));
+    }
+    if (url.pathname.includes("/screens/")) return response.writeHead(200, { "Content-Type": "text/html" }).end(SCREENS[url.pathname.split("/").at(-1) ?? ""]);
+    if (url.pathname.endsWith("/log"))
+      return response.writeHead(200, { "Content-Type": "text/plain" }).end("Reading the ticket\nRunning the tests\n52 passed\n");
+    if (method !== "GET") seen.push({ method, path: url.pathname.replace("/api/v1", ""), body });
+    try {
+      json(response, 200, answer(method, url, body));
+    } catch (error) {
+      if (!(error instanceof Refused)) throw error;
+      json(response, error.status, { code: error.code, message: error.message, fix: "" });
+    }
+  })();
+}).listen(Number(process.env.PORT ?? 7799));

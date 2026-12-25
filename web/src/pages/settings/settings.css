@@ -1,0 +1,114 @@
+.settings {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: var(--s5);
+  align-content: start;
+}
+.settings > nav {
+  display: grid;
+  gap: var(--s1);
+  align-content: start;
+  margin-left: -14px;
+}
+.setting {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(0, 4fr);
+  gap: var(--s2) var(--s5);
+  padding-block: var(--s3);
+  border-bottom: var(--light-rule);
+}
+.setting:first-of-type {
+  padding-top: 0;
+}
+.setting > h2 {
+  padding-top: 10px;
+  font-size: 1.125rem;
+}
+.setting > .stack {
+  align-content: center;
+}
+.setting .across {
+  justify-content: space-between;
+}
+.narrow {
+  max-width: 420px;
+}
+.product-title {
+  font-family: var(--serif);
+  font-size: 1.375rem;
+}
+.schedule {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s2) var(--s3);
+  align-items: center;
+  padding-block: 10px;
+}
+.milestone-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--s2) var(--s3);
+  align-items: center;
+  padding-block: var(--s1);
+}
+.milestone-line label {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.milestone-line .field {
+  width: 160px;
+}
+.setting .add-named {
+  flex-wrap: nowrap;
+}
+.backup-file {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.rule-form {
+  padding-block: var(--s3);
+}
+.rule-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: center;
+}
+.rule-line > span:first-child {
+  width: 3rem;
+}
+.rule-line > :is(.select-box, .field) {
+  flex: 1 1 160px;
+  width: auto;
+}
+.setting .rule-form .across {
+  justify-content: flex-start;
+}
+.code-row .field {
+  flex: 1 1 240px;
+  width: auto;
+}
+
+@media (max-width: 860px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s3);
+  }
+  .settings > nav {
+    display: flex;
+    flex-wrap: wrap;
+    margin-inline: -14px;
+  }
+  .setting,
+  .milestone-line,
+  .schedule {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setting .add-named {
+    flex-wrap: wrap;
+  }
+  .milestone-line label span {
+    width: 2.5rem;
+  }
+}

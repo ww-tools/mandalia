@@ -102,6 +102,7 @@ impl Engine {
 
     /// Folders, volumes and the relay. Safe to repeat.
     pub async fn prepare(&self) -> Result<()> {
+        git::prepare().await?;
         for d in ["repos", "work", "runs", "trees", "logs", "attachments", "backups", "secrets"] {
             tokio::fs::create_dir_all(self.config.data.join(d)).await?;
         }

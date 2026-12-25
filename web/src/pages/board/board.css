@@ -1,0 +1,134 @@
+.board {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1.1fr) minmax(0, 0.9fr);
+  border-top: var(--heavy-rule);
+}
+.with-panel,
+.board-page {
+  display: flex;
+  flex-direction: column;
+}
+.board-page {
+  flex: 1;
+  padding-bottom: 0;
+}
+.column {
+  min-width: 0;
+  padding: 0 var(--s2);
+  border-left: var(--light-rule);
+}
+.column:first-child {
+  border-left: 0;
+}
+.board > .column:first-child {
+  margin-left: calc(-1 * var(--s2));
+}
+.board > .column:last-child {
+  margin-right: calc(-1 * var(--s2));
+}
+.column h2 {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px var(--s2);
+  font-size: 1.0625rem;
+}
+.column h2 .figures {
+  font-weight: 400;
+}
+.column.accepts {
+  background: var(--tab-hover);
+}
+.column.over {
+  background: var(--tab);
+}
+.nothing,
+.more {
+  padding: 10px var(--s2);
+}
+.more {
+  min-height: var(--control);
+}
+.drop-here {
+  height: 3px;
+  background: var(--line);
+}
+
+.card {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  padding: 10px var(--s2);
+  border-top: var(--light-rule);
+  cursor: pointer;
+}
+.card:hover {
+  background: var(--tab-hover);
+}
+.card.chosen {
+  background: var(--tab);
+}
+.card.moving {
+  opacity: 0.45;
+}
+.card.mark-above {
+  border-top: 3px solid var(--line);
+  padding-top: 8px;
+}
+.card-title {
+  text-decoration: none;
+}
+.card .menu-button {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  background: var(--tab-hover);
+  opacity: 0;
+}
+.card .menu-button:hover {
+  background: var(--tab);
+}
+.card:is(:hover, :focus-within) .menu-button {
+  opacity: 1;
+}
+.card .working {
+  padding-top: var(--s1);
+}
+@media (hover: none), (max-width: 700px) {
+  .card .menu-button {
+    inset: 3px 0 auto auto;
+    background: none;
+    opacity: 1;
+  }
+  .card-title {
+    padding-right: 52px;
+  }
+}
+
+.column-tabs {
+  display: none;
+}
+@media (max-width: 700px) {
+  .column-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--s1);
+    padding-bottom: var(--s2);
+  }
+  .column-tabs .tab {
+    justify-content: center;
+    padding: 0;
+    font-size: var(--small);
+  }
+  .board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .column {
+    display: none;
+    min-height: 0;
+    border-left: 0;
+  }
+  .column.front {
+    display: block;
+  }
+}

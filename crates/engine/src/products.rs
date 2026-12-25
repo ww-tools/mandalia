@@ -64,11 +64,11 @@ impl Engine {
         let clean = must(&dir, &["status", "--porcelain"]).await?.is_empty();
         let on_main = must(&dir, &["rev-parse", "--abbrev-ref", "HEAD"]).await? == "main";
         if !clean || !on_main {
-            return self.store.folder_note(p.id, Some("The folder has changes you have not committed, so the newest version is not in it yet.")).await;
+            return self.store.folder_note(p.id, Some("You have unsaved changes in this product's folder, so the newest version is not in it yet.")).await;
         }
         must(&dir, &["fetch", "-q", path(&repo)?, "main"]).await?;
         let o = git::git(&dir, &["merge", "-q", "--ff-only", "FETCH_HEAD"]).await?;
-        self.store.folder_note(p.id, (!o.ok).then_some("The folder has gone its own way, so the newest version is not in it.")).await
+        self.store.folder_note(p.id, (!o.ok).then_some("This product's folder was changed in a way that does not fit the newest version, so that is not in it.")).await
     }
 
     /// Commits the person made in their folder become part of main.

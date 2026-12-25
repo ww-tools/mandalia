@@ -1,0 +1,334 @@
+:root {
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 16px;
+  --s4: 24px;
+  --s5: 32px;
+  --control: 44px;
+  --row: 36px;
+  --edge: 28px;
+  --small: max(14px, 0.875rem);
+  --head: 1.25rem;
+  --title: 1.75rem;
+  --light-rule: 1px solid var(--rule);
+  --heavy-rule: 1.5px solid var(--ink);
+  --quick: 120ms ease;
+  --serif: "Averia Serif Libre", Georgia, serif;
+  --sans: "Averia Sans Libre", "Segoe UI", sans-serif;
+  --mono: "Courier Prime", "Courier New", monospace;
+}
+[data-type="alegreya"] {
+  --serif: "Alegreya", Georgia, serif;
+  --sans: "Alegreya Sans", "Segoe UI", sans-serif;
+}
+[data-type="clear"] {
+  --serif: "Literata", Georgia, serif;
+  --sans: "Atkinson Hyperlegible", "Segoe UI", sans-serif;
+}
+[data-type="round"] {
+  --serif: "Fredoka", "Trebuchet MS", sans-serif;
+  --sans: "Nunito", "Segoe UI", sans-serif;
+}
+[data-type="system"] {
+  --serif: Georgia, "Times New Roman", serif;
+  --sans: system-ui, "Segoe UI", sans-serif;
+}
+[data-size="small"] {
+  font-size: 15px;
+}
+[data-size="regular"] {
+  font-size: 16px;
+}
+[data-size="large"] {
+  font-size: 18px;
+}
+[data-size="largest"] {
+  font-size: 20px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  background: var(--ground);
+  scrollbar-color: var(--rule-2) transparent;
+}
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--sans);
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 700;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+h1 {
+  font-size: var(--title);
+}
+h2 {
+  font-size: var(--head);
+}
+h3 {
+  font-size: 1.0625rem;
+}
+p,
+ul,
+ol,
+dl,
+dd,
+figure,
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+ul,
+ol {
+  list-style: none;
+}
+code,
+pre {
+  font-family: var(--mono);
+  font-size: 0.9375rem;
+}
+pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+a {
+  color: inherit;
+  text-decoration-color: var(--rule-2);
+  text-underline-offset: 3px;
+}
+a:hover {
+  text-decoration-color: var(--line);
+  text-decoration-thickness: 2px;
+}
+:focus-visible {
+  outline: 2px solid var(--line);
+  outline-offset: 2px;
+}
+.soft {
+  color: var(--soft);
+}
+.small {
+  font-size: var(--small);
+}
+.serif {
+  font-family: var(--serif);
+}
+.needs {
+  color: var(--accent-text);
+}
+.stuck {
+  color: var(--cold);
+}
+.good {
+  color: var(--leaf-text);
+}
+.figures {
+  font-variant-numeric: tabular-nums;
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  min-height: var(--control);
+  padding: 0 var(--s3);
+  border: 0;
+  border-radius: 5px;
+  background: var(--btn-2);
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--quick);
+}
+.button:hover {
+  background: var(--tab);
+}
+.button.main {
+  background: var(--btn);
+  color: var(--on-btn);
+  font-weight: 700;
+}
+.button.main:hover {
+  background: var(--btn-hover);
+}
+.button.bare {
+  background: none;
+}
+.button.bare:hover {
+  background: var(--tab-hover);
+}
+.button[aria-busy="true"] {
+  cursor: progress;
+}
+.on-need .button:not(.main) {
+  background: var(--need-btn);
+}
+.on-need .button:not(.main):hover {
+  background: var(--need-hover);
+}
+.words {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-align: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--rule-2);
+  text-underline-offset: 3px;
+}
+.words:hover {
+  text-decoration-color: var(--line);
+  text-decoration-thickness: 2px;
+}
+
+.field,
+.select {
+  width: 100%;
+  min-height: var(--control);
+  padding: var(--s2) 12px;
+  border: 1px solid var(--rule-2);
+  border-radius: 3px;
+  background: var(--field);
+}
+.field::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+textarea.field {
+  field-sizing: content;
+  min-height: 88px;
+  resize: vertical;
+}
+.select {
+  appearance: none;
+  padding-right: 26px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.select-box {
+  display: block;
+  position: relative;
+  min-width: 0;
+}
+.select-box::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 5px);
+  right: 11px;
+  width: 7px;
+  height: 7px;
+  border: solid var(--soft);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.select option {
+  background: var(--field);
+  color: var(--ink);
+}
+.select.quiet {
+  min-height: var(--row);
+  padding-block: 0;
+  padding-left: var(--s2);
+  border-color: transparent;
+  background-color: transparent;
+}
+.select.quiet:hover {
+  background-color: var(--tab-hover);
+}
+.labeled {
+  display: grid;
+  gap: var(--s1);
+  align-content: start;
+}
+.check {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--line);
+  cursor: pointer;
+}
+
+.ruled > * {
+  border-bottom: var(--light-rule);
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  min-height: var(--control);
+  border-bottom: var(--heavy-rule);
+}
+.across {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.stack {
+  display: grid;
+  gap: var(--s3);
+  align-content: start;
+  min-width: 0;
+}
+.page {
+  padding: var(--s4) var(--edge) var(--s5);
+}
+.need-box {
+  background: var(--need);
+  padding: 12px var(--edge) var(--s2);
+}
+
+@media (max-width: 700px) {
+  :root {
+    --edge: 16px;
+    --title: 1.5rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+[data-still="true"] *,
+[data-still="true"] *::before,
+[data-still="true"] *::after {
+  animation: none !important;
+  transition: none !important;
+}

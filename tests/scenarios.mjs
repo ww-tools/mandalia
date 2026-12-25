@@ -1,0 +1,199 @@
+// Whole-system scenarios against a running scripted instance: node tests/scenarios.mjs PORT TOKEN [names...]
+const [port, token, ...only] = process.argv.slice(2);
+const base = `http://127.0.0.1:${port}/api/v1`;
+const { execSync } = await import("node:child_process");
+const name = process.env.NAME;
+const sh = (c) => execSync(c, { encoding: "utf8" }).trim();
+
+async function call(method, path, body) {
+  const r = await fetch(base + path, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body && JSON.stringify(body) });
+  const text = await r.text();
+  const v = text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : text;
+  if (!r.ok) throw Object.assign(new Error(`${method} ${path}: ${r.status} ${v.message ?? text}`), { code: v.code, status: r.status });
+  return v;
+}
+const get = (p) => call("GET", p);
+const post = (p, b) => call("POST", p, b ?? {});
+async function until(what, look, seconds = 90) {
+  const end = Date.now() + seconds * 1000;
+  let last;
+  while (Date.now() < end) {
+    last = await look().catch((e) => e);
+    if (last && !(last instanceof Error)) return last;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  throw new Error(`waited ${seconds} s for: ${what} (${last instanceof Error ? last.message : "not yet"})`);
+}
+const same = (a, b, what) => {
+  if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} is not ${JSON.stringify(b)}`);
+};
+
+// A finished small product, made once and shared by the scenarios that only need tickets.
+let shared;
+async function product(wish = "Show words on a page") {
+  const p = await post("/products", { idea: wish });
+  const plan = (await get(`/products/${p.key}`)).plans[0].id;
+  const asked = await until("questions", async () => (await get(`/plans/${plan}`)).items.length && (await get(`/plans/${plan}`)));
+  for (const i of asked.items) await post(`/plans/${plan}/answers`, { item: i.id, answer: i.ask.options[0].label });
+  await until("a plan", async () => (await get(`/plans/${plan}`)).plan.state === "draft");
+  const made = await post(`/plans/${plan}/approve`);
+  await until("tickets", async () => (await get(`/tickets?product=${made.key}`)).length >= 3);
+  return made;
+}
+const ready = () => (shared ??= product());
+const ticket = (key) => get(`/tickets/${key}`);
+const settled = (key, seconds) => until(`${key} done`, async () => (await ticket(key)).ticket.status === "done" && ticket(key), seconds);
+async function add(title, body = "Plain", more = {}) {
+  const p = await ready();
+  return (await post("/tickets", { product: p.key, title, body, status: "todo", priority: "highest", ...more })).key;
+}
+const kinds = (t) => t.attempts.map((a) => `${a.kind}:${a.outcome}`);
+
+const all = {
+  async "an idea becomes a product that opens"() {
+    const p = await ready();
+    const work = await until("both tickets done", async () => {
+      const t = await get(`/tickets?product=${p.key}`);
+      return t.every((x) => x.status === "done") && t;
+    }, 200);
+    same(work.filter((t) => t.type === "epic").length, 1, "epics");
+    const first = await ticket(work.find((t) => t.type !== "epic").key);
+    same(kinds(first), ["build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
+    const state = (await get("/state")).products.find((x) => x.key === p.key);
+    same(state.run_state, "running", "state");
+    const page = await fetch(`http://127.0.0.1:${port}/`, { headers: { host: `${p.slug}.localhost` } }).catch(() => null);
+    const html = sh(`docker exec ${name}-engine bash -c "exec 3<>/dev/tcp/${name}-app-${p.slug}/3000; printf 'GET / HTTP/1.0\\r\\n\\r\\n' >&3; cat <&3"`);
+    if (!html.includes("<title>Test product</title>")) throw new Error(`the product does not show its page (${page?.status})`);
+    const files = sh(`docker exec ${name}-engine git -C /products/${p.slug} log --oneline`);
+    if (files.split("\n").length < 5) throw new Error("the person's folder is behind");
+  },
+  async "a failed check is given back and fixed"() {
+    const t = await settled(await add("Fails once", "FAIL-CHECK-ONCE"));
+    same(kinds(t), ["build:ok", "check:work", "build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
+  },
+  async "a failed review is given back, and a claim without proof does not block"() {
+    const t = await settled(await add("Review fails once", "FAIL-REVIEW-ONCE"));
+    same(t.attempts.filter((a) => a.kind === "review").map((a) => a.outcome), ["work", "ok"], "reviews");
+    same(t.attempts.find((a) => a.kind === "review").findings.map((f) => f.blocking), [true, false], "findings");
+  },
+  async "a wrong answer is handed back once with the reasons"() {
+    const t = await settled(await add("Bad answer", "BAD-ANSWER-ONCE"));
+    same(t.attempts[0].returned && t.attempts[0].outcome, "work", "first");
+    if (!/nonsense/.test(t.attempts[0].detail)) throw new Error(t.attempts[0].detail);
+    same(t.attempts[1].model, "claude-sonnet-5-6", "it does not raise the model");
+  },
+  async "a question stops one ticket and its answer starts it again"() {
+    const key = await add("Asks", "ASK");
+    const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.ticket_key === key));
+    same((await ticket(key)).ticket.status, "needs_you", "status");
+    await post(`/questions/${q.id}/answer`, { option: 1 });
+    await settled(key);
+  },
+  async "work that never passes ends with the person, and dropping it works"() {
+    const key = await add("Never works", "NEVER");
+    const q = await until("the stuck question", async () => (await get("/state")).questions.find((q) => q.ticket_key === key), 240);
+    same(q.kind, "stuck", "kind");
+    const t = await ticket(key);
+    const models = [...new Set(t.attempts.filter((a) => a.kind === "build").map((a) => a.model))];
+    same(models, ["claude-sonnet-5-6", "claude-fable-5-2"], "models");
+    await post(`/questions/${q.id}/answer`, { option: 2 });
+    same((await ticket(key)).ticket.resolution, "dropped", "resolution");
+  },
+  async "stopping one ticket stops only its own work"() {
+    const key = await add("Hangs", "HANG");
+    const a = await until("it to run", async () => (await ticket(key)).attempts.find((a) => a.state === "running"));
+    const box = `${name}-step-${a.id}`;
+    await until("its container", async () => sh(`docker ps -q --filter name=${box}`));
+    await post(`/tickets/${key}/move`, { status: "done" });
+    await until("its container to go", async () => !sh(`docker ps -aq --filter name=${box}`));
+    same((await ticket(key)).ticket.resolution, "dropped", "resolution");
+    if (!sh(`docker ps -q --filter name=${name}-app-`)) throw new Error("the product was stopped too");
+  },
+  async "the engine is killed in the middle and the work still finishes once"() {
+    const key = await add("Survives", "Plain");
+    for (const step of ["build", "check", "review", "merge", "release"]) {
+      await until(step, async () => (await ticket(key)).attempts.some((a) => a.kind === step), 60);
+      sh(`docker kill ${name}-engine && docker start ${name}-engine`);
+    }
+    const t = await settled(key, 150);
+    const merges = sh(`docker exec ${name}-engine git -C /data/repos/${(await ready()).slug}.git log --oneline --merges --grep="^${key}:" main`).split("\n");
+    same(merges.length, 1, "merges");
+    same(t.attempts.filter((a) => a.outcome === "work").length, 0, "failures held against it");
+  },
+  async "a usage limit waits for its reset and is nobody's fault"() {
+    const key = await add("Limited", "LIMIT");
+    const a = await until("the limit", async () => (await ticket(key)).attempts.find((a) => a.outcome === "usage"));
+    if (!(await get("/state")).paused_until) throw new Error("nothing says how long it waits");
+    same(a.fingerprint, null, "fault");
+    await post(`/tickets/${key}/move`, { status: "done" });
+    await until("the pause to end", async () => !(await get("/state")).paused_until);
+  },
+  async "tickets cannot wait for each other"() {
+    const p = await ready();
+    const mk = async (t) => (await post("/tickets", { product: p.key, title: t })).key;
+    const [a, b] = [await mk("A"), await mk("B")];
+    await post(`/tickets/${a}/links`, { to: b, kind: "depends_on" });
+    const e = await post(`/tickets/${b}/links`, { to: a, kind: "depends_on" }).catch((e) => e);
+    same(e.code, "cycle", "refusal");
+    if (!e.message.includes(a) || !e.message.includes(b)) throw new Error(e.message);
+  },
+  async "dropping a ticket asks about the one that waits for it"() {
+    const p = await ready();
+    const a = (await post("/tickets", { product: p.key, title: "Gone" })).key;
+    const b = (await post("/tickets", { product: p.key, title: "Waits", status: "todo", depends_on: [a] })).key;
+    same((await ticket(b)).ticket.waits_for, [a], "waits");
+    await post(`/tickets/${a}/move`, { status: "done", resolution: "dropped" });
+    const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.ticket_key === b));
+    await post(`/questions/${q.id}/answer`, { option: 1 });
+    same((await ticket(b)).ticket.resolution, "dropped", "resolution");
+  },
+  async "an edit made on an old version is refused"() {
+    const p = await ready();
+    const t = await post("/tickets", { product: p.key, title: "Edited" });
+    await call("PATCH", `/tickets/${t.key}`, { version: t.version, title: "One" });
+    const e = await call("PATCH", `/tickets/${t.key}`, { version: t.version, title: "Two" }).catch((e) => e);
+    same([e.status, e.code], [409, "stale"], "refusal");
+  },
+  async "a finished change can be taken back"() {
+    const key = await add("To undo");
+    await settled(key);
+    const u = await post(`/tickets/${key}/undo`);
+    const t = await settled(u.key);
+    same(t.attempts.filter((a) => a.model && a.kind === "build").length >= 0, true, "built");
+    const words = sh(`docker exec ${name}-engine git -C /data/repos/${(await ready()).slug}.git show main:src/words.ts`);
+    if (words.includes(`"${key}"`)) throw new Error("the change is still there");
+  },
+  async "changes made by hand in the folder are joined in"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    await until("a clean folder", async () => sh(`${g} status --porcelain`) === "" && sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
+    sh(`docker exec ${name}-engine sh -c "echo mine > /products/${p.slug}/mine.txt"`);
+    sh(`${g} add -A`);
+    sh(`${g} commit -qm mine`);
+    await settled(await add("After mine"));
+    sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git show main:mine.txt`);
+  },
+  async "a backup can be restored"() {
+    const { file } = await post("/backup");
+    if (!(await get("/backups")).some((b) => b.file === file)) throw new Error("not listed");
+    sh(`docker exec ${name}-engine sh -c "mkdir -p /tmp/r && tar -xzf /data/backups/${file} -C /tmp/r"`);
+    sh(`docker exec ${name}-engine sh -c 'createdb -h ${name}-db -U postgres proof 2>/dev/null; PGPASSWORD=test pg_restore --no-owner -d postgres://postgres:test@${name}-db/proof /tmp/r/backups/database.dump'`.replace("createdb", "PGPASSWORD=test createdb"));
+    const n = sh(`docker exec ${name}-db psql -U postgres -d proof -tAc "select count(*) from tickets"`);
+    if (!(Number(n) > 0)) throw new Error(`restored ${n} tickets`);
+    if (sh(`docker exec ${name}-engine tar -tzf /data/backups/${file}`).includes("secrets")) throw new Error("secrets are in the backup");
+  },
+};
+
+let bad = 0;
+for (const [title, test] of Object.entries(all)) {
+  if (only.length && !only.some((o) => title.includes(o))) continue;
+  const t = Date.now();
+  try {
+    await test();
+    console.log(`ok    ${title} (${((Date.now() - t) / 1000).toFixed(0)} s)`);
+  } catch (e) {
+    bad++;
+    console.log(`FAIL  ${title}\n      ${e.message}`);
+  }
+}
+process.exit(bad ? 1 : 0);

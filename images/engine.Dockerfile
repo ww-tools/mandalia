@@ -14,9 +14,11 @@ RUN npm run build
 
 FROM docker:29.10.2-cli AS docker
 
-FROM postgres:18.7-trixie
+FROM postgres:18.7-trixie AS base
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
+
+FROM base
 COPY --from=rust /mandalia /usr/local/bin/mandalia
 COPY --from=web /web/dist /opt/mandalia/web
 COPY template /opt/mandalia/template

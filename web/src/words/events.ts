@@ -1,0 +1,93 @@
+import type { Event } from "../api/types/Event.ts";
+import { day } from "./time.ts";
+import { isKey, LINK_OUT, listed, PRIORITY, RESOLUTION, STATUS, TYPE, WHO } from "./words.ts";
+
+const FIELD: Record<string, string> = {
+  title: "the title",
+  body: "the description",
+  type: "the kind",
+  priority: "the priority",
+  assignee: "who does it",
+  labels: "the labels",
+  criteria: "what counts as done",
+  estimate: "the size",
+  due_on: "the due date",
+  component_id: "the area",
+  milestone_id: "the milestone",
+  release_id: "the release",
+  parent_id: "the group it belongs to",
+};
+
+export function actorName(actor: string): string {
+  if (actor === "person" || actor === "you") return "You";
+  if (actor === "rule") return "A rule";
+  return actor === "claude" ? "Claude" : actor;
+}
+
+function get(value: unknown, name: string): unknown {
+  return typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
+}
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function shown(field: string, value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return "nothing";
+  if (typeof value === "number") return field === "estimate" ? String(value) : null;
+  if (typeof value !== "string") return null;
+  if (field === "priority" && isKey(PRIORITY, value)) return PRIORITY[value].toLowerCase();
+  if (field === "type" && isKey(TYPE, value)) return TYPE[value].toLowerCase();
+  if (field === "assignee" && isKey(WHO, value)) return WHO[value];
+  if (field === "due_on") return day(value);
+  return field === "title" ? `“${value}”` : null;
+}
+
+function change(c: unknown): string {
+  const field = str(get(c, "field"));
+  const name = FIELD[field] ?? field.replaceAll("_", " ");
+  const to = shown(field, get(c, "to"));
+  return to === null ? name : `${name} to ${to}`;
+}
+
+/** What happened, as one sentence. Kinds the page does not know yet are still readable. */
+export function sentence(e: Event): string {
+  const who = actorName(e.actor);
+  const p = e.payload;
+  switch (e.kind) {
+    case "ticket.created": {
+      const undoes = str(p.undoes);
+      return undoes === "" ? `${who} added this ticket.` : `${who} asked for ${undoes} to be undone.`;
+    }
+    case "ticket.edited": {
+      const changes = Array.isArray(p.changes) ? p.changes.map(change) : [];
+      return `${who} changed ${changes.length > 0 ? listed(changes) : "this ticket"}.`;
+    }
+    case "ticket.moved": {
+      const to = str(p.to);
+      const how = str(p.resolution);
+      if (to === "done" && isKey(RESOLUTION, how)) return how === "done" ? `${who} finished it.` : `${who} closed it: ${RESOLUTION[how].toLowerCase()}.`;
+      return `${who} moved it to ${isKey(STATUS, to) ? STATUS[to] : to}.`;
+    }
+    case "ticket.linked": {
+      const kind = str(p.kind);
+      return `${who} linked it to another ticket${isKey(LINK_OUT, kind) ? ` (${LINK_OUT[kind].toLowerCase()})` : ""}.`;
+    }
+    case "ticket.merged":
+      return "The change went into the product.";
+    case "ticket.rewritten":
+      return "The description was rewritten to make it clearer.";
+    case "ticket.overdue":
+      return "The due date passed.";
+    case "question.answered":
+      return `${who} answered “${str(p.question)}” with “${str(p.answer)}”.`;
+    case "product.created":
+      return `${who} asked for this product.`;
+    case "product.crashed":
+      return "It stopped by itself.";
+    case "plan.approved":
+      return `${who} approved the plan.`;
+    default:
+      return `${who}: ${e.kind.replace(/^\w+\./, "").replaceAll("_", " ")}.`;
+  }
+}
