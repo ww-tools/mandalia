@@ -17,8 +17,22 @@ pub fn command(model: Model, effort: &str) -> Vec<String> {
         .map(String::from)
         .to_vec();
     c.extend(
-        ["--max-turns", "250", "--permission-mode", "bypassPermissions", "--permission-prompts", "none", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence"]
-            .map(String::from),
+        [
+            "--max-turns",
+            "250",
+            "--permission-mode",
+            "bypassPermissions",
+            "--permission-prompts",
+            "none",
+            "--setting-sources",
+            "user",
+            "--strict-mcp-config",
+            // Only work on files. Nothing that reaches into the person's account, such as making cloud tasks.
+            "--tools",
+            "Bash,Read,Write,Edit,Glob,Grep",
+            "--no-session-persistence",
+        ]
+        .map(String::from),
     );
     c
 }
@@ -72,10 +86,11 @@ impl Reader {
         match v["type"].as_str()? {
             "rate_limit_event" => {
                 let i = &v["rate_limit_info"];
-                let name = i["rateLimitType"].as_str().unwrap_or("window").to_owned();
                 let resets = time(&i["resetsAt"]);
-                if let Some(u) = i["utilization"].as_f64() {
-                    self.readings.push((name, u.clamp(0.0, 1.0), resets));
+                for (name, w) in i["unifiedWindows"].as_object().into_iter().flatten() {
+                    if let Some(u) = w["utilization"].as_f64() {
+                        self.readings.push((name.clone(), u.clamp(0.0, 1.0), time(&w["resetsAt"])));
+                    }
                 }
                 self.refused_until = (i["status"].as_str() == Some("rejected")).then_some(resets);
                 None
@@ -153,6 +168,15 @@ mod tests {
         let limit = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1798190000,"rateLimitType":"five_hour","utilization":1}}"#;
         let result = r#"{"type":"result","subtype":"success","is_error":true,"result":"stopped"}"#;
         assert!(matches!(end(&[limit, result]), Some(Ending::Usage(Some(_)))));
+    }
+
+    /// The figures are not where the documentation of the last version put them.
+    #[test]
+    fn both_usage_windows_are_read_from_a_real_line() {
+        let mut r = Reader::default();
+        r.line(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1798234200,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0,"resetsAt":1798234200,"status":"allowed"},"seven_day":{"utilization":0.26,"resetsAt":1798603200,"status":"allowed"}}}}"#);
+        let got: Vec<(&str, f64)> = r.readings.iter().map(|x| (x.0.as_str(), x.1)).collect();
+        assert_eq!(got, [("five_hour", 0.0), ("seven_day", 0.26)]);
     }
 
     #[test]

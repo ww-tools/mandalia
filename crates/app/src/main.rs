@@ -14,14 +14,16 @@ fn var(name: &str, default: &str) -> String {
 }
 
 fn config() -> Result<Config> {
+    let name = var("MANDALIA_NAME", "mandalia");
     Ok(Config {
-        name: var("MANDALIA_NAME", "mandalia"),
+        claude_of: var("MANDALIA_CLAUDE_OF", &name),
+        name,
         data: PathBuf::from(var("MANDALIA_DATA", "/data")),
         products: PathBuf::from(var("MANDALIA_PRODUCTS", "/products")),
         step_image: var("MANDALIA_STEP_IMAGE", "mandalia/step"),
         template: PathBuf::from(var("MANDALIA_TEMPLATE", "/opt/mandalia/template")),
         scripted: var("MANDALIA_SCRIPTED", "") == "1",
-        claude_at_once: var("MANDALIA_CLAUDE_AT_ONCE", "1").parse().context("MANDALIA_CLAUDE_AT_ONCE is not a number")?,
+        claude_at_once: var("MANDALIA_CLAUDE_AT_ONCE", "2").parse().context("MANDALIA_CLAUDE_AT_ONCE is not a number")?,
         port: var("MANDALIA_PORT", "7700").parse().context("MANDALIA_PORT is not a number")?,
     })
 }

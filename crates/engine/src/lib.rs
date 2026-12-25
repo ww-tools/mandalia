@@ -39,6 +39,8 @@ pub struct Config {
     /// Claude steps at once, over all products.
     pub claude_at_once: usize,
     pub port: u16,
+    /// Whose Claude Code and sign-in to use. A test instance borrows the person's own.
+    pub claude_of: String,
 }
 
 /// Tells open pages what to fetch again.
@@ -81,7 +83,8 @@ impl Engine {
     }
 
     pub fn volume(&self, what: &str) -> String {
-        format!("{}-{what}", self.config.name)
+        let owner = if matches!(what, "programs" | "claude") { &self.config.claude_of } else { &self.config.name };
+        format!("{owner}-{what}")
     }
 
     pub fn repo(&self, slug: &str) -> PathBuf {
@@ -106,7 +109,8 @@ impl Engine {
         for d in ["repos", "work", "runs", "trees", "logs", "attachments", "backups", "secrets"] {
             tokio::fs::create_dir_all(self.config.data.join(d)).await?;
         }
-        for v in ["programs", "claude", "cache"] {
+        let own: &[&str] = if self.config.claude_of == self.config.name { &["programs", "claude", "cache"] } else { &["cache"] };
+        for v in own {
             self.docker.volume(&self.volume(v)).await?;
         }
         Ok(())
