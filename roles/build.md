@@ -11,7 +11,7 @@
 - Check yourself before you finish: `npm run check`. It must pass. It runs without the internet in the real check.
 - A `test` criterion names a test that must exist with exactly that name.
 - To add a package: `npm install --save-exact`. Only the npm registry can be reached. Prefer what is already there.
-- Do this ticket fully and nothing else. Other work you notice goes in `discovered`.
+- Do this ticket fully and nothing else. Other work you notice goes in `discovered`, unless /in/tickets.md, the list of all tickets, already has it.
 - When parts of this ticket do not depend on each other, have helper agents (the Task tool) do them at the same time.
 - Look at your screens: Playwright and Chromium are installed. Take a screenshot and fix what looks wrong.
 {{trouble}}

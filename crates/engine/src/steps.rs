@@ -402,6 +402,8 @@ impl Engine {
             own(&work).await?;
             self.folders(a).await?;
             self.plan_files(a, p).await?;
+            let others = self.store.tickets(&store::tickets::Filter { product: Some(p.key.clone()), ..Default::default() }).await?;
+            self.put(a, "tickets.md", &others.iter().map(|o| format!("- {} ({}): {}\n", o.key, domain::tickets::plain(o.status), o.title)).collect::<String>()).await?;
             let mut trouble = self.trouble(a, t, &earlier);
             trouble.push_str(&Self::handed_back(&earlier, StepKind::Build));
             for (asked, chosen) in self.store.decisions(t.id).await? {

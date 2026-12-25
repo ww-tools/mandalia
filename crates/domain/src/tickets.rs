@@ -10,8 +10,10 @@ pub fn person_may_move(from: Status, to: Status, assignee: Assignee) -> Result<(
         (a, b) if a == b => true,
         (Backlog, Todo) | (Todo, Backlog) | (Done, Todo) => true,
         (Backlog | Todo | InProgress | InReview | NeedsYou, Done) => true,
-        (Todo, InProgress) | (InProgress, Todo | InReview) | (InReview, InProgress | Todo) => own,
-        (InProgress | InReview | NeedsYou, Todo | Backlog) => !own || from != NeedsYou,
+        // Putting it back in line stops the work on it.
+        (InProgress | InReview, Todo | Backlog) => true,
+        (Todo, InProgress) | (InProgress, InReview) | (InReview, InProgress) => own,
+        (NeedsYou, Todo | Backlog) => !own,
         (Backlog, _) | (Todo, _) | (InProgress, _) | (InReview, _) | (NeedsYou, _) | (Done, _) => false,
     };
     if allowed { Ok(()) } else { Err(format!("A ticket cannot go from {} to {}.", plain(from), plain(to))) }
@@ -111,6 +113,12 @@ mod tests {
 
     fn ticket(id: i64, product: i64, priority: Priority) -> Candidate {
         Candidate { id, product, status: Status::Todo, resolution: None, assignee: Assignee::Claude, priority, rank: id as f64, buildable: true, epic: false }
+    }
+
+    #[test]
+    fn a_ticket_claude_works_on_can_be_put_back_but_not_pushed_on() {
+        assert!(person_may_move(Status::InProgress, Status::Todo, Assignee::Claude).is_ok());
+        assert!(person_may_move(Status::Todo, Status::InProgress, Assignee::Claude).is_err());
     }
 
     #[test]
