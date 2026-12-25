@@ -91,9 +91,10 @@ const all = {
   },
   async "work that never passes ends with the person, and dropping it works"() {
     const key = await add("Never works", "NEVER");
-    const q = await until("the stuck question", async () => (await get("/state")).questions.find((q) => q.ticket_key === key), 240);
+    const q = await until("the stuck question", async () => (await get("/state")).questions.find((q) => q.ticket_key === key), 60);
     same(q.kind, "stuck", "kind");
     const t = await ticket(key);
+    if (t.attempts.length > 14) throw new Error(`it took ${t.attempts.length} steps to give up`);
     const models = [...new Set(t.attempts.filter((a) => a.kind === "build").map((a) => a.model))];
     same(models, ["claude-sonnet-5-6", "claude-fable-5-2"], "models");
     await post(`/questions/${q.id}/answer`, { option: 2 });
@@ -159,9 +160,9 @@ const all = {
     await settled(key);
     const u = await post(`/tickets/${key}/undo`);
     const t = await settled(u.key);
-    same(t.attempts.filter((a) => a.model && a.kind === "build").length >= 0, true, "built");
-    const words = sh(`docker exec ${name}-engine git -C /data/repos/${(await ready()).slug}.git show main:src/words.ts`);
-    if (words.includes(`"${key}"`)) throw new Error("the change is still there");
+    same(t.attempts.reduce((n, a) => n + a.tokens_out, 0), 0, "Claude was needed for it");
+    const files = sh(`docker exec ${name}-engine git -C /data/repos/${(await ready()).slug}.git ls-tree -r --name-only main`);
+    if (files.includes(`words/${key}.ts`)) throw new Error("the change is still there");
   },
   async "changes made by hand in the folder are joined in"() {
     const p = await ready();
@@ -177,7 +178,9 @@ const all = {
     const { file } = await post("/backup");
     if (!(await get("/backups")).some((b) => b.file === file)) throw new Error("not listed");
     sh(`docker exec ${name}-engine sh -c "mkdir -p /tmp/r && tar -xzf /data/backups/${file} -C /tmp/r"`);
-    sh(`docker exec ${name}-engine sh -c 'createdb -h ${name}-db -U postgres proof 2>/dev/null; PGPASSWORD=test pg_restore --no-owner -d postgres://postgres:test@${name}-db/proof /tmp/r/backups/database.dump'`.replace("createdb", "PGPASSWORD=test createdb"));
+    const url = `postgres://postgres:test@${name}-db`;
+    sh(`docker exec ${name}-engine psql ${url}/mandalia -qc "create database proof"`);
+    sh(`docker exec ${name}-engine pg_restore --no-owner -d ${url}/proof /tmp/r/backups/database.dump`);
     const n = sh(`docker exec ${name}-db psql -U postgres -d proof -tAc "select count(*) from tickets"`);
     if (!(Number(n) > 0)) throw new Error(`restored ${n} tickets`);
     if (sh(`docker exec ${name}-engine tar -tzf /data/backups/${file}`).includes("secrets")) throw new Error("secrets are in the backup");

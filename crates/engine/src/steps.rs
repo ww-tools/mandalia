@@ -21,6 +21,9 @@ use store::{Attempt, Product, Ticket};
 use tokio::fs;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+/// Marks a build that only took back an earlier change.
+const TAKEN_BACK: &str = "The earlier change was taken back without anything new being written.";
+
 /// How a container ended.
 pub(crate) enum Ran {
     Exit(i32),
@@ -383,7 +386,7 @@ impl Engine {
                     must(&repo, &["fetch", "-q", path(&work)?, &format!("+HEAD:refs/heads/{branch}")]).await?;
                     self.store.branch(t.id, &head).await?;
                     self.store.plain_summary(t.id, "The earlier change was taken back.").await?;
-                    return Ok(Done { outcome: Outcome::Ok, end: End { output_commit: Some(head), ..End::default() } });
+                    return Ok(Done { outcome: Outcome::Ok, end: End { output_commit: Some(head), detail: Some(TAKEN_BACK.into()), ..End::default() } });
                 }
                 must(&work, &["revert", "--abort"]).await?;
             }
@@ -534,7 +537,7 @@ impl Engine {
         let repo = self.repo(&p.slug);
         let head = t.branch_commit.clone().context("nothing was built")?;
         let tree = must(&repo, &["rev-parse", &format!("{head}^{{tree}}")]).await?;
-        if t.reverts.is_some() && self.store.attempts_of(t.id).await?.iter().all(|x| x.model.is_none() || x.id == a.id) {
+        if self.store.attempts_of(t.id).await?.iter().rev().find(|x| x.kind == StepKind::Build).is_some_and(|x| x.detail.as_deref() == Some(TAKEN_BACK)) {
             // A plain undo was already seen by the checks, and nothing new was written.
             return Ok(Done::ok());
         }
@@ -627,9 +630,8 @@ impl Engine {
         match r {
             DiagnoseAnswer::Rewrite { why, body, criteria } => {
                 self.store.comment(t.id, "claude", &why).await?;
-                // The new text is tried from the rung for a troubleshooter's plan.
                 self.store.finish(a.id, Outcome::Ok, &End { detail: Some(why), ..End::default() }).await?;
-                self.store.rewrite(t.id, &body, &criteria, 4).await?;
+                self.store.rewrite(t.id, &body, &criteria, domain::ladder::DIAGNOSE as i32 + 1).await?;
             }
             DiagnoseAnswer::Split { why, tickets } => {
                 self.store.finish(a.id, Outcome::Ok, &End { detail: Some(why.clone()), ..End::default() }).await?;

@@ -24,6 +24,8 @@ pub enum Next {
 }
 
 pub const RUNGS: usize = 6;
+/// Where a troubleshooter looks at it. What it rewrites starts one rung higher.
+pub const DIAGNOSE: usize = 3;
 
 /// The rung a ticket stands on: one for each failure of the work, and one more each time the
 /// same failure comes back.
@@ -51,7 +53,10 @@ pub fn next(past: &[Past], start: usize) -> Next {
         })
         .collect();
     let at = start + rung(past);
-    let Some(last) = settled.last() else { return build(at, false) };
+    // A ticket that starts above this rung already has a troubleshooter's plan. Asking for another
+    // after every failure would go round for ever.
+    let diagnose = (DIAGNOSE..RUNGS).contains(&at) && start <= DIAGNOSE && !settled.iter().any(|p| p.kind == StepKind::Diagnose);
+    let Some(last) = settled.last() else { return if diagnose { Next::Diagnose } else { build(at, at >= 2) } };
     if last.outcome == Outcome::Ok {
         return match last.kind {
             StepKind::Build => Next::Check,
@@ -64,7 +69,7 @@ pub fn next(past: &[Past], start: usize) -> Next {
     }
     if at >= RUNGS {
         Next::AskPerson
-    } else if at >= 3 && !settled.iter().any(|p| p.kind == StepKind::Diagnose) {
+    } else if diagnose {
         Next::Diagnose
     } else {
         build(at, at >= 2)
@@ -135,6 +140,24 @@ mod tests {
     #[test]
     fn a_failure_reads_the_same_when_only_lines_and_paths_differ() {
         assert_eq!(fingerprint("test", "expected 3 at /a/b.ts:14 found 4"), fingerprint("test", "expected 9 at /c/d.ts:2 found 1"));
+    }
+
+    /// Once ran for ever: each rewrite cleared the history, so each failure asked for another one.
+    #[test]
+    fn a_rewritten_ticket_that_still_fails_reaches_the_person() {
+        for start in [0, DIAGNOSE] {
+            let (mut past, mut start, mut tries) = (vec![], start, 0);
+            loop {
+                tries += 1;
+                assert!(tries < 12, "goes round for ever");
+                match next(&past, start) {
+                    Next::AskPerson => break,
+                    Next::Diagnose => (past, start) = (vec![], DIAGNOSE + 1),
+                    Next::Build { .. } => past.push(p(StepKind::Build, Outcome::Work, "x")),
+                    other => panic!("{other:?}"),
+                }
+            }
+        }
     }
 
     proptest! {

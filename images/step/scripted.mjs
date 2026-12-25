@@ -52,10 +52,10 @@ if (kind === "build") {
     give({ outcome: "done", nonsense: true });
     end();
   }
-  const n = existsSync("/workspace/src/words.ts") ? readFileSync("/workspace/src/words.ts", "utf8").length : 0;
   const tried = has("The last try did not pass");
   const bad = (has("FAIL-CHECK-ONCE") && !tried) || has("NEVER");
-  writeFileSync("/workspace/src/words.ts", `${n ? readFileSync("/workspace/src/words.ts", "utf8").replace(/^.*: number = "bad".*\n?/gm, "") : ""}export const w${key.replace("-", "_")}_${Date.now()} = "${key}";\n${bad ? 'export const bad: number = "bad";\n' : ""}`);
+  mkdirSync("/workspace/src/words", { recursive: true });
+  writeFileSync(`/workspace/src/words/${key}.ts`, bad ? `export const bad: number = "${Date.now()}";\n` : `export const word = "${key} ${Date.now()}";\n`);
   execSync("git add -A && git -c user.name=t -c user.email=t@t commit -qm work", { cwd: "/workspace" });
   give({ outcome: "done", summary: "s", plain_summary: `New words from ${key}.`, question: null, discovered: [] });
   end();
