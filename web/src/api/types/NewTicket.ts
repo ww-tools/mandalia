@@ -5,4 +5,4 @@ import type { Priority } from "./Priority";
 import type { Status } from "./Status";
 import type { TicketType } from "./TicketType";
 
-export type NewTicket = { product: string, title: string, body?: string, type?: TicketType, priority?: Priority, assignee?: Assignee, status?: Status, estimate?: number, milestone_id: number, parent?: string, labels?: Array<string>, criteria?: Array<Criterion>, depends_on?: Array<string>, };
+export type NewTicket = { product: string, title: string, body?: string, type?: TicketType, priority?: Priority, assignee?: Assignee, status?: Status, estimate?: number, milestone_id?: number, parent?: string, labels?: Array<string>, criteria?: Array<Criterion>, depends_on?: Array<string>, };

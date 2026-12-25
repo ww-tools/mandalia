@@ -26,7 +26,7 @@ pub struct Filter {
     pub priority: Option<String>,
     pub assignee: Option<Assignee>,
     pub label: Option<String>,
-    #[ts(type = "number")]
+    #[ts(optional, type = "number")]
     pub milestone: Option<i64>,
     pub q: Option<String>,
 }
@@ -50,7 +50,7 @@ pub struct NewTicket {
     #[serde(default)]
     pub estimate: Option<i32>,
     #[serde(default)]
-    #[ts(type = "number")]
+    #[ts(optional, type = "number")]
     pub milestone_id: Option<i64>,
     #[serde(default)]
     pub parent: Option<String>,
@@ -82,22 +82,22 @@ pub struct Edit {
     pub labels: Option<Vec<String>>,
     pub criteria: Option<Vec<Criterion>>,
     #[serde(deserialize_with = "given")]
-    #[ts(type = "number | null")]
+    #[ts(optional, type = "number | null")]
     pub estimate: Option<Option<i32>>,
     #[serde(deserialize_with = "given")]
-    #[ts(type = "string | null")]
+    #[ts(optional, type = "string | null")]
     pub due_on: Option<Option<NaiveDate>>,
     #[serde(deserialize_with = "given")]
-    #[ts(type = "number | null")]
+    #[ts(optional, type = "number | null")]
     pub component_id: Option<Option<i64>>,
     #[serde(deserialize_with = "given")]
-    #[ts(type = "number | null")]
+    #[ts(optional, type = "number | null")]
     pub milestone_id: Option<Option<i64>>,
     #[serde(deserialize_with = "given")]
-    #[ts(type = "number | null")]
+    #[ts(optional, type = "number | null")]
     pub release_id: Option<Option<i64>>,
     #[serde(deserialize_with = "given")]
-    #[ts(type = "number | null")]
+    #[ts(optional, type = "number | null")]
     pub parent_id: Option<Option<i64>>,
 }
 

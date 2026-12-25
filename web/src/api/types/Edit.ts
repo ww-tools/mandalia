@@ -8,4 +8,4 @@ export type Edit = {
 /**
  * The version the person was looking at.
  */
-version?: number, title?: string, body?: string, type?: TicketType, priority?: Priority, assignee?: Assignee, labels?: Array<string>, criteria?: Array<Criterion>, estimate: number | null, due_on: string | null, component_id: number | null, milestone_id: number | null, release_id: number | null, parent_id: number | null, };
+version?: number, title?: string, body?: string, type?: TicketType, priority?: Priority, assignee?: Assignee, labels?: Array<string>, criteria?: Array<Criterion>, estimate?: number | null, due_on?: string | null, component_id?: number | null, milestone_id?: number | null, release_id?: number | null, parent_id?: number | null, };

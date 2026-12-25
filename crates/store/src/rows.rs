@@ -60,10 +60,10 @@ pub struct PlanRow {
     pub product_id: i64,
     pub request: String,
     pub state: PlanState,
-    #[ts(type = "Plan | null")]
+    #[ts(as = "Option<Plan>")]
     pub document: Option<Json<Plan>>,
     /// What the person asked to be changed, oldest first.
-    #[ts(type = "string[]")]
+    #[ts(as = "Vec<String>")]
     pub notes: Json<Vec<String>>,
     pub problem: Option<String>,
     pub created_at: Time,
@@ -77,7 +77,7 @@ pub struct InterviewItem {
     pub id: i64,
     pub round: i32,
     pub position: i32,
-    #[ts(type = "Ask")]
+    #[ts(as = "Ask")]
     pub ask: Json<Ask>,
     pub answer: Option<String>,
 }
@@ -140,7 +140,7 @@ pub struct Ticket {
     pub parent_id: Option<i64>,
     pub rank: f64,
     pub labels: Vec<String>,
-    #[ts(type = "Criterion[]")]
+    #[ts(as = "Vec<Criterion>")]
     pub criteria: Json<Vec<Criterion>>,
     pub plain_summary: Option<String>,
     pub hold_until: Option<Time>,
@@ -227,7 +227,7 @@ pub struct Attempt {
     pub detail: Option<String>,
     pub fingerprint: Option<String>,
     pub progress: Option<String>,
-    #[ts(type = "Finding[] | null")]
+    #[ts(as = "Option<Vec<Finding>>")]
     pub findings: Option<Json<Vec<Finding>>>,
     pub input_commit: Option<String>,
     pub output_commit: Option<String>,
@@ -251,7 +251,7 @@ pub struct Question {
     #[ts(type = "number | null")]
     pub ticket_id: Option<i64>,
     pub kind: QuestionKind,
-    #[ts(type = "Ask")]
+    #[ts(as = "Ask")]
     pub ask: Json<Ask>,
     pub why: String,
     pub default_at: Option<Time>,
@@ -362,7 +362,7 @@ pub struct RuleRow {
     #[ts(type = "number")]
     pub id: i64,
     pub name: String,
-    #[ts(type = "Rule")]
+    #[ts(as = "Rule")]
     pub rule: Json<Rule>,
     pub enabled: bool,
 }
