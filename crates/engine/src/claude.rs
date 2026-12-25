@@ -1,0 +1,168 @@
+//! Claude Code: how it is started and how its output is read.
+use chrono::{DateTime, TimeZone, Utc};
+use domain::{Model, StepKind};
+use serde_json::Value;
+use store::work::Spent;
+
+pub fn effort(kind: StepKind) -> &'static str {
+    match kind {
+        StepKind::Diagnose => "high",
+        StepKind::Plan | StepKind::Tickets | StepKind::Build | StepKind::Review | StepKind::Check | StepKind::Merge | StepKind::Release => "medium",
+    }
+}
+
+/// The container is the boundary, so nothing asks for permission. Never `--bare`: it ignores the sign-in.
+pub fn command(model: Model, effort: &str) -> Vec<String> {
+    let mut c: Vec<String> = ["/opt/claude/bin/claude", "-p", "Read /in/brief.md and do what it says.", "--output-format", "stream-json", "--verbose", "--model", model.as_str(), "--effort", effort].map(String::from).to_vec();
+    c.extend(["--max-turns", "250", "--permission-mode", "bypassPermissions", "--permission-prompts", "none", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence"].map(String::from));
+    c
+}
+
+pub fn env() -> Vec<(String, String)> {
+    [
+        ("CLAUDE_CONFIG_DIR", "/claude"),
+        ("DISABLE_AUTOUPDATER", "1"),
+        ("DISABLE_UPDATES", "1"),
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+        ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+        ("ENABLE_CLAUDEAI_MCP_SERVERS", "false"),
+        // A key would silently take the place of the person's sign-in.
+        ("ANTHROPIC_API_KEY", ""),
+        ("ANTHROPIC_AUTH_TOKEN", ""),
+        ("CLAUDE_CODE_OAUTH_TOKEN", ""),
+    ]
+    .map(|(a, b)| (a.to_owned(), b.to_owned()))
+    .to_vec()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ending {
+    Finished,
+    Usage(Option<DateTime<Utc>>),
+    SignIn,
+    /// The service or the computer, not the work.
+    Trouble(String),
+    /// It ran out of turns or stopped with an error of its own.
+    GaveUp(String),
+    NoModel,
+}
+
+/// Everything learned from the stream so far. Lines that are not understood are ignored.
+#[derive(Default, Debug)]
+pub struct Reader {
+    pub spent: Spent,
+    pub ending: Option<Ending>,
+    pub readings: Vec<(String, f64, Option<DateTime<Utc>>)>,
+    refused_until: Option<Option<DateTime<Utc>>>,
+}
+
+fn time(v: &Value) -> Option<DateTime<Utc>> {
+    v.as_i64().and_then(|s| Utc.timestamp_opt(s, 0).single())
+}
+
+impl Reader {
+    /// What is being done, in words, when the line tells.
+    pub fn line(&mut self, line: &str) -> Option<String> {
+        let v: Value = serde_json::from_str(line).ok()?;
+        match v["type"].as_str()? {
+            "rate_limit_event" => {
+                let i = &v["rate_limit_info"];
+                let name = i["rateLimitType"].as_str().unwrap_or("window").to_owned();
+                let resets = time(&i["resetsAt"]);
+                if let Some(u) = i["utilization"].as_f64() {
+                    self.readings.push((name, u.clamp(0.0, 1.0), resets));
+                }
+                self.refused_until = (i["status"].as_str() == Some("rejected")).then_some(resets);
+                None
+            }
+            "assistant" => {
+                self.refused_until = None;
+                v["message"]["content"].as_array()?.iter().rev().find_map(doing)
+            }
+            "result" => {
+                let u = &v["usage"];
+                let n = |k: &str| u[k].as_i64().unwrap_or(0);
+                self.spent = Spent { tokens_in: n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens"), tokens_out: n("output_tokens"), cost: v["total_cost_usd"].as_f64() };
+                self.ending = Some(self.ending(&v));
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn ending(&self, v: &Value) -> Ending {
+        let text = v["result"].as_str().unwrap_or("").to_owned();
+        if v["is_error"].as_bool() != Some(true) && v["subtype"].as_str() == Some("success") {
+            return Ending::Finished;
+        }
+        let low = text.to_lowercase();
+        let has = |w: &[&str]| w.iter().any(|w| low.contains(w));
+        if let Some(until) = self.refused_until {
+            Ending::Usage(until)
+        } else if has(&["usage limit", "hit your limit", "rate limit", "rate_limit"]) {
+            Ending::Usage(None)
+        } else if has(&["/login", "authentication", "oauth", "not logged in", "401", "log in"]) {
+            Ending::SignIn
+        } else if has(&["model_not_found", "not have access to", "issue with the selected model", "404"]) {
+            Ending::NoModel
+        } else if has(&["overloaded", "api error: 5", "internal server", "econn", "timed out", "connection"]) {
+            Ending::Trouble(text)
+        } else {
+            Ending::GaveUp(if text.is_empty() { v["subtype"].as_str().unwrap_or("stopped").to_owned() } else { text })
+        }
+    }
+}
+
+fn doing(c: &Value) -> Option<String> {
+    let name = c["name"].as_str()?;
+    let i = &c["input"];
+    let file = |k: &str| i[k].as_str().and_then(|p| p.rsplit('/').next()).unwrap_or("a file").to_owned();
+    Some(match name {
+        "Read" => format!("Reading {}", file("file_path")),
+        "Write" => format!("Writing {}", file("file_path")),
+        "Edit" => format!("Changing {}", file("file_path")),
+        "Grep" | "Glob" => "Looking through the files".into(),
+        "Bash" => match i["description"].as_str() {
+            Some(d) => d.chars().take(120).collect(),
+            None => "Running a command".into(),
+        },
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn end(lines: &[&str]) -> Option<Ending> {
+        let mut r = Reader::default();
+        for l in lines {
+            r.line(l);
+        }
+        r.ending
+    }
+
+    #[test]
+    fn a_usage_limit_is_not_mistaken_for_failed_work() {
+        let limit = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1798190000,"rateLimitType":"five_hour","utilization":1}}"#;
+        let result = r#"{"type":"result","subtype":"success","is_error":true,"result":"stopped"}"#;
+        assert!(matches!(end(&[limit, result]), Some(Ending::Usage(Some(_)))));
+    }
+
+    #[test]
+    fn a_limit_that_was_got_past_no_longer_counts() {
+        let limit = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}"#;
+        let more = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"on"}]}}"#;
+        assert_eq!(end(&[limit, more, r#"{"type":"result","subtype":"success","is_error":false}"#]), Some(Ending::Finished));
+    }
+
+    #[test]
+    fn an_expired_sign_in_is_told_apart() {
+        assert_eq!(end(&[r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}"#]), Some(Ending::SignIn));
+    }
+
+    #[test]
+    fn rubbish_is_ignored() {
+        assert_eq!(end(&["", "{", "null", "[1]", r#"{"type":7}"#, r#"{"type":"assistant"}"#]), None);
+    }
+}

@@ -1,1 +1,113 @@
+//! The engine: one loop that decides, and the steps it starts.
+pub mod backup;
+pub mod brief;
+pub mod claude;
+pub mod docker;
+pub mod git;
+pub mod manifest;
+pub mod planning;
+pub mod products;
+pub mod publish;
+pub mod relay;
+pub mod rules;
+pub mod run;
+pub mod schedule;
+pub mod sign_in;
+pub mod steps;
+pub mod tick;
 
+use anyhow::Result;
+use docker::Docker;
+use serde::Serialize;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use store::Store;
+use tokio::sync::{Notify, broadcast};
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Names every container, network and volume.
+    pub name: String,
+    pub data: PathBuf,
+    /// The person's products folder, as seen from inside the engine.
+    pub products: PathBuf,
+    pub step_image: String,
+    pub template: PathBuf,
+    /// Plays a script instead of Claude. For tests only.
+    pub scripted: bool,
+    /// Claude steps at once, over all products.
+    pub claude_at_once: usize,
+    pub port: u16,
+}
+
+/// Tells open pages what to fetch again.
+#[derive(Clone, Debug, Serialize)]
+pub struct Note {
+    pub topic: &'static str,
+    pub product: Option<i64>,
+    pub id: Option<i64>,
+}
+
+pub struct Engine {
+    pub store: Store,
+    pub config: Config,
+    pub docker: Docker,
+    pub notes: broadcast::Sender<Note>,
+    pub sign_in: sign_in::SignIn,
+    pub(crate) wake: Notify,
+    /// Attempts this process is looking after.
+    pub(crate) live: Mutex<HashSet<i64>>,
+}
+
+pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Engine {
+    pub fn new(store: Store, config: Config) -> Arc<Engine> {
+        let docker = Docker { name: config.name.clone() };
+        Arc::new(Engine { store, docker, notes: broadcast::channel(256).0, sign_in: sign_in::SignIn::default(), wake: Notify::new(), live: Mutex::default(), config })
+    }
+
+    pub fn tell(&self, topic: &'static str, product: Option<i64>, id: Option<i64>) {
+        // Nobody listening is fine.
+        let _ = self.notes.send(Note { topic, product, id });
+    }
+
+    /// Look again now instead of at the next beat.
+    pub fn nudge(&self) {
+        self.wake.notify_one();
+    }
+
+    pub fn volume(&self, what: &str) -> String {
+        format!("{}-{what}", self.config.name)
+    }
+
+    pub fn repo(&self, slug: &str) -> PathBuf {
+        self.config.data.join("repos").join(format!("{slug}.git"))
+    }
+
+    pub(crate) fn run_dir(&self, attempt: i64) -> PathBuf {
+        self.config.data.join("runs").join(attempt.to_string())
+    }
+
+    pub fn log_path(&self, attempt: i64) -> PathBuf {
+        self.config.data.join("logs").join(format!("{attempt}.log"))
+    }
+
+    pub(crate) fn tree_dir(&self, tree: &str) -> PathBuf {
+        self.config.data.join("trees").join(tree)
+    }
+
+    /// Folders, volumes and the relay. Safe to repeat.
+    pub async fn prepare(&self) -> Result<()> {
+        for d in ["repos", "work", "runs", "trees", "logs", "attachments", "backups", "secrets"] {
+            tokio::fs::create_dir_all(self.config.data.join(d)).await?;
+        }
+        for v in ["programs", "claude", "cache"] {
+            self.docker.volume(&self.volume(v)).await?;
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,349 @@
+//! The loop. Every phase stands alone: one that fails is recorded and the others still run.
+use crate::steps::held;
+use crate::{Engine, locked};
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use domain::ladder::{self, Next};
+use domain::results::{Ask, Choice};
+use domain::tickets::{Wait, choose, waiting};
+use domain::*;
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use store::work::Start;
+use store::{Question, Settings};
+
+struct Beat {
+    slow: Instant,
+    hourly: Option<Instant>,
+    event: i64,
+    idle: u32,
+}
+
+impl Engine {
+    /// Runs until the process ends.
+    pub async fn run(self: Arc<Self>) -> Result<()> {
+        self.prepare().await?;
+        self.look_at_sign_in().await?;
+        let mut b = Beat { slow: Instant::now(), hourly: None, event: self.store.last_event().await?, idle: 0 };
+        for a in self.store.running().await? {
+            self.look_after(a, true);
+        }
+        loop {
+            self.beat(&mut b).await;
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_secs(2)) => {}
+                () = self.wake.notified() => {}
+            }
+        }
+    }
+
+    async fn beat(self: &Arc<Self>, b: &mut Beat) {
+        self.phase("work", self.advance(b)).await;
+        self.phase("events", self.follow_events(b)).await;
+        if b.slow.elapsed() > Duration::from_secs(10) {
+            b.slow = Instant::now();
+            self.phase("products", self.watch_products()).await;
+            self.phase("schedules", self.timers()).await;
+            self.phase("tickets", self.housekeeping()).await;
+        }
+        if b.hourly.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
+            b.hourly = Some(Instant::now());
+            self.phase("sign-in", self.look_at_sign_in()).await;
+            self.phase("cleaning", self.clean()).await;
+            let e = self.clone();
+            tokio::spawn(async move { e.phase("backup", e.keep_backups()).await });
+        }
+    }
+
+    async fn phase(&self, name: &str, work: impl Future<Output = Result<()>>) {
+        let key = format!("phase-{name}");
+        let r = match work.await {
+            Ok(()) => self.store.solved(&key).await,
+            Err(why) => {
+                eprintln!("{name}: {why:#}");
+                self.store.problem(&key, &format!("Something went wrong with {name}: {why:#}"), "mandalia keeps trying. If this stays, restart it.").await
+            }
+        };
+        if let Err(why) = r {
+            eprintln!("{name}: {why:#}");
+        }
+    }
+
+    /// Why no Claude step may start now. None when it may.
+    async fn closed(&self, s: &Settings) -> Result<Option<Option<DateTime<Utc>>>> {
+        if s.paused || !self.sign_in.status().signed_in {
+            return Ok(Some(None));
+        }
+        let usage = self.store.usage().await?;
+        Ok(held(&usage, s, Utc::now()).map(Some))
+    }
+
+    pub async fn held_until(&self) -> Result<Option<DateTime<Utc>>> {
+        Ok(held(&self.store.usage().await?, &self.store.settings().await?, Utc::now()))
+    }
+
+    async fn advance(self: &Arc<Self>, b: &mut Beat) -> Result<()> {
+        for q in self.store.overdue_questions().await? {
+            self.answer(&q, q.ask.recommended as i32, "mandalia").await?;
+        }
+        let s = self.store.settings().await?;
+        if s.paused {
+            return Ok(());
+        }
+        let closed = self.closed(&s).await?;
+        if let Some(Some(until)) = closed {
+            self.offer_reserve(&s, until).await?;
+        }
+        let running = self.store.running().await?;
+        let mut claude = running.iter().filter(|a| a.kind.uses_claude()).count();
+        let mut busy: HashSet<i64> = running.iter().filter(|a| a.ticket_id.is_some()).map(|a| a.product_id).collect();
+        let may = |claude: usize| closed.is_none() && claude < self.config.claude_at_once;
+        let mut started = 0;
+
+        for c in self.store.products().await? {
+            if let Some(id) = c.plan_id.filter(|id| may(claude) && !running.iter().any(|a| a.plan_id == Some(*id)))
+                && self.plan_next(&self.store.plan(id).await?).await?
+            {
+                claude += 1;
+                started += 1;
+            }
+        }
+
+        let (all, edges) = self.store.board().await?;
+        let under_way: Vec<i64> = all.values().filter(|t| matches!(t.status, Status::InProgress | Status::InReview) && t.assignee == Assignee::Claude && t.buildable).map(|t| t.id).collect();
+        for id in under_way {
+            busy.insert(all[&id].product);
+            if running.iter().any(|a| a.ticket_id == Some(id)) {
+                continue;
+            }
+            if self.step(id, may(claude), &mut claude).await? {
+                started += 1;
+            }
+        }
+        // Tickets on hold keep their product busy too, so that work stays one at a time.
+        busy.extend(all.values().filter(|t| matches!(t.status, Status::InProgress | Status::InReview) && t.assignee == Assignee::Claude).map(|t| t.product));
+
+        let free = (s.products_at_once as usize).saturating_sub(busy.len());
+        let ready = choose(&all, &edges, &busy, free);
+        let some_ready = !ready.is_empty();
+        for id in ready {
+            if !may(claude) {
+                break;
+            }
+            self.store.set_status(id, Status::InProgress, None, "mandalia").await?;
+            if self.step(id, true, &mut claude).await? {
+                started += 1;
+            }
+        }
+        for t in all.values().filter(|t| t.status == Status::Todo) {
+            if let Wait::Lost(dep) = waiting(t.id, &all, &edges) {
+                self.ask_about_lost(t.id, dep).await?;
+            }
+        }
+        // Ready work, room for it, no reason to wait, and still nothing starts: that must never be silent.
+        b.idle = if some_ready && started == 0 && may(claude) { b.idle + 1 } else { 0 };
+        if b.idle == 15 {
+            self.store.problem("stall", "There is work ready, but it does not start.", "Restart mandalia. If it happens again, tell its maker.").await?;
+        } else if b.idle == 0 {
+            self.store.solved("stall").await?;
+        }
+        Ok(())
+    }
+
+    /// Does the next thing for one ticket. True when a step was started.
+    async fn step(self: &Arc<Self>, id: i64, may: bool, claude: &mut usize) -> Result<bool> {
+        let t = self.store.ticket(id).await?;
+        let past = self.store.past(&t).await?;
+        let next = ladder::next(&past, t.start_rung as usize);
+        let (kind, model, fresh) = match next {
+            Next::Build { model, fresh } => (StepKind::Build, Some(model), fresh),
+            Next::Review => (StepKind::Review, Some(Model::Opus), false),
+            Next::Diagnose => (StepKind::Diagnose, Some(Model::Opus), false),
+            Next::Check => (StepKind::Check, None, false),
+            Next::Merge => (StepKind::Merge, None, false),
+            Next::Release => (StepKind::Release, None, false),
+            Next::Finished => {
+                self.store.set_status(id, Status::Done, Some(Resolution::Done), "mandalia").await?;
+                self.store.close_epics().await?;
+                self.tell("tickets", Some(t.product_id), Some(id));
+                self.nudge();
+                return Ok(false);
+            }
+            Next::AskPerson => {
+                self.ask_stuck(id).await?;
+                return Ok(false);
+            }
+        };
+        let status = if matches!(kind, StepKind::Review | StepKind::Merge | StepKind::Release) { Status::InReview } else { Status::InProgress };
+        self.store.set_status(id, status, None, "mandalia").await?;
+        if kind.uses_claude() && !may {
+            return Ok(false);
+        }
+        let model = match model {
+            Some(m) => Some(self.usable(m).await?),
+            None => None,
+        };
+        let ok = self.begin(Start { product: t.product_id, plan: None, ticket: Some(id), kind, model, fresh }).await?;
+        if ok && kind.uses_claude() {
+            *claude += 1;
+        }
+        Ok(ok)
+    }
+
+    // ---- questions -------------------------------------------------------------------------
+
+    async fn ask_stuck(&self, id: i64) -> Result<()> {
+        let t = self.store.ticket(id).await?;
+        let last = self.store.attempts_of(id).await?.into_iter().rev().find(|a| a.outcome == Some(Outcome::Work)).and_then(|a| a.detail).unwrap_or_default();
+        let ask = Ask {
+            text: format!("Several different ways to build \"{}\" have not worked. What should happen?", t.title),
+            options: vec![choice("Keep trying", "Claude starts again with everything it has learned. This uses more of your Claude plan."), choice("Make it simpler", "Claude rewrites this ticket as a smaller version that is easier to get right."), choice("Drop it", "This part is left out. The rest goes on.")],
+            recommended: 1,
+        };
+        self.store.ask(id, QuestionKind::Stuck, &ask, &format!("The last try ended with: {}", crate::run::tail(&last, 400))).await?;
+        self.tell("state", Some(t.product_id), Some(id));
+        Ok(())
+    }
+
+    async fn ask_about_lost(&self, id: i64, dep: i64) -> Result<()> {
+        let (t, d) = (self.store.ticket(id).await?, self.store.ticket(dep).await?);
+        let ask = Ask {
+            text: format!("\"{}\" was waiting for \"{}\", which was dropped. What should happen to it?", t.title, d.title),
+            options: vec![choice("Build it anyway", "It no longer waits, and Claude works around the missing part."), choice("Drop it too", "This part is left out as well.")],
+            recommended: 0,
+        };
+        self.store.ask(id, QuestionKind::Dependency, &ask, "").await?;
+        self.tell("state", Some(t.product_id), Some(id));
+        Ok(())
+    }
+
+    async fn offer_reserve(&self, s: &Settings, until: DateTime<Utc>) -> Result<()> {
+        let at_limit = self.store.usage().await?.iter().any(|u| u.used >= 1.0);
+        if at_limit || s.reserve_percent == 0 {
+            return Ok(());
+        }
+        let ask = Ask {
+            text: format!("Building has used its share of your Claude plan. {}% is kept free for you. What should happen?", s.reserve_percent),
+            options: vec![choice("Wait", "Building goes on by itself when your plan's limit resets."), choice("Use the rest now", "Building goes on at once. You may reach your limit in your own chats.")],
+            recommended: 0,
+        };
+        self.store.usage_question(&ask, until).await?;
+        self.tell("state", None, None);
+        Ok(())
+    }
+
+    /// Every answer does something.
+    pub async fn answer(self: &Arc<Self>, q: &Question, option: i32, actor: &str) -> Result<()> {
+        if option < 0 || option as usize >= q.ask.options.len() {
+            return store::refuse("bad_option", "That is not one of the answers.");
+        }
+        self.store.mark_answered(q.id, option, actor).await?;
+        match (q.kind, q.ticket_id, option) {
+            (QuestionKind::Choice, Some(t), _) => self.store.resume(t, 0, false).await?,
+            (QuestionKind::Stuck, Some(t), 0) => self.store.resume(t, 3, true).await?,
+            (QuestionKind::Stuck, Some(t), 1) => {
+                let k = self.store.ticket(t).await?;
+                let body = format!("{}\n\nThe person chose a simpler version: several full tries failed. Build the smallest version that is still useful, and leave the hard part out. Say in `plain_summary` what was left out.", k.body);
+                let criteria = vec![results::Criterion { kind: CriterionKind::Screen, text: format!("A simpler version of \"{}\" works and is useful.", k.title), run: None }];
+                self.store.resume(t, 2, true).await?;
+                self.store.rewrite(t, &body, &criteria, 2).await?;
+            }
+            (QuestionKind::Dependency, Some(t), 0) => {
+                for l in self.store.links(t).await?.into_iter().filter(|l| l.kind == LinkKind::DependsOn && l.outgoing) {
+                    let d = self.store.ticket_by_key(&l.key).await?;
+                    if d.resolution.is_some_and(|r| r != Resolution::Done) {
+                        self.store.unlink(t, d.id, LinkKind::DependsOn).await?;
+                    }
+                }
+                self.store.resume(t, 0, false).await?;
+            }
+            (QuestionKind::Stuck | QuestionKind::Dependency, Some(t), _) => {
+                self.stop_ticket(t).await?;
+                self.store.set_status(t, Status::Done, Some(Resolution::Dropped), actor).await?;
+            }
+            (QuestionKind::Usage, _, 1) => {
+                let mut s = self.store.settings().await?;
+                s.use_reserve_until = q.default_at;
+                self.store.save_settings(&s).await?;
+            }
+            (QuestionKind::Usage | QuestionKind::Publish | QuestionKind::Choice | QuestionKind::Stuck | QuestionKind::Dependency, _, _) => {}
+        }
+        self.tell("state", q.product_id, q.ticket_id);
+        self.tell("tickets", q.product_id, q.ticket_id);
+        self.nudge();
+        Ok(())
+    }
+
+    // ---- the rest --------------------------------------------------------------------------
+
+    async fn follow_events(&self, b: &mut Beat) -> Result<()> {
+        let news = self.store.events_after(b.event).await?;
+        if let Some(last) = news.last() {
+            b.event = last.id;
+            self.apply_rules(&news).await?;
+        }
+        Ok(())
+    }
+
+    async fn housekeeping(&self) -> Result<()> {
+        self.store.close_epics().await?;
+        for id in self.store.overdue().await? {
+            let t = self.store.ticket(id).await?;
+            self.store.note(Some(t.product_id), Some(id), "mandalia", "ticket.overdue", serde_json::json!({})).await?;
+        }
+        for m in self.store.told_milestones().await? {
+            self.store.note(Some(m.product_id), None, "mandalia", "milestone.ready", serde_json::json!({ "name": m.name, "try_it": m.try_it })).await?;
+            self.tell("state", Some(m.product_id), None);
+        }
+        Ok(())
+    }
+
+    /// Removes what nothing needs any more.
+    async fn clean(&self) -> Result<()> {
+        let wanted: HashSet<String> = self.store.running().await?.iter().map(|a| self.step_name(a.id)).collect();
+        for c in self.docker.list("step").await? {
+            if !wanted.contains(&c.name) {
+                self.docker.remove(&c.name).await;
+                self.docker.drop_network(&c.name, &[&format!("{}-relay", self.config.name)]).await;
+            }
+        }
+        let mut keep = HashSet::new();
+        let mut open = HashSet::new();
+        for c in self.store.products().await? {
+            let p = c.product;
+            let repo = self.repo(&p.slug);
+            let live = self.store.tickets(&store::tickets::Filter { product: Some(p.key.clone()), ..Default::default() }).await?;
+            let commits = [p.main_commit.clone(), p.released_commit.clone()].into_iter().chain(live.iter().filter(|t| t.status != Status::Done).map(|t| t.branch_commit.clone())).flatten();
+            for commit in commits {
+                if let Some(tree) = crate::git::rev(&repo, &format!("{commit}^{{tree}}")).await? {
+                    keep.insert(tree);
+                }
+            }
+            open.extend(live.into_iter().filter(|t| t.status != Status::Done).map(|t| (p.slug.clone(), t.key)));
+        }
+        if !locked(&self.live).is_empty() {
+            return Ok(());
+        }
+        let mut d = tokio::fs::read_dir(self.config.data.join("trees")).await?;
+        while let Some(f) = d.next_entry().await? {
+            if !keep.contains(&*f.file_name().to_string_lossy()) {
+                let _ = tokio::fs::remove_dir_all(f.path()).await;
+            }
+        }
+        let mut d = tokio::fs::read_dir(self.config.data.join("work")).await?;
+        while let Some(p) = d.next_entry().await? {
+            let mut inner = tokio::fs::read_dir(p.path()).await?;
+            while let Some(t) = inner.next_entry().await? {
+                if !open.contains(&(p.file_name().to_string_lossy().into_owned(), t.file_name().to_string_lossy().into_owned())) {
+                    let _ = tokio::fs::remove_dir_all(t.path()).await;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn choice(label: &str, effect: &str) -> Choice {
+    Choice { label: label.into(), effect: effect.into() }
+}

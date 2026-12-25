@@ -180,3 +180,17 @@ impl Store {
         Ok(sqlx::query_scalar("select case when count(*) >= 5 then percentile_cont(0.5) within group (order by extract(epoch from finished_at - started_at) / 60) end from attempts where kind = $1 and outcome = 'ok'").bind(kind).fetch_one(&self.pool).await?)
     }
 }
+
+impl Store {
+    /// Notes that the branch was brought up to date by the engine, so that it is checked again.
+    pub async fn joined(&self, product: i64, ticket: i64, commit: &str) -> Result<()> {
+        sqlx::query("insert into attempts (product_id, ticket_id, kind, state, outcome, detail, output_commit, finished_at) values ($1,$2,'build','finished','ok','Joined in your own changes.',$3,now())").bind(product).bind(ticket).bind(commit).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// What the person decided about a ticket, for the next brief.
+    pub async fn decisions(&self, ticket: i64) -> Result<Vec<(String, String)>> {
+        let rows: Vec<Question> = sqlx::query_as("select q.*, null::text as product_name, null::text as ticket_key, null::text as ticket_title from questions q where ticket_id = $1 and answer is not null and kind = 'choice' order by id").bind(ticket).fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().filter_map(|q| Some((q.ask.text.clone(), q.ask.options.get(q.answer? as usize)?.label.clone()))).collect())
+    }
+}

@@ -302,3 +302,19 @@ async fn add_drafts(c: &mut PgConnection, product: i64, drafts: &[DraftTicket], 
     }
     Ok(ids)
 }
+
+impl Store {
+    pub async fn edit_product(&self, id: i64, name: Option<&str>, internet: Option<bool>, publish_auto: Option<bool>) -> Result<()> {
+        if name.is_some_and(|n| n.trim().is_empty() || n.chars().count() > 60) {
+            return refuse("bad_name", "Give it a name of 1 to 60 characters.");
+        }
+        sqlx::query("update products set name = coalesce($2, name), internet = coalesce($3, internet), publish_auto = coalesce($4, publish_auto), updated_at = now() where id = $1").bind(id).bind(name.map(str::trim)).bind(internet).bind(publish_auto).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Earlier failures stop counting, so that it gets its three tries again.
+    pub async fn retry_plan(&self, id: i64, state: PlanState) -> Result<()> {
+        sqlx::query("update attempts set returned = true where plan_id = $1 and outcome = 'work'").bind(id).execute(&self.pool).await?;
+        self.plan_state(id, state, None).await
+    }
+}

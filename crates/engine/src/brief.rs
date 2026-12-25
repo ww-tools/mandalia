@@ -1,0 +1,51 @@
+//! Fills in the briefs. One pass: text from a person or a product is never read as a slot.
+use domain::results::Criterion;
+use std::fmt::Write;
+
+pub const PLAN: &str = include_str!("../../../roles/plan.md");
+pub const TICKETS: &str = include_str!("../../../roles/tickets.md");
+pub const BUILD: &str = include_str!("../../../roles/build.md");
+pub const REVIEW: &str = include_str!("../../../roles/review.md");
+pub const DIAGNOSE: &str = include_str!("../../../roles/diagnose.md");
+
+pub fn fill(template: &str, slots: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len() + 2000);
+    let mut rest = template;
+    while let Some(at) = rest.find("{{") {
+        out.push_str(&rest[..at]);
+        let Some(end) = rest[at..].find("}}") else { break };
+        let name = &rest[at + 2..at + end];
+        out.push_str(slots.iter().find(|(k, _)| *k == name).map_or("", |(_, v)| *v));
+        rest = &rest[at + end + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+pub fn criteria(all: &[Criterion]) -> String {
+    let mut o = String::new();
+    for (i, c) in all.iter().enumerate() {
+        let _ = match &c.run {
+            Some(r) => writeln!(o, "{}. [{}] {} (`{r}`)", i + 1, c.kind, c.text),
+            None => writeln!(o, "{}. [{}] {}", i + 1, c.kind, c.text),
+        };
+    }
+    o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_from_a_person_is_never_a_slot() {
+        assert_eq!(fill("a {{x}} {{y}}", &[("x", "{{y}}"), ("y", "secret")]), "a {{y}} secret");
+    }
+
+    #[test]
+    fn every_brief_stays_short() {
+        for (name, b) in [("plan", PLAN), ("tickets", TICKETS), ("build", BUILD), ("review", REVIEW), ("diagnose", DIAGNOSE)] {
+            assert!(b.len() <= 2600, "{name} has {} bytes", b.len());
+        }
+    }
+}

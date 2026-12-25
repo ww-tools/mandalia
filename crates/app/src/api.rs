@@ -1,0 +1,584 @@
+//! The API of docs/api.md.
+use crate::server::App;
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, patch, post};
+use axum::{Json, Router};
+use chrono::{NaiveDate, Utc};
+use domain::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use store::planning::Names;
+use store::tickets::{Edit, Filter, NewTicket};
+use store::{Product, Refused, Rule, Settings, Ticket};
+
+const PERSON: &str = "person";
+
+/// Any error. A refusal is the person's to fix; the rest is ours.
+pub struct Fail(anyhow::Error);
+impl<E: Into<anyhow::Error>> From<E> for Fail {
+    fn from(e: E) -> Self {
+        Fail(e.into())
+    }
+}
+impl IntoResponse for Fail {
+    fn into_response(self) -> Response {
+        let (status, code, message) = match self.0.downcast_ref::<Refused>() {
+            Some(r) => {
+                let s = match r.code {
+                    "not_found" => StatusCode::NOT_FOUND,
+                    "stale" | "answered" | "plan_open" | "not_draft" | "already_undone" => StatusCode::CONFLICT,
+                    _ => StatusCode::UNPROCESSABLE_ENTITY,
+                };
+                (s, r.code, r.message.clone())
+            }
+            None => {
+                eprintln!("api: {:#}", self.0);
+                (StatusCode::INTERNAL_SERVER_ERROR, "fault", format!("mandalia had a problem: {:#}", self.0))
+            }
+        };
+        (status, Json(json!({ "code": code, "message": message, "fix": "" }))).into_response()
+    }
+}
+
+type Out = Result<Json<Value>, Fail>;
+type S = State<App>;
+type In = Json<Value>;
+
+fn out(v: impl serde::Serialize) -> Out {
+    Ok(Json(serde_json::to_value(v)?))
+}
+fn nothing() -> Out {
+    Ok(Json(json!({})))
+}
+/// Reads a body and says plainly what is wrong with it.
+fn body<T: for<'a> Deserialize<'a>>(v: Value) -> Result<T, Fail> {
+    serde_json::from_value(v).or_else(|e| store::refuse("bad_request", format!("That could not be read: {e}"))).map_err(Fail)
+}
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/state", get(state))
+        .route("/products", post(add_product))
+        .route("/products/{key}", get(product).patch(edit_product).delete(remove_product))
+        .route("/products/{key}/start", post(start))
+        .route("/products/{key}/stop", post(stop))
+        .route("/products/{key}/publish", post(publish))
+        .route("/products/{key}/plans", post(add_plan))
+        .route("/products/{key}/milestones", post(add_milestone))
+        .route("/products/{key}/components", post(add_component))
+        .route("/products/{key}/releases", post(add_release))
+        .route("/milestones/{id}", patch(edit_milestone))
+        .route("/schedules/{id}", patch(edit_schedule))
+        .route("/plans/{id}", get(plan))
+        .route("/plans/{id}/screens/{screen}", get(screen))
+        .route("/plans/{id}/answers", post(answer_plan))
+        .route("/plans/{id}/changes", post(change_plan))
+        .route("/plans/{id}/approve", post(approve_plan))
+        .route("/plans/{id}/retry", post(retry_plan))
+        .route("/plans/{id}/cancel", post(cancel_plan))
+        .route("/tickets", get(tickets).post(add_ticket))
+        .route("/tickets/bulk", post(bulk))
+        .route("/tickets/{key}", get(ticket).patch(edit_ticket))
+        .route("/tickets/{key}/move", post(move_ticket))
+        .route("/tickets/{key}/links", post(link).delete(unlink))
+        .route("/tickets/{key}/comments", post(comment))
+        .route("/tickets/{key}/attachments", post(attach).layer(DefaultBodyLimit::max(21_000_000)))
+        .route("/tickets/{key}/undo", post(undo))
+        .route("/attachments/{id}", get(attachment))
+        .route("/questions/{id}/answer", post(answer))
+        .route("/attempts/{id}/log", get(log))
+        .route("/reports/{key}", get(report))
+        .route("/views", get(views).post(save_view))
+        .route("/views/{id}", delete(drop_view))
+        .route("/rules", get(rules).post(save_rule))
+        .route("/rules/{id}", delete(drop_rule))
+        .route("/settings", patch(edit_settings))
+        .route("/pause", post(pause))
+        .route("/resume", post(resume))
+        .route("/claude/terms", post(terms))
+        .route("/claude/sign-in", get(sign_in).post(start_sign_in))
+        .route("/claude/sign-in/code", post(sign_in_code))
+        .route("/backup", post(backup))
+        .route("/backups", get(backups))
+        .route("/update", get(update))
+}
+
+async fn state(State(a): S) -> Out {
+    let (s, e) = (&a.engine.store, &a.engine);
+    out(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "settings": s.settings().await?,
+        "products": s.products().await?,
+        "questions": s.questions().await?,
+        "problems": s.problems().await?,
+        "usage": s.usage().await?,
+        "claude": e.sign_in.status(),
+        "paused_until": e.held_until().await?,
+        "usual": {
+            "plan": s.usual_minutes(StepKind::Plan).await?,
+            "build": s.usual_minutes(StepKind::Build).await?,
+            "check": s.usual_minutes(StepKind::Check).await?,
+            "review": s.usual_minutes(StepKind::Review).await?,
+        },
+    }))
+}
+
+// ---- products ------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct Idea {
+    idea: String,
+}
+async fn add_product(State(a): S, Json(v): In) -> Out {
+    let p = a.engine.store.add_product(&body::<Idea>(v)?.idea, PERSON).await?;
+    a.engine.tell("state", Some(p.id), None);
+    a.engine.nudge();
+    out(p)
+}
+
+async fn product(State(a): S, Path(key): Path<String>) -> Out {
+    let s = &a.engine.store;
+    let p = s.product(&key).await?;
+    out(json!({
+        "plans": s.plans(p.id).await?,
+        "milestones": s.milestones(Some(p.id)).await?,
+        "components": s.named(Names::Components, p.id).await?,
+        "releases": s.named(Names::Releases, p.id).await?,
+        "schedules": s.schedules(Some(p.id)).await?,
+        "events": s.product_events(p.id).await?,
+        "address": format!("http://{}.localhost:{}", p.slug, a.engine.config.port),
+        "product": p,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProductEdit {
+    name: Option<String>,
+    internet: Option<bool>,
+    publish_auto: Option<bool>,
+}
+async fn edit_product(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let e: ProductEdit = body(v)?;
+    let p = a.engine.store.product(&key).await?;
+    a.engine.store.edit_product(p.id, e.name.as_deref(), e.internet, e.publish_auto).await?;
+    let new = a.engine.store.product(&key).await?;
+    if new.internet != p.internet && p.run_state == RunState::Running {
+        a.engine.stop_product(&p).await?;
+        a.engine.forget_network(&p).await;
+        a.engine.start_product(&new).await?;
+    }
+    a.engine.tell("state", Some(p.id), None);
+    out(a.engine.store.product(&key).await?)
+}
+async fn remove_product(State(a): S, Path(key): Path<String>) -> Out {
+    let p = a.engine.store.product(&key).await?;
+    a.engine.remove_product(&p).await?;
+    nothing()
+}
+async fn start(State(a): S, Path(key): Path<String>) -> Out {
+    a.engine.start_product(&a.engine.store.product(&key).await?).await?;
+    nothing()
+}
+async fn stop(State(a): S, Path(key): Path<String>) -> Out {
+    a.engine.stop_product(&a.engine.store.product(&key).await?).await?;
+    nothing()
+}
+async fn publish(State(a): S, Path(key): Path<String>) -> Out {
+    a.engine.publish(&a.engine.store.product(&key).await?).await?;
+    nothing()
+}
+
+#[derive(Deserialize)]
+struct Request {
+    request: String,
+}
+async fn add_plan(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let p = a.engine.store.product(&key).await?;
+    let id = a.engine.store.add_plan(p.id, &body::<Request>(v)?.request).await?;
+    a.engine.tell("state", Some(p.id), None);
+    a.engine.nudge();
+    out(json!({ "id": id }))
+}
+
+#[derive(Deserialize)]
+struct Name {
+    name: String,
+}
+async fn add_milestone(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let p = a.engine.store.product(&key).await?;
+    out(json!({ "id": a.engine.store.add_milestone(p.id, &body::<Name>(v)?.name).await? }))
+}
+async fn add_component(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let p = a.engine.store.product(&key).await?;
+    out(json!({ "id": a.engine.store.add_named(Names::Components, p.id, &body::<Name>(v)?.name).await? }))
+}
+async fn add_release(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let p = a.engine.store.product(&key).await?;
+    out(json!({ "id": a.engine.store.add_named(Names::Releases, p.id, &body::<Name>(v)?.name).await? }))
+}
+#[derive(Deserialize)]
+struct Dates {
+    name: String,
+    starts_on: Option<NaiveDate>,
+    due_on: Option<NaiveDate>,
+}
+async fn edit_milestone(State(a): S, Path(id): Path<i64>, Json(v): In) -> Out {
+    let d: Dates = body(v)?;
+    a.engine.store.edit_milestone(id, &d.name, d.starts_on, d.due_on).await?;
+    a.engine.tell("state", None, None);
+    nothing()
+}
+#[derive(Deserialize)]
+struct Switch {
+    enabled: bool,
+}
+async fn edit_schedule(State(a): S, Path(id): Path<i64>, Json(v): In) -> Out {
+    a.engine.store.schedule_switch(id, body::<Switch>(v)?.enabled).await?;
+    nothing()
+}
+
+// ---- plans ---------------------------------------------------------------------------------
+
+async fn plan(State(a): S, Path(id): Path<i64>) -> Out {
+    let s = &a.engine.store;
+    out(json!({ "plan": s.plan(id).await?, "items": s.plan_items(id).await?, "screens": s.screen_ids(id).await?, "attempts": s.attempts_of_plan(id).await? }))
+}
+
+async fn screen(State(a): S, Path((id, screen)): Path<(i64, String)>) -> Result<Response, Fail> {
+    let Some(html) = a.engine.store.screen(id, &screen).await? else { return Ok(StatusCode::NOT_FOUND.into_response()) };
+    // Claude drew it, so it may show itself and do nothing else.
+    let policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox; frame-ancestors 'self'";
+    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CONTENT_SECURITY_POLICY, policy)], html).into_response())
+}
+
+fn plan_changed(a: &App, product: i64, id: i64) {
+    a.engine.tell("plan", Some(product), Some(id));
+    a.engine.tell("state", Some(product), None);
+    a.engine.nudge();
+}
+
+#[derive(Deserialize)]
+struct PlanReply {
+    item: i64,
+    answer: String,
+}
+async fn answer_plan(State(a): S, Path(id): Path<i64>, Json(v): In) -> Out {
+    let r: PlanReply = body(v)?;
+    let p = a.engine.store.plan(id).await?;
+    a.engine.store.answer_item(id, r.item, &r.answer).await?;
+    plan_changed(&a, p.product_id, id);
+    nothing()
+}
+#[derive(Deserialize)]
+struct Text {
+    note: String,
+}
+async fn change_plan(State(a): S, Path(id): Path<i64>, Json(v): In) -> Out {
+    a.engine.store.change_plan(id, &body::<Text>(v)?.note).await?;
+    plan_changed(&a, a.engine.store.plan(id).await?.product_id, id);
+    nothing()
+}
+async fn approve_plan(State(a): S, Path(id): Path<i64>) -> Out {
+    let p = a.engine.store.approve_plan(id, PERSON).await?;
+    plan_changed(&a, p.id, id);
+    out(p)
+}
+async fn retry_plan(State(a): S, Path(id): Path<i64>) -> Out {
+    let p = a.engine.store.plan(id).await?;
+    if p.state != PlanState::Failed {
+        return Err(refused("not_failed", "This plan has not failed.").into());
+    }
+    a.engine.store.retry_plan(id, if p.approved_at.is_some() { PlanState::Ticketing } else { PlanState::Planning }).await?;
+    plan_changed(&a, p.product_id, id);
+    nothing()
+}
+async fn cancel_plan(State(a): S, Path(id): Path<i64>) -> Out {
+    let p = a.engine.store.plan(id).await?;
+    a.engine.cancel_plan(&p).await?;
+    plan_changed(&a, p.product_id, id);
+    nothing()
+}
+
+// ---- tickets -------------------------------------------------------------------------------
+
+async fn tickets(State(a): S, Query(f): Query<Filter>) -> Out {
+    out(a.engine.store.tickets(&f).await?)
+}
+
+fn ticket_changed(a: &App, t: &Ticket) {
+    a.engine.tell("tickets", Some(t.product_id), Some(t.id));
+    a.engine.tell("state", Some(t.product_id), None);
+    a.engine.nudge();
+}
+
+async fn add_ticket(State(a): S, Json(v): In) -> Out {
+    let id = a.engine.store.add_ticket(&body::<NewTicket>(v)?, PERSON).await?;
+    let t = a.engine.store.ticket(id).await?;
+    ticket_changed(&a, &t);
+    out(t)
+}
+
+async fn ticket(State(a): S, Path(key): Path<String>) -> Out {
+    let s = &a.engine.store;
+    let t = s.ticket_by_key(&key).await?;
+    let children: Vec<Ticket> = s.tickets(&Filter { product: key.rsplit_once('-').map(|k| k.0.to_uppercase()), ..Filter::default() }).await?.into_iter().filter(|c| c.parent_id == Some(t.id)).collect();
+    let question = s.questions().await?.into_iter().find(|q| q.ticket_id == Some(t.id));
+    out(json!({
+        "links": s.links(t.id).await?,
+        "comments": s.comments(t.id).await?,
+        "attachments": s.attachments(t.id).await?,
+        "attempts": s.attempts_of(t.id).await?,
+        "events": s.ticket_events(t.id).await?,
+        "children": children,
+        "question": question,
+        "ticket": t,
+    }))
+}
+
+async fn edit_ticket(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let t = a.engine.store.ticket_by_key(&key).await?;
+    a.engine.store.edit_ticket(t.id, &body::<Edit>(v)?, PERSON).await?;
+    ticket_changed(&a, &t);
+    out(a.engine.store.ticket(t.id).await?)
+}
+
+#[derive(Deserialize)]
+struct Move {
+    status: Status,
+    resolution: Option<Resolution>,
+    before: Option<String>,
+}
+async fn move_one(a: &App, t: &Ticket, m: &Move) -> anyhow::Result<()> {
+    if a.engine.store.move_ticket(t.id, m.status, m.resolution, m.before.as_deref(), PERSON).await? {
+        a.engine.stop_ticket(t.id).await?;
+    }
+    ticket_changed(a, t);
+    Ok(())
+}
+async fn move_ticket(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let t = a.engine.store.ticket_by_key(&key).await?;
+    move_one(&a, &t, &body(v)?).await?;
+    out(a.engine.store.ticket(t.id).await?)
+}
+
+#[derive(Deserialize)]
+struct Bulk {
+    tickets: Vec<String>,
+    edit: Option<Edit>,
+    #[serde(rename = "move")]
+    to: Option<Status>,
+}
+async fn bulk(State(a): S, Json(v): In) -> Out {
+    let b: Bulk = body(v)?;
+    let mut failed = vec![];
+    for key in b.tickets.iter().take(500) {
+        let one = async {
+            let t = a.engine.store.ticket_by_key(key).await?;
+            if let Some(e) = &b.edit {
+                a.engine.store.edit_ticket(t.id, e, PERSON).await?;
+            }
+            if let Some(status) = b.to {
+                move_one(&a, &t, &Move { status, resolution: None, before: None }).await?;
+            }
+            ticket_changed(&a, &t);
+            anyhow::Ok(())
+        };
+        if let Err(why) = one.await {
+            failed.push(json!({ "ticket": key, "message": why.to_string() }));
+        }
+    }
+    out(json!({ "failed": failed }))
+}
+
+#[derive(Deserialize)]
+struct LinkTo {
+    to: String,
+    kind: LinkKind,
+}
+async fn link(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let l: LinkTo = body(v)?;
+    let (t, to) = (a.engine.store.ticket_by_key(&key).await?, a.engine.store.ticket_by_key(&l.to).await?);
+    a.engine.store.link(t.id, to.id, l.kind, PERSON).await?;
+    ticket_changed(&a, &t);
+    nothing()
+}
+async fn unlink(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let l: LinkTo = body(v)?;
+    let (t, to) = (a.engine.store.ticket_by_key(&key).await?, a.engine.store.ticket_by_key(&l.to).await?);
+    a.engine.store.unlink(t.id, to.id, l.kind).await?;
+    ticket_changed(&a, &t);
+    nothing()
+}
+
+#[derive(Deserialize)]
+struct Words {
+    body: String,
+}
+async fn comment(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let t = a.engine.store.ticket_by_key(&key).await?;
+    a.engine.store.comment(t.id, PERSON, &body::<Words>(v)?.body).await?;
+    ticket_changed(&a, &t);
+    nothing()
+}
+
+async fn attach(State(a): S, Path(key): Path<String>, mut form: Multipart) -> Out {
+    let t = a.engine.store.ticket_by_key(&key).await?;
+    while let Some(f) = form.next_field().await? {
+        let Some(name) = f.file_name().map(|n| n.rsplit(['/', '\\']).next().unwrap_or("file").chars().take(200).collect::<String>()) else { continue };
+        let media = f.content_type().unwrap_or("application/octet-stream").to_owned();
+        let bytes = f.bytes().await?;
+        if bytes.len() > 20_000_000 {
+            return Err(refused("too_big", "A file can be at most 20 MB.").into());
+        }
+        let hash: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+        tokio::fs::write(a.engine.config.data.join("attachments").join(&hash), &bytes).await?;
+        a.engine.store.add_attachment(t.id, &name, &media, bytes.len() as i64, &hash).await?;
+    }
+    ticket_changed(&a, &t);
+    nothing()
+}
+fn refused(code: &'static str, message: &str) -> anyhow::Error {
+    Refused { code, message: message.into() }.into()
+}
+
+async fn attachment(State(a): S, Path(id): Path<i64>) -> Result<Response, Fail> {
+    let f = a.engine.store.attachment(id).await?;
+    let bytes = tokio::fs::read(a.engine.config.data.join("attachments").join(&f.hash)).await?;
+    // Only pictures open in place; anything else could be a page that acts as this one.
+    let shown = matches!(f.media_type.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp");
+    let name: String = f.name.chars().map(|c| if c.is_ascii_alphanumeric() || ".-_ ".contains(c) { c } else { '_' }).collect();
+    let how = format!("{}; filename=\"{name}\"", if shown { "inline" } else { "attachment" });
+    Ok(([(header::CONTENT_TYPE, if shown { f.media_type } else { "application/octet-stream".into() }), (header::CONTENT_DISPOSITION, how)], Body::from(bytes)).into_response())
+}
+
+async fn undo(State(a): S, Path(key): Path<String>) -> Out {
+    let t = a.engine.store.ticket_by_key(&key).await?;
+    let new = a.engine.store.ticket(a.engine.store.add_undo(t.id, PERSON).await?).await?;
+    ticket_changed(&a, &new);
+    out(new)
+}
+
+#[derive(Deserialize)]
+struct Pick {
+    option: i32,
+}
+async fn answer(State(a): S, Path(id): Path<i64>, Json(v): In) -> Out {
+    let q = a.engine.store.question(id).await?;
+    a.engine.answer(&q, body::<Pick>(v)?.option, PERSON).await?;
+    nothing()
+}
+
+async fn log(State(a): S, Path(id): Path<i64>) -> Result<Response, Fail> {
+    let text = tokio::fs::read_to_string(a.engine.log_path(id)).await.unwrap_or_default();
+    Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], engine::run::tail(&text, 200_000).to_owned()).into_response())
+}
+
+// ---- the rest ------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct Range {
+    milestone: Option<i64>,
+    days: Option<i32>,
+}
+async fn report(State(a): S, Path(key): Path<String>, Query(r): Query<Range>) -> Out {
+    let p: Product = a.engine.store.product(&key).await?;
+    out(a.engine.store.burndown(p.id, r.milestone, r.days.unwrap_or(30).clamp(1, 365)).await?)
+}
+async fn views(State(a): S) -> Out {
+    out(a.engine.store.views().await?)
+}
+#[derive(Deserialize)]
+struct NewView {
+    name: String,
+    query: String,
+}
+async fn save_view(State(a): S, Json(v): In) -> Out {
+    let n: NewView = body(v)?;
+    a.engine.store.save_view(&n.name, &n.query).await?;
+    out(a.engine.store.views().await?)
+}
+async fn drop_view(State(a): S, Path(id): Path<i64>) -> Out {
+    a.engine.store.drop_view(id).await?;
+    nothing()
+}
+async fn rules(State(a): S) -> Out {
+    out(a.engine.store.rules().await?)
+}
+#[derive(Deserialize)]
+struct NewRule {
+    id: Option<i64>,
+    name: String,
+    rule: Rule,
+    enabled: bool,
+}
+async fn save_rule(State(a): S, Json(v): In) -> Out {
+    let n: NewRule = body(v)?;
+    a.engine.store.save_rule(n.id, &n.name, &n.rule, n.enabled).await?;
+    out(a.engine.store.rules().await?)
+}
+async fn drop_rule(State(a): S, Path(id): Path<i64>) -> Out {
+    a.engine.store.drop_rule(id).await?;
+    nothing()
+}
+
+async fn edit_settings(State(a): S, Json(v): In) -> Out {
+    let mut now = serde_json::to_value(a.engine.store.settings().await?)?;
+    if let (Some(now), Value::Object(new)) = (now.as_object_mut(), v) {
+        now.extend(new);
+    }
+    let s: Settings = body(now)?;
+    a.engine.store.save_settings(&s).await?;
+    a.engine.tell("state", None, None);
+    a.engine.nudge();
+    out(s)
+}
+async fn set_pause(a: &App, on: bool) -> Out {
+    let mut s = a.engine.store.settings().await?;
+    s.paused = on;
+    a.engine.store.save_settings(&s).await?;
+    a.engine.tell("state", None, None);
+    a.engine.nudge();
+    nothing()
+}
+async fn pause(State(a): S) -> Out {
+    set_pause(&a, true).await
+}
+async fn resume(State(a): S) -> Out {
+    set_pause(&a, false).await
+}
+async fn terms(State(a): S) -> Out {
+    let mut s = a.engine.store.settings().await?;
+    s.terms_accepted_at = Some(Utc::now());
+    a.engine.store.save_settings(&s).await?;
+    a.engine.tell("state", None, None);
+    nothing()
+}
+async fn start_sign_in(State(a): S) -> Out {
+    a.engine.start_sign_in().await?;
+    nothing()
+}
+async fn sign_in(State(a): S) -> Out {
+    out(a.engine.sign_in.progress())
+}
+#[derive(Deserialize)]
+struct Code {
+    code: String,
+}
+async fn sign_in_code(State(a): S, Json(v): In) -> Out {
+    a.engine.give_code(&body::<Code>(v)?.code)?;
+    nothing()
+}
+async fn backup(State(a): S) -> Out {
+    out(json!({ "file": a.engine.back_up().await? }))
+}
+async fn backups(State(a): S) -> Out {
+    out(a.engine.backups().await?)
+}
+async fn update() -> Out {
+    out(json!({ "current": env!("CARGO_PKG_VERSION"), "latest": null, "notes": "" }))
+}
