@@ -417,8 +417,10 @@ impl Engine {
             if t.reverts.is_some() {
                 trouble.push_str("\nThis ticket takes back an earlier change that later work built on. Remove that change and keep the later work.\n");
             }
-            let text =
-                fill(brief::BUILD, &[("key", &t.key), ("title", &t.title), ("body", &t.body), ("criteria", &brief::criteria(&t.criteria)), ("trouble", &trouble), ("rules", &BuildAnswer::rules())]);
+            let text = fill(
+                brief::BUILD,
+                &[("key", &t.key), ("slug", &p.slug), ("title", &t.title), ("body", &t.body), ("criteria", &brief::criteria(&t.criteria)), ("trouble", &trouble), ("rules", &BuildAnswer::rules())],
+            );
             self.put(a, "brief.md", &text).await?;
         }
         let said = self.ask_claude::<BuildAnswer>(a, adopted, &rel, false, 0).await?;

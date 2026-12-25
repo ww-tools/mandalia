@@ -13,6 +13,7 @@
 - To add a package: `npm install --save-exact`. Only the npm registry can be reached. Prefer what is already there.
 - Do this ticket fully and nothing else. Other work you notice goes in `discovered`, unless /in/tickets.md, the list of all tickets, already has it.
 - When parts of this ticket do not depend on each other, have helper agents (the Task tool) do them at the same time.
+- The person opens the product at http://{{slug}}.localhost:7700, reachable from their own computer only. A check on the host name must accept that.
 - Look at your screens: Playwright and Chromium are installed. Take a screenshot and fix what looks wrong.
 {{trouble}}
 Decide technical matters yourself. Use `blocked` with a question only for a business choice, spending, something public, or something only the person can do.

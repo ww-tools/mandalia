@@ -199,7 +199,7 @@ impl Store {
     /// Notes that the branch was brought up to date by the engine, so that it is checked again.
     pub async fn joined(&self, product: i64, ticket: i64, commit: &str) -> Result<()> {
         sqlx::query(
-            "insert into attempts (product_id, ticket_id, kind, state, outcome, detail, output_commit, finished_at) values ($1,$2,'build','finished','ok','Joined in your own changes.',$3,now())",
+            "insert into attempts (product_id, ticket_id, kind, state, outcome, detail, output_commit, finished_at) values ($1,$2,'build','finished','ok','Joined in the newest version.',$3,now())",
         )
         .bind(product)
         .bind(ticket)
