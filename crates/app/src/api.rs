@@ -326,7 +326,8 @@ async fn add_ticket(State(a): S, Json(v): In) -> Out {
 async fn ticket(State(a): S, Path(key): Path<String>) -> Out {
     let s = &a.engine.store;
     let t = s.ticket_by_key(&key).await?;
-    let children: Vec<Ticket> = s.tickets(&Filter { product: key.rsplit_once('-').map(|k| k.0.to_uppercase()), ..Filter::default() }).await?.into_iter().filter(|c| c.parent_id == Some(t.id)).collect();
+    let children: Vec<Ticket> =
+        s.tickets(&Filter { product: key.rsplit_once('-').map(|k| k.0.to_uppercase()), ..Filter::default() }).await?.into_iter().filter(|c| c.parent_id == Some(t.id)).collect();
     let question = s.questions().await?.into_iter().find(|q| q.ticket_id == Some(t.id));
     out(json!({
         "links": s.links(t.id).await?,

@@ -166,14 +166,7 @@ impl Store {
     }
 
     pub async fn add_attachment(&self, ticket: i64, name: &str, media: &str, size: i64, hash: &str) -> Result<()> {
-        sqlx::query("insert into attachments (ticket_id, name, media_type, size, hash) values ($1,$2,$3,$4,$5)")
-            .bind(ticket)
-            .bind(name)
-            .bind(media)
-            .bind(size)
-            .bind(hash)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query("insert into attachments (ticket_id, name, media_type, size, hash) values ($1,$2,$3,$4,$5)").bind(ticket).bind(name).bind(media).bind(size).bind(hash).execute(&self.pool).await?;
         Ok(())
     }
 
@@ -292,7 +285,8 @@ impl Store {
         let rank = match before {
             Some(k) => {
                 let b = self.ticket_by_key(k).await?;
-                let prev: Option<f64> = sqlx::query_scalar("select max(rank) from tickets where product_id = $1 and rank < $2 and id <> $3").bind(b.product_id).bind(b.rank).bind(id).fetch_one(&self.pool).await?;
+                let prev: Option<f64> =
+                    sqlx::query_scalar("select max(rank) from tickets where product_id = $1 and rank < $2 and id <> $3").bind(b.product_id).bind(b.rank).bind(id).fetch_one(&self.pool).await?;
                 Some((prev.unwrap_or(b.rank - 2.0) + b.rank) / 2.0)
             }
             None => None,
@@ -323,7 +317,12 @@ impl Store {
         if kind == LinkKind::DependsOn {
             let edges: Vec<(i64, i64)> = sqlx::query_as("select from_ticket, to_ticket from ticket_links where kind = 'depends_on'").fetch_all(&mut *tx).await?;
             if let Some(path) = cycle(&edges, from, to) {
-                let names: Vec<String> = sqlx::query_scalar("select p.key || '-' || t.number from unnest($1::bigint[]) with ordinality u(id, n) join tickets t on t.id = u.id join products p on p.id = t.product_id order by u.n").bind(&path).fetch_all(&mut *tx).await?;
+                let names: Vec<String> = sqlx::query_scalar(
+                    "select p.key || '-' || t.number from unnest($1::bigint[]) with ordinality u(id, n) join tickets t on t.id = u.id join products p on p.id = t.product_id order by u.n",
+                )
+                .bind(&path)
+                .fetch_all(&mut *tx)
+                .await?;
                 return refuse("cycle", format!("These tickets would wait for each other: {}.", names.join(", ")));
             }
         }
@@ -412,7 +411,22 @@ impl Store {
         let edges = sqlx::query_as("select from_ticket, to_ticket from ticket_links where kind = 'depends_on'").fetch_all(&self.pool).await?;
         Ok((
             rows.into_iter()
-                .map(|r| (r.id, Candidate { id: r.id, product: r.product_id, status: r.status, resolution: r.resolution, assignee: r.assignee, priority: r.priority, rank: r.rank, buildable: r.buildable, epic: r.epic }))
+                .map(|r| {
+                    (
+                        r.id,
+                        Candidate {
+                            id: r.id,
+                            product: r.product_id,
+                            status: r.status,
+                            resolution: r.resolution,
+                            assignee: r.assignee,
+                            priority: r.priority,
+                            rank: r.rank,
+                            buildable: r.buildable,
+                            epic: r.epic,
+                        },
+                    )
+                })
                 .collect(),
             edges,
         ))
@@ -422,7 +436,14 @@ impl Store {
     pub async fn ask(&self, ticket: i64, kind: QuestionKind, ask: &Ask, why: &str) -> Result<()> {
         let t = self.ticket(ticket).await?;
         let mut tx = self.pool.begin().await?;
-        sqlx::query("insert into questions (product_id, ticket_id, kind, ask, why) values ($1,$2,$3,$4,$5) on conflict do nothing").bind(t.product_id).bind(ticket).bind(kind).bind(Json(ask)).bind(why).execute(&mut *tx).await?;
+        sqlx::query("insert into questions (product_id, ticket_id, kind, ask, why) values ($1,$2,$3,$4,$5) on conflict do nothing")
+            .bind(t.product_id)
+            .bind(ticket)
+            .bind(kind)
+            .bind(Json(ask))
+            .bind(why)
+            .execute(&mut *tx)
+            .await?;
         if t.status != Status::NeedsYou {
             sqlx::query("update tickets set resume_status = status where id = $1").bind(ticket).execute(&mut *tx).await?;
             set_status(&mut tx, &t, Status::NeedsYou, None, "mandalia").await?;
@@ -565,11 +586,19 @@ pub(crate) async fn set_status(c: &mut PgConnection, t: &Ticket, to: Status, res
 
 /// Earlier attempts stay in the history but no longer count.
 async fn restart(c: &mut PgConnection, id: i64, rung: i32) -> Result<()> {
-    sqlx::query("update tickets set tried_since = coalesce((select max(id) from attempts where ticket_id = $1), 0), start_rung = $2, hold_until = null, hold_reason = null where id = $1").bind(id).bind(rung).execute(c).await?;
+    sqlx::query("update tickets set tried_since = coalesce((select max(id) from attempts where ticket_id = $1), 0), start_rung = $2, hold_until = null, hold_reason = null where id = $1")
+        .bind(id)
+        .bind(rung)
+        .execute(c)
+        .await?;
     Ok(())
 }
 
 async fn link_event(c: &mut PgConnection, from: i64, to: i64, kind: LinkKind, actor: &str, what: &str) -> Result<()> {
-    let (product, key): (i64, String) = sqlx::query_as("select f.product_id, p.key || '-' || t.number from tickets f, tickets t join products p on p.id = t.product_id where f.id = $1 and t.id = $2").bind(from).bind(to).fetch_one(&mut *c).await?;
+    let (product, key): (i64, String) = sqlx::query_as("select f.product_id, p.key || '-' || t.number from tickets f, tickets t join products p on p.id = t.product_id where f.id = $1 and t.id = $2")
+        .bind(from)
+        .bind(to)
+        .fetch_one(&mut *c)
+        .await?;
     event(c, Some(product), Some(from), actor, what, json!({ "kind": kind, "to": key })).await
 }

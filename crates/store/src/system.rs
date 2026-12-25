@@ -53,7 +53,10 @@ impl Store {
     }
 
     pub async fn schedules(&self, product: Option<i64>) -> Result<Vec<Schedule>> {
-        Ok(sqlx::query_as("select s.* from schedules s join products p on p.id = s.product_id where p.removed_at is null and ($1::bigint is null or s.product_id = $1) order by s.id").bind(product).fetch_all(&self.pool).await?)
+        Ok(sqlx::query_as("select s.* from schedules s join products p on p.id = s.product_id where p.removed_at is null and ($1::bigint is null or s.product_id = $1) order by s.id")
+            .bind(product)
+            .fetch_all(&self.pool)
+            .await?)
     }
 
     /// Makes a product's schedules match its manifest, keeping history and the on or off switch.

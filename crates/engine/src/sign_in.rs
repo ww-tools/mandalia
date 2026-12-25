@@ -62,7 +62,13 @@ impl Engine {
         for (k, v) in crate::claude::env() {
             a.extend(["-e".into(), format!("{k}={v}")]);
         }
-        a.extend(["--mount".into(), format!("type=volume,src={},dst=/opt/claude,readonly", self.volume("programs")), "--mount".into(), format!("type=volume,src={},dst=/claude", self.volume("claude")), self.config.step_image.clone()]);
+        a.extend([
+            "--mount".into(),
+            format!("type=volume,src={},dst=/opt/claude,readonly", self.volume("programs")),
+            "--mount".into(),
+            format!("type=volume,src={},dst=/claude", self.volume("claude")),
+            self.config.step_image.clone(),
+        ]);
         a
     }
 
@@ -99,7 +105,10 @@ impl Engine {
             return Ok(());
         }
         let package = format!("@anthropic-ai/claude-code@{VERSION}");
-        let o = self.docker.call(&["run", "--rm", "--user", "0", "--mount", &mount, &self.config.step_image, "npm", "install", "-g", "--prefix", "/opt/claude", &package], Duration::from_secs(300)).await?;
+        let o = self
+            .docker
+            .call(&["run", "--rm", "--user", "0", "--mount", &mount, &self.config.step_image, "npm", "install", "-g", "--prefix", "/opt/claude", &package], Duration::from_secs(300))
+            .await?;
         anyhow::ensure!(o.ok, "Claude Code could not be downloaded: {}", crate::run::tail(&o.stderr, 300));
         Ok(())
     }

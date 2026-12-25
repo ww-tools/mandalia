@@ -99,23 +99,9 @@ pub fn waiting(t: i64, all: &HashMap<i64, Candidate>, edges: &Edges) -> Wait {
 /// Tickets to start now: at most one a product, at most `free` in all.
 pub fn choose(all: &HashMap<i64, Candidate>, edges: &Edges, busy: &HashSet<i64>, free: usize) -> Vec<i64> {
     let unblocks = |id: i64| edges.iter().filter(|(_, d)| *d == id).count();
-    let mut ready: Vec<&Candidate> = all
-        .values()
-        .filter(|c| {
-            c.status == Status::Todo
-                && c.assignee == Assignee::Claude
-                && c.buildable
-                && !busy.contains(&c.product)
-                && waiting(c.id, all, edges) == Wait::Ready
-        })
-        .collect();
-    ready.sort_by(|a, b| {
-        a.priority
-            .cmp(&b.priority)
-            .then(unblocks(b.id).cmp(&unblocks(a.id)))
-            .then(a.rank.total_cmp(&b.rank))
-            .then(a.id.cmp(&b.id))
-    });
+    let mut ready: Vec<&Candidate> =
+        all.values().filter(|c| c.status == Status::Todo && c.assignee == Assignee::Claude && c.buildable && !busy.contains(&c.product) && waiting(c.id, all, edges) == Wait::Ready).collect();
+    ready.sort_by(|a, b| a.priority.cmp(&b.priority).then(unblocks(b.id).cmp(&unblocks(a.id))).then(a.rank.total_cmp(&b.rank)).then(a.id.cmp(&b.id)));
     let mut taken = HashSet::new();
     ready.into_iter().filter(|c| taken.insert(c.product)).take(free).map(|c| c.id).collect()
 }

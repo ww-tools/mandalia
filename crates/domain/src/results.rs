@@ -244,13 +244,21 @@ pub fn read<A: Answer>(json: &str, n: usize) -> Result<A, Vec<String>> {
 }
 
 fn ask_rules(out: &mut String) {
-    let _ = writeln!(out, "- A question: {{ \"text\", \"options\": [ {{ \"label\", \"effect\" }} ], \"recommended\" }}. `text` at most {PLAIN} characters, {} to {} options, `label` at most {TITLE} characters, `recommended` counts from 0.", OPTIONS.0, OPTIONS.1);
+    let _ = writeln!(
+        out,
+        "- A question: {{ \"text\", \"options\": [ {{ \"label\", \"effect\" }} ], \"recommended\" }}. `text` at most {PLAIN} characters, {} to {} options, `label` at most {TITLE} characters, `recommended` counts from 0.",
+        OPTIONS.0, OPTIONS.1
+    );
 }
 
 fn ticket_rules(out: &mut String) {
     let _ = writeln!(out, "- A ticket: {{ \"title\", \"type\", \"epic\", \"body\", \"priority\", \"estimate\", \"milestone\", \"depends_on\", \"criteria\" }}.");
-    let _ = writeln!(out, "- `title` and `epic` at most {TITLE} characters, `body` at most {BODY}. `type` is story, task or bug. `priority` is highest, high, medium, low or lowest. `estimate` is one of {POINTS:?}.");
-    let _ = writeln!(out, "- `depends_on` lists positions, counted from 0, of earlier tickets only. `milestone` is a position in the plan's milestones, counted from 0, and every milestone has a ticket.");
+    let _ = writeln!(
+        out,
+        "- `title` and `epic` at most {TITLE} characters, `body` at most {BODY}. `type` is story, task or bug. `priority` is highest, high, medium, low or lowest. `estimate` is one of {POINTS:?}."
+    );
+    let _ =
+        writeln!(out, "- `depends_on` lists positions, counted from 0, of earlier tickets only. `milestone` is a position in the plan's milestones, counted from 0, and every milestone has a ticket.");
     criteria_rules(out);
 }
 
@@ -310,7 +318,10 @@ impl Answer for PlanAnswer {
         let mut o = String::new();
         let _ = writeln!(o, "Either {{ \"outcome\": \"questions\", \"questions\": [...] }} with 1 to {QUESTIONS} questions, or {{ \"outcome\": \"plan\", \"plan\": {{...}} }}.");
         ask_rules(&mut o);
-        let _ = writeln!(o, "- A plan: {{ \"name\" (at most 40 characters), \"key\" (2 to 5 capital letters), \"kind\" (app, artifact or website), \"purpose\", \"audience\", \"features\" (1 to 20 strings), \"left_out\" (strings), \"screens\" (1 to 8 of {{ \"id\", \"name\", \"shows\" }}), \"saves\", \"internet\" (true or false), \"milestones\" (1 to 6 of {{ \"name\", \"try_it\" }}), \"assumptions\" (strings) }}.");
+        let _ = writeln!(
+            o,
+            "- A plan: {{ \"name\" (at most 40 characters), \"key\" (2 to 5 capital letters), \"kind\" (app, artifact or website), \"purpose\", \"audience\", \"features\" (1 to 20 strings), \"left_out\" (strings), \"screens\" (1 to 8 of {{ \"id\", \"name\", \"shows\" }}), \"saves\", \"internet\" (true or false), \"milestones\" (1 to 6 of {{ \"name\", \"try_it\" }}), \"assumptions\" (strings) }}."
+        );
         let _ = writeln!(o, "- `purpose`, `audience`, `saves` and `try_it` at most {PLAIN} characters each and never empty. A screen `id` holds only a-z, 0-9 and -.");
         o
     }
@@ -363,7 +374,9 @@ impl Answer for ReviewAnswer {
         p.done()
     }
     fn rules() -> String {
-        format!("{{ \"findings\": [ {{ \"blocking\": true | false, \"claim\", \"proof\" }} ] }}. An empty list means it passes.\n- `claim` at most {BODY} characters.\n- `proof` is a command you ran with its output, or a file and line with the criterion it breaks. A blocking finding with an empty `proof` is treated as a note.\n")
+        format!(
+            "{{ \"findings\": [ {{ \"blocking\": true | false, \"claim\", \"proof\" }} ] }}. An empty list means it passes.\n- `claim` at most {BODY} characters.\n- `proof` is a command you ran with its output, or a file and line with the criterion it breaks. A blocking finding with an empty `proof` is treated as a note.\n"
+        )
     }
 }
 
@@ -394,7 +407,9 @@ impl Answer for DiagnoseAnswer {
     fn rules() -> String {
         let mut o = String::from("Exactly one of:\n- { \"outcome\": \"rewrite\", \"why\", \"body\", \"criteria\" }: the request was unclear or wrong.\n");
         let _ = writeln!(o, "- {{ \"outcome\": \"split\", \"why\", \"tickets\" }}: 2 to {SPLIT} smaller tickets that together replace it. `milestone` is 0 in each.");
-        o.push_str("- { \"outcome\": \"environment\", \"why\" }: the computer or the network is at fault, not the work.\n- { \"outcome\": \"ask\", \"why\", \"question\" }: only for a business decision.\n");
+        o.push_str(
+            "- { \"outcome\": \"environment\", \"why\" }: the computer or the network is at fault, not the work.\n- { \"outcome\": \"ask\", \"why\", \"question\" }: only for a business decision.\n",
+        );
         let _ = writeln!(o, "- `why` is plain words for someone who does not read code, at most {PLAIN} characters. `body` at most {BODY}.");
         ticket_rules(&mut o);
         ask_rules(&mut o);

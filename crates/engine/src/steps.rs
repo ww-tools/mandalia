@@ -401,7 +401,8 @@ impl Engine {
             if t.reverts.is_some() {
                 trouble.push_str("\nThis ticket takes back an earlier change that later work built on. Remove that change and keep the later work.\n");
             }
-            let text = fill(brief::BUILD, &[("key", &t.key), ("title", &t.title), ("body", &t.body), ("criteria", &brief::criteria(&t.criteria)), ("trouble", &trouble), ("rules", &BuildAnswer::rules())]);
+            let text =
+                fill(brief::BUILD, &[("key", &t.key), ("title", &t.title), ("body", &t.body), ("criteria", &brief::criteria(&t.criteria)), ("trouble", &trouble), ("rules", &BuildAnswer::rules())]);
             self.put(a, "brief.md", &text).await?;
         }
         let said = self.ask_claude::<BuildAnswer>(a, adopted, &rel, false, 0).await?;
@@ -412,7 +413,26 @@ impl Engine {
             Said::Done(d) => return Ok(d),
         };
         for d in &r.discovered {
-            self.store.add_ticket(&store::tickets::NewTicket { product: p.key.clone(), title: d.title.clone(), body: Some(d.body.clone()), kind: None, priority: Some(Priority::Low), assignee: None, status: Some(Status::Backlog), estimate: None, milestone_id: None, parent: None, labels: Some(vec!["found-while-building".into()]), criteria: None, depends_on: None }, "claude").await?;
+            self.store
+                .add_ticket(
+                    &store::tickets::NewTicket {
+                        product: p.key.clone(),
+                        title: d.title.clone(),
+                        body: Some(d.body.clone()),
+                        kind: None,
+                        priority: Some(Priority::Low),
+                        assignee: None,
+                        status: Some(Status::Backlog),
+                        estimate: None,
+                        milestone_id: None,
+                        parent: None,
+                        labels: Some(vec!["found-while-building".into()]),
+                        criteria: None,
+                        depends_on: None,
+                    },
+                    "claude",
+                )
+                .await?;
         }
         let end = End { output_commit: Some(head.clone()), detail: Some(r.summary.clone()), ..End::default() };
         match (r.outcome, r.question) {
@@ -555,7 +575,10 @@ impl Engine {
                 }
             }
             previous.push_str(&Self::handed_back(&earlier, StepKind::Review));
-            let text = fill(brief::REVIEW, &[("key", &t.key), ("title", &t.title), ("body", &t.body), ("criteria", &brief::criteria(&t.criteria)), ("previous", &previous), ("rules", &ReviewAnswer::rules())]);
+            let text = fill(
+                brief::REVIEW,
+                &[("key", &t.key), ("title", &t.title), ("body", &t.body), ("criteria", &brief::criteria(&t.criteria)), ("previous", &previous), ("rules", &ReviewAnswer::rules())],
+            );
             self.put(a, "brief.md", &text).await?;
         }
         match self.ask_claude::<ReviewAnswer>(a, adopted, &format!("trees/{tree}"), true, 0).await? {
@@ -619,7 +642,10 @@ impl Engine {
                 history.push_str(&format!("- {} by {}: {}\n", x.kind, x.model.map_or("the checks", Model::plain_name), tail(x.detail.as_deref().unwrap_or(""), 1500)));
             }
             history.push_str(&Self::handed_back(&earlier, StepKind::Diagnose));
-            let text = fill(brief::DIAGNOSE, &[("key", &t.key), ("title", &t.title), ("body", &t.body), ("criteria", &brief::criteria(&t.criteria)), ("history", &history), ("rules", &DiagnoseAnswer::rules())]);
+            let text = fill(
+                brief::DIAGNOSE,
+                &[("key", &t.key), ("title", &t.title), ("body", &t.body), ("criteria", &brief::criteria(&t.criteria)), ("history", &history), ("rules", &DiagnoseAnswer::rules())],
+            );
             self.put(a, "brief.md", &text).await?;
         }
         let r = match self.ask_claude::<DiagnoseAnswer>(a, adopted, &rel, true, 0).await? {

@@ -51,7 +51,14 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let n: i64 = sqlx::query_scalar("select nextval('products_id_seq')").fetch_one(&mut *tx).await?;
         let words: String = idea.split_whitespace().take(5).collect::<Vec<_>>().join(" ").chars().take(40).collect();
-        sqlx::query("insert into products (id, key, slug, name, idea) values ($1,$2,$3,$4,$5)").bind(n).bind(format!("NEW{n}")).bind(format!("new-{n}")).bind(words).bind(idea.trim()).execute(&mut *tx).await?;
+        sqlx::query("insert into products (id, key, slug, name, idea) values ($1,$2,$3,$4,$5)")
+            .bind(n)
+            .bind(format!("NEW{n}"))
+            .bind(format!("new-{n}"))
+            .bind(words)
+            .bind(idea.trim())
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("insert into plans (product_id, request, state) values ($1,$2,'interview')").bind(n).bind(idea.trim()).execute(&mut *tx).await?;
         event(&mut tx, Some(n), None, actor, "product.created", json!({ "idea": idea.trim() })).await?;
         tx.commit().await?;
@@ -159,7 +166,15 @@ impl Store {
                 key = format!("{}{n}", doc.key);
                 name = format!("{}-{n}", slug(&doc.name));
             }
-            sqlx::query("update products set key = $2, slug = $3, name = $4, kind = $5, internet = $6, updated_at = now() where id = $1").bind(p.id).bind(key).bind(name).bind(&doc.name).bind(doc.kind).bind(doc.internet).execute(&mut *tx).await?;
+            sqlx::query("update products set key = $2, slug = $3, name = $4, kind = $5, internet = $6, updated_at = now() where id = $1")
+                .bind(p.id)
+                .bind(key)
+                .bind(name)
+                .bind(&doc.name)
+                .bind(doc.kind)
+                .bind(doc.internet)
+                .execute(&mut *tx)
+                .await?;
         }
         sqlx::query("update plans set state = 'ticketing', approved_at = now() where id = $1").bind(id).execute(&mut *tx).await?;
         event(&mut tx, Some(p.id), None, actor, "plan.approved", json!({ "plan": id })).await?;
@@ -174,7 +189,13 @@ impl Store {
         if let Some(doc) = &plan.document {
             let base: i32 = sqlx::query_scalar("select coalesce(max(position),0) from milestones where product_id = $1").bind(plan.product_id).fetch_one(&mut *tx).await?;
             for (i, m) in doc.milestones.iter().enumerate() {
-                let id: i64 = sqlx::query_scalar("insert into milestones (product_id, name, try_it, position) values ($1,$2,$3,$4) returning id").bind(plan.product_id).bind(&m.name).bind(&m.try_it).bind(base + 1 + i as i32).fetch_one(&mut *tx).await?;
+                let id: i64 = sqlx::query_scalar("insert into milestones (product_id, name, try_it, position) values ($1,$2,$3,$4) returning id")
+                    .bind(plan.product_id)
+                    .bind(&m.name)
+                    .bind(&m.try_it)
+                    .bind(base + 1 + i as i32)
+                    .fetch_one(&mut *tx)
+                    .await?;
                 miles.push(id);
             }
         }
@@ -191,7 +212,11 @@ impl Store {
         let miles: Vec<i64> = t.milestone_id.into_iter().collect();
         let new = add_drafts(&mut tx, t.product_id, drafts, &miles, Some(&t)).await?;
         for n in &new {
-            sqlx::query("insert into ticket_links select from_ticket, $2, kind from ticket_links where to_ticket = $1 and kind = 'depends_on' on conflict do nothing").bind(id).bind(n).execute(&mut *tx).await?;
+            sqlx::query("insert into ticket_links select from_ticket, $2, kind from ticket_links where to_ticket = $1 and kind = 'depends_on' on conflict do nothing")
+                .bind(id)
+                .bind(n)
+                .execute(&mut *tx)
+                .await?;
         }
         sqlx::query("delete from ticket_links where to_ticket = $1 and kind = 'depends_on'").bind(id).execute(&mut *tx).await?;
         sqlx::query("insert into comments (ticket_id, author, body) values ($1,'mandalia',$2)").bind(id).bind(format!("Split into {} smaller tickets. {why}", new.len())).execute(&mut *tx).await?;
@@ -223,14 +248,25 @@ impl Store {
         if name.trim().is_empty() {
             return refuse("empty_name", "Give it a name.");
         }
-        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!("insert into {} (product_id, name) values ($1,$2) on conflict (product_id, name) do update set name = excluded.name returning id", table.sql()))).bind(product).bind(name.trim()).fetch_one(&self.pool).await?)
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "insert into {} (product_id, name) values ($1,$2) on conflict (product_id, name) do update set name = excluded.name returning id",
+            table.sql()
+        )))
+        .bind(product)
+        .bind(name.trim())
+        .fetch_one(&self.pool)
+        .await?)
     }
 
     pub async fn add_milestone(&self, product: i64, name: &str) -> Result<i64> {
         if name.trim().is_empty() {
             return refuse("empty_name", "Give it a name.");
         }
-        Ok(sqlx::query_scalar("insert into milestones (product_id, name, position) select $1, $2, coalesce(max(position),0)+1 from milestones where product_id = $1 returning id").bind(product).bind(name.trim()).fetch_one(&self.pool).await?)
+        Ok(sqlx::query_scalar("insert into milestones (product_id, name, position) select $1, $2, coalesce(max(position),0)+1 from milestones where product_id = $1 returning id")
+            .bind(product)
+            .bind(name.trim())
+            .fetch_one(&self.pool)
+            .await?)
     }
 
     pub async fn edit_milestone(&self, id: i64, name: &str, starts: Option<chrono::NaiveDate>, due: Option<chrono::NaiveDate>) -> Result<()> {
@@ -265,7 +301,20 @@ async fn add_drafts(c: &mut PgConnection, product: i64, drafts: &[DraftTicket], 
                     let e = insert(
                         c,
                         product,
-                        &Insert { kind: TicketType::Epic, title: &d.epic, body: "", status: Status::Todo, priority: Priority::Medium, assignee: Assignee::Claude, reporter: "mandalia", estimate: None, milestone: None, parent: None, criteria: &[], reverts: None },
+                        &Insert {
+                            kind: TicketType::Epic,
+                            title: &d.epic,
+                            body: "",
+                            status: Status::Todo,
+                            priority: Priority::Medium,
+                            assignee: Assignee::Claude,
+                            reporter: "mandalia",
+                            estimate: None,
+                            milestone: None,
+                            parent: None,
+                            criteria: &[],
+                            reverts: None,
+                        },
                     )
                     .await?;
                     epics.insert(d.epic.clone(), e);
@@ -308,7 +357,13 @@ impl Store {
         if name.is_some_and(|n| n.trim().is_empty() || n.chars().count() > 60) {
             return refuse("bad_name", "Give it a name of 1 to 60 characters.");
         }
-        sqlx::query("update products set name = coalesce($2, name), internet = coalesce($3, internet), publish_auto = coalesce($4, publish_auto), updated_at = now() where id = $1").bind(id).bind(name.map(str::trim)).bind(internet).bind(publish_auto).execute(&self.pool).await?;
+        sqlx::query("update products set name = coalesce($2, name), internet = coalesce($3, internet), publish_auto = coalesce($4, publish_auto), updated_at = now() where id = $1")
+            .bind(id)
+            .bind(name.map(str::trim))
+            .bind(internet)
+            .bind(publish_auto)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 

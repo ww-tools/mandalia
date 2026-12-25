@@ -15,7 +15,15 @@ static CLIENT: OnceLock<Client<HttpConnector, Body>> = OnceLock::new();
 fn page(status: StatusCode, title: &str, text: &str, again: bool) -> Response {
     let refresh = if again { "<meta http-equiv=refresh content=2>" } else { "" };
     let safe = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;");
-    (status, Html(format!("<!doctype html><meta charset=utf-8>{refresh}<title>{0}</title><style>body{{font:18px/1.5 Georgia,serif;background:#fffaf4;color:#2c211b;padding:12vh 8vw}}</style><h1>{0}</h1><p>{1}</p>", safe(title), safe(text)))).into_response()
+    (
+        status,
+        Html(format!(
+            "<!doctype html><meta charset=utf-8>{refresh}<title>{0}</title><style>body{{font:18px/1.5 Georgia,serif;background:#fffaf4;color:#2c211b;padding:12vh 8vw}}</style><h1>{0}</h1><p>{1}</p>",
+            safe(title),
+            safe(text)
+        )),
+    )
+        .into_response()
 }
 
 pub async fn forward(e: &Engine, slug: &str, mut req: Request) -> Response {

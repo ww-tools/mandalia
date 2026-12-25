@@ -110,7 +110,10 @@ pub async fn run(args: &[String]) -> Result<u8> {
         ["product", "change", key, what] => ("POST", format!("/products/{}/plans", enc(key)), Some(json!({ "request": what }))),
         ["product", verb @ ("start" | "stop"), key] => ("POST", format!("/products/{}/{verb}", enc(key)), None),
         ["ticket", "list"] => {
-            let q: Vec<String> = [("product", "product"), ("status", "status"), ("search", "q")].iter().filter_map(|(f, k)| a.flag(f).map(|v| format!("{k}={}", enc(&if *k == "product" { v.to_uppercase() } else { v.to_owned() })))).collect();
+            let q: Vec<String> = [("product", "product"), ("status", "status"), ("search", "q")]
+                .iter()
+                .filter_map(|(f, k)| a.flag(f).map(|v| format!("{k}={}", enc(&if *k == "product" { v.to_uppercase() } else { v.to_owned() }))))
+                .collect();
             ("GET", format!("/tickets?{}", q.join("&")), None)
         }
         ["ticket", "show", key] => ("GET", format!("/tickets/{}", enc(key)), None),

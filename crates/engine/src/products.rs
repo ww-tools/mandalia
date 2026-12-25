@@ -256,7 +256,21 @@ impl Engine {
                 self.docker.remove(&self.app_name(p)).await;
                 self.store
                     .add_ticket(
-                        &store::tickets::NewTicket { product: p.key.clone(), title: format!("{} keeps stopping", p.name), body: Some(format!("It stopped more than three times within an hour. Its last words:\n\n{said}")), kind: Some(TicketType::Bug), priority: Some(Priority::Highest), assignee: None, status: Some(Status::Todo), estimate: Some(3), milestone_id: None, parent: None, labels: None, criteria: None, depends_on: None },
+                        &store::tickets::NewTicket {
+                            product: p.key.clone(),
+                            title: format!("{} keeps stopping", p.name),
+                            body: Some(format!("It stopped more than three times within an hour. Its last words:\n\n{said}")),
+                            kind: Some(TicketType::Bug),
+                            priority: Some(Priority::Highest),
+                            assignee: None,
+                            status: Some(Status::Todo),
+                            estimate: Some(3),
+                            milestone_id: None,
+                            parent: None,
+                            labels: None,
+                            criteria: None,
+                            depends_on: None,
+                        },
                         "mandalia",
                     )
                     .await?;
@@ -272,4 +286,3 @@ impl Engine {
 async fn seen_dead(name: &str, e: &Engine) -> bool {
     matches!(e.docker.ended(name).await, Ok(Some((code, _))) if code != 0 && code != 137 && code != 143 && code != 255)
 }
-

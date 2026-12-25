@@ -12,7 +12,10 @@ pub struct Past {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next {
-    Build { model: Model, fresh: bool },
+    Build {
+        model: Model,
+        fresh: bool,
+    },
     Check,
     Review,
     Merge,
@@ -154,7 +157,7 @@ mod tests {
                     Next::AskPerson => break,
                     Next::Diagnose => (past, start) = (vec![], DIAGNOSE + 1),
                     Next::Build { .. } => past.push(p(StepKind::Build, Outcome::Work, "x")),
-                    other => panic!("{other:?}"),
+                    Next::Check | Next::Review | Next::Merge | Next::Release | Next::Finished => panic!("nothing passed yet"),
                 }
             }
         }

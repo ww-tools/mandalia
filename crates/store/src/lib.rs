@@ -59,14 +59,7 @@ impl Store {
 
 /// Records what happened, in the same transaction as the change.
 pub async fn event(c: &mut PgConnection, product: Option<i64>, ticket: Option<i64>, actor: &str, kind: &str, payload: Value) -> Result<()> {
-    sqlx::query("insert into events (product_id, ticket_id, actor, kind, payload) values ($1,$2,$3,$4,$5)")
-        .bind(product)
-        .bind(ticket)
-        .bind(actor)
-        .bind(kind)
-        .bind(payload)
-        .execute(c)
-        .await?;
+    sqlx::query("insert into events (product_id, ticket_id, actor, kind, payload) values ($1,$2,$3,$4,$5)").bind(product).bind(ticket).bind(actor).bind(kind).bind(payload).execute(c).await?;
     Ok(())
 }
 

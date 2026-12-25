@@ -199,7 +199,11 @@ impl Engine {
         let last = self.store.attempts_of(id).await?.into_iter().rev().find(|a| a.outcome == Some(Outcome::Work)).and_then(|a| a.detail).unwrap_or_default();
         let ask = Ask {
             text: format!("Several different ways to build \"{}\" have not worked. What should happen?", t.title),
-            options: vec![choice("Keep trying", "Claude starts again with everything it has learned. This uses more of your Claude plan."), choice("Make it simpler", "Claude rewrites this ticket as a smaller version that is easier to get right."), choice("Drop it", "This part is left out. The rest goes on.")],
+            options: vec![
+                choice("Keep trying", "Claude starts again with everything it has learned. This uses more of your Claude plan."),
+                choice("Make it simpler", "Claude rewrites this ticket as a smaller version that is easier to get right."),
+                choice("Drop it", "This part is left out. The rest goes on."),
+            ],
             recommended: 1,
         };
         self.store.ask(id, QuestionKind::Stuck, &ask, &format!("The last try ended with: {}", crate::run::tail(&last, 400))).await?;
@@ -226,7 +230,10 @@ impl Engine {
         }
         let ask = Ask {
             text: format!("Building has used its share of your Claude plan. {}% is kept free for you. What should happen?", s.reserve_percent),
-            options: vec![choice("Wait", "Building goes on by itself when your plan's limit resets."), choice("Use the rest now", "Building goes on at once. You may reach your limit in your own chats.")],
+            options: vec![
+                choice("Wait", "Building goes on by itself when your plan's limit resets."),
+                choice("Use the rest now", "Building goes on at once. You may reach your limit in your own chats."),
+            ],
             recommended: 0,
         };
         self.store.usage_question(&ask, until).await?;
@@ -245,7 +252,10 @@ impl Engine {
             (QuestionKind::Stuck, Some(t), 0) => self.store.resume(t, 3, true).await?,
             (QuestionKind::Stuck, Some(t), 1) => {
                 let k = self.store.ticket(t).await?;
-                let body = format!("{}\n\nThe person chose a simpler version: several full tries failed. Build the smallest version that is still useful, and leave the hard part out. Say in `plain_summary` what was left out.", k.body);
+                let body = format!(
+                    "{}\n\nThe person chose a simpler version: several full tries failed. Build the smallest version that is still useful, and leave the hard part out. Say in `plain_summary` what was left out.",
+                    k.body
+                );
                 let criteria = vec![results::Criterion { kind: CriterionKind::Screen, text: format!("A simpler version of \"{}\" works and is useful.", k.title), run: None }];
                 self.store.resume(t, 2, true).await?;
                 self.store.rewrite(t, &body, &criteria, 2).await?;

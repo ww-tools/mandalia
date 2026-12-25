@@ -32,7 +32,9 @@ fn allowed(head: &str) -> Result<&'static str, String> {
 
 fn public(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(a) => !(a.is_private() || a.is_loopback() || a.is_link_local() || a.is_unspecified() || a.is_multicast() || a.is_broadcast() || a.octets()[0] == 100 && (64..128).contains(&a.octets()[1])),
+        IpAddr::V4(a) => {
+            !(a.is_private() || a.is_loopback() || a.is_link_local() || a.is_unspecified() || a.is_multicast() || a.is_broadcast() || a.octets()[0] == 100 && (64..128).contains(&a.octets()[1]))
+        }
         IpAddr::V6(a) => !(a.is_loopback() || a.is_unspecified() || a.is_multicast() || a.is_unique_local() || a.is_unicast_link_local() || a.to_ipv4_mapped().is_some()),
     }
 }
@@ -74,7 +76,13 @@ mod tests {
     #[test]
     fn only_the_listed_names_on_the_secure_port() {
         assert!(allowed("CONNECT api.anthropic.com:443 HTTP/1.1").is_ok());
-        for bad in ["CONNECT api.anthropic.com:80 HTTP/1.1", "CONNECT evil-api.anthropic.com:443 HTTP/1.1", "CONNECT api.anthropic.com.evil.com:443 HTTP/1.1", "GET http://api.anthropic.com/ HTTP/1.1", "CONNECT 10.0.0.1:443 HTTP/1.1"] {
+        for bad in [
+            "CONNECT api.anthropic.com:80 HTTP/1.1",
+            "CONNECT evil-api.anthropic.com:443 HTTP/1.1",
+            "CONNECT api.anthropic.com.evil.com:443 HTTP/1.1",
+            "GET http://api.anthropic.com/ HTTP/1.1",
+            "CONNECT 10.0.0.1:443 HTTP/1.1",
+        ] {
             assert!(allowed(bad).is_err(), "{bad}");
         }
     }

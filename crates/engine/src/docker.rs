@@ -51,7 +51,29 @@ impl Docker {
     }
 
     pub fn args(&self, s: &Spec) -> Vec<String> {
-        let mut a: Vec<String> = ["run", "-d", "--name", &s.name, "--init", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "1024", "--cpus", s.cpus, "--memory", s.memory, "--log-opt", "max-size=50m"].map(String::from).to_vec();
+        let mut a: Vec<String> = [
+            "run",
+            "-d",
+            "--name",
+            &s.name,
+            "--init",
+            "--user",
+            "1000:1000",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--pids-limit",
+            "1024",
+            "--cpus",
+            s.cpus,
+            "--memory",
+            s.memory,
+            "--log-opt",
+            "max-size=50m",
+        ]
+        .map(String::from)
+        .to_vec();
         a.extend(["--label".into(), format!("mandalia.name={}", self.name), "--label".into(), format!("mandalia.kind={}", s.kind)]);
         for (k, v) in &s.labels {
             a.extend(["--label".into(), format!("mandalia.{k}={v}")]);

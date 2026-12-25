@@ -13,8 +13,13 @@ pub fn effort(kind: StepKind) -> &'static str {
 
 /// The container is the boundary, so nothing asks for permission. Never `--bare`: it ignores the sign-in.
 pub fn command(model: Model, effort: &str) -> Vec<String> {
-    let mut c: Vec<String> = ["/opt/claude/bin/claude", "-p", "Read /in/brief.md and do what it says.", "--output-format", "stream-json", "--verbose", "--model", model.as_str(), "--effort", effort].map(String::from).to_vec();
-    c.extend(["--max-turns", "250", "--permission-mode", "bypassPermissions", "--permission-prompts", "none", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence"].map(String::from));
+    let mut c: Vec<String> = ["/opt/claude/bin/claude", "-p", "Read /in/brief.md and do what it says.", "--output-format", "stream-json", "--verbose", "--model", model.as_str(), "--effort", effort]
+        .map(String::from)
+        .to_vec();
+    c.extend(
+        ["--max-turns", "250", "--permission-mode", "bypassPermissions", "--permission-prompts", "none", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence"]
+            .map(String::from),
+    );
     c
 }
 
@@ -82,7 +87,8 @@ impl Reader {
             "result" => {
                 let u = &v["usage"];
                 let n = |k: &str| u[k].as_i64().unwrap_or(0);
-                self.spent = Spent { tokens_in: n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens"), tokens_out: n("output_tokens"), cost: v["total_cost_usd"].as_f64() };
+                self.spent =
+                    Spent { tokens_in: n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens"), tokens_out: n("output_tokens"), cost: v["total_cost_usd"].as_f64() };
                 self.ending = Some(self.ending(&v));
                 None
             }
