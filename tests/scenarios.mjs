@@ -174,6 +174,19 @@ const all = {
     await settled(await add("After mine"));
     sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git show main:mine.txt`);
   },
+  async "a product's own timed job runs with its data"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0, 60);
+    await until("a clean folder", async () => sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
+    const m = JSON.parse(sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`));
+    m.schedules = [{ name: "tick", cron: "* * * * *", command: "date >> /data/ticks; cat /data/ticks" }];
+    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
+    sh(`${g} commit -qam timer`);
+    await settled(await add("After the timer", "Plain"));
+    const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at), 80);
+    same(ran.last_ok, true, ran.last_output);
+  },
   async "a backup can be restored"() {
     const { file } = await post("/backup");
     if (!(await get("/backups")).some((b) => b.file === file)) throw new Error("not listed");

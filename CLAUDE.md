@@ -1,0 +1,13 @@
+# mandalia
+
+Turns a person's idea into a working product: interview, plan, tickets, Claude Code builds them, a portal opens the result. Rust engine in `crates/`, browser app in `web/`, product template in `template/`, step image in `images/step`, briefs in `roles/`.
+
+`./check --fast` while working, `./check` before a commit to main. `tests/up.sh NAME PORT scripted` starts a separate instance with a stand-in for Claude; `tests/down.sh NAME` removes it.
+
+No check catches these:
+- Never open, copy or log what is in the `mandalia-claude` volume. Never paste or store a Claude token.
+- Never accept Anthropic's or Docker's terms, or sign in, for the person.
+- Only objects labelled `mandalia.name` may be touched in Docker.
+- A limit on what Claude returns belongs in `crates/domain/src/results.rs`, which also writes it into the brief.
+- Words on ordinary screens are ones a beginner knows. No commit, branch, container, token.
+- `docs/decisions.md` records where the build differs from the specification, and why.
