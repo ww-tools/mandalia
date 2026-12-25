@@ -319,6 +319,9 @@ impl Engine {
                 self.docker.drop_network(&c.name, &[&format!("{}-relay", self.config.name)]).await;
             }
         }
+        for c in self.docker.list("helper").await?.into_iter().filter(|c| !c.running) {
+            self.docker.remove(&c.name).await;
+        }
         let mut keep = HashSet::new();
         let mut open = HashSet::new();
         for c in self.store.products().await? {

@@ -168,6 +168,15 @@ impl Docker {
         let _ = self.call(&["network", "rm", net], SHORT).await;
     }
 
+    /// A short job of our own as root, such as handing a folder over. Labelled, so that one left by
+    /// a crash is found and removed.
+    pub async fn helper(&self, network: &str, mount: &str, image: &str, command: &[&str], limit: Duration) -> Result<Out> {
+        let label = format!("mandalia.name={}", self.name);
+        let mut a = vec!["run", "--rm", "--label", &label, "--label", "mandalia.kind=helper", "--network", network, "--user", "0", "--mount", mount, image];
+        a.extend(command);
+        self.call(&a, limit).await
+    }
+
     pub async fn volume(&self, name: &str) -> Result<()> {
         let label = format!("mandalia.name={}", self.name);
         self.must(&["volume", "create", "--label", &label, name]).await.map(drop)

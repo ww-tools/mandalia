@@ -145,7 +145,7 @@ impl Engine {
         let data = self.volume(&format!("app-{}", p.slug));
         self.docker.volume(&data).await?;
         let mount = format!("type=volume,src={data},dst=/data");
-        let o = self.docker.call(&["run", "--rm", "--network", "none", "--user", "0", "--mount", &mount, &self.config.step_image, "chown", "1000:1000", "/data"], Duration::from_secs(60)).await?;
+        let o = self.docker.helper("none", &mount, &self.config.step_image, &["chown", "1000:1000", "/data"], Duration::from_secs(60)).await?;
         anyhow::ensure!(o.ok, "{}", o.stderr);
         let engine = format!("{}-engine", self.config.name);
         if p.internet {

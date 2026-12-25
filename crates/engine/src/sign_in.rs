@@ -100,15 +100,12 @@ impl Engine {
     async fn fetch_claude(&self) -> Result<()> {
         let v = self.volume("programs");
         let mount = format!("type=volume,src={v},dst=/opt/claude");
-        let has = self.docker.call(&["run", "--rm", "--network", "none", "--mount", &mount, &self.config.step_image, "/opt/claude/bin/claude", "--version"], Duration::from_secs(60)).await?;
+        let has = self.docker.helper("none", &mount, &self.config.step_image, &["/opt/claude/bin/claude", "--version"], Duration::from_secs(60)).await?;
         if has.stdout.starts_with(VERSION) {
             return Ok(());
         }
         let package = format!("@anthropic-ai/claude-code@{VERSION}");
-        let o = self
-            .docker
-            .call(&["run", "--rm", "--user", "0", "--mount", &mount, &self.config.step_image, "npm", "install", "-g", "--prefix", "/opt/claude", &package], Duration::from_secs(300))
-            .await?;
+        let o = self.docker.helper("bridge", &mount, &self.config.step_image, &["npm", "install", "-g", "--prefix", "/opt/claude", &package], Duration::from_secs(300)).await?;
         anyhow::ensure!(o.ok, "Claude Code could not be downloaded: {}", crate::run::tail(&o.stderr, 300));
         Ok(())
     }
@@ -139,7 +136,7 @@ impl Engine {
         self.fetch_claude().await?;
         self.docker.remove(&format!("{}-sign-in", self.config.name)).await;
         let own = format!("type=volume,src={},dst=/claude", self.volume("claude"));
-        self.docker.call(&["run", "--rm", "--network", "none", "--user", "0", "--mount", &own, &self.config.step_image, "chown", "1000:1000", "/claude"], Duration::from_secs(60)).await?;
+        self.docker.helper("none", &own, &self.config.step_image, &["chown", "1000:1000", "/claude"], Duration::from_secs(60)).await?;
         let mut a = self.claude_args(true);
         // `script` gives it the terminal it wants.
         a.extend(["script", "-qec", "stty cols 1000; /opt/claude/bin/claude auth login --claudeai", "/dev/null"].map(String::from));
