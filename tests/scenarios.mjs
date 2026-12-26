@@ -472,6 +472,81 @@ const all = {
     if (!(Number(n) > 0)) throw new Error(`restored ${n} tickets`);
     if (sh(`docker exec ${name}-engine tar -tzf /data/backups/${file}`).includes("secrets")) throw new Error("secrets are in the backup");
   },
+  // Needs an installation that Compose looks after, so it makes its own, and releases to update it from.
+  async "a new version is installed, and one that does not start is put back"() {
+    const fs = await import("node:fs");
+    const { createHash, generateKeyPairSync, sign } = await import("node:crypto");
+    const { fileURLToPath } = await import("node:url");
+    const { tmpdir } = await import("node:os");
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    const u = `${name}-upd`;
+    const at = Number(port) + 100;
+    const dir = fs.mkdtempSync(`${tmpdir()}/mandalia-update-`).replaceAll("\\", "/");
+    const install = (file) => `${dir}/install/${file}`;
+    const [first, good, broken] = ["mandalia/engine:scenario", "mandalia/engine:99.0.0-scenario", "mandalia/engine:99.0.1-scenario"];
+    for (const d of ["install", "products", "releases"]) fs.mkdirSync(`${dir}/${d}`);
+    const compose = `docker compose -f "${install("compose.yaml")}" --env-file "${install(".env")}"`;
+    try {
+      sh(`docker build -q -t ${first} -f "${root}images/engine.Dockerfile" "${root}."`);
+      sh(`docker tag ${first} ${good}`);
+      execSync(`docker build -q -t ${broken} -`, { input: `FROM ${first}\nENTRYPOINT ["false"]\n` });
+      const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+      const key = publicKey.export({ format: "der", type: "spki" }).toString("base64");
+      const test = `      MANDALIA_SCRIPTED: "1"\n      MANDALIA_CLAUDE_OF: scripted\n      MANDALIA_RELEASE_KEY: "${key}"\n`;
+      const yaml = fs.readFileSync(`${root}install/compose.yaml`, "utf8").replace(/^ +MANDALIA_RELEASES: .*\n/m, (line) => line + test);
+      fs.writeFileSync(install("compose.yaml"), yaml);
+      const env = [`NAME=${u}`, `PORT=${at}`, `PRODUCTS=${dir}/products`, "DB_PASSWORD=test", `ENGINE_IMAGE=${first}`, "STEP_IMAGE=mandalia/step", "DB_IMAGE=postgres:18.7-trixie", `RELEASES=http://${u}-releases:8000/`];
+      fs.writeFileSync(install(".env"), `${env.join("\n")}\n`);
+      sh(`${compose} up -d`);
+      fs.writeFileSync(`${dir}/releases/server.js`, 'require("http").createServer((q, a) => require("fs").readFile("/r" + q.url, (e, b) => { a.statusCode = e ? 404 : 200; a.end(b); })).listen(8000);');
+      sh(`docker run -d --name ${u}-releases --label mandalia.name=${u} --network ${u}-core -v "${dir}/releases:/r:ro" mandalia/step node /r/server.js`);
+
+      // Every image is here already, so only compose.yaml is downloaded.
+      const offer = (version, engine) => {
+        const none = "0".repeat(64);
+        const release = JSON.stringify({ version, notes: "A test.", gigabytes: 0.1, engine, step: "mandalia/step", db: "postgres:18.7-trixie", engine_sha256: none, step_sha256: none, db_sha256: none, compose_sha256: createHash("sha256").update(yaml).digest("hex") });
+        fs.writeFileSync(`${dir}/releases/compose.yaml`, yaml);
+        fs.writeFileSync(`${dir}/releases/release.json`, release);
+        fs.writeFileSync(`${dir}/releases/release.json.sig`, sign(null, Buffer.from(release), privateKey).toString("base64"));
+      };
+      const ask = async (method, path) => {
+        const token = sh(`docker exec ${u}-engine cat /data/secrets/cli`);
+        const r = await fetch(`http://127.0.0.1:${at}/api/v1${path}`, { method, headers: { authorization: `Bearer ${token}` } });
+        const v = await r.json();
+        if (!r.ok) throw new Error(`${path}: ${v.message}`);
+        return v;
+      };
+      const install_newest = async () => {
+        await until("the installation to answer", () => ask("GET", "/state"));
+        await ask("POST", "/update");
+        return until("the update to end", async () => {
+          const { updating } = await ask("GET", "/state");
+          return ["done", "failed"].includes(updating?.state) && updating;
+        }, 240);
+      };
+      const chosen = () => fs.readFileSync(install(".env"), "utf8");
+
+      offer("99.0.0", good);
+      const done = await install_newest();
+      same([done.state, done.message], ["done", null], "the good update");
+      same(chosen(), `${env.join("\n")}\n`.replace(first, good), "what was chosen");
+      same((await ask("GET", "/backups")).length, 1, "a backup first");
+      await ask("DELETE", "/update");
+
+      // A second one, which also shows that the folder is still known after the first.
+      offer("99.0.1", broken);
+      const back = await install_newest();
+      same(back.state, "failed", "the broken update");
+      if (!back.message.includes("put back")) throw new Error(back.message);
+      same(chosen(), `${env.join("\n")}\n`.replace(first, good), "put back");
+      same((await ask("GET", "/backups")).length, 2, "a backup first again");
+    } finally {
+      sh(`docker ps -aq --filter label=mandalia.name=${u}`).split(/\s+/).filter(Boolean).forEach((id) => sh(`docker rm -f ${id}`));
+      for (const kind of ["network", "volume"]) sh(`docker ${kind} ls -q --filter label=mandalia.name=${u}`).split(/\s+/).filter(Boolean).forEach((id) => sh(`docker ${kind} rm ${id}`));
+      for (const image of [first, good, broken]) execSync(`docker image rm -f ${image}`, { stdio: "ignore" });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
 };
 
 let bad = 0;

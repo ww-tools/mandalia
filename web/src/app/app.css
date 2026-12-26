@@ -133,6 +133,12 @@
 .publish-line .working {
   flex: 1;
 }
+.publish-line .whole {
+  flex-basis: 100%;
+}
+.publish-line code {
+  white-space: nowrap;
+}
 .publish-code {
   user-select: all;
   font-size: 1.25rem;

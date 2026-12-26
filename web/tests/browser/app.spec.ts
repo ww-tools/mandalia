@@ -148,3 +148,50 @@ test("a published artifact can be published as a new page", async ({ page, reque
   expect(await seen(request)).toContainEqual({ method: "POST", path: "/products/PDF/publish", body: { new_page: true } });
   expect((await seen(request)).filter((s) => s.path.startsWith("/questions/"))).toEqual([]);
 });
+
+test("a_newer_version_is_installed_from_the_settings", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  const step = (state: string, more: Record<string, unknown> = {}) =>
+    request.post("/test/state", {
+      data: { updating: { state, version: "1.1.0", since: new Date().toISOString(), backup: null, message: null, ...more } },
+    });
+  const line = page.getByRole("region", { name: "Updating" });
+  const install = page.getByRole("button", { name: "Install it" });
+  const loadedAnew = () => page.evaluate(() => !("before" in window));
+
+  /** Looks, installs with one press and takes mandalia away until it has ended as `how`. */
+  const run = async (how: string, more: Record<string, unknown> = {}): Promise<void> => {
+    await page.goto("/settings/backups");
+    await page.getByRole("button", { name: "Look for a newer version" }).click();
+    await expect(page.getByText("Version 1.1.0 is out.")).toBeVisible();
+    await expect(page.getByText("Plans are written faster.")).toBeVisible();
+    await expect(page.getByText("mandalia is then away for about a minute.")).toBeVisible();
+    await install.click();
+    await expect(line).toContainText("Downloading version 1.1.0");
+    await expect(install).toHaveCount(0);
+    await step("backing_up");
+    await expect(line).toContainText("Making a backup first");
+    await step("installing", { backup: "mandalia-now.tar.gz" });
+    await expect(line).toContainText("Installing version 1.1.0");
+    await expect(line).toContainText("away for about a minute");
+    await expect(line).toContainText("mandalia-now.tar.gz");
+    await page.evaluate(() => Object.assign(window, { before: true }));
+    await request.post("/test/mode", { data: { mode: "down" } });
+    await expect(page.getByRole("alert")).toContainText("mandalia has not answered since");
+    await step(how, more);
+    await request.post("/test/mode", { data: { mode: "up" } });
+    await expect.poll(loadedAnew, { timeout: 15_000 }).toBe(true);
+  };
+
+  await run("done");
+  await expect(line).toContainText("You now have version 1.1.0.");
+  await line.getByRole("button", { name: "Close" }).click();
+  await expect(line).toHaveCount(0);
+
+  const why = "It did not start, so the one before was put back. Nothing was lost.";
+  await run("failed", { message: why });
+  await expect(line).toContainText("Version 1.1.0 was not installed.");
+  await expect(line).toContainText(why);
+
+  expect((await seen(request)).map((s) => `${s.method} ${s.path}`)).toEqual(["POST /update", "DELETE /update", "POST /update"]);
+});

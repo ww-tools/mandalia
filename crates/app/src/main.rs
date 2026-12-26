@@ -43,6 +43,7 @@ async fn serve() -> Result<()> {
     let _only_one = store.lock().await?;
     let engine = Engine::new(store, config);
     engine.prepare().await?;
+    engine.resume_update().await;
     // Before the pages are served, so that no product is asked for while it cannot be reached.
     if let Err(why) = engine.rejoin_products().await {
         eprintln!("the running products were not joined: {why:#}");
@@ -62,6 +63,8 @@ async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("serve") => serve().await.map(|()| 0),
+        // In the helper container of an update, which has no engine to talk to.
+        Some("apply-update") => engine::update::apply(&args[1..]).await.map(|()| 0),
         Some("relay") => engine::relay::serve().await.map(|()| 0),
         _ => cli::run(&args).await,
     };

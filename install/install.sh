@@ -80,6 +80,9 @@ for part in engine step db; do
 done
 password=$(kept DB_PASSWORD "$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')")
 mkdir -p "$products"
+# Where newer versions are looked for. A release that does not say keeps what was there.
+releases=$(field releases)
+[ -n "$releases" ] || releases=$(kept RELEASES "")
 if [ -n "$again" ]; then
   echo "Saving a backup first..."
   docker exec "$name-engine" mandalia backup >/dev/null 2>&1 || echo "  mandalia is not running, so there is no new backup."
@@ -94,6 +97,7 @@ DB_PASSWORD=$password
 ENGINE_IMAGE=$(field engine)
 STEP_IMAGE=$(field step)
 DB_IMAGE=$(field db)
+RELEASES=$releases
 EOF
 )
 cp "$here/compose.yaml" "$here/uninstall.sh" "$root/"
@@ -148,6 +152,8 @@ if [ "$(uname)" = Darwin ]; then
 EOF
 fi
 if has claude && [ "$name" = mandalia ]; then
+  # A downloaded release has the plugin packed in one file.
+  [ -d "$here/plugin" ] || tar -xzf "$here/plugin.tar.gz" -C "$here"
   rm -rf "$root/plugin"; cp -r "$here/plugin" "$root/plugin"
   note "plugin mandalia"
   claude plugin marketplace add "$root/plugin" >/dev/null 2>&1 || true

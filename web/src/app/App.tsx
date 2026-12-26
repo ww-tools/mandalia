@@ -22,6 +22,7 @@ import { NoticeLine } from "./NoticeLine.tsx";
 import { PublishLine } from "./PublishLine.tsx";
 import { StatusLine } from "./StatusLine.tsx";
 import { TopBar } from "./TopBar.tsx";
+import { UpdateLine } from "./UpdateLine.tsx";
 import "./app.css";
 
 function Page({ state, address }: { state: State; address: Address }) {
@@ -86,6 +87,7 @@ export function App() {
       <TopBar address={address} waiting={state.questions.length} />
       <Banner state={state} />
       <PublishLine now={state.publishing} />
+      <UpdateLine now={state.updating} />
       <Page state={state} address={address} />
       <NoticeLine />
       <StatusLine state={state} />

@@ -29,6 +29,7 @@ direction() {
 }
 scenarios() { tests/down.sh "$1"; tests/up.sh "$1" "$2" scripted; who=$1 at=$2; shift 2; tests/run.sh "$who" "$at" "$@"; c=$?; [ $c = 0 ] && tests/down.sh "$who"; return $c; }
 
+[ -n "$sealed" ] || docker build -q -t mandalia-toolchain -f images/toolchain.Dockerfile images >/dev/null || exit 1
 stage rust rust &
 stage web-lint web node:26-trixie-slim npm run lint &
 stage web-tests web node:26-trixie-slim npm test &
@@ -48,7 +49,7 @@ if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage scenarios-1 scenarios mcheck1 7721 "an idea" "failed check" "failed review" "wrong answer" "proves nothing" "a question stops" "stopping one" "after an update" "made anew" "cannot wait" "dropping a ticket" "old version" "website" "artifact" "is not lost" &
   stage scenarios-2 scenarios mcheck2 7722 "killed" "never passes" "at the same time" "same place" &
   stage scenarios-4 scenarios mcheck4 7724 "is noticed" "more work comes" "comes back" "set aside" "taken in" &
-  stage scenarios-3 scenarios mcheck3 7723 "usage limit" "taken back" "by hand" "backup" "timed job" &
+  stage scenarios-3 scenarios mcheck3 7723 "usage limit" "taken back" "by hand" "backup" "timed job" "new version" &
   stage browser web --ipc=host mcr.microsoft.com/playwright:v1.66.1-noble npx playwright test &
   wait
 fi

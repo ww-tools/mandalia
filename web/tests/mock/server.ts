@@ -149,6 +149,14 @@ function publish(key: string, newPage: boolean): void {
   tell("state");
 }
 
+/** Looking, installing and putting away the line about it. A test moves the steps on through /test/state. */
+function update(method: string): unknown {
+  if (method === "GET") return { current: "1.0.0", latest: "1.1.0", notes: "Plans are written faster.", trouble: null };
+  world.state.updating = method === "POST" ? { state: "downloading", version: "1.1.0", since: new Date().toISOString(), backup: null, message: null } : null;
+  tell("state");
+  return {};
+}
+
 function answer(method: string, url: URL, b: Body): unknown {
   const [, , , area = "", id = "", what = "", last = ""] = url.pathname.split("/");
   const { state } = world;
@@ -207,7 +215,7 @@ function answer(method: string, url: URL, b: Body): unknown {
     case "backup":
       return { file: "mandalia-now.dump" };
     case "update":
-      return { current: "1.0.0", latest: "1.1.0", notes: "Plans are written faster." };
+      return update(method);
     default:
       throw new Refused(404, "not_found", `${area} ${last} is not here.`);
   }

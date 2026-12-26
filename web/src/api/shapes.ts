@@ -37,6 +37,16 @@ export interface Publishing {
   message: string | null;
 }
 
+export interface Updating {
+  state: "downloading" | "backing_up" | "installing" | "done" | "failed";
+  version: string;
+  since: string;
+  /** The backup made before installing. */
+  backup: string | null;
+  /** The whole explanation, when it failed. */
+  message: string | null;
+}
+
 export interface State {
   version: string;
   settings: Settings;
@@ -47,6 +57,7 @@ export interface State {
   /** `checked` is false until Claude has been asked once, so `signed_in` means nothing before that. */
   claude: { signed_in: boolean; checked: boolean; ends_at: string | null };
   publishing: Publishing | null;
+  updating: Updating | null;
   paused_until: string | null;
   usual: Usual;
 }
@@ -94,9 +105,11 @@ export interface Backup {
 
 export interface Update {
   current: string;
-  /** Null when the release address did not say. */
+  /** Null when updating is off, or when looking did not work. */
   latest: string | null;
   notes: string;
+  /** Why it could not look, or why the newest release is not used. */
+  trouble: string | null;
 }
 
 export type Topic = "state" | "tickets" | "plan" | "attempt";

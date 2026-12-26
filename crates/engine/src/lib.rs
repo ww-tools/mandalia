@@ -20,6 +20,7 @@ pub mod sign_in;
 mod sorting;
 pub mod steps;
 pub mod tick;
+pub mod update;
 
 use anyhow::Result;
 use docker::Docker;
@@ -62,6 +63,7 @@ pub struct Engine {
     pub notes: broadcast::Sender<Note>,
     pub sign_in: sign_in::SignIn,
     pub publisher: publish::Publisher,
+    pub updates: update::Updates,
     pub(crate) wake: Notify,
     /// Attempts this process is looking after.
     pub(crate) live: Mutex<HashSet<i64>>,
@@ -84,6 +86,7 @@ impl Engine {
             notes: broadcast::channel(256).0,
             sign_in: sign_in::SignIn::default(),
             publisher: publish::Publisher::default(),
+            updates: update::Updates::default(),
             wake: Notify::new(),
             live: Mutex::default(),
             turns: Mutex::default(),
@@ -138,7 +141,7 @@ impl Engine {
         if let Some((cpus, memory)) = self.docker.size().await {
             self.room.store(room(cpus, memory), Ordering::Relaxed);
         }
-        for d in ["repos", "work", "runs", "trees", "logs", "attachments", "backups", "secrets"] {
+        for d in ["repos", "work", "runs", "trees", "logs", "attachments", "backups", "secrets", "update"] {
             tokio::fs::create_dir_all(self.config.data.join(d)).await?;
         }
         let own: &[&str] = if self.config.claude_of == self.config.name { &["programs", "claude", "cache"] } else { &["cache"] };

@@ -129,10 +129,12 @@ if ($again) {
   if (-not (Try-Run { docker exec "$Name-engine" mandalia backup })) { Say '  mandalia is not running, so there is no new backup.' }
   Copy-Item $envFile "$envFile.before" -Force
 }
+# Where newer versions are looked for. A release that does not say keeps what was there.
+$releases = if ($release.releases) { $release.releases } else { $old['RELEASES'] }
 Note "docker $Name"
 [IO.File]::WriteAllLines($envFile, @(
   "NAME=$Name", "PORT=$Port", "PRODUCTS=$($Products -replace '\\', '/')", "DB_PASSWORD=$($old['DB_PASSWORD'])",
-  "ENGINE_IMAGE=$($release.engine)", "STEP_IMAGE=$($release.step)", "DB_IMAGE=$($release.db)"))
+  "ENGINE_IMAGE=$($release.engine)", "STEP_IMAGE=$($release.step)", "DB_IMAGE=$($release.db)", "RELEASES=$releases"))
 Copy-Item (Join-Path $here 'compose.yaml') $compose -Force
 Copy-Item (Join-Path $here 'uninstall.ps1') $root -Force
 
@@ -183,6 +185,8 @@ $s.Save()
 if ((Has 'claude') -and $Name -eq 'mandalia') {
   $plugin = Join-Path $root 'plugin'
   if (Test-Path $plugin) { Remove-Item $plugin -Recurse -Force }
+  # A downloaded release has the plugin packed in one file.
+  if (-not (Test-Path (Join-Path $here 'plugin'))) { tar -xzf (Join-Path $here 'plugin.tar.gz') -C $here }
   Copy-Item (Join-Path $here 'plugin') $plugin -Recurse
   Note 'plugin mandalia'
   Try-Run { claude plugin marketplace add $plugin } | Out-Null

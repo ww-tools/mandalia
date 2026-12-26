@@ -1,0 +1,1 @@
+mandalia can now update itself. Under Settings, Backups and updates, press "Look for a newer version".

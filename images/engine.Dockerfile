@@ -17,6 +17,8 @@ FROM docker:29.10.2-cli AS docker
 FROM postgres:18.7-trixie AS base
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
+# "docker compose", with which mandalia replaces itself by a newer version.
+COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 
 FROM base
 COPY --from=rust /mandalia /usr/local/bin/mandalia
