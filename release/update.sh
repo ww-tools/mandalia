@@ -13,6 +13,15 @@ trap 'exit 1' HUP INT TERM
 node release/version.mjs set "$v"
 sh check || { echo "The check failed. The version is as before."; exit 1; }
 git commit -q -m "Version $v" -- $files
-trap - EXIT HUP INT TERM
-release/build.sh
+made=$(git rev-parse HEAD)
+# The folder is clean now, so newer work may arrive in it at any moment. The release is built
+# from a copy of exactly this commit, which is removed on every way out.
+copy=$(mktemp -d)
+trap 'rm -rf "$copy"' EXIT
+git clone -q --no-checkout -c core.autocrlf=false . "$copy/source"
+git -C "$copy/source" checkout -q --detach "$made"
+sh "$copy/source/release/build.sh"
+mkdir -p dist
+rm -rf "dist/mandalia-$v"
+cp -r "$copy/source/dist/mandalia-$v" dist/
 echo "Ready. Now run: powershell -ExecutionPolicy Bypass -File dist/mandalia-$v/install.ps1 -Yes -NoOpen"

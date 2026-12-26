@@ -6,11 +6,60 @@ use crate::steps::{Done, path};
 use crate::{Engine, locked};
 use anyhow::{Context, Result};
 use domain::*;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use store::Product;
 use tokio::fs;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// How the note about a folder that does not fit begins, so that it can be told from the others.
+const NO_FIT: &str = "Your own changes in this product's folder do not fit";
+
+/// What became of the commits in the person's folder.
+#[derive(Debug, PartialEq)]
+pub(crate) enum TakenIn {
+    Nothing,
+    /// The repository's main is now the folder's.
+    Took(String),
+    /// Both had commits of their own, and main is now the two joined.
+    Joined(String),
+    /// Nothing moved. The files that both changed, or none when the two share no history.
+    DoesNotFit(String),
+}
+
+/// Makes the commits of the folder's main part of the repository's main. The folder is only read.
+pub(crate) async fn bring_in(repo: &Path, dir: &Path) -> Result<TakenIn> {
+    if git::rev(dir, "refs/heads/main").await?.is_none() {
+        return Ok(TakenIn::Nothing);
+    }
+    must(repo, &["fetch", "-q", path(dir)?, "main"]).await?;
+    let theirs = must(repo, &["rev-parse", "FETCH_HEAD"]).await?;
+    let ours = must(repo, &["rev-parse", "main"]).await?;
+    // Not "is the commit known here": it is after the first look, also when that took nothing in.
+    if git::is_ancestor(repo, &theirs, &ours).await? {
+        return Ok(TakenIn::Nothing);
+    }
+    let (new, taken) = if git::is_ancestor(repo, &ours, &theirs).await? {
+        (theirs.clone(), TakenIn::Took(theirs))
+    } else if !git::git(repo, &["merge-base", &ours, &theirs]).await?.ok {
+        return Ok(TakenIn::DoesNotFit(String::new()));
+    } else {
+        match git::merge(repo, &ours, &theirs, "Join in the changes made in the folder").await? {
+            git::Merged::Commit(joined) => (joined.clone(), TakenIn::Joined(joined)),
+            git::Merged::Conflict(files) => return Ok(TakenIn::DoesNotFit(files)),
+        }
+    };
+    must(repo, &["update-ref", "refs/heads/main", &new, &ours]).await?;
+    Ok(taken)
+}
+
+fn no_fit(files: &str) -> String {
+    if files.is_empty() {
+        return format!("{NO_FIT} the newest version, so neither is copied to the other. Both are kept.");
+    }
+    format!("{NO_FIT} the finished work: both changed the same lines in {files}. Neither is copied to the other, and both are kept. To join them, undo your change in those lines and save that.")
+}
 
 impl Engine {
     pub fn app_name(&self, p: &Product) -> String {
@@ -92,28 +141,82 @@ impl Engine {
             return self.store.folder_note(p.id, Some("You have unsaved changes in this product's folder, so the newest version is not in it yet.")).await;
         }
         must(&dir, &["fetch", "-q", path(&repo)?, "main"]).await?;
-        let o = git::git(&dir, &["merge", "-q", "--ff-only", "FETCH_HEAD"]).await?;
+        let mut o = git::git(&dir, &["merge", "-q", "--ff-only", "FETCH_HEAD"]).await?;
+        if !o.ok {
+            // The folder has commits of its own. They are joined in first.
+            match self.record_take_in(p).await? {
+                TakenIn::DoesNotFit(_) => return Ok(()),
+                TakenIn::Nothing => {}
+                TakenIn::Took(_) | TakenIn::Joined(_) => {
+                    must(&dir, &["fetch", "-q", path(&repo)?, "main"]).await?;
+                    o = git::git(&dir, &["merge", "-q", "--ff-only", "FETCH_HEAD"]).await?;
+                }
+            }
+        }
         self.store.folder_note(p.id, (!o.ok).then_some("This product's folder was changed in a way that does not fit the newest version, so that is not in it.")).await
     }
 
-    /// Commits the person made in their folder become part of main.
+    /// Commits the person made in their folder become part of main. The caller holds the product's turn.
     pub(crate) async fn take_in(&self, p: &Product) -> Result<()> {
-        let (repo, dir) = (self.repo(&p.slug), self.folder(p));
-        if !dir.join(".git").exists() {
-            return Ok(());
-        }
-        let Some(theirs) = git::rev(&dir, "refs/heads/main").await? else { return Ok(()) };
-        let ours = must(&repo, &["rev-parse", "main"]).await?;
-        if theirs == ours || git::rev(&repo, &format!("{theirs}^{{commit}}")).await?.is_some() {
-            return Ok(());
-        }
-        must(&repo, &["fetch", "-q", path(&dir)?, "main"]).await?;
-        if git::is_ancestor(&repo, &ours, &theirs).await? {
-            must(&repo, &["update-ref", "refs/heads/main", &theirs, &ours]).await?;
-            self.store.main_commit(p.id, &theirs).await?;
-            self.store.note(Some(p.id), None, "person", "product.changed_by_hand", serde_json::json!({ "commit": theirs })).await?;
+        let taken = self.record_take_in(p).await?;
+        let did_not_fit = || async { anyhow::Ok(self.store.product_by_id(p.id).await?.folder_note.is_some_and(|n| n.starts_with(NO_FIT))) };
+        // A joined main is ahead of the folder, and a note that no longer holds has to go.
+        if matches!(taken, TakenIn::Joined(_)) || (!matches!(taken, TakenIn::DoesNotFit(_)) && did_not_fit().await?) {
+            self.hand_over(p).await?;
         }
         Ok(())
+    }
+
+    /// `bring_in`, with what it did written down.
+    async fn record_take_in(&self, p: &Product) -> Result<TakenIn> {
+        let dir = self.folder(p);
+        if !dir.join(".git").exists() {
+            return Ok(TakenIn::Nothing);
+        }
+        let taken = bring_in(&self.repo(&p.slug), &dir).await?;
+        match &taken {
+            TakenIn::Nothing => {}
+            TakenIn::Took(commit) | TakenIn::Joined(commit) => {
+                self.store.main_commit(p.id, commit).await?;
+                self.store.note(Some(p.id), None, "person", "product.changed_by_hand", serde_json::json!({ "commit": commit })).await?;
+            }
+            TakenIn::DoesNotFit(files) => self.store.folder_note(p.id, Some(&no_fit(files))).await?,
+        }
+        Ok(taken)
+    }
+
+    /// Looks again at every folder that was left with a note, so that none waits for the next ticket.
+    pub(crate) async fn catch_up_folders(self: &Arc<Self>) -> Result<()> {
+        for c in self.store.products().await?.into_iter().filter(|c| c.product.folder_note.is_some()) {
+            let e = self.clone();
+            // A turn can be held for minutes, so each product waits for its own, beside the loop.
+            tokio::spawn(async move {
+                let p = c.product;
+                let look = async {
+                    let _turn = e.turn(p.id).await;
+                    e.take_in(&p).await?;
+                    e.hand_over(&p).await
+                };
+                e.phase(&format!("the folder of {}", p.name), look).await;
+            });
+        }
+        Ok(())
+    }
+
+    /// The version a ticket's release starts. A main joined from the folder's changes has no built
+    /// files until the next ticket is checked; then it is the ticket's own version, or the running
+    /// one when that already holds it.
+    pub(crate) async fn to_release(&self, mut p: Product, merged: Option<&str>) -> Result<Product> {
+        let repo = self.repo(&p.slug);
+        let (Some(main), Some(own)) = (&p.main_commit, merged) else { return Ok(p) };
+        let tree = must(&repo, &["rev-parse", &format!("{main}^{{tree}}")]).await?;
+        if !self.tree_dir(&tree).exists() {
+            p.main_commit = Some(match &p.released_commit {
+                Some(released) if git::is_ancestor(&repo, own, released).await? => released.clone(),
+                _ => own.to_owned(),
+            });
+        }
+        Ok(p)
     }
 
     // ---- running ---------------------------------------------------------------------------
@@ -330,4 +433,98 @@ impl Engine {
 /// After a restart of the computer the container is simply gone or stopped; that is no crash.
 async fn seen_dead(name: &str, e: &Engine) -> bool {
     matches!(e.docker.ended(name).await, Ok(Some((code, _))) if code != 0 && code != 137 && code != 143 && code != 255)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A product's repository and the person's folder, both at one version of `page.txt`.
+    async fn product(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        git::prepare().await.unwrap();
+        let base = std::env::temp_dir().join(format!("mandalia-folder-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base).await;
+        let (repo, dir, work) = (base.join("repo.git"), base.join("folder"), base.join("work"));
+        fs::create_dir_all(&base).await.unwrap();
+        must(&base, &["init", "-q", "--bare", "-b", "main", path(&repo).unwrap()]).await.unwrap();
+        must(&base, &["clone", "-q", path(&repo).unwrap(), path(&work).unwrap()]).await.unwrap();
+        commit(&work, "page.txt", "start\n").await;
+        must(&work, &["push", "-q", "origin", "main"]).await.unwrap();
+        must(&base, &["clone", "-q", path(&repo).unwrap(), path(&dir).unwrap()]).await.unwrap();
+        (base, repo, dir)
+    }
+
+    async fn commit(at: &Path, file: &str, text: &str) {
+        fs::write(at.join(file), text).await.unwrap();
+        must(at, &["add", "-A"]).await.unwrap();
+        must(at, &["commit", "-q", "-m", file]).await.unwrap();
+    }
+
+    /// A ticket lands: main of the repository moves on.
+    async fn ticket(base: &Path, file: &str, text: &str) {
+        let work = base.join("work");
+        must(&work, &["pull", "-q", "--ff-only", "origin", "main"]).await.unwrap();
+        commit(&work, file, text).await;
+        must(&work, &["push", "-q", "origin", "main"]).await.unwrap();
+    }
+
+    async fn head(at: &Path) -> String {
+        must(at, &["rev-parse", "main"]).await.unwrap()
+    }
+
+    async fn update_folder(repo: &Path, dir: &Path) {
+        must(dir, &["fetch", "-q", path(repo).unwrap(), "main"]).await.unwrap();
+        must(dir, &["merge", "-q", "--ff-only", "FETCH_HEAD"]).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_change_by_hand_and_a_finished_ticket_are_both_kept() {
+        let (base, repo, dir) = product("both").await;
+        assert_eq!(bring_in(&repo, &dir).await.unwrap(), TakenIn::Nothing);
+        commit(&dir, "mine.txt", "mine").await;
+        ticket(&base, "ticket.txt", "ticket").await;
+        let (ours, theirs) = (head(&repo).await, head(&dir).await);
+        let TakenIn::Joined(joined) = bring_in(&repo, &dir).await.unwrap() else { panic!("not joined") };
+        assert_eq!(head(&repo).await, joined);
+        assert_eq!(must(&repo, &["log", "-1", "--format=%P", "main"]).await.unwrap(), format!("{ours} {theirs}"));
+        update_folder(&repo, &dir).await;
+        assert_eq!(head(&dir).await, joined);
+        assert!(dir.join("mine.txt").exists() && dir.join("ticket.txt").exists());
+        assert_eq!(bring_in(&repo, &dir).await.unwrap(), TakenIn::Nothing);
+        // A commit on a folder that is up to date is taken in as it is.
+        commit(&dir, "more.txt", "more").await;
+        assert_eq!(bring_in(&repo, &dir).await.unwrap(), TakenIn::Took(head(&dir).await));
+        fs::remove_dir_all(base).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_parted_earlier_is_joined_too() {
+        let (base, repo, dir) = product("parted").await;
+        commit(&dir, "mine.txt", "mine").await;
+        ticket(&base, "ticket.txt", "ticket").await;
+        must(&repo, &["fetch", "-q", path(&dir).unwrap(), "main"]).await.unwrap();
+        assert!(matches!(bring_in(&repo, &dir).await.unwrap(), TakenIn::Joined(_)));
+        update_folder(&repo, &dir).await;
+        assert!(dir.join("mine.txt").exists() && dir.join("ticket.txt").exists());
+        fs::remove_dir_all(base).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_change_by_hand_that_does_not_fit_moves_nothing() {
+        let (base, repo, dir) = product("clash").await;
+        commit(&dir, "page.txt", "mine\n").await;
+        ticket(&base, "page.txt", "ticket\n").await;
+        let (ours, theirs) = (head(&repo).await, head(&dir).await);
+        assert_eq!(bring_in(&repo, &dir).await.unwrap(), TakenIn::DoesNotFit("page.txt".into()));
+        assert_eq!((head(&repo).await, head(&dir).await), (ours, theirs));
+        assert_eq!(fs::read_to_string(dir.join("page.txt")).await.unwrap(), "mine\n");
+        assert!(no_fit("page.txt").starts_with(NO_FIT) && no_fit("page.txt").contains("page.txt"));
+        // Taking the change back makes the two fit again.
+        commit(&dir, "page.txt", "start\n").await;
+        assert!(matches!(bring_in(&repo, &dir).await.unwrap(), TakenIn::Joined(_)));
+        update_folder(&repo, &dir).await;
+        assert_eq!(fs::read_to_string(dir.join("page.txt")).await.unwrap(), "ticket\n");
+        fs::remove_dir_all(base).await.unwrap();
+    }
 }

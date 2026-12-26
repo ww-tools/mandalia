@@ -52,12 +52,13 @@ impl Engine {
             b.hourly = Some(Instant::now());
             self.phase("sign-in", self.look_at_sign_in()).await;
             self.phase("cleaning", self.clean()).await;
+            self.phase("folders", self.catch_up_folders()).await;
             let e = self.clone();
             tokio::spawn(async move { e.phase("backup", e.keep_backups()).await });
         }
     }
 
-    async fn phase(&self, name: &str, work: impl Future<Output = Result<()>>) {
+    pub(crate) async fn phase(&self, name: &str, work: impl Future<Output = Result<()>>) {
         let key = format!("phase-{name}");
         let r = match work.await {
             Ok(()) => self.store.solved(&key).await,
