@@ -70,6 +70,7 @@ const fits: Record<string, [code: string, more?: Record<string, string>]> = {
   "buttons that link, reload and leave for a blob:": [
     `add("button",{textContent:"L",onclick:()=>{location.href="https://example.com/"}});add("button",{textContent:"R",onclick:()=>location.reload()});add("button",{textContent:"B",onclick:()=>{${away}}});add("button",{textContent:"H",onclick:()=>add("p",{textContent:"Hello"})});`,
   ],
+  "words that come after a moment": ['setTimeout(()=>add("p",{textContent:"Hello"}),1500);'],
   "a blob: picture": [`add("img",{src:URL.createObjectURL(new Blob([${JSON.stringify(dot)}],{type:"image/svg+xml"}))});`],
 };
 

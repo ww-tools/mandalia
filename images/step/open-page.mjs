@@ -1,7 +1,7 @@
 // Says whether the one page made by one-page.mjs works as a Claude artifact, by opening it in the
 // browser and noting every address it asks for. What a page loads cannot be read from its script,
 // so it is not guessed: the page is opened, scrolled to its end and each visible button pressed once.
-// What only shows after more steps than that, or after typing, is not seen.
+// What only shows after more steps than that, or after typing, is not seen, and links are not followed.
 //   node open-page.mjs <folder with the finished pages> <page.html>
 // Exit 0: it fits. Exit 2: it does not, with one plain sentence. Anything else is a fault of ours.
 import { readdirSync, readFileSync } from "node:fs";
@@ -139,9 +139,7 @@ async function ask(page, what, otherwise) {
 /** Waits until the page has drawn and has asked for nothing for a moment. */
 async function rest(page, quiet) {
   while (!reason && Date.now() < END) {
-    await ask(
-      page,() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0)))),
-    );
+    await ask(page, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0)))));
     if (Date.now() - last >= quiet) return;
     await sleep(40);
   }
@@ -205,7 +203,14 @@ async function look(browser) {
     if (!reason && !lost() && (await ask(page, drawsFromFile, false))) note(WHY.drawing);
   };
   if (!(await open())) return;
-  if (!reason && !(await ask(page, shows, true))) note(WHY.empty);
+  // A page may begin with nothing for a moment, so an empty one is given a little longer.
+  const patience = Date.now() + 4000;
+  let seen = await ask(page, shows, true);
+  while (!seen && !reason && Date.now() < patience) {
+    await sleep(100);
+    seen = await ask(page, shows, true);
+  }
+  if (!seen) note(WHY.empty);
   await check();
   opened = true;
   if (reason) return;

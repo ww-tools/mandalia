@@ -1,7 +1,6 @@
 //! Publishing a product as a Claude artifact. The finished pages become one page, a browser opens
-//! it to see that it works as one, and Claude Code
-//! runs once with nothing but the right to publish that page. The address is read from what its tool
-//! answered, never from what Claude says.
+//! it to see that it works as one, and Claude Code runs once with nothing but the right to publish
+//! that page. The address is read from what its tool answered, never from what Claude says.
 use crate::claude::{Ending, Reader};
 use crate::run::tail;
 use crate::{Config, Engine, git};
