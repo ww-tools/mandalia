@@ -14,8 +14,10 @@ web() {
   docker run --rm -v "$root/web:/web" -v "$root/images:/images:ro" -v mandalia-web-modules:/web/node_modules -w /web "$@";
 }
 # Each stage writes to its own file, which is shown whole only when the stage fails.
-stage() { n=$1; shift; s=$(date +%s); if "$@" > "$tmp/$n" 2>&1; then echo "ok    $n ($(($(date +%s) - s)) s)"; else echo "FAIL  $n"; cat "$tmp/$n"; : > "$tmp/failed"; fi; }
-rust() { cargo fmt --check && cargo clippy -q --all-targets -- -D warnings && cargo test -q; }
+stage() { n=$1; shift; s=$(date +%s); if "$@" > "$tmp/$n" 2>&1; then echo "ok    $n ($(($(date +%s) - s)) s)"; else echo "FAIL  $n"; cat "$tmp/$n"; : > "$tmp/failed"; return 1; fi; }
+# The web stages use the packages in a Docker volume. In a sealed step they are installed already.
+packages() { [ -n "$sealed" ] || stage packages web node:26-trixie-slim sh scripts/fill-modules.sh; }
+rust(){ cargo fmt --check && cargo clippy -q --all-targets -- -D warnings && cargo test -q; }
 size() {
   r=$(find crates -path '*/src/*' -name '*.rs' | xargs awk 'FNR==1{t=0} /^#\[cfg\(test\)\]/{t=1} !t&&NF&&$1!~/^\/\//{n++} END{print n}')
   t=$(find web/src -name '*.ts' -o -name '*.tsx' | grep -v -e /types/ -e '\.test\.' -e peony | xargs cat | grep -c .)
@@ -31,8 +33,11 @@ scenarios() { tests/down.sh "$1"; tests/up.sh "$1" "$2" scripted; who=$1 at=$2; 
 
 [ -n "$sealed" ] || docker build -q -t mandalia-toolchain -f images/toolchain.Dockerfile images >/dev/null || exit 1
 stage rust rust &
-stage web-lint web node:26-trixie-slim npm run lint &
-stage web-tests web node:26-trixie-slim npm test &
+# Both web stages run at once on the same packages, so those are fetched first, and without them neither starts.
+if packages; then
+  stage web-lint web node:26-trixie-slim npm run lint &
+  stage web-tests web node:26-trixie-slim npm test &
+fi
 wait
 stage size size; stage direction direction; stage types types
 if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
