@@ -377,7 +377,8 @@ impl Engine {
             StepKind::Release => {
                 let _turn = self.turn(p.id).await;
                 // Another ticket may have been added since; the newest version is the one to start.
-                self.release(&self.store.product_by_id(p.id).await?).await
+                let newest = self.store.product_by_id(p.id).await?;
+                self.release(&self.to_release(newest, t.merged_commit.as_deref()).await?).await
             }
             StepKind::Diagnose => self.diagnose(a, adopted, &t, &p).await,
             StepKind::Plan | StepKind::Tickets | StepKind::Sort => anyhow::bail!("not a step of one ticket"),

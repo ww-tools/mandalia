@@ -300,6 +300,24 @@ const all = {
     await settled(await add("After mine"));
     sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git show main:mine.txt`);
   },
+  async "a change made by hand while a ticket finishes is kept beside it"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    const r = `docker exec ${name}-engine git -C /data/repos/${p.slug}.git`;
+    await until("a clean folder", async () => sh(`${g} status --porcelain`) === "" && sh(`${g} rev-parse HEAD`) === sh(`${r} rev-parse main`));
+    sh(`docker exec ${name}-engine sh -c "echo later > /products/${p.slug}/later.txt"`);
+    const first = await add("Beside an unsaved change");
+    await settled(first);
+    sh(`${g} add -A`);
+    sh(`${g} commit -qm later`);
+    const second = await add("After the saved change");
+    await settled(second);
+    const wanted = ["later.txt", `src/words/${first}.ts`, `src/words/${second}.ts`];
+    for (const [where, git, at] of [["main", r, "main"], ["the folder", g, "HEAD"]]) {
+      const files = sh(`${git} ls-tree -r --name-only ${at}`).split("\n");
+      same(wanted.filter((f) => !files.includes(f)), [], `missing in ${where}`);
+    }
+  },
   async "a break made by hand is repaired once, and no ticket is blamed for it"() {
     const p = await ready();
     const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;

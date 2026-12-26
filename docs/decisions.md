@@ -18,6 +18,7 @@
 | Tickets that wait for one that was set aside | asked about only for a dropped one | they go on waiting and nobody is asked, also for a repair of the product | mandalia cannot tell whether they could do without it, and a set-aside ticket may still be built. For a repair, building anyway would fail on the same broken check. |
 | A review that runs out of time | a failure of the work, like every step that runs out of time | two after one build are not held against the work: the same work is reviewed again, and the reviewer is told. The third counts as before, and the builder is told that no fault was found. | Nobody found anything, so making a good build again, a rung higher, helps nothing. The limit keeps the ladder ending. |
 | Sprints | milestones or sprints | milestones | One idea for the same thing. |
+| The person's own changes, and finished work, at the same moment | not said how | when main and the folder each have commits of their own, the two are merged into main. When both changed the same lines, neither moves, the product says which files, and tickets go on without the person's change. A folder left with a note is looked at again after a start and hourly. Until the next ticket is checked, a joined main has no built files, so a release in between starts the ticket's own version. `release/update.sh` builds from a temporary copy of the commit it made. | A commit made in the folder, also by `release/update.sh`, while a ticket landed left the two apart for good. |
 
 ## Not built yet
 
