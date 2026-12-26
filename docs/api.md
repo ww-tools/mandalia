@@ -15,7 +15,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `PATCH /products/{key}` | `{ name?, internet?, publish_auto? }` | `Product` |
 | `DELETE /products/{key}` | | `{}`. The person's folder is kept |
 | `POST /products/{key}/start` `/stop` | | `{}` |
-| `POST /products/{key}/publish` | nothing, or `{ new_page? }` | `{}`. With `new_page`, for a published artifact only, it asks whether to publish it as a new page (a question of kind `publish_new`) and publishes nothing before the yes |
+| `POST /products/{key}/publish` | nothing, or `{ new_page? }` | `{}`. With `new_page`, for a published artifact only, it asks whether to publish it as a new page (a question of kind `publish_new`) and publishes nothing before the yes. For a product that is already published it publishes at once, and is refused with `busy` while something is being published |
 | `POST /products/{key}/plans` | `{ request }` | `{ id }` |
 | `POST /products/{key}/milestones` `/components` `/releases` | `{ name }` | `{ id }` |
 | `PATCH /milestones/{id}` | `{ name, starts_on, due_on }` | `{}` |
@@ -38,7 +38,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `POST /tickets/{ticket}/attachments` | multipart, field `file`, 20 MB at most | `{}` |
 | `GET /attachments/{id}` | | the file |
 | `POST /tickets/{ticket}/undo` | | `Ticket` |
-| `POST /questions/{id}/answer` | `{ option }` (position from 0) | `{}` |
+| `POST /questions/{id}/answer` | `{ option }` (position from 0) | `{}`. A yes to publishing (`publish` or `publish_new`, option 0) is refused with `busy` while something is being published; the question stays open |
 | `GET /attempts/{id}/log` | | plain text, last 200 KB |
 | `GET /reports/{key}?milestone&days` | | `Day[]` |
 | `GET, POST /views` | `{ name, query }` | `SavedView[]` |
