@@ -1,6 +1,0 @@
-{
-  "image": "nginx:1.27",
-  "setup": [],
-  "checks": [],
-  "notes": "I found no tests, no style check and no type check."
-}

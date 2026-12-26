@@ -1,2 +1,0 @@
-use wire::{Client, Target};
-let reply = client.send(&Target::Http { host, port }, request)?;

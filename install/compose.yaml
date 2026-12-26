@@ -1,0 +1,48 @@
+# Filled in by the installer from the file .env beside it.
+name: ${NAME}
+services:
+  db:
+    image: ${DB_IMAGE}
+    container_name: ${NAME}-db
+    restart: unless-stopped
+    labels: { mandalia.name: "${NAME}" }
+    environment: { POSTGRES_PASSWORD: "${DB_PASSWORD}", POSTGRES_DB: mandalia }
+    volumes: ["pg:/var/lib/postgresql"]
+    networks: [core]
+  relay:
+    image: ${ENGINE_IMAGE}
+    container_name: ${NAME}-relay
+    restart: unless-stopped
+    labels: { mandalia.name: "${NAME}" }
+    command: [relay]
+    networks: [out]
+  engine:
+    image: ${ENGINE_IMAGE}
+    container_name: ${NAME}-engine
+    restart: unless-stopped
+    # The folder of this file is said only by an update that mandalia installs itself.
+    labels: { mandalia.name: "${NAME}", mandalia.folder: "${MANDALIA_FOLDER:-}" }
+    depends_on: [db, relay]
+    # On this computer only, never on the network.
+    ports: ["127.0.0.1:${PORT}:7700"]
+    environment:
+      DATABASE_URL: "postgres://postgres:${DB_PASSWORD}@${NAME}-db/mandalia"
+      MANDALIA_NAME: "${NAME}"
+      MANDALIA_PORT: "${PORT}"
+      MANDALIA_STEP_IMAGE: "${STEP_IMAGE}"
+      MANDALIA_RELEASES: "${RELEASES:-}"
+    volumes:
+      - "data:/data"
+      - type: bind
+        source: ${PRODUCTS}
+        target: /products
+        # A folder that is gone is an error, never quietly made anew.
+        bind: { create_host_path: false }
+      - "/var/run/docker.sock:/var/run/docker.sock"
+    networks: [core]
+networks:
+  core: { name: "${NAME}-core", labels: { mandalia.name: "${NAME}" } }
+  out: { name: "${NAME}-out", labels: { mandalia.name: "${NAME}" } }
+volumes:
+  pg: { name: "${NAME}-pg", labels: { mandalia.name: "${NAME}" } }
+  data: { name: "${NAME}-data", labels: { mandalia.name: "${NAME}" } }

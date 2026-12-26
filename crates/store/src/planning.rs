@@ -1,0 +1,406 @@
+//! Products, plans and the interview.
+use crate::tickets::{Insert, insert};
+use crate::*;
+use domain::results::{Ask, DraftTicket, Plan};
+use domain::*;
+use std::collections::HashMap;
+
+const PRODUCT: &str = "select * from products where removed_at is null ";
+
+pub fn slug(name: &str) -> String {
+    let s: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let s = s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-");
+    if s.is_empty() { "product".into() } else { s.chars().take(40).collect() }
+}
+
+impl Store {
+    pub async fn products(&self) -> Result<Vec<ProductCard>> {
+        Ok(sqlx::query_as(
+            "select p.*,
+              (select count(*) from tickets t where t.product_id = p.id and t.status <> 'done' and t.type <> 'epic') as open,
+              (select count(*) from tickets t where t.product_id = p.id and t.status = 'done' and t.resolution = 'done' and t.type <> 'epic') as done,
+              (select count(*) from questions q where q.product_id = p.id and q.answered_at is null) as needs_you,
+              l.id as plan_id, l.state as plan_state,
+              exists (select 1 from attempts a where a.product_id = p.id and a.kind = 'sort' and a.state = 'running') as sorting
+             from products p left join lateral (select id, state from plans where product_id = p.id and state not in ('approved','replaced') order by id desc limit 1) l on true
+             where p.removed_at is null order by p.id",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn product(&self, key: &str) -> Result<Product> {
+        match sqlx::query_as(sqlx::AssertSqlSafe(format!("{PRODUCT} and key = upper($1)"))).bind(key).fetch_optional(&self.pool).await? {
+            Some(p) => Ok(p),
+            None => refuse("not_found", format!("There is no product {key}.")),
+        }
+    }
+
+    pub async fn product_by_id(&self, id: i64) -> Result<Product> {
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{PRODUCT} and id = $1"))).bind(id).fetch_one(&self.pool).await?)
+    }
+
+    pub async fn product_by_slug(&self, slug: &str) -> Result<Option<Product>> {
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{PRODUCT} and slug = $1"))).bind(slug).fetch_optional(&self.pool).await?)
+    }
+
+    /// A new idea. It keeps a working name until its plan is approved.
+    pub async fn add_product(&self, idea: &str, actor: &str) -> Result<Product> {
+        if idea.trim().chars().count() < 4 {
+            return refuse("empty_idea", "Say in a few words what you want to make.");
+        }
+        let mut tx = self.pool.begin().await?;
+        let n: i64 = sqlx::query_scalar("select nextval('products_id_seq')").fetch_one(&mut *tx).await?;
+        let words: String = idea.split_whitespace().take(5).collect::<Vec<_>>().join(" ").chars().take(40).collect();
+        sqlx::query("insert into products (id, key, slug, name, idea) values ($1,$2,$3,$4,$5)")
+            .bind(n)
+            .bind(format!("NEW{n}"))
+            .bind(format!("new-{n}"))
+            .bind(words)
+            .bind(idea.trim())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("insert into plans (product_id, request, state) values ($1,$2,'interview')").bind(n).bind(idea.trim()).execute(&mut *tx).await?;
+        event(&mut tx, Some(n), None, actor, "product.created", json!({ "idea": idea.trim() })).await?;
+        tx.commit().await?;
+        self.product_by_id(n).await
+    }
+
+    /// A product that was made elsewhere. It has no plan and has not been started here yet.
+    pub async fn adopt_product(&self, key: &str, folder: &str, name: &str, commit: &str) -> Result<Product> {
+        let taken: bool = sqlx::query_scalar("select exists (select 1 from products where key = $1 or slug = $2)").bind(key).bind(folder).fetch_one(&self.pool).await?;
+        if taken {
+            return refuse("taken", "There is already a product with this key or folder.");
+        }
+        let mut tx = self.pool.begin().await?;
+        let id: i64 = sqlx::query_scalar("insert into products (key, slug, name, idea, main_commit) values ($1,$2,$3,'',$4) returning id")
+            .bind(key)
+            .bind(folder)
+            .bind(name)
+            .bind(commit)
+            .fetch_one(&mut *tx)
+            .await?;
+        event(&mut tx, Some(id), None, "person", "product.adopted", json!({})).await?;
+        tx.commit().await?;
+        self.product_by_id(id).await
+    }
+
+    /// A change to a product that already exists.
+    pub async fn add_plan(&self, product: i64, request: &str) -> Result<i64> {
+        if request.trim().chars().count() < 4 {
+            return refuse("empty_idea", "Say in a few words what you want to change.");
+        }
+        let busy: bool = sqlx::query_scalar("select exists (select 1 from plans where product_id = $1 and state not in ('approved','replaced','failed'))").bind(product).fetch_one(&self.pool).await?;
+        if busy {
+            return refuse("plan_open", "Another plan for this product is still open. Finish or cancel it first.");
+        }
+        sqlx::query("update plans set state = 'replaced' where product_id = $1 and state = 'failed'").bind(product).execute(&self.pool).await?;
+        Ok(sqlx::query_scalar("insert into plans (product_id, request, state) values ($1,$2,'interview') returning id").bind(product).bind(request.trim()).fetch_one(&self.pool).await?)
+    }
+
+    pub async fn plan(&self, id: i64) -> Result<PlanRow> {
+        match sqlx::query_as("select * from plans where id = $1").bind(id).fetch_optional(&self.pool).await? {
+            Some(p) => Ok(p),
+            None => refuse("not_found", "That plan is gone."),
+        }
+    }
+
+    pub async fn plans(&self, product: i64) -> Result<Vec<PlanRow>> {
+        Ok(sqlx::query_as("select * from plans where product_id = $1 order by id desc").bind(product).fetch_all(&self.pool).await?)
+    }
+
+    pub async fn plan_items(&self, plan: i64) -> Result<Vec<InterviewItem>> {
+        Ok(sqlx::query_as("select * from interview_items where plan_id = $1 order by round, position").bind(plan).fetch_all(&self.pool).await?)
+    }
+
+    pub async fn screen_ids(&self, plan: i64) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar("select id from screens where plan_id = $1 order by id").bind(plan).fetch_all(&self.pool).await?)
+    }
+
+    pub async fn screen(&self, plan: i64, id: &str) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar("select html from screens where plan_id = $1 and id = $2").bind(plan).bind(id).fetch_optional(&self.pool).await?)
+    }
+
+    pub async fn add_round(&self, plan: i64, asks: &[Ask]) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let round: i32 = sqlx::query_scalar("select coalesce(max(round),0)+1 from interview_items where plan_id = $1").bind(plan).fetch_one(&mut *tx).await?;
+        for (i, a) in asks.iter().enumerate() {
+            sqlx::query("insert into interview_items (plan_id, round, position, ask) values ($1,$2,$3,$4)").bind(plan).bind(round).bind(i as i32).bind(Json(a)).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn answer_item(&self, plan: i64, item: i64, answer: &str) -> Result<()> {
+        if answer.trim().is_empty() {
+            return refuse("empty_answer", "Choose an answer or write your own.");
+        }
+        sqlx::query("update interview_items set answer = $3 where id = $2 and plan_id = $1").bind(plan).bind(item).bind(answer.trim()).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn save_plan(&self, id: i64, plan: &Plan, screens: &[(String, String)]) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("update plans set document = $2, state = 'draft', problem = null where id = $1").bind(id).bind(Json(plan)).execute(&mut *tx).await?;
+        sqlx::query("delete from screens where plan_id = $1").bind(id).execute(&mut *tx).await?;
+        for (s, html) in screens {
+            sqlx::query("insert into screens values ($1,$2,$3)").bind(id).bind(s).bind(html).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn plan_state(&self, id: i64, state: PlanState, problem: Option<&str>) -> Result<()> {
+        sqlx::query("update plans set state = $2, problem = $3 where id = $1").bind(id).bind(state).bind(problem).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Sends a draft back with what the person wants changed.
+    pub async fn change_plan(&self, id: i64, note: &str) -> Result<()> {
+        if note.trim().is_empty() {
+            return refuse("empty_note", "Say what should be different.");
+        }
+        let n = sqlx::query("update plans set state = 'planning', notes = notes || to_jsonb($2::text) where id = $1 and state = 'draft'").bind(id).bind(note.trim()).execute(&self.pool).await?;
+        if n.rows_affected() == 0 {
+            return refuse("not_draft", "This plan is not waiting for you.");
+        }
+        Ok(())
+    }
+
+    /// The person's yes. A new product takes its name, key and folder name here.
+    pub async fn approve_plan(&self, id: i64, actor: &str) -> Result<Product> {
+        let plan = self.plan(id).await?;
+        let (PlanState::Draft, Some(doc)) = (plan.state, &plan.document) else {
+            return refuse("not_draft", "This plan is not waiting for you.");
+        };
+        let p = self.product_by_id(plan.product_id).await?;
+        let mut tx = self.pool.begin().await?;
+        if p.run_state == RunState::New && p.main_commit.is_none() {
+            let mut key = doc.key.clone();
+            let mut name = slug(&doc.name);
+            for n in 2.. {
+                let taken: bool = sqlx::query_scalar("select exists (select 1 from products where (key = $1 or slug = $2) and id <> $3)").bind(&key).bind(&name).bind(p.id).fetch_one(&mut *tx).await?;
+                if !taken {
+                    break;
+                }
+                key = format!("{}{n}", doc.key);
+                name = format!("{}-{n}", slug(&doc.name));
+            }
+            sqlx::query("update products set key = $2, slug = $3, name = $4, kind = $5, internet = $6, updated_at = now() where id = $1")
+                .bind(p.id)
+                .bind(key)
+                .bind(name)
+                .bind(&doc.name)
+                .bind(doc.kind)
+                .bind(doc.internet)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query("update plans set state = 'ticketing', approved_at = now() where id = $1").bind(id).execute(&mut *tx).await?;
+        event(&mut tx, Some(p.id), None, actor, "plan.approved", json!({ "plan": id })).await?;
+        tx.commit().await?;
+        self.product_by_id(p.id).await
+    }
+
+    /// Turns the planner's list into epics, milestones and tickets, all or nothing.
+    pub async fn add_planned(&self, plan: &PlanRow, drafts: &[DraftTicket]) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let mut miles = vec![];
+        if let Some(doc) = &plan.document {
+            let base: i32 = sqlx::query_scalar("select coalesce(max(position),0) from milestones where product_id = $1").bind(plan.product_id).fetch_one(&mut *tx).await?;
+            for (i, m) in doc.milestones.iter().enumerate() {
+                let id: i64 = sqlx::query_scalar("insert into milestones (product_id, name, try_it, position) values ($1,$2,$3,$4) returning id")
+                    .bind(plan.product_id)
+                    .bind(&m.name)
+                    .bind(&m.try_it)
+                    .bind(base + 1 + i as i32)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                miles.push(id);
+            }
+        }
+        add_drafts(&mut tx, plan.product_id, drafts, &miles, None).await?;
+        sqlx::query("update plans set state = 'approved', problem = null where id = $1").bind(plan.id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Replaces one ticket with smaller ones. Whatever waited for it now waits for all of them.
+    pub async fn split(&self, id: i64, drafts: &[DraftTicket], why: &str) -> Result<()> {
+        let t = self.ticket(id).await?;
+        let mut tx = self.pool.begin().await?;
+        let miles: Vec<i64> = t.milestone_id.into_iter().collect();
+        let new = add_drafts(&mut tx, t.product_id, drafts, &miles, Some(&t)).await?;
+        for n in &new {
+            // Parts of a ticket that was made simpler are not made simpler again.
+            sqlx::query("update tickets set found_depth = $2, simplified = (select simplified from tickets where id = $3) where id = $1")
+                .bind(n)
+                .bind(t.found_depth)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            // What repairs the product stays a repair, in however many parts.
+            if t.labels.iter().any(|l| l == domain::ladder::REPAIRS_MAIN) {
+                sqlx::query("update tickets set labels = array_append(labels, $2) where id = $1 and not $2 = any(labels)").bind(n).bind(domain::ladder::REPAIRS_MAIN).execute(&mut *tx).await?;
+            }
+            sqlx::query("insert into ticket_links select from_ticket, $2, kind from ticket_links where to_ticket = $1 and kind = 'depends_on' on conflict do nothing")
+                .bind(id)
+                .bind(n)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query("delete from ticket_links where to_ticket = $1 and kind = 'depends_on'").bind(id).execute(&mut *tx).await?;
+        sqlx::query("insert into comments (ticket_id, author, body) values ($1,'mandalia',$2)").bind(id).bind(format!("Split into {} smaller tickets. {why}", new.len())).execute(&mut *tx).await?;
+        crate::tickets::set_status(&mut tx, &t, Status::Done, Some(Resolution::Dropped), "mandalia").await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn remove_product(&self, id: i64) -> Result<()> {
+        sqlx::query("update products set removed_at = now(), key = key || '~' || id, slug = slug || '~' || id where id = $1").bind(id).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn milestones(&self, product: Option<i64>) -> Result<Vec<MilestoneRow>> {
+        Ok(sqlx::query_as(
+            "select m.*, count(t.id) filter (where t.status <> 'done') as open, count(t.id) filter (where t.status = 'done' and t.resolution = 'done') as done
+             from milestones m left join tickets t on t.milestone_id = m.id where ($1::bigint is null or m.product_id = $1) group by m.id order by m.product_id, m.position",
+        )
+        .bind(product)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn named(&self, table: Names, product: i64) -> Result<Vec<Named>> {
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("select id, name from {} where product_id = $1 order by name", table.sql()))).bind(product).fetch_all(&self.pool).await?)
+    }
+
+    pub async fn add_named(&self, table: Names, product: i64, name: &str) -> Result<i64> {
+        if name.trim().is_empty() {
+            return refuse("empty_name", "Give it a name.");
+        }
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "insert into {} (product_id, name) values ($1,$2) on conflict (product_id, name) do update set name = excluded.name returning id",
+            table.sql()
+        )))
+        .bind(product)
+        .bind(name.trim())
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    pub async fn add_milestone(&self, product: i64, name: &str) -> Result<i64> {
+        if name.trim().is_empty() {
+            return refuse("empty_name", "Give it a name.");
+        }
+        Ok(sqlx::query_scalar("insert into milestones (product_id, name, position) select $1, $2, coalesce(max(position),0)+1 from milestones where product_id = $1 returning id")
+            .bind(product)
+            .bind(name.trim())
+            .fetch_one(&self.pool)
+            .await?)
+    }
+
+    pub async fn edit_milestone(&self, id: i64, name: &str, starts: Option<chrono::NaiveDate>, due: Option<chrono::NaiveDate>) -> Result<()> {
+        sqlx::query("update milestones set name = $2, starts_on = $3, due_on = $4 where id = $1").bind(id).bind(name).bind(starts).bind(due).execute(&self.pool).await?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Names {
+    Components,
+    Releases,
+}
+impl Names {
+    fn sql(self) -> &'static str {
+        match self {
+            Names::Components => "components",
+            Names::Releases => "releases",
+        }
+    }
+}
+
+async fn add_drafts(c: &mut PgConnection, product: i64, drafts: &[DraftTicket], miles: &[i64], replaces: Option<&Ticket>) -> Result<Vec<i64>> {
+    let mut epics: HashMap<String, i64> = HashMap::new();
+    let mut ids = vec![];
+    for d in drafts {
+        let parent = match replaces {
+            Some(t) => t.parent_id,
+            None => match epics.get(&d.epic) {
+                Some(e) => Some(*e),
+                None => {
+                    let e = insert(
+                        c,
+                        product,
+                        &Insert {
+                            kind: TicketType::Epic,
+                            title: &d.epic,
+                            body: "",
+                            status: Status::Todo,
+                            priority: Priority::Medium,
+                            assignee: Assignee::Claude,
+                            reporter: "mandalia",
+                            estimate: None,
+                            milestone: None,
+                            parent: None,
+                            criteria: &[],
+                            reverts: None,
+                        },
+                    )
+                    .await?;
+                    epics.insert(d.epic.clone(), e);
+                    Some(e)
+                }
+            },
+        };
+        let id = insert(
+            c,
+            product,
+            &Insert {
+                kind: d.kind,
+                title: &d.title,
+                body: &d.body,
+                status: Status::Todo,
+                priority: d.priority,
+                assignee: Assignee::Claude,
+                reporter: "mandalia",
+                estimate: Some(d.estimate),
+                milestone: miles.get(d.milestone).copied(),
+                parent,
+                criteria: &d.criteria,
+                reverts: None,
+            },
+        )
+        .await?;
+        for i in &d.depends_on {
+            if let Some(dep) = ids.get(*i) {
+                sqlx::query("insert into ticket_links values ($1,$2,'depends_on') on conflict do nothing").bind(id).bind(*dep).execute(&mut *c).await?;
+            }
+        }
+        event(c, Some(product), Some(id), "mandalia", "ticket.created", json!({})).await?;
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+impl Store {
+    pub async fn edit_product(&self, id: i64, name: Option<&str>, internet: Option<bool>, publish_auto: Option<bool>) -> Result<()> {
+        if name.is_some_and(|n| n.trim().is_empty() || n.chars().count() > 60) {
+            return refuse("bad_name", "Give it a name of 1 to 60 characters.");
+        }
+        sqlx::query("update products set name = coalesce($2, name), internet = coalesce($3, internet), publish_auto = coalesce($4, publish_auto), updated_at = now() where id = $1")
+            .bind(id)
+            .bind(name.map(str::trim))
+            .bind(internet)
+            .bind(publish_auto)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Earlier failures stop counting, so that it gets its three tries again.
+    pub async fn retry_plan(&self, id: i64, state: PlanState) -> Result<()> {
+        sqlx::query("update attempts set returned = true where plan_id = $1 and outcome = 'work'").bind(id).execute(&self.pool).await?;
+        self.plan_state(id, state, None).await
+    }
+}

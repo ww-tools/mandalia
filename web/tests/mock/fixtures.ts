@@ -1,0 +1,555 @@
+// A busy day: three products, tickets in every state, questions, one plan being asked about and one to read.
+import type { PlanDetail, ProductDetail, State, TicketDetail } from "../../src/api/shapes.ts";
+import type { Attempt } from "../../src/api/types/Attempt.ts";
+import type { Day } from "../../src/api/types/Day.ts";
+import type { Event } from "../../src/api/types/Event.ts";
+import type { MilestoneRow } from "../../src/api/types/MilestoneRow.ts";
+import type { ProductCard } from "../../src/api/types/ProductCard.ts";
+import type { Question } from "../../src/api/types/Question.ts";
+import type { RuleRow } from "../../src/api/types/RuleRow.ts";
+import type { SavedView } from "../../src/api/types/SavedView.ts";
+import type { Ticket } from "../../src/api/types/Ticket.ts";
+import { planDetails } from "./plans.ts";
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+export const ago = (minutes: number): string => new Date(Date.now() - minutes * MINUTE).toISOString();
+const daysAgo = (days: number): string => ago(days * 24 * 60);
+const date = (inDays: number): string => new Date(Date.now() + inDays * DAY).toISOString().slice(0, 10);
+
+function product(p: Partial<ProductCard> & Pick<ProductCard, "id" | "key" | "slug" | "name" | "idea">): ProductCard {
+  return {
+    kind: "app",
+    run_state: "running",
+    internet: false,
+    publish_auto: false,
+    public_url: null,
+    main_commit: "a1",
+    released_commit: "a1",
+    folder_note: null,
+    crashes: 0,
+    created_at: daysAgo(21),
+    updated_at: ago(40),
+    open: 0,
+    done: 0,
+    needs_you: 0,
+    plan_id: null,
+    plan_state: null,
+    sorting: false,
+    ...p,
+  };
+}
+
+type Given = Partial<Ticket> & Pick<Ticket, "number" | "title" | "status">;
+
+function ticket(product_id: number, prefix: string, t: Given): Ticket {
+  const done = t.status === "done";
+  return {
+    id: product_id * 100 + t.number,
+    product_id,
+    key: `${prefix}-${t.number}`,
+    type: "task",
+    body: "",
+    resolution: done ? "done" : null,
+    priority: "medium",
+    assignee: "claude",
+    reporter: "person",
+    estimate: 2,
+    due_on: null,
+    component_id: null,
+    milestone_id: product_id * 10 + (t.number <= 9 ? 1 : 2),
+    release_id: null,
+    parent_id: null,
+    rank: t.number,
+    labels: [],
+    criteria: [{ kind: "screen", text: t.title, run: null }],
+    plain_summary: done ? "It is in the product now." : null,
+    hold_until: null,
+    hold_reason: null,
+    merged_commit: done ? "c0ffee" : null,
+    version: 3,
+    created_at: daysAgo(18),
+    updated_at: ago(t.number * 95),
+    started_at: null,
+    closed_at: null,
+    waits_for: [],
+    parked: t.status === "backlog",
+    working_on: null,
+    working_model: null,
+    working_since: null,
+    progress: null,
+    ...t,
+  };
+}
+
+const PDF: Given[] = [
+  { number: 1, title: "Read PDF files that are dropped on the page", status: "done", type: "story", started_at: daysAgo(16), closed_at: daysAgo(15) },
+  { number: 2, title: "Show the first page of each file as a small picture", status: "done", type: "story", started_at: daysAgo(15), closed_at: daysAgo(13.2) },
+  { number: 3, title: "Change the order by dragging", status: "done", type: "story", started_at: daysAgo(13), closed_at: daysAgo(11) },
+  {
+    number: 4,
+    title: "Put the files together into one",
+    status: "done",
+    type: "story",
+    priority: "high",
+    estimate: 5,
+    started_at: daysAgo(11),
+    closed_at: daysAgo(8),
+  },
+  { number: 5, title: "Say it plainly when a file is damaged", status: "done", type: "bug", started_at: daysAgo(6), closed_at: daysAgo(4.5) },
+  { number: 6, title: "Save the finished file to the Documents folder", status: "done", started_at: daysAgo(4), closed_at: daysAgo(1.5) },
+  {
+    number: 7,
+    title: "Dark pages for reading at night",
+    status: "done",
+    resolution: "dropped",
+    merged_commit: null,
+    plain_summary: null,
+    closed_at: daysAgo(3),
+  },
+  {
+    number: 8,
+    title: "Add page numbers to the finished file",
+    status: "in_progress",
+    type: "story",
+    priority: "high",
+    estimate: 3,
+    started_at: ago(7),
+    due_on: date(2),
+    working_on: "build",
+    working_model: "claude-sonnet-5-6",
+    working_since: ago(7.4),
+    progress: "Writing the test for the page number at the bottom right",
+    body: "Every page of the finished file gets its number at the bottom.\n\nThe person can turn this off before saving.",
+    labels: ["saving", "first version"],
+    criteria: [
+      { kind: "screen", text: "The finished file shows 1, 2, 3 at the bottom of its pages.", run: null },
+      { kind: "test", text: "Numbers go on from one file to the next.", run: "numbers continue across files" },
+      { kind: "judgement", text: "The number does not cover anything on the page.", run: null },
+    ],
+  },
+  {
+    number: 9,
+    title: "Files larger than 100 MB stop halfway",
+    status: "in_review",
+    type: "bug",
+    priority: "highest",
+    estimate: 3,
+    started_at: ago(64),
+    working_on: "review",
+    working_model: "claude-opus-5-6",
+    working_since: ago(2.2),
+    progress: "Trying a file of 240 MB",
+  },
+  {
+    number: 10,
+    title: "Choose which pages to keep from each file",
+    status: "needs_you",
+    type: "story",
+    priority: "high",
+    estimate: 5,
+    started_at: daysAgo(1.2),
+  },
+  { number: 11, title: "Turn pages that lie on their side", status: "todo", type: "story", priority: "high", waits_for: ["PDF-8"], due_on: date(5) },
+  { number: 12, title: "Show how large the finished file will be", status: "todo", estimate: 1 },
+  { number: 13, title: "Protect the finished file with a password", status: "todo", type: "story", estimate: 5, waits_for: ["PDF-8", "PDF-9"] },
+  { number: 14, title: "Try it with the scanner in the office", status: "todo", assignee: "person", due_on: date(-1), estimate: 1 },
+  { number: 15, title: "Remember the folder that was used last", status: "backlog", estimate: 1 },
+  { number: 16, title: "Join pictures as well as PDF files", status: "backlog", type: "story", priority: "low", estimate: 5 },
+  { number: 17, title: "Putting files together", status: "in_progress", type: "epic", estimate: null },
+];
+
+const BOOK: Given[] = [
+  { number: 1, title: "A list of the books that were suggested", status: "done", type: "story", started_at: daysAgo(9), closed_at: daysAgo(7) },
+  { number: 2, title: "Each member votes once", status: "done", type: "story", started_at: daysAgo(6.5), closed_at: daysAgo(5) },
+  { number: 3, title: "Show the winner when the vote closes", status: "done", type: "story", started_at: daysAgo(3), closed_at: ago(200) },
+  { number: 4, title: "Send the result by email", status: "needs_you", type: "story", estimate: 3, started_at: ago(300) },
+  {
+    number: 5,
+    title: "Suggest a book by its title or its author",
+    status: "in_progress",
+    type: "story",
+    estimate: 3,
+    started_at: ago(22),
+    working_on: "check",
+    working_since: ago(0.6),
+    progress: "38 of 52 tests",
+  },
+  { number: 6, title: "Close the vote on a chosen day", status: "todo", type: "story", waits_for: ["BOOK-5"], due_on: date(4) },
+  { number: 7, title: "Names with accents are sorted wrongly", status: "todo", type: "bug", priority: "low", estimate: 1 },
+  { number: 8, title: "Keep the votes of earlier months", status: "backlog", type: "story" },
+  { number: 9, title: "A picture of each book’s cover", status: "backlog", priority: "lowest" },
+  {
+    number: 10,
+    title: "Let guests look without voting",
+    status: "in_review",
+    type: "story",
+    started_at: ago(130),
+    hold_until: new Date(Date.now() + 9 * MINUTE).toISOString(),
+    hold_reason: "The network did not answer.",
+  },
+];
+
+const steps = (id: number): Attempt[] => {
+  const base: Attempt = {
+    id: id * 10,
+    product_id: 1,
+    plan_id: null,
+    ticket_id: id,
+    kind: "build",
+    state: "finished",
+    outcome: "ok",
+    model: "claude-sonnet-5-6",
+    fresh: false,
+    returned: true,
+    detail: null,
+    fingerprint: null,
+    progress: null,
+    findings: null,
+    input_commit: null,
+    output_commit: null,
+    started_at: ago(95),
+    last_progress_at: ago(80),
+    finished_at: ago(82),
+    tokens_in: 80_000,
+    tokens_out: 9000,
+    cost: null,
+  };
+  return [
+    base,
+    {
+      ...base,
+      id: id * 10 + 1,
+      kind: "check",
+      model: null,
+      outcome: "work",
+      detail: "The number on page 12 was cut off.",
+      started_at: ago(82),
+      finished_at: ago(78),
+    },
+    {
+      ...base,
+      id: id * 10 + 2,
+      state: "running",
+      outcome: null,
+      started_at: ago(7.4),
+      finished_at: null,
+      progress: "Writing the test for the page number at the bottom right",
+    },
+  ];
+};
+
+function events(id: number): Event[] {
+  const e = (n: number, minutes: number, actor: string, kind: string, payload: Record<string, unknown>): Event => ({
+    id: id * 10 + n,
+    product_id: 1,
+    ticket_id: id,
+    kind,
+    actor,
+    payload,
+    at: ago(minutes),
+  });
+  return [
+    e(5, 8, "mandalia", "ticket.moved", { from: "todo", to: "in_progress", resolution: null }),
+    e(4, 300, "person", "ticket.edited", {
+      changes: [
+        { field: "priority", from: "medium", to: "high" },
+        { field: "labels", from: [], to: ["saving"] },
+      ],
+    }),
+    e(3, 1500, "person", "question.answered", { question: "Where should the number go?", answer: "At the bottom right" }),
+    e(2, 3000, "person", "ticket.linked", { kind: "depends_on", to: 104 }),
+    e(1, 26_000, "mandalia", "ticket.created", {}),
+  ];
+}
+
+const QUESTIONS: Question[] = [
+  {
+    id: 1,
+    product_id: 1,
+    ticket_id: 110,
+    kind: "choice",
+    ask: {
+      text: "How should people pick the pages they want to keep?",
+      options: [
+        { label: "Press the pages to keep", effect: "Every page is shown as a small picture. Easiest to use, slower with very long files." },
+        { label: "Type the numbers, such as 1-4, 9", effect: "Quick for long files. People have to know the numbers." },
+        { label: "Both", effect: "Takes about a day longer to build." },
+      ],
+      recommended: 0,
+    },
+    why: "Both ways work, and the rest of the ticket depends on which one you want.",
+    default_at: null,
+    answer: null,
+    created_at: ago(55),
+    product_name: "PDF Binder",
+    ticket_key: "PDF-10",
+    ticket_title: "Choose which pages to keep from each file",
+  },
+  {
+    id: 2,
+    product_id: 2,
+    ticket_id: 204,
+    kind: "choice",
+    ask: {
+      text: "Email needs an account to send from. What should happen?",
+      options: [
+        { label: "Show the result on the page only", effect: "Nothing is sent. No account is needed." },
+        { label: "Drop this ticket", effect: "The rest goes on without it." },
+      ],
+      recommended: 0,
+    },
+    why: "Four ways of sending were tried and each one asked for a password.",
+    default_at: null,
+    answer: null,
+    created_at: ago(140),
+    product_name: "Book Club Votes",
+    ticket_key: "BOOK-4",
+    ticket_title: "Send the result by email",
+  },
+  {
+    id: 3,
+    product_id: null,
+    ticket_id: null,
+    kind: "usage",
+    ask: {
+      text: "This week’s Claude use is nearly at the part kept for you. Go on?",
+      options: [
+        { label: "Rest until Monday", effect: "Your 20% stays free." },
+        { label: "Use my part as well", effect: "Work goes on. You may not be able to use Claude yourself until Monday." },
+      ],
+      recommended: 0,
+    },
+    why: "",
+    default_at: new Date(Date.now() + 90 * MINUTE).toISOString(),
+    answer: null,
+    created_at: ago(10),
+    product_name: null,
+    ticket_key: null,
+    ticket_title: null,
+  },
+];
+
+export interface World {
+  state: State;
+  tickets: Ticket[];
+  details: Map<string, Pick<TicketDetail, "links" | "comments" | "attachments" | "attempts" | "events">>;
+  plans: Map<number, PlanDetail>;
+  milestones: MilestoneRow[];
+  views: SavedView[];
+  rules: RuleRow[];
+}
+
+export function milestonesOf(world: World, product_id: number): MilestoneRow[] {
+  return world.milestones
+    .filter((m) => m.product_id === product_id)
+    .map((m) => {
+      const own = world.tickets.filter((t) => t.milestone_id === m.id && t.type !== "epic");
+      return { ...m, open: own.filter((t) => t.status !== "done").length, done: own.filter((t) => t.status === "done" && t.resolution === "done").length };
+    });
+}
+
+export function countProducts(world: World): void {
+  world.state.products = world.state.products.map((p) => {
+    const own = world.tickets.filter((t) => t.product_id === p.id && t.type !== "epic");
+    return {
+      ...p,
+      open: own.filter((t) => t.status !== "done").length,
+      done: own.filter((t) => t.resolution === "done").length,
+      needs_you: world.state.questions.filter((q) => q.product_id === p.id).length,
+    };
+  });
+}
+
+export function days(world: World, product_id: number, n: number): Day[] {
+  const own = world.tickets.filter((t) => t.product_id === product_id && t.type !== "epic");
+  const list: Day[] = [];
+  for (let back = Math.min(n, 19) - 1; back >= 0; back--) {
+    const day = date(-back);
+    const points = (keep: (t: Ticket) => boolean): number => own.filter(keep).reduce((sum, t) => sum + (t.estimate ?? 1), 0);
+    list.push({
+      day,
+      left: points((t) => t.closed_at === null || t.closed_at.slice(0, 10) > day),
+      finished: points((t) => t.closed_at?.slice(0, 10) === day && t.resolution === "done"),
+    });
+  }
+  return list;
+}
+
+export function productDetail(world: World, key: string): ProductDetail | null {
+  const p = world.state.products.find((x) => x.key === key);
+  if (p === undefined) return null;
+  return {
+    product: p,
+    plans: [...world.plans.values()].map((d) => d.plan).filter((d) => d.product_id === p.id),
+    milestones: milestonesOf(world, p.id),
+    components:
+      p.id === 1
+        ? [
+            { id: 1, name: "Reading files" },
+            { id: 2, name: "Saving" },
+          ]
+        : [],
+    releases: p.id === 1 ? [{ id: 1, name: "First version" }] : [],
+    schedules:
+      p.id === 2
+        ? [
+            {
+              id: 1,
+              product_id: 2,
+              name: "Remind everyone to vote",
+              cron: "0 9 * * 1",
+              timezone: "Europe/Paris",
+              command: "remind",
+              enabled: true,
+              last_run_at: daysAgo(3),
+              last_ok: true,
+              last_output: "Reminded 6 people.",
+              next_run_at: new Date(Date.now() + 4 * DAY).toISOString(),
+            },
+          ]
+        : [],
+    events: [],
+    address: `http://${p.slug}.localhost:7700`,
+  };
+}
+
+/** Makes a product one that is published as a page in Claude. */
+export function publishedArtifact(world: World, key: string): void {
+  const public_url = "https://claude.ai/code/artifact/11111111-2222-3333-4444-555555555555";
+  world.state.products = world.state.products.map((p) => (p.key === key ? { ...p, kind: "artifact", public_url } : p));
+}
+
+export function publishQuestion(p: ProductCard, newPage: boolean): Question {
+  return {
+    id: 900 + p.id,
+    product_id: p.id,
+    ticket_id: null,
+    kind: newPage ? "publish_new" : "publish",
+    ask: {
+      text: newPage ? `Publish ${p.name} as a new page?` : `Put ${p.name} on the public internet?`,
+      options: [
+        {
+          label: newPage ? "Publish a new page" : "Publish it",
+          effect: "It gets a new address, and links to the old one do not lead to it. Only you can open it until you share it in Claude.",
+        },
+        { label: "Not now", effect: "Nothing changes." },
+      ],
+      recommended: 0,
+    },
+    why: newPage ? "The old page stays in Claude, and mandalia no longer updates it." : "",
+    default_at: null,
+    answer: null,
+    created_at: ago(0),
+    product_name: p.name,
+    ticket_key: null,
+    ticket_title: null,
+  };
+}
+
+export function newWorld(): World {
+  const tickets = [...PDF.map((t) => ticket(1, "PDF", t)), ...BOOK.map((t) => ticket(2, "BOOK", t))];
+  const milestone = (id: number, name: string, from: number, to: number): MilestoneRow => ({
+    id,
+    product_id: Math.floor(id / 10),
+    name,
+    try_it: "",
+    position: id % 10,
+    starts_on: date(from),
+    due_on: date(to),
+    open: 0,
+    done: 0,
+  });
+  const details: World["details"] = new Map();
+  details.set("PDF-8", {
+    links: [
+      { kind: "depends_on", outgoing: true, key: "PDF-4", title: "Put the files together into one", status: "done" },
+      { kind: "depends_on", outgoing: false, key: "PDF-11", title: "Turn pages that lie on their side", status: "todo" },
+    ],
+    comments: [
+      { id: 1, author: "person", body: "Small numbers please, they should not shout.", created_at: ago(290) },
+      { id: 2, author: "mandalia", body: "Noted. They will be as large as the smallest text on the page.", created_at: ago(280) },
+    ],
+    attachments: [{ id: 1, name: "example from the office.pdf", media_type: "application/pdf", size: 482_000, hash: "x", created_at: ago(300) }],
+    attempts: steps(108),
+    events: events(108),
+  });
+  const world: World = {
+    state: {
+      version: "1.0.0",
+      settings: {
+        person_name: "Wren",
+        colors: "pink-and-cream",
+        light: "day",
+        typefaces: "averia",
+        text_size: "regular",
+        still: false,
+        reserve_percent: 20,
+        tickets_at_once: 0,
+        paused: false,
+        setup_done: true,
+        terms_accepted_at: daysAgo(21),
+        use_reserve_until: null,
+      },
+      products: [
+        product({ id: 1, key: "PDF", slug: "pdf-binder", name: "PDF Binder", idea: "Put several PDF files together into one" }),
+        product({
+          id: 2,
+          key: "BOOK",
+          slug: "book-club-votes",
+          name: "Book Club Votes",
+          idea: "My book club votes on the next book",
+          run_state: "stopped",
+          updated_at: ago(200),
+          plan_id: 2,
+          plan_state: "draft",
+        }),
+        product({
+          id: 3,
+          key: "NEW3",
+          slug: "new-3",
+          name: "Keep track of my plants",
+          idea: "Keep track of my plants and tell me which ones need water today",
+          run_state: "new",
+          main_commit: null,
+          released_commit: null,
+          created_at: ago(12),
+          updated_at: ago(12),
+          plan_id: 3,
+          plan_state: "interview",
+        }),
+      ],
+      questions: structuredClone(QUESTIONS),
+      problems: [],
+      usage: [
+        { name: "five_hour", used: 0.42, resets_at: new Date(Date.now() + 130 * MINUTE).toISOString(), read_at: ago(1) },
+        { name: "seven_day", used: 0.71, resets_at: new Date(Date.now() + 3 * DAY).toISOString(), read_at: ago(1) },
+      ],
+      claude: { signed_in: true, checked: true, ends_at: new Date(Date.now() + 200 * DAY).toISOString() },
+      publishing: null,
+      updating: null,
+      paused_until: null,
+      usual: { plan: 4, build: 11, check: 2, review: 5 },
+    },
+    tickets,
+    details,
+    plans: planDetails(ago),
+    milestones: [
+      milestone(11, "Put files together", -17, -1),
+      milestone(12, "Shape the finished file", -2, 12),
+      milestone(21, "The first vote", -10, 6),
+      milestone(22, "Every month", 6, 16),
+    ],
+    views: [{ id: 1, name: "Urgent for me", query: "priority=high" }],
+    rules: [
+      {
+        id: 1,
+        name: "Fixes come first",
+        rule: { trigger: { on: "created" }, only_types: ["bug"], actions: [{ do: "set_priority", priority: "high" }] },
+        enabled: true,
+      },
+    ],
+  };
+  countProducts(world);
+  return world;
+}

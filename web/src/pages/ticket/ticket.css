@@ -1,0 +1,231 @@
+.with-panel {
+  position: relative;
+}
+.panel {
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: 4;
+  width: min(620px, 100vw);
+  padding: 0 var(--s4) var(--s5);
+  overflow-y: auto;
+  border-left: 1.5px solid var(--ink);
+  background: var(--aside);
+}
+.panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 66px;
+  margin-bottom: var(--s2);
+  border-bottom: var(--heavy-rule);
+  background: var(--aside);
+}
+.panel-head .across {
+  gap: 0;
+  margin-right: calc(-1 * var(--s3));
+}
+
+.ticket {
+  display: grid;
+  gap: var(--s4) var(--s5);
+}
+.ticket-main,
+.ticket-side {
+  display: grid;
+  gap: var(--s4);
+  align-content: start;
+  min-width: 0;
+}
+.ticket h2 {
+  font-size: 1.125rem;
+}
+.editable {
+  field-sizing: content;
+  display: block;
+  width: calc(100% + 16px);
+  min-height: var(--row);
+  margin-inline: -8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  resize: none;
+}
+.editable:hover {
+  background: var(--tab-hover);
+}
+.editable:focus {
+  background: var(--field);
+}
+.editable::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+.ticket-title {
+  font-family: var(--serif);
+  font-size: 1.625rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.ticket-main > .ticket-title {
+  margin-bottom: calc(-1 * var(--s2));
+}
+.ticket-question,
+.conflict {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3);
+}
+:is(.panel, .ticket-main) .question {
+  grid-template-columns: minmax(0, 1fr);
+}
+.outcome {
+  display: grid;
+  gap: var(--s2);
+}
+
+.ticket-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 0 var(--s4);
+  border-top: var(--light-rule);
+}
+.ticket-field {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  align-items: center;
+  min-height: 42px;
+  border-bottom: var(--light-rule);
+}
+.ticket-fields .field.quiet {
+  min-height: var(--row);
+  padding: 0 var(--s2);
+  border-color: transparent;
+  background: none;
+}
+.ticket-fields .editable {
+  width: 100%;
+  margin: 0;
+}
+.ticket-plain {
+  padding-left: 9px;
+}
+.criterion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.criterion .editable {
+  width: calc(100% + 8px);
+}
+.criterion .button {
+  margin-right: calc(-1 * var(--s3));
+  color: var(--soft);
+}
+.criterion-run {
+  grid-column: 1 / -1;
+}
+.add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding-top: var(--s2);
+}
+.add-row > .field {
+  flex: 1 1 220px;
+  width: auto;
+}
+.add-row > .field.short {
+  flex: 1 1 90px;
+}
+.add-row > .select-box {
+  flex: 1 1 150px;
+}
+.head .button.bare {
+  margin-right: calc(-1 * var(--s3));
+}
+.linked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-height: var(--control);
+  padding-block: 6px;
+}
+.linked .button {
+  margin-right: calc(-1 * var(--s3));
+  color: var(--soft);
+}
+.empty-line {
+  padding-top: 10px;
+}
+.comment {
+  padding-block: 10px;
+}
+.as-written {
+  white-space: pre-wrap;
+}
+.comment-form {
+  display: grid;
+  justify-items: start;
+  gap: var(--s2);
+  padding-top: var(--s3);
+}
+.history li {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  padding-block: 7px;
+  border-bottom: var(--light-rule);
+}
+.attempts summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--control);
+  border-bottom: var(--heavy-rule);
+  cursor: pointer;
+}
+.attempts summary:hover {
+  background: var(--tab-hover);
+}
+.attempts summary h2::before {
+  content: "+ ";
+  font-weight: 400;
+}
+.attempts[open] summary h2::before {
+  content: "− ";
+}
+.step {
+  padding-block: 10px;
+}
+.findings {
+  padding-left: var(--s3);
+  list-style: disc;
+}
+.log {
+  max-height: 420px;
+  margin-top: var(--s2);
+  padding: var(--s3);
+  overflow: auto;
+  background: var(--field);
+}
+.pairs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--s3);
+}
+
+@media (min-width: 900px) {
+  .ticket-page .ticket {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}
+@media (max-width: 700px) {
+  .panel {
+    border-left: 0;
+    padding-inline: var(--s3);
+  }
+}

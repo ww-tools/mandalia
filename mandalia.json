@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "tools": "rust",
+  "install": "cd web && npm ci --no-audit --no-fund",
+  "test": "sh tools/named-test.sh",
+  "self_check": "(cd web && npm ci --no-audit --no-fund) && sh check --sealed",
+  "checks": [{ "name": "everything but the whole-system tests", "run": "sh check --sealed" }],
+  "run": { "command": "node web/tests/mock/server.ts", "health": "/api/v1/state", "pages": "web/dist" }
+}

@@ -1,19 +1,4 @@
-# Build output
-/target/
-/dist/
-/web/dist/
-/web/node_modules/
-/web/test-results/
-/web/playwright-report/
-
-# Left by build/refresh.sh for comparison
-*.before-refresh
-
-# Never in a repository
-.env
-.env.*
-
-# Old screenshots of setup: they show the folders of the machine they were taken on.
-# Retake them from the finished setup pages in a test root with a neutral path.
-/docs/setup-*.png
-/web/browser/results/
+target/
+node_modules/
+dist/
+*.log

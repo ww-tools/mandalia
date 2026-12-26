@@ -1,0 +1,63 @@
+import type { ProductDetail, State } from "../../api/shapes.ts";
+import type { ProductCard } from "../../api/types/ProductCard.ts";
+import type { Ticket } from "../../api/types/Ticket.ts";
+import { useQuery, useSteadyQuery } from "../../data/cache.ts";
+import { ticketsPath } from "../../data/tickets.ts";
+import type { Address } from "../../data/url.ts";
+import { Link } from "../../ui/Link.tsx";
+import { Skeleton, When } from "../../ui/Waiting.tsx";
+import { useMinute } from "../../words/time.ts";
+import { Filters } from "../board/Filters.tsx";
+import { TicketPanel } from "../ticket/TicketPanel.tsx";
+import { Chart } from "./Chart.tsx";
+import { rowsOf } from "./rows.ts";
+import "./timeline.css";
+
+function ProductTimeline({ product, tickets, address }: { product: ProductCard; tickets: readonly Ticket[]; address: Address }) {
+  const loaded = useQuery<ProductDetail>(`/products/${product.key}`);
+  const now = useMinute();
+  const wanted = Number(address.query.get("milestone"));
+  return (
+    <section className="timeline" aria-label={product.name}>
+      <div className="head">
+        <h2>{product.name}</h2>
+        <Link to={`/settings/products?product=${product.key}`} className="small">
+          Change the milestones
+        </Link>
+      </div>
+      <When of={loaded} meanwhile={<Skeleton rows={8} height={36} />}>
+        {(detail) => (
+          <Chart
+            rows={rowsOf(
+              detail.milestones.filter((m) => wanted === 0 || m.id === wanted),
+              tickets,
+              now,
+            )}
+            now={now}
+            address={address}
+          />
+        )}
+      </When>
+    </section>
+  );
+}
+
+export function TimelinePage({ state, address }: { state: State; address: Address }) {
+  const loaded = useSteadyQuery<Ticket[]>(ticketsPath(address.query));
+  return (
+    <main className="with-panel">
+      <div className="page">
+        <h1 className="unseen">Timeline</h1>
+        <Filters state={state} address={address} />
+        <When of={loaded} meanwhile={<Skeleton rows={14} height={36} />}>
+          {(tickets) => {
+            const shown = state.products.filter((p) => tickets.some((t) => t.product_id === p.id));
+            if (shown.length === 0) return <p className="gone">There are no tickets to show here yet.</p>;
+            return shown.map((p) => <ProductTimeline key={p.id} product={p} tickets={tickets.filter((t) => t.product_id === p.id)} address={address} />);
+          }}
+        </When>
+      </div>
+      <TicketPanel state={state} address={address} />
+    </main>
+  );
+}

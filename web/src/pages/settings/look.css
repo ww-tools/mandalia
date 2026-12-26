@@ -1,0 +1,22 @@
+.swatch {
+  display: grid;
+  grid-template-columns: repeat(3, 14px);
+  height: 24px;
+  border: 1px solid var(--rule-2);
+}
+.swatch i:nth-child(1) {
+  background: var(--ground);
+}
+.swatch i:nth-child(2) {
+  background: var(--btn);
+}
+.swatch i:nth-child(3) {
+  background: var(--line);
+}
+.face {
+  font-family: var(--serif);
+  font-size: 1.125rem;
+}
+.name-field {
+  max-width: 420px;
+}

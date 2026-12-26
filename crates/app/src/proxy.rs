@@ -1,0 +1,64 @@
+//! `http://<product>.localhost:7700` goes to that product.
+use axum::body::Body;
+use axum::extract::Request;
+use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::response::{Html, IntoResponse, Response};
+use domain::RunState;
+use engine::Engine;
+use engine::manifest::PORT;
+use hyper_util::client::legacy::{Client, connect::HttpConnector};
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use std::sync::OnceLock;
+
+static CLIENT: OnceLock<Client<HttpConnector, Body>> = OnceLock::new();
+
+fn page(status: StatusCode, title: &str, text: &str, again: bool) -> Response {
+    let refresh = if again { "<meta http-equiv=refresh content=2>" } else { "" };
+    let safe = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;");
+    (
+        status,
+        Html(format!(
+            "<!doctype html><meta charset=utf-8>{refresh}<title>{0}</title><style>body{{font:18px/1.5 Georgia,serif;background:#fffaf4;color:#2c211b;padding:12vh 8vw}}</style><h1>{0}</h1><p>{1}</p>",
+            safe(title),
+            safe(text)
+        )),
+    )
+        .into_response()
+}
+
+pub async fn forward(e: &Engine, slug: &str, mut req: Request) -> Response {
+    let p = match e.store.product_by_slug(slug).await {
+        Ok(Some(p)) => p,
+        Ok(None) => return page(StatusCode::NOT_FOUND, "Nothing is here", "No product has this address.", false),
+        Err(why) => return page(StatusCode::INTERNAL_SERVER_ERROR, "mandalia has a problem", &format!("{why:#}"), true),
+    };
+    match p.run_state {
+        RunState::Running => {}
+        RunState::Starting => return page(StatusCode::SERVICE_UNAVAILABLE, &p.name, "It is starting. This page opens it by itself.", true),
+        RunState::New => return page(StatusCode::SERVICE_UNAVAILABLE, &p.name, "The first version is still being built.", true),
+        RunState::Stopped => return page(StatusCode::SERVICE_UNAVAILABLE, &p.name, "It is stopped. Start it from mandalia.", false),
+        RunState::Broken => return page(StatusCode::SERVICE_UNAVAILABLE, &p.name, "It keeps stopping. mandalia has made a ticket to repair it.", false),
+    }
+    let to = format!("http://{}:{PORT}{}", e.app_name(&p), req.uri().path_and_query().map_or("/", |x| x.as_str()));
+    let Ok(uri) = to.parse::<Uri>() else { return StatusCode::BAD_REQUEST.into_response() };
+    *req.uri_mut() = uri;
+    let upgrade = req.headers().contains_key(header::UPGRADE);
+    let up = upgrade.then(|| hyper::upgrade::on(&mut req));
+    let client = CLIENT.get_or_init(|| Client::builder(TokioExecutor::new()).build_http());
+    let mut res = match client.request(req).await {
+        Ok(r) => r,
+        Err(_) => return page(StatusCode::BAD_GATEWAY, &p.name, "It does not answer just now. This page tries again by itself.", true),
+    };
+    if let (Some(up), StatusCode::SWITCHING_PROTOCOLS) = (up, res.status()) {
+        let down = hyper::upgrade::on(&mut res);
+        tokio::spawn(async move {
+            if let (Ok(a), Ok(b)) = tokio::join!(up, down) {
+                let _ = tokio::io::copy_bidirectional(&mut TokioIo::new(a), &mut TokioIo::new(b)).await;
+            }
+        });
+    }
+    let mut res = res.map(Body::new);
+    // A product may not be put inside another site's page.
+    res.headers_mut().entry(header::X_FRAME_OPTIONS).or_insert(HeaderValue::from_static("SAMEORIGIN"));
+    res
+}

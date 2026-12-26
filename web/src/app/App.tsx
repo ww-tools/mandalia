@@ -1,128 +1,96 @@
-// The frame: providers, the top bar, banners, the page for the current route, and the status line.
-import { useEffect } from 'react';
-import { ApiProvider, useApi } from '../api/context.tsx';
-import type { ApiClient } from '../api/client.ts';
-import { StreamProvider } from '../api/stream.tsx';
-import { ExtensionProvider } from '../extensions/ExtensionProvider.tsx';
-import type { Importer } from '../extensions/loader.ts';
-import { PreferencesProvider } from '../theme/preferences.tsx';
-import { EmptyState } from '../ui/States.tsx';
-import { useWords } from '../words/index.ts';
-import { Banners } from './Banners.tsx';
-import { ErrorBoundary } from './ErrorBoundary.tsx';
-import { allRoutes } from './routes.ts';
-import { RouterProvider, useNavigate, useRoute } from './router.tsx';
-import type { LocationSource, RouteDef } from './router.tsx';
-import { ShellProvider } from './shell.tsx';
-import { StatusLine } from './StatusLine.tsx';
-import { StatusProvider } from './status.tsx';
-import { TopBar } from './TopBar.tsx';
+import { useEffect } from "react";
+import type { State } from "../api/shapes.ts";
+import { dataOf, useQuery } from "../data/cache.ts";
+import { connection } from "../data/connection.ts";
+import { useStore } from "../data/store.ts";
+import { listen } from "../data/stream.ts";
+import { type Address, useAddress } from "../data/url.ts";
+import { Peony } from "../mark/Peony.tsx";
+import { BoardPage } from "../pages/board/BoardPage.tsx";
+import { ListPage } from "../pages/board/ListPage.tsx";
+import { HomePage } from "../pages/home/HomePage.tsx";
+import { PlanPage } from "../pages/plan/PlanPage.tsx";
+import { ReportsPage } from "../pages/reports/ReportsPage.tsx";
+import { SettingsPage } from "../pages/settings/SettingsPage.tsx";
+import { SetupPage } from "../pages/setup/SetupPage.tsx";
+import { TicketPage } from "../pages/ticket/TicketPage.tsx";
+import { TimelinePage } from "../pages/timeline/TimelinePage.tsx";
+import { knownHere, useLook } from "../theme/look.ts";
+import { Skeleton } from "../ui/Waiting.tsx";
+import { Banner } from "./Banner.tsx";
+import { NoticeLine } from "./NoticeLine.tsx";
+import { PublishLine } from "./PublishLine.tsx";
+import { StatusLine } from "./StatusLine.tsx";
+import { TopBar } from "./TopBar.tsx";
+import { UpdateLine } from "./UpdateLine.tsx";
+import "./app.css";
 
-function Page(): React.JSX.Element {
-  const { t, tk } = useWords();
-  const api = useApi();
-  const { route, path } = useRoute();
-  const navigate = useNavigate();
-
-  useEffect(() => {
-    document.title = route === null ? t('app.name') : `${tk(route.title)} - ${t('app.name')}`;
-  }, [route, t, tk]);
-
-  // The first time, the window shows setup; after that it shows Home (spec 11-app section 3).
-  useEffect(() => {
-    if (path !== '/') return;
-    let live = true;
-    api
-      .call('GET /setup')
-      .then((s) => {
-        if (live && s.first_run) navigate('/setup', { replace: true });
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [api, path, navigate]);
-
-  const Component = route?.component;
-  const content =
-    Component === undefined ? (
-      <EmptyState
-        sentence={`${t('app.route.missing.title')} ${t('app.route.missing.body')}`}
-        action={{
-          label: t('app.route.missing.button'),
-          onClick: () => {
-            navigate('/');
-          },
-        }}
-      />
-    ) : (
-      <Component />
-    );
-  const guarded = (
-    <ErrorBoundary
-      key={path}
-      onHome={() => {
-        navigate('/');
-      }}
-    >
-      {content}
-    </ErrorBoundary>
-  );
-
-  if (route?.frame === 'bare') {
-    return (
-      <div className="app app--bare">
-        <a className="skip-link" href="#main">
-          {t('ui.skip_to_content')}
-        </a>
-        <main id="main" className="app__main app__main--bare">
-          {guarded}
+function Page({ state, address }: { state: State; address: Address }) {
+  const [, page = "", id = ""] = address.path.split("/");
+  switch (page) {
+    case "":
+      return <HomePage state={state} />;
+    case "plan":
+      return <PlanPage key={id} id={id} state={state} address={address} />;
+    case "board":
+      return <BoardPage state={state} address={address} />;
+    case "list":
+      return <ListPage state={state} address={address} />;
+    case "timeline":
+      return <TimelinePage state={state} address={address} />;
+    case "ticket":
+      return <TicketPage key={id} ticketKey={decodeURIComponent(id)} state={state} />;
+    case "reports":
+      return <ReportsPage state={state} address={address} />;
+    case "settings":
+      return <SettingsPage section={id} state={state} address={address} />;
+    default:
+      return (
+        <main className="page">
+          <h1>There is no page here.</h1>
         </main>
-      </div>
-    );
+      );
   }
+}
+
+function NoSession() {
+  return (
+    <main className="alone">
+      <Peony size={96} />
+      <h1>Open mandalia from its shortcut, or run “mandalia open”.</h1>
+    </main>
+  );
+}
+
+export function App() {
+  const address = useAddress();
+  const link = useStore(connection);
+  const loaded = useQuery<State>("/state");
+  const state = dataOf(loaded);
+  useLook(state?.settings ?? null);
+  useEffect(listen, []);
+
+  if (link.kind === "no_session") return <NoSession />;
+  if (state === null)
+    return (
+      <>
+        {knownHere() && <TopBar address={address} waiting={0} />}
+        <Banner state={null} />
+        <main className="page">
+          <Skeleton rows={9} height={56} />
+        </main>
+      </>
+    );
+  if (!state.settings.setup_done) return <SetupPage state={state} />;
   return (
     <div className="app">
-      <a className="skip-link" href="#main">
-        {t('ui.skip_to_content')}
-      </a>
-      <TopBar />
-      <Banners />
-      <main id="main" className="app__main">
-        {guarded}
-      </main>
-      <StatusLine />
+      <TopBar address={address} waiting={state.questions.length} />
+      <Banner state={state} />
+      <PublishLine now={state.publishing} />
+      <UpdateLine now={state.updating} />
+      <Page state={state} address={address} />
+      <NoticeLine />
+      <StatusLine state={state} />
     </div>
-  );
-}
-
-interface AppProps {
-  client?: ApiClient;
-  source?: LocationSource;
-  /** Replace the route list, for tests of one view. */
-  routes?: readonly RouteDef[];
-  /** Turn the event stream off. */
-  stream?: boolean;
-  /** Replace how a module's code is brought in, for tests of extensions. */
-  importer?: Importer;
-}
-
-export function App({ client, source, routes = allRoutes, stream = true, importer }: AppProps): React.JSX.Element {
-  return (
-    <ApiProvider {...(client === undefined ? {} : { client })}>
-      <PreferencesProvider>
-        <StreamProvider enabled={stream}>
-          <StatusProvider>
-            <ShellProvider>
-              <RouterProvider routes={routes} {...(source === undefined ? {} : { source })}>
-                <ExtensionProvider {...(importer === undefined ? {} : { importer })}>
-                  <Page />
-                </ExtensionProvider>
-              </RouterProvider>
-            </ShellProvider>
-          </StatusProvider>
-        </StreamProvider>
-      </PreferencesProvider>
-    </ApiProvider>
   );
 }

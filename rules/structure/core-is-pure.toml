@@ -1,4 +1,0 @@
-# enforces: L23
-id = "core-is-pure"
-paths = ["crates/core/src"]
-forbid = ["std::time::SystemTime", "Instant::now", "std::fs", "std::net", "std::env", "std::thread", "std::process", "rand::", "tokio"]

@@ -1,0 +1,127 @@
+// Answers of the engine that are not generated from Rust. See docs/api.md.
+import type { Attachment } from "./types/Attachment.ts";
+import type { Attempt } from "./types/Attempt.ts";
+import type { Comment } from "./types/Comment.ts";
+import type { Edit } from "./types/Edit.ts";
+import type { Event } from "./types/Event.ts";
+import type { InterviewItem } from "./types/InterviewItem.ts";
+import type { Link } from "./types/Link.ts";
+import type { MilestoneRow } from "./types/MilestoneRow.ts";
+import type { Named } from "./types/Named.ts";
+import type { NewTicket } from "./types/NewTicket.ts";
+import type { PlanRow } from "./types/PlanRow.ts";
+import type { Problem } from "./types/Problem.ts";
+import type { Product } from "./types/Product.ts";
+import type { ProductCard } from "./types/ProductCard.ts";
+import type { Question } from "./types/Question.ts";
+import type { Schedule } from "./types/Schedule.ts";
+import type { Settings } from "./types/Settings.ts";
+import type { Ticket } from "./types/Ticket.ts";
+import type { Usage } from "./types/Usage.ts";
+
+export interface Usual {
+  plan: number | null;
+  build: number | null;
+  check: number | null;
+  review: number | null;
+}
+
+export interface Publishing {
+  product: string;
+  state: "preparing" | "sign_in" | "publishing" | "done" | "failed";
+  since: string;
+  /** Cloudflare's page and the code to enter there, while signing in. */
+  link: string | null;
+  code: string | null;
+  /** The public address when done, or what went wrong. */
+  message: string | null;
+}
+
+export interface Updating {
+  state: "downloading" | "backing_up" | "installing" | "done" | "failed";
+  version: string;
+  since: string;
+  /** The backup made before installing. */
+  backup: string | null;
+  /** The whole explanation, when it failed. */
+  message: string | null;
+}
+
+export interface State {
+  version: string;
+  settings: Settings;
+  products: ProductCard[];
+  questions: Question[];
+  problems: Problem[];
+  usage: Usage[];
+  /** `checked` is false until Claude has been asked once, so `signed_in` means nothing before that. */
+  claude: { signed_in: boolean; checked: boolean; ends_at: string | null };
+  publishing: Publishing | null;
+  updating: Updating | null;
+  paused_until: string | null;
+  usual: Usual;
+}
+
+export interface ProductDetail {
+  product: Product;
+  plans: PlanRow[];
+  milestones: MilestoneRow[];
+  components: Named[];
+  releases: Named[];
+  schedules: Schedule[];
+  events: Event[];
+  address: string;
+}
+
+export interface PlanDetail {
+  plan: PlanRow;
+  items: InterviewItem[];
+  screens: string[];
+  attempts: Attempt[];
+}
+
+export interface TicketDetail {
+  ticket: Ticket;
+  links: Link[];
+  comments: Comment[];
+  attachments: Attachment[];
+  attempts: Attempt[];
+  events: Event[];
+  children: Ticket[];
+  question: Question | null;
+}
+
+export interface SignIn {
+  state: "idle" | "starting" | "waiting_for_code" | "checking" | "done" | "failed";
+  link: string | null;
+  message: string | null;
+}
+
+export interface Backup {
+  file: string;
+  size: number;
+  at: string;
+}
+
+export interface Update {
+  current: string;
+  /** Null when updating is off, or when looking did not work. */
+  latest: string | null;
+  notes: string;
+  /** Why it could not look, or why the newest release is not used. */
+  trouble: string | null;
+}
+
+export type Topic = "state" | "tickets" | "plan" | "attempt";
+
+export interface StreamMessage {
+  topic: Topic;
+  product: number | null;
+  id: number | null;
+}
+
+/** Only the fields that change. A missing field is left alone; null clears it. */
+export type Change = Partial<Edit>;
+
+/** The engine fills in what is missing. */
+export type TicketDraft = Pick<NewTicket, "product" | "title"> & Partial<NewTicket>;

@@ -1,0 +1,197 @@
+import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
+
+interface Seen {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+const seen = async (request: APIRequestContext): Promise<Seen[]> => (await (await request.get("/test/seen")).json()) as Seen[];
+const column = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+
+test.beforeEach(async ({ request }) => {
+  await request.post("/test/reset", { data: {} });
+});
+
+test("a card that is dragged is moved to where it was dropped", async ({ page, request }) => {
+  await page.goto("/board?product=PDF");
+  const card = page.locator('[data-key="PDF-15"]');
+  await card.dragTo(page.locator('[data-key="PDF-12"]'), { targetPosition: { x: 60, y: 4 } });
+  await expect(column(page, "To do").locator("[data-key]").nth(1)).toHaveAttribute("data-key", "PDF-15");
+  expect(await seen(request)).toEqual([{ method: "POST", path: "/tickets/PDF-15/move", body: { status: "todo", before: "PDF-12" } }]);
+});
+
+test("a card can be moved without a mouse, and only to where it may go", async ({ page, request }) => {
+  await page.goto("/board?product=PDF");
+  await page.getByRole("button", { name: "Move PDF-12" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Move up" })).toBeFocused();
+  await expect(page.getByRole("menuitem", { name: "Move to In progress" })).toHaveCount(0);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(column(page, "To do").locator("[data-key]").nth(2)).toHaveAttribute("data-key", "PDF-12");
+  expect(await seen(request)).toEqual([{ method: "POST", path: "/tickets/PDF-12/move", body: { status: "todo", before: "PDF-14" } }]);
+});
+
+test("the backlog says when it is being sorted", async ({ page, request }) => {
+  await request.post("/test/ticket", { data: { key: "PDF-15", part: { status: "backlog", parked: false } } });
+  const { products } = (await (await request.get("/api/v1/state")).json()) as { products: { key: string }[] };
+  const sorting = (on: boolean) => request.post("/test/state", { data: { products: products.map((p) => (p.key === "PDF" ? { ...p, sorting: on } : p)) } });
+  await page.goto("/board?product=PDF");
+  const usual = column(page, "Backlog").getByText("mandalia sorts these and starts what it can.");
+  const now = column(page, "Backlog").getByText("Sorting these now.");
+  await expect(usual).toBeVisible();
+  await sorting(true);
+  await expect(column(page, "Backlog").locator('[aria-live="polite"]')).toHaveText("Sorting these now.");
+  await expect(usual).toHaveCount(0);
+  await sorting(false);
+  await expect(usual).toBeVisible();
+  await expect(now).toHaveCount(0);
+});
+
+test("the open ticket and its highlight follow the address", async ({ page }) => {
+  await page.goto("/board?product=PDF");
+  const card = page.locator('[data-key="PDF-12"]');
+  await card.click({ position: { x: 100, y: 60 } });
+  await expect(page).toHaveURL("/board?product=PDF&ticket=PDF-12");
+  await expect(page.getByLabel("Title")).toHaveValue("Show how large the finished file will be");
+  await expect(card).toHaveClass(/chosen/);
+  await page.goBack();
+  await expect(page.getByLabel("Title")).toHaveCount(0);
+  await expect(card).not.toHaveClass(/chosen/);
+  await page.goto("/list?ticket=PDF-12&priority=medium");
+  await expect(page.getByRole("row", { name: /PDF-12/ })).toHaveClass(/chosen/);
+  await expect(page.getByLabel("Priority", { exact: true }).first()).toHaveValue("medium");
+});
+
+test("an interview is answered one question at a time, and an answer can be taken back", async ({ page, request }) => {
+  await page.goto("/plan/3");
+  await page.getByRole("button", { name: /It learns from when I water/ }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/other people in your home/);
+  await page.getByRole("link", { name: "Back to the question before" }).click();
+  await page.getByLabel("Something else").fill("Ask me every Sunday");
+  await page.getByRole("button", { name: "Answer with this" }).click();
+  await page.getByRole("button", { name: /Only me/ }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Thinking about what you said");
+  await expect(page.getByText(/Working out the plan/)).toBeVisible();
+  expect((await seen(request)).map((s) => s.body)).toEqual([
+    { item: 32, answer: "It learns from when I water" },
+    { item: 32, answer: "Ask me every Sunday" },
+    { item: 33, answer: "Only me" },
+  ]);
+});
+
+test("words typed over a ticket that changed meanwhile are neither lost nor forced", async ({ page, request }) => {
+  await page.goto("/ticket/PDF-12");
+  const title = page.getByLabel("Title");
+  await title.fill("Say how large it will be");
+  await request.post("/test/ticket", { data: { key: "PDF-12", part: { title: "Show the size before saving" } } });
+  await expect(page.getByText("Changed the title")).toHaveCount(0);
+  await title.blur();
+  await expect(page.getByRole("alert")).toContainText("Show the size before saving");
+  await expect(title).toHaveValue("Say how large it will be");
+  await page.getByRole("button", { name: "Use my change" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.reload();
+  await expect(title).toHaveValue("Say how large it will be");
+});
+
+test("chosen tickets change together, and hidden ones are left alone", async ({ page, request }) => {
+  await page.goto("/list?product=PDF");
+  await page.getByLabel("Choose PDF-12").check();
+  await page.getByLabel("Choose PDF-13").check();
+  await page.getByLabel("Choose PDF-16").check();
+  await page.getByLabel("Priority", { exact: true }).selectOption("medium");
+  await expect(page.getByText("2 tickets chosen")).toBeVisible();
+  await page.getByLabel("Set priority").selectOption("high");
+  await expect
+    .poll(() => seen(request))
+    .toEqual([{ method: "POST", path: "/tickets/bulk", body: { tickets: ["PDF-12", "PDF-13"], edit: { priority: "high" } } }]);
+});
+
+test("when the engine stops answering the page says since when, and recovers by itself", async ({ page, request }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "PDF Binder" })).toBeVisible();
+  await request.post("/test/mode", { data: { mode: "down" } });
+  await expect(page.getByRole("alert")).toContainText("mandalia has not answered since");
+  await expect(page.getByRole("heading", { name: "PDF Binder" })).toBeVisible();
+  await request.post("/test/mode", { data: { mode: "up" } });
+  await expect(page.getByRole("alert")).toHaveCount(0, { timeout: 15_000 });
+});
+
+test("setup goes from terms to sign-in to the first idea", async ({ page, request }) => {
+  await request.post("/test/state", {
+    data: { settings: { setup_done: false, terms_accepted_at: null }, claude: { signed_in: false, checked: true, ends_at: null } },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Start using mandalia" }).click();
+  await expect(page.getByRole("status")).toContainText("Agree to Anthropic’s terms first.");
+  await page.getByRole("button", { name: "I agree" }).click();
+  await page.getByRole("button", { name: "Sign in to Claude" }).click();
+  await page.getByLabel(/Paste it here/).fill("abc");
+  await page.getByRole("button", { name: "Finish signing in" }).click();
+  await expect(page.getByText("Claude is signed in.")).toBeVisible();
+  await page.getByRole("button", { name: "Start using mandalia" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/What do you want to make/);
+});
+
+test("a published artifact can be published as a new page", async ({ page, request }) => {
+  await request.post("/test/artifact", { data: { key: "PDF" } });
+  await page.goto("/settings/products?product=BOOK");
+  await expect(page.getByRole("button", { name: "Publish it", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Publish as a new page" })).toHaveCount(0);
+
+  await page.goto("/settings/products?product=PDF");
+  await expect(page.getByRole("button", { name: "Publish it again" })).toBeVisible();
+  await page.getByRole("button", { name: "Publish as a new page" }).click();
+  await expect(page.getByRole("heading", { name: "Publish PDF Binder as a new page?" })).toBeVisible();
+  expect(await seen(request)).toContainEqual({ method: "POST", path: "/products/PDF/publish", body: { new_page: true } });
+  expect((await seen(request)).filter((s) => s.path.startsWith("/questions/"))).toEqual([]);
+});
+
+test("a_newer_version_is_installed_from_the_settings", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  const step = (state: string, more: Record<string, unknown> = {}) =>
+    request.post("/test/state", {
+      data: { updating: { state, version: "1.1.0", since: new Date().toISOString(), backup: null, message: null, ...more } },
+    });
+  const line = page.getByRole("region", { name: "Updating" });
+  const install = page.getByRole("button", { name: "Install it" });
+  const loadedAnew = () => page.evaluate(() => !("before" in window));
+
+  /** Looks, installs with one press and takes mandalia away until it has ended as `how`. */
+  const run = async (how: string, more: Record<string, unknown> = {}): Promise<void> => {
+    await page.goto("/settings/backups");
+    await page.getByRole("button", { name: "Look for a newer version" }).click();
+    await expect(page.getByText("Version 1.1.0 is out.")).toBeVisible();
+    await expect(page.getByText("Plans are written faster.")).toBeVisible();
+    await expect(page.getByText("mandalia is then away for about a minute.")).toBeVisible();
+    await install.click();
+    await expect(line).toContainText("Downloading version 1.1.0");
+    await expect(install).toHaveCount(0);
+    await step("backing_up");
+    await expect(line).toContainText("Making a backup first");
+    await step("installing", { backup: "mandalia-now.tar.gz" });
+    await expect(line).toContainText("Installing version 1.1.0");
+    await expect(line).toContainText("away for about a minute");
+    await expect(line).toContainText("mandalia-now.tar.gz");
+    await page.evaluate(() => Object.assign(window, { before: true }));
+    await request.post("/test/mode", { data: { mode: "down" } });
+    await expect(page.getByRole("alert")).toContainText("mandalia has not answered since");
+    await step(how, more);
+    await request.post("/test/mode", { data: { mode: "up" } });
+    await expect.poll(loadedAnew, { timeout: 15_000 }).toBe(true);
+  };
+
+  await run("done");
+  await expect(line).toContainText("You now have version 1.1.0.");
+  await line.getByRole("button", { name: "Close" }).click();
+  await expect(line).toHaveCount(0);
+
+  const why = "It did not start, so the one before was put back. Nothing was lost.";
+  await run("failed", { message: why });
+  await expect(line).toContainText("Version 1.1.0 was not installed.");
+  await expect(line).toContainText(why);
+
+  expect((await seen(request)).map((s) => `${s.method} ${s.path}`)).toEqual(["POST /update", "DELETE /update", "POST /update"]);
+});

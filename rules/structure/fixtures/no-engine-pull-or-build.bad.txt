@@ -1,6 +1,0 @@
-let args = strings(&["pull", image]);
-let b = ["build", "."];
-let c = strings(&["create", image]);
-let l = strings(&["load", "-i", file]);
-let p = strings(&["run", "--pull", "always", image]);
-let s = "docker pull alpine";

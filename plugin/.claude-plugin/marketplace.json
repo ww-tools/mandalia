@@ -1,0 +1,14 @@
+{
+  "name": "mandalia",
+  "owner": {
+    "name": "mandalia"
+  },
+  "plugins": [
+    {
+      "name": "mandalia",
+      "source": "./",
+      "description": "Turn requests into mandalia tickets and see how products are coming along."
+    }
+  ],
+  "description": "mandalia for Claude Code"
+}

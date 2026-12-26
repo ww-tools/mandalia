@@ -1,0 +1,867 @@
+//! Steps: starting them, watching them, and turning how they ended into an outcome.
+use crate::brief::{self, fill};
+use crate::claude::{self, Ending, Reader};
+use crate::docker::Spec;
+use crate::git::{self, Merged, must};
+use crate::run::tail;
+use crate::{Engine, before, blame, locked, manifest};
+use anyhow::{Context, Result};
+use chrono::{DateTime, Duration as Span, Utc};
+use domain::ladder::{REPAIRS_MAIN, fingerprint, late_review, ran_out_of_time};
+use domain::repeats;
+use domain::results::{self, Answer, BuildAnswer, BuildOutcome, DiagnoseAnswer, Finding, ReviewAnswer};
+use domain::*;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+use store::work::{End, Start};
+use store::{Attempt, Product, Ticket};
+use tokio::fs;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+/// Marks a build that only took back an earlier change.
+const TAKEN_BACK: &str = "The earlier change was taken back without anything new being written.";
+
+/// How a container ended.
+pub(crate) enum Ran {
+    Exit(i32),
+    NoMemory,
+    /// Over its time, or silent for too long. The text says which.
+    TooLong(String),
+}
+
+pub(crate) struct Done {
+    pub outcome: Outcome,
+    pub end: End,
+}
+
+impl Done {
+    pub(crate) fn ok() -> Done {
+        Done { outcome: Outcome::Ok, end: End::default() }
+    }
+    pub(crate) fn trouble(why: impl Into<String>) -> Done {
+        Done { outcome: Outcome::Environment, end: End { detail: Some(why.into()), ..End::default() } }
+    }
+    pub(crate) fn work(step: &str, why: impl Into<String>) -> Done {
+        let why = why.into();
+        Done { outcome: Outcome::Work, end: End { fingerprint: Some(fingerprint(step, tail(&why, 1500))), detail: Some(why), ..End::default() } }
+    }
+}
+
+/// What came back from a Claude step before its answer is used.
+pub(crate) enum Said<A> {
+    Answer(A),
+    Done(Done),
+}
+
+impl Engine {
+    pub(crate) fn step_name(&self, attempt: i64) -> String {
+        format!("{}-step-{attempt}", self.config.name)
+    }
+
+    /// Starts one attempt and looks after it until it has an outcome.
+    pub(crate) async fn begin(self: &Arc<Self>, s: Start) -> Result<bool> {
+        let Some(a) = self.store.start(&s).await? else { return Ok(false) };
+        self.tell("tickets", Some(a.product_id), a.ticket_id);
+        self.tell_sorting(&a);
+        self.look_after(a, false);
+        Ok(true)
+    }
+
+    /// `adopted` is true for a step found running after a restart.
+    pub(crate) fn look_after(self: &Arc<Self>, a: Attempt, adopted: bool) {
+        if !locked(&self.live).insert(a.id) {
+            return;
+        }
+        let e = self.clone();
+        tokio::spawn(async move {
+            let done = match a.plan_id {
+                Some(_) => e.plan_step(&a, adopted).await,
+                None if a.kind == StepKind::Sort => e.sort_step(&a, adopted).await,
+                None => e.ticket_step(&a, adopted).await,
+            };
+            // A fault of ours is never held against the work.
+            let done = done.unwrap_or_else(|why| Done::trouble(format!("{why:#}")));
+            if let Err(why) = e.conclude(&a, done).await {
+                eprintln!("attempt {}: {why:#}", a.id);
+            }
+            e.tidy_step(a.id).await;
+            locked(&e.live).remove(&a.id);
+            e.tell(if a.plan_id.is_some() { "plan" } else { "tickets" }, Some(a.product_id), a.plan_id.or(a.ticket_id));
+            e.tell_sorting(&a);
+            e.nudge();
+        });
+    }
+
+    /// The board says while a backlog is sorted, so open pages hear when that starts and ends.
+    fn tell_sorting(&self, a: &Attempt) {
+        if a.kind == StepKind::Sort {
+            self.tell("state", Some(a.product_id), None);
+        }
+    }
+
+    async fn tidy_step(&self, id: i64) {
+        let name = self.step_name(id);
+        self.docker.remove(&name).await;
+        self.docker.drop_network(&name, &[&format!("{}-relay", self.config.name)]).await;
+        let _ = fs::remove_dir_all(self.run_dir(id)).await;
+    }
+
+    async fn conclude(&self, a: &Attempt, d: Done) -> Result<()> {
+        if !self.store.finish(a.id, d.outcome, &d.end).await? {
+            return Ok(());
+        }
+        if let Some(found) = &d.end.findings {
+            // Beside the review's own result, which stands whatever happens here.
+            if let Err(why) = self.file_repeats(a, found).await {
+                eprintln!("attempt {}: a check for a mistake that came back was not filed: {why:#}", a.id);
+            }
+        }
+        let detail = d.end.detail.unwrap_or_default();
+        match d.outcome {
+            Outcome::Environment => {
+                let in_a_row = match a.ticket_id {
+                    Some(t) => self.store.attempts_of(t).await?.iter().rev().take_while(|x| x.outcome == Some(Outcome::Environment)).count(),
+                    None => 1,
+                };
+                if let Some(t) = a.ticket_id {
+                    let wait = Utc::now() + Span::seconds(domain::ladder::backoff(in_a_row.saturating_sub(1)));
+                    self.store.hold(t, wait, tail(&detail, 300)).await?;
+                }
+                if in_a_row >= 6 {
+                    self.store.problem("steps", &format!("Work keeps being interrupted: {}", tail(&detail, 300)), "Check that Docker is running and has disk space. mandalia keeps trying.").await?;
+                }
+            }
+            Outcome::SignIn => {
+                self.sign_in.lost();
+                self.store.problem("sign-in", "Claude's sign-in has ended, so building has stopped.", "Sign in again under Settings.").await?;
+            }
+            Outcome::Ok => self.store.solved("steps").await?,
+            Outcome::Work if a.kind == StepKind::Sort => self.sorting_failed(a, &detail).await?,
+            Outcome::Work | Outcome::Usage | Outcome::Question | Outcome::Conflict | Outcome::Stopped => {}
+        }
+        Ok(())
+    }
+
+    /// Stops the work on one ticket and nothing else.
+    pub async fn stop_ticket(&self, ticket: i64) -> Result<()> {
+        for a in self.store.running().await?.into_iter().filter(|a| a.ticket_id == Some(ticket)) {
+            self.store.finish(a.id, Outcome::Stopped, &End { detail: Some("Stopped by you.".into()), ..End::default() }).await?;
+            self.docker.remove(&self.step_name(a.id)).await;
+        }
+        Ok(())
+    }
+
+    // ---- containers ------------------------------------------------------------------------
+
+    pub(crate) fn step_spec(&self, a: &Attempt, work: &str, read_only: bool, command: Vec<String>) -> Spec {
+        let data = self.volume("data");
+        Spec {
+            name: self.step_name(a.id),
+            kind: "step",
+            image: self.config.step_image.clone(),
+            labels: vec![("attempt".into(), a.id.to_string()), ("product".into(), a.product_id.to_string())],
+            network: None,
+            mounts: vec![
+                (format!("{data}:{work}"), "/workspace".into(), read_only),
+                (format!("{data}:runs/{}/in", a.id), "/in".into(), true),
+                (format!("{data}:runs/{}/out", a.id), "/out".into(), false),
+                (self.volume("cache"), "/cache".into(), false),
+            ],
+            env: [("HOME", "/tmp"), ("CI", "1"), ("npm_config_cache", "/cache/npm"), ("npm_config_update_notifier", "false")].map(|(a, b)| (a.into(), b.into())).to_vec(),
+            cpus: "2",
+            memory: "4g",
+            workdir: "/workspace".into(),
+            command,
+        }
+    }
+
+    /// The image with what a product needs to be worked on.
+    async fn tools_of(&self, product: i64) -> Result<String> {
+        let p = self.store.product_by_id(product).await?;
+        if p.main_commit.is_none() {
+            return Ok(self.config.step_image.clone());
+        }
+        Ok(self.manifest(&p, "main").await?.tools.image(&self.config.step_image))
+    }
+
+    /// Puts a step on a network of its own with only the relay on it.
+    pub(crate) async fn join_relay(&self, s: &mut Spec) -> Result<()> {
+        let relay = format!("{}-relay", self.config.name);
+        self.docker.network(&s.name, true, &[(&relay, "relay")]).await?;
+        s.network = Some(s.name.clone());
+        let at = format!("http://relay:{}", crate::relay::PORT);
+        for k in ["HTTPS_PROXY", "https_proxy", "npm_config_https_proxy", "npm_config_proxy"] {
+            s.env.push((k.into(), at.clone()));
+        }
+        // Pages opened inside the step must not go through the relay.
+        s.env.push(("NO_PROXY".into(), "localhost,127.0.0.1".into()));
+        Ok(())
+    }
+
+    /// Follows a container to its end. Every line goes to the log and to `line`.
+    pub(crate) async fn follow(&self, a: &Attempt, container: &str, line: impl FnMut(&str) -> Option<String>) -> Result<Ran> {
+        self.follow_from(a.started_at, a, container, line).await
+    }
+
+    /// As `follow`, with the time limit counted from `since`.
+    pub(crate) async fn follow_from(&self, since: DateTime<Utc>, a: &Attempt, container: &str, mut line: impl FnMut(&str) -> Option<String>) -> Result<Ran> {
+        let (hard, quiet) = a.kind.limits();
+        let end = since + Span::minutes(hard);
+        let mut child = tokio::process::Command::new("docker").args(["logs", "-f", container]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn()?;
+        let mut out = BufReader::new(child.stdout.take().context("no output")?).lines();
+        let mut err = BufReader::new(child.stderr.take().context("no output")?).lines();
+        let mut log = fs::File::create(self.log_path(a.id)).await?;
+        let (mut heard, mut saved) = (Utc::now(), Utc::now());
+        let (mut out_open, mut err_open) = (true, true);
+        while out_open || err_open {
+            let text = tokio::select! {
+                l = out.next_line(), if out_open => match l { Ok(Some(l)) => Some(l), _ => { out_open = false; None } },
+                l = err.next_line(), if err_open => match l { Ok(Some(l)) => Some(l), _ => { err_open = false; None } },
+                () = tokio::time::sleep(Duration::from_secs(2)) => None,
+            };
+            let now = Utc::now();
+            if let Some(l) = text {
+                heard = now;
+                // Pieces of an answer show that it is alive. The whole answer follows and is what is kept.
+                if !l.starts_with(r#"{"type":"stream_event""#) {
+                    log.write_all(l.as_bytes()).await?;
+                    log.write_all(b"\n").await?;
+                }
+                let said = line(&l);
+                if said.is_some() || now - saved > Span::seconds(5) {
+                    saved = now;
+                    self.store.progress(a.id, said.as_deref()).await?;
+                    if said.is_some() {
+                        self.tell("attempt", Some(a.product_id), a.plan_id.or(a.ticket_id));
+                    }
+                }
+            }
+            let over = if now > end {
+                Some(format!("It took longer than {hard} minutes."))
+            } else if now - heard > Span::minutes(quiet) {
+                Some(format!("Nothing happened for {quiet} minutes."))
+            } else {
+                None
+            };
+            if let Some(why) = over {
+                self.docker.remove(container).await;
+                return Ok(Ran::TooLong(why));
+            }
+        }
+        log.flush().await?;
+        for _ in 0..30 {
+            if let Some((code, oom)) = self.docker.ended(container).await? {
+                return Ok(if oom { Ran::NoMemory } else { Ran::Exit(code) });
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        anyhow::bail!("lost sight of the step")
+    }
+
+    // ---- Claude ----------------------------------------------------------------------------
+
+    /// Runs a role and reads its answer. `n` is passed to the answer's own check.
+    pub(crate) async fn ask_claude<A: Answer>(&self, a: &Attempt, adopted: bool, work: &str, read_only: bool, n: usize) -> Result<Said<A>> {
+        let model = a.model.context("a Claude step without a model")?;
+        let name = self.step_name(a.id);
+        if adopted && self.docker.exists(&name).await? {
+            // An update replaces the relay, and the new one is not yet on this step's network.
+            self.docker.network(&name, true, &[(&format!("{}-relay", self.config.name), "relay")]).await?;
+        } else {
+            self.docker.remove(&name).await;
+            let command = if self.config.scripted { vec!["node".into(), "/opt/mandalia/scripted.mjs".into(), a.kind.to_string()] } else { claude::command(model, claude::effort(a.kind)) };
+            let mut s = self.step_spec(a, work, read_only, command);
+            s.image = self.tools_of(a.product_id).await?;
+            s.env.extend(claude::env());
+            s.mounts.push((self.volume("programs"), "/opt/claude".into(), true));
+            s.mounts.push((self.volume("claude"), "/claude".into(), false));
+            self.join_relay(&mut s).await?;
+            self.docker.start(&s).await?;
+        }
+        let mut r = Reader::default();
+        let ran = self.follow(a, &name, |l| r.line(l)).await?;
+        self.store.spent(a.id, r.spent).await?;
+        for (window, used, resets) in &r.readings {
+            self.store.save_usage(window, *used, *resets).await?;
+        }
+        if let Ran::TooLong(why) = ran {
+            return Ok(Said::Done(Done::work("time", why)));
+        }
+        let ended = match r.ending {
+            Some(e) => e,
+            None => match ran {
+                Ran::NoMemory => Ending::Trouble("The computer ran out of memory for this step.".into()),
+                Ran::Exit(_) | Ran::TooLong(_) => {
+                    let log = fs::read_to_string(self.log_path(a.id)).await.unwrap_or_default();
+                    Ending::Trouble(format!("Claude Code stopped without an answer: {}", tail(&log, 400)))
+                }
+            },
+        };
+        Ok(match ended {
+            Ending::Finished => self.read_answer(a, n).await?,
+            Ending::Usage(until) => {
+                self.store.save_usage("limit", 1.0, Some(until.unwrap_or_else(|| Utc::now() + Span::minutes(30)))).await?;
+                Said::Done(Done { outcome: Outcome::Usage, end: End { detail: Some("The Claude usage limit was reached.".into()), ..End::default() } })
+            }
+            Ending::SignIn => Said::Done(Done { outcome: Outcome::SignIn, end: End::default() }),
+            Ending::NoModel => {
+                self.no_model(model).await?;
+                Said::Done(Done { outcome: Outcome::Stopped, end: End { detail: Some(format!("{} is not part of this Claude plan.", model.plain_name())), ..End::default() } })
+            }
+            Ending::Trouble(why) => Said::Done(Done::trouble(why)),
+            Ending::GaveUp(why) => Said::Done(Done::work("claude", why)),
+        })
+    }
+
+    /// An answer that breaks a rule is handed back once, with every reason.
+    async fn read_answer<A: Answer>(&self, a: &Attempt, n: usize) -> Result<Said<A>> {
+        let path = self.run_dir(a.id).join("out/result.json");
+        let big = fs::metadata(&path).await.map(|m| m.len() > 5_000_000).unwrap_or(false);
+        let why = match fs::read_to_string(&path).await {
+            Ok(text) if !big => match results::read::<A>(&text, n) {
+                Ok(x) => return Ok(Said::Answer(x)),
+                Err(why) => why,
+            },
+            Ok(_) | Err(_) => vec!["/out/result.json was not written, or could not be read.".into()],
+        };
+        let earlier = match (a.ticket_id, a.plan_id) {
+            (Some(t), _) => self.store.attempts_of(t).await?,
+            (_, Some(p)) => self.store.attempts_of_plan(p).await?,
+            _ => self.store.sorts(a.product_id).await?,
+        };
+        let second = earlier.iter().rev().find(|x| x.id < a.id).is_some_and(|x| x.returned && x.kind == a.kind);
+        let mut d = Done::work("answer", format!("The answer broke these rules: {}", why.join(" ")));
+        d.end.returned = !second;
+        Ok(Said::Done(d))
+    }
+
+    /// The reasons the last answer was handed back, for the next brief.
+    pub(crate) fn handed_back(earlier: &[Attempt], kind: StepKind) -> String {
+        match earlier.iter().rev().find(|x| x.state == AttemptState::Finished) {
+            Some(x) if x.returned && x.kind == kind => format!("\n## Your last answer was refused\n{}\nThe work itself was kept. Return a corrected answer.\n", x.detail.as_deref().unwrap_or("")),
+            _ => String::new(),
+        }
+    }
+
+    pub(crate) async fn put(&self, a: &Attempt, name: &str, text: &str) -> Result<()> {
+        let p = self.run_dir(a.id).join("in").join(name);
+        if let Some(d) = p.parent() {
+            fs::create_dir_all(d).await?;
+        }
+        Ok(fs::write(p, text).await?)
+    }
+
+    /// Fresh `in` and `out` folders for an attempt.
+    pub(crate) async fn folders(&self, a: &Attempt) -> Result<()> {
+        let dir = self.run_dir(a.id);
+        let _ = fs::remove_dir_all(&dir).await;
+        fs::create_dir_all(dir.join("in")).await?;
+        fs::create_dir_all(dir.join("out/screens")).await?;
+        own(&dir.join("out")).await
+    }
+
+    // ---- ticket steps ----------------------------------------------------------------------
+
+    async fn ticket_step(self: &Arc<Self>, a: &Attempt, adopted: bool) -> Result<Done> {
+        let t = self.store.ticket(a.ticket_id.context("no ticket")?).await?;
+        let p = self.store.product_by_id(a.product_id).await?;
+        match a.kind {
+            StepKind::Build => self.build(a, adopted, &t, &p).await,
+            StepKind::Check => self.check(a, &t, &p).await,
+            StepKind::Review => self.review(a, adopted, &t, &p).await,
+            StepKind::Merge => self.merge(a, &t, &p).await,
+            StepKind::Release => {
+                let _turn = self.turn(p.id).await;
+                // Another ticket may have been added since; the newest version is the one to start.
+                let newest = self.store.product_by_id(p.id).await?;
+                self.release(&self.to_release(newest, t.merged_commit.as_deref()).await?).await
+            }
+            StepKind::Diagnose => self.diagnose(a, adopted, &t, &p).await,
+            StepKind::Plan | StepKind::Tickets | StepKind::Sort => anyhow::bail!("not a step of one ticket"),
+        }
+    }
+
+    fn work(&self, p: &Product, t: &Ticket) -> (String, PathBuf) {
+        let rel = format!("work/{}/{}", p.slug, t.key);
+        (rel.clone(), self.config.data.join(rel))
+    }
+
+    /// The approved plan and its mockups, for a role to read.
+    pub(crate) async fn plan_files(&self, a: &Attempt, p: &Product) -> Result<()> {
+        if let Some(plan) = self.store.plans(p.id).await?.into_iter().find(|x| x.state == PlanState::Approved) {
+            if let Some(d) = &plan.document {
+                self.put(a, "plan.json", &serde_json::to_string_pretty(&d.0)?).await?;
+            }
+            for s in self.store.screen_ids(plan.id).await? {
+                if let Some(html) = self.store.screen(plan.id, &s).await? {
+                    self.put(a, &format!("screens/{s}.html"), &html).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// What the person wrote under the ticket and the files they added to it.
+    async fn persons_files(&self, a: &Attempt, t: &Ticket) -> Result<()> {
+        let said: Vec<String> = self.store.comments(t.id).await?.into_iter().filter(|c| c.author == "person").map(|c| c.body).collect();
+        if !said.is_empty() {
+            self.put(a, "person.md", &said.join("\n\n")).await?;
+        }
+        for f in self.store.attachments(t.id).await? {
+            let name: String = f.name.chars().map(|c| if c.is_alphanumeric() || ".-_ ".contains(c) { c } else { '_' }).collect();
+            let to = self.run_dir(a.id).join("in/files");
+            fs::create_dir_all(&to).await?;
+            fs::copy(self.config.data.join("attachments").join(&f.hash), to.join(format!("{}-{name}", f.id))).await?;
+        }
+        Ok(())
+    }
+
+    async fn build(&self, a: &Attempt, adopted: bool, t: &Ticket, p: &Product) -> Result<Done> {
+        let repo = self.repo(&p.slug);
+        let (rel, work) = self.work(p, t);
+        let branch = format!("t/{}", t.key);
+        let earlier = self.store.attempts_of(t.id).await?;
+        if !(adopted && self.docker.exists(&self.step_name(a.id)).await?) {
+            let turn = self.turn(p.id).await;
+            self.take_in(p).await?;
+            drop(turn);
+            if !work.join(".git").exists() {
+                let _ = fs::remove_dir_all(&work).await;
+                fs::create_dir_all(work.parent().context("odd path")?).await?;
+                must(&self.config.data, &["clone", "-q", "--no-hardlinks", "-b", "main", path(&repo)?, path(&work)?]).await?;
+                let start = git::rev(&repo, &format!("refs/heads/{branch}")).await?.unwrap_or_else(|| "main".into());
+                must(&work, &["checkout", "-q", "-B", &branch, &start]).await?;
+            } else {
+                git::disarm(&work).await?;
+                must(&work, &["fetch", "-q", path(&repo)?, "+refs/heads/main:refs/remotes/origin/main"]).await?;
+            }
+            // Taking back an earlier change needs no thinking unless later work built on it.
+            if let Some(old) = t.reverts.filter(|_| earlier.len() <= 1) {
+                let commit = self.store.ticket(old).await?.merged_commit.context("nothing to undo")?;
+                if git::git(&work, &["revert", "--no-edit", "-m", "1", &commit]).await?.ok {
+                    let head = must(&work, &["rev-parse", "HEAD"]).await?;
+                    must(&repo, &["fetch", "-q", path(&work)?, &format!("+HEAD:refs/heads/{branch}")]).await?;
+                    self.store.branch(t.id, &head).await?;
+                    self.store.plain_summary(t.id, "The earlier change was taken back.").await?;
+                    return Ok(Done { outcome: Outcome::Ok, end: End { output_commit: Some(head), detail: Some(TAKEN_BACK.into()), ..End::default() } });
+                }
+                must(&work, &["revert", "--abort"]).await?;
+            }
+            own(&work).await?;
+            self.folders(a).await?;
+            self.plan_files(a, p).await?;
+            self.put(a, "tickets.md", &self.ticket_list(p).await?).await?;
+            self.persons_files(a, t).await?;
+            let mut trouble = self.trouble(a, t, &earlier);
+            trouble.push_str(&Self::handed_back(&earlier, StepKind::Build));
+            if t.found_depth > 0 {
+                trouble.push_str("\nThis ticket came out of other work. Put in `discovered` only what loses the person's work, gives a wrong result, or breaks something the plan promises.\n");
+            }
+            for (asked, chosen) in self.store.decisions(t.id).await? {
+                trouble.push_str(&format!("\n## Decided by the person\n{asked}\nTheir answer: {chosen}\n"));
+            }
+            if let Some(files) =
+                earlier.iter().rev().find(|x| x.id < a.id && x.state == AttemptState::Finished && !x.returned).filter(|x| x.outcome == Some(Outcome::Conflict)).and_then(|x| x.detail.as_deref())
+            {
+                trouble.push_str(&format!("\n## Your work is done, but another ticket changed the same places first\nThe places: {files}. Run `git merge origin/main`, keep what both sides meant, check, and commit. Change nothing else.\n"));
+            }
+            if t.reverts.is_some() {
+                trouble.push_str("\nThis ticket takes back an earlier change that later work built on. Remove that change and keep the later work.\n");
+            }
+            if p.kind == ProductKind::Artifact {
+                trouble.push_str(brief::ARTIFACT);
+            }
+            let m = self.manifest(p, "main").await?;
+            let text = fill(
+                brief::BUILD,
+                &[
+                    ("check", &m.self_check),
+                    ("key", &t.key),
+                    ("slug", &p.slug),
+                    ("title", &t.title),
+                    ("body", &t.body),
+                    ("criteria", &brief::criteria(&t.criteria)),
+                    ("trouble", &trouble),
+                    ("rules", &BuildAnswer::rules()),
+                ],
+            );
+            self.put(a, "brief.md", &text).await?;
+        }
+        let said = self.ask_claude::<BuildAnswer>(a, adopted, &rel, false, 0).await?;
+        // Whatever was made is kept, also when the answer was wrong or time ran out.
+        let head = self.keep_work(&work, &repo, &branch, t).await?;
+        let r = match said {
+            Said::Answer(r) => r,
+            Said::Done(d) => return Ok(d),
+        };
+        for d in &r.discovered {
+            self.store.add_found(t, &d.title, &d.body).await?;
+        }
+        let end = End { output_commit: Some(head.clone()), detail: Some(r.summary.clone()), ..End::default() };
+        match (r.outcome, r.question) {
+            (BuildOutcome::Blocked, Some(q)) => {
+                self.store.ask(t.id, QuestionKind::Choice, &q, &r.plain_summary).await?;
+                Ok(Done { outcome: Outcome::Question, end })
+            }
+            (BuildOutcome::Failed, _) | (BuildOutcome::Blocked, None) => Ok(Done::work("build", r.summary)),
+            (BuildOutcome::Done, _) => {
+                self.store.plain_summary(t.id, &r.plain_summary).await?;
+                Ok(Done { outcome: Outcome::Ok, end })
+            }
+        }
+    }
+
+    async fn keep_work(&self, work: &Path, repo: &Path, branch: &str, t: &Ticket) -> Result<String> {
+        git::disarm(work).await?;
+        must(work, &["add", "-A"]).await?;
+        if !git::git(work, &["diff", "--cached", "--quiet"]).await?.ok {
+            must(work, &["commit", "-q", "-m", &format!("{}: {}", t.key, t.title)]).await?;
+        }
+        let head = must(work, &["rev-parse", "HEAD"]).await?;
+        must(repo, &["fetch", "-q", path(work)?, &format!("+HEAD:refs/heads/{branch}")]).await?;
+        self.store.branch(t.id, &head).await?;
+        Ok(head)
+    }
+
+    /// What went wrong before, for the builder.
+    fn trouble(&self, a: &Attempt, t: &Ticket, earlier: &[Attempt]) -> String {
+        let since: Vec<&Attempt> = earlier.iter().filter(|x| x.id > t.tried_since && x.id < a.id && x.outcome == Some(Outcome::Work) && !x.returned).collect();
+        let Some(last) = since.last() else { return String::new() };
+        if last.kind == StepKind::Review && ran_out_of_time(last.fingerprint.as_deref()) {
+            return format!(
+                "\n## The last try did not pass\nIt failed at: {}. No reviewer found a fault: reading it over ran out of time three times. The earlier work is still in /workspace. Look for what makes the product slow or hard to start and try, and fix that. If there is nothing of the kind, leave the work as it is.\n",
+                last.kind
+            );
+        }
+        let mut o = format!("\n## The last try did not pass\nIt failed at: {}. Fix this first; the earlier work is still in /workspace.\n", last.kind);
+        if let Some(f) = &last.findings {
+            for f in f.0.iter().filter(|f| f.blocking) {
+                o.push_str(&format!("- {}\n  Proof: {}\n", f.claim, tail(&f.proof, 1500)));
+            }
+        } else {
+            o.push_str(&format!("```\n{}\n```\n", tail(last.detail.as_deref().unwrap_or(""), 4000)));
+        }
+        if a.fresh {
+            o.push_str(&format!("This has failed {} times. Do not repeat the same idea: find the real cause and take a different approach.\n", since.len()));
+        }
+        o
+    }
+
+    /// Tree, checks and their fingerprint for a commit. The same content is never checked twice.
+    async fn check(&self, a: &Attempt, t: &Ticket, p: &Product) -> Result<Done> {
+        let repo = self.repo(&p.slug);
+        let mut head = t.branch_commit.clone().context("nothing was built")?;
+        // It waited for the product to be repaired, and still holds the broken version.
+        let earlier = self.store.attempts_of(t.id).await?;
+        if blame::was_excused(&earlier, a.id) {
+            let _turn = self.turn(p.id).await;
+            self.take_in(p).await?;
+            let main = must(&repo, &["rev-parse", "main"]).await?;
+            if !git::is_ancestor(&repo, &main, &head).await? {
+                match self.join_main(t, p, &head, &main).await? {
+                    Merged::Conflict(files) => return Ok(clash(files)),
+                    Merged::Commit(joined) => head = joined,
+                }
+            }
+        }
+        self.store.input_commit(a.id, &head).await?;
+        let main = must(&repo, &["rev-parse", "main"]).await?;
+        let repairs = t.labels.iter().any(|l| l == REPAIRS_MAIN);
+        let same = must(&repo, &["rev-parse", &format!("{head}^{{tree}}")]).await? == must(&repo, &["rev-parse", &format!("{main}^{{tree}}")]).await?;
+        // A repair that holds nothing of its own has nothing to say about a main that moved on.
+        if t.reverts.is_none() && (same || (repairs && git::is_ancestor(&repo, &head, &main).await?)) {
+            if repairs && let Some(d) = self.repaired_already(a, t, p, &main).await? {
+                return Ok(d);
+            }
+            return Ok(Done::work("check", "Nothing in the product was changed."));
+        }
+        let (mut d, failed) = self.check_commit(a, p, &head, &t.criteria).await?;
+        if d.outcome == Outcome::Ok {
+            d = self.prove(a, t, p, &head).await;
+        } else if let Some(failed) = failed.filter(|_| !repairs)
+            && let Some(excused) = self.blame_main(a, t, p, &head, &failed, d.end.detail.as_deref().unwrap_or("")).await?
+        {
+            d = excused;
+        }
+        d.end.output_commit = Some(head);
+        Ok(d)
+    }
+
+    /// Brings a ticket's branch up to the newest version, without a working copy of its own.
+    async fn join_main(&self, t: &Ticket, p: &Product, head: &str, main: &str) -> Result<Merged> {
+        let repo = self.repo(&p.slug);
+        let (_, work) = self.work(p, t);
+        let merged = git::merge(&repo, head, main, "Join in the newest version").await?;
+        if let Merged::Commit(joined) = &merged {
+            must(&repo, &["update-ref", &format!("refs/heads/t/{}", t.key), joined]).await?;
+            if work.exists() {
+                git::disarm(&work).await?;
+                must(&work, &["fetch", "-q", path(&repo)?, joined]).await?;
+                must(&work, &["reset", "-q", "--hard", joined]).await?;
+            }
+            self.store.branch(t.id, joined).await?;
+        }
+        Ok(merged)
+    }
+
+    async fn check_commit(&self, a: &Attempt, p: &Product, commit: &str, criteria: &[results::Criterion]) -> Result<(Done, Option<String>)> {
+        let repo = self.repo(&p.slug);
+        let tree = must(&repo, &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
+        let dir = self.tree_dir(&tree);
+        let text = must(&repo, &["show", &format!("{commit}:mandalia.json")]).await;
+        let m = match text.and_then(|t| manifest::read(&t)) {
+            Ok(m) => m,
+            Err(why) => return Ok((Done::work("check", format!("{why:#}")), None)),
+        };
+        let runs = |k: CriterionKind| criteria.iter().filter(move |c| c.kind == k).filter_map(|c| c.run.clone()).collect::<Vec<_>>();
+        let plan = json!({
+            "checks": m.checks.iter().map(|c| json!({ "name": c.name, "run": c.run })).collect::<Vec<_>>(),
+            "install": m.install,
+            "test": m.test,
+            "tests": runs(CriterionKind::Test),
+            "commands": runs(CriterionKind::Command),
+            "health": { "command": m.run.command, "path": m.run.health, "port": manifest::PORT },
+        })
+        .to_string();
+        let image = m.tools.image(&self.config.step_image);
+        let config: String = Sha256::digest(format!("{plan}{image}")).iter().map(|b| format!("{b:02x}")).collect();
+        if let Some((passed, detail)) = self.store.check_result(&tree, &config).await? {
+            if passed && dir.exists() {
+                return Ok((Done::ok(), None));
+            }
+            if !passed {
+                let (failed, detail) = blame::kept_apart(&detail);
+                return Ok((Done::work("check", detail), failed.map(str::to_owned)));
+            }
+        }
+        let _ = fs::remove_dir_all(&dir).await;
+        must(&self.config.data, &["clone", "-q", "--no-hardlinks", "--no-checkout", path(&repo)?, path(&dir)?]).await?;
+        must(&dir, &["checkout", "-q", "--detach", commit]).await?;
+        own(&dir).await?;
+        self.folders(a).await?;
+        self.put(a, "checks.json", &plan).await?;
+        let rel = format!("trees/{tree}");
+        // Packages are fetched first. Everything after that runs with no network at all.
+        for phase in ["install", "check"] {
+            let name = self.step_name(a.id);
+            self.docker.remove(&name).await;
+            let mut s = self.step_spec(a, &rel, false, vec!["node".into(), "/opt/mandalia/check.mjs".into(), phase.into()]);
+            s.image.clone_from(&image);
+            if phase == "install" {
+                self.join_relay(&mut s).await?;
+            }
+            self.docker.start(&s).await?;
+            let ran = self.follow(a, &name, |l| l.strip_prefix("::").map(str::to_owned)).await?;
+            let detail = fs::read_to_string(self.run_dir(a.id).join("out/failure.txt")).await.unwrap_or_default();
+            match ran {
+                Ran::Exit(0) => {}
+                // 3: the registry or the disk, not the work.
+                Ran::Exit(3) => return Ok((Done::trouble(detail), None)),
+                Ran::NoMemory => return Ok((Done::trouble("The checks ran out of memory."), None)),
+                Ran::TooLong(why) => return Ok((Done::work("check", format!("{why} {}", tail(&fs::read_to_string(self.log_path(a.id)).await.unwrap_or_default(), 2000))), None)),
+                Ran::Exit(1) if !detail.is_empty() => {
+                    let failed = self.failures(a).await.into_iter().next().map(|f| f.name);
+                    self.store.save_check(&tree, &config, false, &blame::kept(failed.as_deref(), &detail)).await?;
+                    return Ok((Done::work("check", detail), failed));
+                }
+                Ran::Exit(code) => return Ok((Done::trouble(format!("The checks stopped with code {code}.")), None)),
+            }
+        }
+        self.store.save_check(&tree, &config, true, "").await?;
+        Ok((Done::ok(), None))
+    }
+
+    async fn review(&self, a: &Attempt, adopted: bool, t: &Ticket, p: &Product) -> Result<Done> {
+        let repo = self.repo(&p.slug);
+        let head = t.branch_commit.clone().context("nothing was built")?;
+        let tree = must(&repo, &["rev-parse", &format!("{head}^{{tree}}")]).await?;
+        let past = self.store.attempts_of(t.id).await?;
+        // The work itself is as it was reviewed; only other finished work was joined in, and that passed the checks.
+        let written = past.iter().rev().find(|x| x.kind == StepKind::Build && x.model.is_some()).map_or(0, |x| x.id);
+        if past.iter().any(|x| x.kind == StepKind::Review && x.outcome == Some(Outcome::Ok) && x.id > written && x.id > t.tried_since) {
+            return Ok(Done::ok());
+        }
+        if past.iter().rev().find(|x| x.kind == StepKind::Build).is_some_and(|x| x.detail.as_deref() == Some(TAKEN_BACK)) {
+            // A plain undo was already seen by the checks, and nothing new was written.
+            return Ok(Done::ok());
+        }
+        if !(adopted && self.docker.exists(&self.step_name(a.id)).await?) {
+            self.folders(a).await?;
+            self.plan_files(a, p).await?;
+            let diff = must(&repo, &["diff", "--stat", "--patch", &format!("main...{head}"), "--", ".", ":!package-lock.json"]).await?;
+            self.put(a, "change.diff", &diff.chars().take(400_000).collect::<String>()).await?;
+            let earlier = self.store.attempts_of(t.id).await?;
+            let mut previous = String::new();
+            if let Some(f) = earlier.iter().rev().filter(|x| x.kind == StepKind::Review && x.id > t.tried_since).find_map(|x| x.findings.as_ref()).filter(|f| f.iter().any(|f| f.blocking)) {
+                previous.push_str("\n## Problems found last time\nCheck first that each of these is gone:\n");
+                for f in f.0.iter().filter(|f| f.blocking) {
+                    previous.push_str(&format!("- {}\n", f.claim));
+                }
+            }
+            previous.push_str(&before::for_reviewer(&earlier, written.max(t.tried_since)));
+            if earlier.iter().any(|x| x.kind == StepKind::Review && x.id > written.max(t.tried_since) && ran_out_of_time(x.fingerprint.as_deref())) {
+                previous.push_str("\n## The last review ran out of time\nIt was not finished. Check the criteria first and take no long side trips.\n");
+            }
+            previous.push_str(&Self::handed_back(&earlier, StepKind::Review));
+            if let Some(list) = self.found_before(t).await? {
+                self.put(a, "found-before.md", &list).await?;
+            }
+            let m = self.manifest(p, &head).await?;
+            let text = fill(
+                brief::REVIEW,
+                &[
+                    ("minutes", &StepKind::Review.limits().0.to_string()),
+                    ("run", &m.run.command),
+                    ("key", &t.key),
+                    ("title", &t.title),
+                    ("body", &t.body),
+                    ("criteria", &brief::criteria(&t.criteria)),
+                    ("previous", &previous),
+                    ("rules", &ReviewAnswer::rules()),
+                ],
+            );
+            self.put(a, "brief.md", &text).await?;
+        }
+        match self.ask_claude::<ReviewAnswer>(a, adopted, &format!("trees/{tree}"), true, 0).await? {
+            Said::Done(mut d) => {
+                if ran_out_of_time(d.end.fingerprint.as_deref()) {
+                    d.outcome = late_review(&self.store.past(t).await?);
+                    let then = if d.outcome == Outcome::Work {
+                        "but reading it over has now run out of time three times, so this counts as a try that did not pass."
+                    } else {
+                        "so it is being read over again."
+                    };
+                    d.end.detail = d.end.detail.map(|why| format!("{why} Nothing was found wrong with the work, {then}"));
+                }
+                Ok(d)
+            }
+            Said::Answer(r) => {
+                // Without proof it is only an opinion.
+                let mut findings: Vec<Finding> = r.findings.into_iter().map(|f| Finding { blocking: f.blocking && !f.proof.trim().is_empty(), ..f }).collect();
+                // What the reviewer was given is still there, also after a restart.
+                let listed = fs::read_to_string(self.run_dir(a.id).join("in/found-before.md")).await.unwrap_or_default();
+                repeats::only_listed(&mut findings, &listed);
+                let bad: Vec<&str> = findings.iter().filter(|f| f.blocking).map(|f| f.claim.as_str()).collect();
+                let mut d = if bad.is_empty() { Done::ok() } else { Done::work("review", bad.join("\n")) };
+                d.end.findings = Some(findings);
+                Ok(d)
+            }
+        }
+    }
+
+    async fn merge(&self, a: &Attempt, t: &Ticket, p: &Product) -> Result<Done> {
+        // Tickets of one product take turns here, however many are built side by side.
+        let _turn = self.turn(p.id).await;
+        let repo = self.repo(&p.slug);
+        self.take_in(p).await?;
+        let head = t.branch_commit.clone().context("nothing was built")?;
+        let main = must(&repo, &["rev-parse", "main"]).await?;
+        if !git::is_ancestor(&repo, &main, &head).await? {
+            // Another ticket, or the person, changed the product meanwhile. That is joined in, then checked again.
+            return match self.join_main(t, p, &head, &main).await? {
+                Merged::Conflict(files) => Ok(clash(files)),
+                Merged::Commit(joined) => {
+                    self.store.finish(a.id, Outcome::Stopped, &End { detail: Some("Joined in the newest version; checking again.".into()), ..End::default() }).await?;
+                    self.store.joined(p.id, t.id, &joined).await?;
+                    Ok(Done::ok())
+                }
+            };
+        }
+        let (d, _) = self.check_commit(a, p, &head, &t.criteria).await?;
+        if d.outcome != Outcome::Ok {
+            return Ok(d);
+        }
+        let Merged::Commit(merged) = git::merge(&repo, &main, &head, &format!("{}: {}", t.key, t.title)).await? else { anyhow::bail!("a merge that should be plain was not") };
+        // Fails when main moved in the last moment; the step is then tried again.
+        must(&repo, &["update-ref", "refs/heads/main", &merged, &main]).await?;
+        self.store.merged(t.id, p.id, &merged).await?;
+        let mut done = Done::ok();
+        done.end.output_commit = Some(merged);
+        Ok(done)
+    }
+
+    async fn diagnose(&self, a: &Attempt, adopted: bool, t: &Ticket, p: &Product) -> Result<Done> {
+        let (rel, _) = self.work(p, t);
+        if !(adopted && self.docker.exists(&self.step_name(a.id)).await?) {
+            self.folders(a).await?;
+            self.plan_files(a, p).await?;
+            let earlier = self.store.attempts_of(t.id).await?;
+            let mut history = String::new();
+            for x in earlier.iter().filter(|x| x.id < a.id && x.outcome == Some(Outcome::Work)) {
+                history.push_str(&format!("- {} by {}: {}\n", x.kind, x.model.map_or("the checks", Model::plain_name), tail(x.detail.as_deref().unwrap_or(""), 1500)));
+            }
+            history.push_str(&Self::handed_back(&earlier, StepKind::Diagnose));
+            let text = fill(
+                brief::DIAGNOSE,
+                &[("key", &t.key), ("title", &t.title), ("body", &t.body), ("criteria", &brief::criteria(&t.criteria)), ("history", &history), ("rules", &DiagnoseAnswer::rules())],
+            );
+            self.put(a, "brief.md", &text).await?;
+        }
+        let r = match self.ask_claude::<DiagnoseAnswer>(a, adopted, &rel, true, 0).await? {
+            Said::Done(d) => return Ok(d),
+            Said::Answer(r) => r,
+        };
+        let mut d = Done::ok();
+        match r {
+            DiagnoseAnswer::Rewrite { why, body, criteria } => {
+                self.store.comment(t.id, "claude", &why).await?;
+                self.store.finish(a.id, Outcome::Ok, &End { detail: Some(why), ..End::default() }).await?;
+                self.store.rewrite(t.id, &body, &criteria, domain::ladder::DIAGNOSE as i32 + 1).await?;
+            }
+            DiagnoseAnswer::Split { why, tickets } => {
+                self.store.finish(a.id, Outcome::Ok, &End { detail: Some(why.clone()), ..End::default() }).await?;
+                self.store.split(t.id, &tickets, &why).await?;
+            }
+            DiagnoseAnswer::Environment { why } => d = Done::trouble(why),
+            DiagnoseAnswer::Ask { why, question } => {
+                self.store.ask(t.id, QuestionKind::Choice, &question, &why).await?;
+                d.end.detail = Some(why);
+            }
+        }
+        Ok(d)
+    }
+
+    async fn no_model(&self, m: Model) -> Result<()> {
+        self.store.problem(&format!("model-{m}"), &format!("Your Claude plan does not include {}, so another model does its work.", m.plain_name()), "Nothing to do.").await
+    }
+
+    /// The model to use, given what the plan turned out not to include.
+    pub(crate) async fn usable(&self, m: Model) -> Result<Model> {
+        let missing = self.store.problems().await?;
+        let mut m = m;
+        while missing.iter().any(|p| p.fingerprint == format!("model-{m}")) {
+            match m.fallback() {
+                Some(next) => m = next,
+                None => break,
+            }
+        }
+        Ok(m)
+    }
+}
+
+/// Two sides changed the same lines.
+fn clash(files: String) -> Done {
+    Done { outcome: Outcome::Conflict, end: End { detail: Some(files), ..End::default() } }
+}
+
+pub(crate) fn path(p: &Path) -> Result<&str> {
+    p.to_str().context("odd path")
+}
+
+/// Hands a folder to the user that steps run as.
+pub(crate) async fn own(dir: &Path) -> Result<()> {
+    let o = crate::run::run("chown", &["-R", "-h", "1000:1000", path(dir)?], Duration::from_secs(120)).await?;
+    anyhow::ensure!(o.ok, "{}", o.stderr);
+    Ok(())
+}
+
+/// Until when new Claude steps wait, if they must.
+pub(crate) fn held(usage: &[store::Usage], s: &store::Settings, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let free = s.use_reserve_until.is_some_and(|t| t > now);
+    let line = if free { 1.0 } else { 1.0 - f64::from(s.reserve_percent) / 100.0 };
+    usage.iter().filter(|u| u.used >= line && u.used > 0.0).filter_map(|u| u.resets_at).filter(|t| *t > now).max()
+}
