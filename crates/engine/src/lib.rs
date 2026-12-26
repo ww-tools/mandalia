@@ -4,6 +4,7 @@ pub mod backup;
 mod before;
 mod blame;
 pub mod brief;
+mod checks;
 pub mod claude;
 pub mod docker;
 pub mod git;
