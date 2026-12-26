@@ -167,7 +167,15 @@ Note "docker $Name"
 Copy-Item (Join-Path $here 'compose.yaml') $compose -Force
 Copy-Item (Join-Path $here 'uninstall.ps1') $root -Force
 
-function Start-All { Try-Run { docker compose -f $compose --env-file $envFile up -d } | Out-Null }
+# Compose takes a variable of the environment before the one in .env, so it gets none of ours.
+function Start-All {
+  $kept = @{}
+  foreach ($n in 'NAME', 'PORT', 'PRODUCTS', 'DB_PASSWORD', 'ENGINE_IMAGE', 'STEP_IMAGE', 'DB_IMAGE', 'RELEASES', 'MANDALIA_FOLDER') {
+    if (Test-Path "Env:$n") { $kept[$n] = (Get-Item "Env:$n").Value; Remove-Item "Env:$n" }
+  }
+  try { Try-Run { docker compose -f $compose --env-file $envFile up -d } | Out-Null }
+  finally { foreach ($n in $kept.Keys) { Set-Item "Env:$n" $kept[$n] } }
+}
 function Answers {
   for ($i = 0; $i -lt 60; $i++) {
     try { Invoke-RestMethod "http://localhost:$Port/health" -TimeoutSec 3 | Out-Null; return $true } catch { Start-Sleep 1 }

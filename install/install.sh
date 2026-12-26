@@ -123,7 +123,8 @@ RELEASES=$releases
 EOF
 )
 cp "$here/compose.yaml" "$here/uninstall.sh" "$root/"
-start() { docker compose -f "$root/compose.yaml" --env-file "$envfile" up -d >/dev/null 2>&1 || true; }
+# Compose takes a variable of the shell before the one in .env, so it gets none of ours. WSL always sets NAME.
+start() { (unset NAME PORT PRODUCTS DB_PASSWORD ENGINE_IMAGE STEP_IMAGE DB_IMAGE RELEASES MANDALIA_FOLDER; docker compose -f "$root/compose.yaml" --env-file "$envfile" up -d >/dev/null 2>&1) || true; }
 answers() {
   i=0
   until docker exec "$name-engine" mandalia status >/dev/null 2>&1; do i=$((i + 1)); [ $i -lt 60 ] || return 1; sleep 1; done

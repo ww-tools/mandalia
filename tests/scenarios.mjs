@@ -4,7 +4,7 @@ const base = `http://127.0.0.1:${port}/api/v1`;
 const { execSync } = await import("node:child_process");
 const http = await import("node:http");
 const name = process.env.NAME;
-const sh = (c) => execSync(c, { encoding: "utf8" }).trim();
+const sh = (c, env) => execSync(c, { encoding: "utf8", env }).trim();
 
 async function call(method, path, body) {
   const r = await fetch(base + path, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body && JSON.stringify(body) });
@@ -497,7 +497,12 @@ const all = {
       fs.writeFileSync(install("compose.yaml"), yaml);
       const env = [`NAME=${u}`, `PORT=${at}`, `PRODUCTS=${dir}/products`, "DB_PASSWORD=test", `ENGINE_IMAGE=${first}`, "STEP_IMAGE=mandalia/step", "DB_IMAGE=postgres:18.7-trixie", `RELEASES=http://${u}-releases:8000/`];
       fs.writeFileSync(install(".env"), `${env.join("\n")}\n`);
-      sh(`${compose} up -d`);
+      // Compose takes a variable of the environment before the one in .env, and tests/run.sh sets NAME.
+      const env_of_compose = { ...process.env };
+      // Windows does not tell capitals apart in these names.
+      const ours = /^(NAME|PORT|PRODUCTS|DB_PASSWORD|ENGINE_IMAGE|STEP_IMAGE|DB_IMAGE|RELEASES|MANDALIA_FOLDER)$/i;
+      for (const key of Object.keys(env_of_compose)) if (ours.test(key)) delete env_of_compose[key];
+      sh(`${compose} up -d`, env_of_compose);
       fs.writeFileSync(`${dir}/releases/server.js`, 'require("http").createServer((q, a) => require("fs").readFile("/r" + q.url, (e, b) => { a.statusCode = e ? 404 : 200; a.end(b); })).listen(8000);');
       sh(`docker run -d --name ${u}-releases --label mandalia.name=${u} --network ${u}-core -v "${dir}/releases:/r:ro" mandalia/step node /r/server.js`);
 
