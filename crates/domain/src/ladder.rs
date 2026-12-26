@@ -21,8 +21,8 @@ pub enum Next {
     Merge,
     Release,
     Diagnose,
-    /// Every approach was tried. Ask: keep trying, simplify or drop.
-    AskPerson,
+    /// Every approach was tried. Make it simpler, or set it aside when that was done already.
+    GiveUp,
     Finished,
 }
 
@@ -80,7 +80,7 @@ pub fn next(past: &[Past], start: usize) -> Next {
         };
     }
     if at >= RUNGS {
-        Next::AskPerson
+        Next::GiveUp
     } else if diagnose {
         Next::Diagnose
     } else {
@@ -170,14 +170,14 @@ mod tests {
 
     /// Once ran for ever: each rewrite cleared the history, so each failure asked for another one.
     #[test]
-    fn a_rewritten_ticket_that_still_fails_reaches_the_person() {
+    fn a_rewritten_ticket_that_still_fails_is_given_up() {
         for start in [0, DIAGNOSE] {
             let (mut past, mut start, mut tries) = (vec![], start, 0);
             loop {
                 tries += 1;
                 assert!(tries < 12, "goes round for ever");
                 match next(&past, start) {
-                    Next::AskPerson => break,
+                    Next::GiveUp => break,
                     Next::Diagnose => (past, start) = (vec![], DIAGNOSE + 1),
                     Next::Build { .. } => past.push(p(StepKind::Build, Outcome::Work, "x")),
                     Next::Check | Next::Review | Next::Merge | Next::Release | Next::Finished => panic!("nothing passed yet"),
@@ -188,18 +188,18 @@ mod tests {
 
     proptest! {
         #[test]
-        fn failing_forever_always_reaches_the_person(names in prop::collection::vec("[a-c]", 1..30)) {
+        fn failing_forever_always_ends(names in prop::collection::vec("[a-c]", 1..30)) {
             let mut past: Vec<Past> = vec![];
-            let mut asked = false;
+            let mut ended = false;
             for n in names.iter().cycle().take(40) {
                 match next(&past, 0) {
-                    Next::AskPerson => { asked = true; break; }
+                    Next::GiveUp => { ended = true; break; }
                     Next::Diagnose => past.push(p(StepKind::Diagnose, Outcome::Ok, "")),
                     Next::Build { .. } => past.push(p(StepKind::Build, Outcome::Work, n)),
                     Next::Check | Next::Review | Next::Merge | Next::Release | Next::Finished => prop_assert!(false),
                 }
             }
-            prop_assert!(asked);
+            prop_assert!(ended);
         }
     }
 }

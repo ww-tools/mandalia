@@ -10,6 +10,7 @@ use domain::*;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use store::tickets::GiveUp;
 use store::work::Start;
 use store::{Question, Settings};
 
@@ -86,6 +87,12 @@ impl Engine {
     async fn advance(self: &Arc<Self>, b: &mut Beat) -> Result<()> {
         for q in self.store.overdue_questions().await? {
             self.answer(&q, q.ask.recommended as i32, "mandalia").await?;
+        }
+        // Older versions asked the person what to do with such a ticket. Nobody has to answer that now.
+        for q in self.store.questions().await? {
+            if let (QuestionKind::Stuck, Some(t)) = (q.kind, q.ticket_id) {
+                self.give_up(t).await?;
+            }
         }
         let s = self.store.settings().await?;
         if s.paused {
@@ -178,8 +185,8 @@ impl Engine {
                 self.nudge();
                 return Ok(false);
             }
-            Next::AskPerson => {
-                self.ask_stuck(id).await?;
+            Next::GiveUp => {
+                self.give_up(id).await?;
                 return Ok(false);
             }
         };
@@ -201,21 +208,28 @@ impl Engine {
 
     // ---- questions -------------------------------------------------------------------------
 
-    async fn ask_stuck(&self, id: i64) -> Result<()> {
+    /// Every try failed. The ticket is made simpler once, and set aside when that fails too.
+    async fn give_up(&self, id: i64) -> Result<()> {
         let t = self.store.ticket(id).await?;
-        let last = self.store.attempts_of(id).await?.into_iter().rev().find(|a| a.outcome == Some(Outcome::Work)).and_then(|a| a.detail).unwrap_or_default();
-        let ask = Ask {
-            text: format!("Several different ways to build \"{}\" have not worked. What should happen?", t.title),
-            options: vec![
-                choice("Keep trying", "Claude starts again with everything it has learned. This uses more of your Claude plan."),
-                choice("Make it simpler", "Claude rewrites this ticket as a smaller version that is easier to get right."),
-                choice("Drop it", "This part is left out. The rest goes on."),
-            ],
-            recommended: 1,
-            drops: None,
+        let last = self.store.attempts_of(id).await?.into_iter().rev().find(|a| a.outcome == Some(Outcome::Work)).and_then(|a| a.detail);
+        let last = last.map(|l| format!("\n\nThe last problem was:\n{}", crate::run::tail(&l, 400))).unwrap_or_default();
+        let waited_for = if t.labels.iter().any(|l| l == ladder::REPAIRS_MAIN) { " Other work waits for this repair and goes on once it is done." } else { "" };
+        let give = GiveUp {
+            body: format!(
+                "{}\n\nThis is now a simpler version: several full tries failed. Build the smallest version that is still useful, and leave the hard part out. Say in `plain_summary` what was left out.",
+                t.body
+            ),
+            criteria: vec![results::Criterion { kind: CriterionKind::Screen, text: format!("A simpler version of \"{}\" works and is useful.", t.title), run: None }],
+            simpler: format!("Several different ways to build this did not work, so mandalia is now trying a simpler version of it. You do not need to do anything.{last}"),
+            aside: format!(
+                "\"{}\" does not work yet, so it is set aside.\n\nWhat was tried: several ways of building it, and a simpler version. None of them passed.{last}\n\nMove it to To do to try again.{waited_for}",
+                t.title
+            ),
         };
-        self.store.ask(id, QuestionKind::Stuck, &ask, &format!("The last try ended with: {}", crate::run::tail(&last, 400))).await?;
+        self.store.give_up(id, &give).await?;
         self.tell("state", Some(t.product_id), Some(id));
+        self.tell("tickets", Some(t.product_id), Some(id));
+        self.nudge();
         Ok(())
     }
 
@@ -260,17 +274,8 @@ impl Engine {
         match (q.kind, q.ticket_id, option) {
             (QuestionKind::Choice, Some(t), n) if q.ask.drops == Some(n as usize) => self.store.set_status(t, Status::Done, Some(Resolution::Dropped), actor).await?,
             (QuestionKind::Choice, Some(t), _) => self.store.resume(t, 0, false).await?,
-            (QuestionKind::Stuck, Some(t), 0) => self.store.resume(t, 3, true).await?,
-            (QuestionKind::Stuck, Some(t), 1) => {
-                let k = self.store.ticket(t).await?;
-                let body = format!(
-                    "{}\n\nThe person chose a simpler version: several full tries failed. Build the smallest version that is still useful, and leave the hard part out. Say in `plain_summary` what was left out.",
-                    k.body
-                );
-                let criteria = vec![results::Criterion { kind: CriterionKind::Screen, text: format!("A simpler version of \"{}\" works and is useful.", k.title), run: None }];
-                self.store.resume(t, 2, true).await?;
-                self.store.rewrite(t, &body, &criteria, 2).await?;
-            }
+            // Answered in the moment before it was settled. Its third answer drops the ticket, below.
+            (QuestionKind::Stuck, Some(t), 0 | 1) => self.give_up(t).await?,
             (QuestionKind::Dependency, Some(t), 0) => {
                 for l in self.store.links(t).await?.into_iter().filter(|l| l.kind == LinkKind::DependsOn && l.outgoing) {
                     let d = self.store.ticket_by_key(&l.key).await?;
