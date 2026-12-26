@@ -78,6 +78,8 @@ if (kind === "build") {
     const [load, look] = tried ? [`import { word } from "./${key}";\n`, `expect(word).toContain("${key}")`] : ["", "expect(1).toBe(1)"];
     writeFileSync(`/workspace/src/words/${key}.test.ts`, `import { expect, test } from "vitest";\n${load}\ntest("the new words are there", () => ${look});\n`);
   }
+  // An artifact is opened in a browser before it is published, and an empty page is refused.
+  if (has("ARTIFACT")) writeFileSync("/workspace/src/App.tsx", "export function App() {\n  return <main>Words to see</main>;\n}\n");
   execSync("git add -A && git -c user.name=t -c user.email=t@t commit -qm work", { cwd: "/workspace" });
   give({ outcome: "done", summary: "s", plain_summary: `New words from ${key}.`, question: null, discovered });
   end();

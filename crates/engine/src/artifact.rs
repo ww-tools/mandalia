@@ -1,4 +1,5 @@
-//! Publishing a product as a Claude artifact. The finished pages become one page, and Claude Code
+//! Publishing a product as a Claude artifact. The finished pages become one page, a browser opens
+//! it to see that it works as one, and Claude Code
 //! runs once with nothing but the right to publish that page. The address is read from what its tool
 //! answered, never from what Claude says.
 use crate::claude::{Ending, Reader};
@@ -23,15 +24,17 @@ impl Engine {
         let tree = git::must(&self.repo(&p.slug), &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
         let pages = self.manifest(p, commit).await?.run.pages;
         ensure!(self.tree_dir(&tree).join(&pages).is_dir(), "The finished pages are missing.");
-        let page = self.one_page(p, &format!("{}:trees/{tree}/{pages}", self.volume("data"))).await?;
+        let finished = format!("{}:trees/{tree}/{pages}", self.volume("data"));
+        let page = self.one_page(p, &finished).await?;
         let folder = self.config.data.join("publish").join(&p.slug);
         tokio::fs::create_dir_all(&folder).await?;
         tokio::fs::write(folder.join("page.html"), page).await?;
+        let site = format!("{}:publish/{}", self.volume("data"), p.slug);
+        self.open_page(&finished, &site).await?;
         if !self.config.scripted {
             self.fetch_claude().await?;
         }
         self.say(p, "publishing", None, None);
-        let site = format!("{}:publish/{}", self.volume("data"), p.slug);
         let mut model = Model::Haiku;
         loop {
             let said = self.run_publisher(p, &site, model).await?;
@@ -64,6 +67,21 @@ impl Engine {
         ensure!(o.code != Some(2), "{}", tail(o.stderr.trim(), 500));
         ensure!(o.ok, "The finished pages could not be made into one page.");
         Ok(o.stdout)
+    }
+
+    /// Runs `open-page.mjs`: the one page is opened in the browser of the step image, without a
+    /// network, to see whether it asks for anything an artifact cannot give it.
+    async fn open_page(&self, finished: &str, site: &str) -> Result<()> {
+        let name = format!("{}-open-page", self.config.name);
+        let mut a = locked_down(&self.config, &name, "none");
+        a.extend(["-e".into(), "HOME=/tmp".into(), "-w".into(), "/tmp".into()]);
+        a.extend(mount(finished, "/pages", true));
+        a.extend(mount(site, "/site", true));
+        a.extend([self.config.step_image.clone(), "node".into(), "/opt/mandalia/open-page.mjs".into(), "/pages".into(), PAGE.into()]);
+        let o = self.run_once(&name, &a, Duration::from_secs(90)).await.map_err(|_| anyhow::anyhow!("The page could not be tried in a browser. Press Publish to try again."))?;
+        ensure!(o.code != Some(2), "{}", tail(o.stderr.trim(), 500));
+        ensure!(o.ok, "The page could not be tried in a browser. Press Publish to try again.");
+        Ok(())
     }
 
     async fn run_publisher(&self, p: &Product, site: &str, model: Model) -> Result<String> {

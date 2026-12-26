@@ -53,67 +53,52 @@ test("the_finished_pages_become_one_page", () => {
     return run.stderr;
   };
   expect(refused({ "assets/app.css": "body{background:url(/assets/gone.png)}" })).toContain("missing: /assets/gone.png");
-  expect(refused({ "assets/app.js": 'import("./more.js")', "assets/more.js": "1" })).toContain("split into several files");
-  expect(refused({ "assets/app.js": 'new Worker("/assets/work.js")', "assets/work.js": "1" })).toContain("split into several files");
-  expect(refused({ "assets/app.js": 'fetch("/api/items")' })).toContain("server of its own");
   expect(refused({ "index.html": html.replace("/dot.svg", "https://example.com/a.png") })).toContain("from elsewhere");
+  expect(refused({ "index.html": html.replace("</body>", '<svg><use href="/dot.svg#a"/></svg></body>') })).toContain("drawing out of another");
 
-  // The same, in the other ways a real build writes a name.
-  const bare = execFileSync(
-    process.execPath,
-    [tool, pages({ ...good, "assets/app.js": "const a=new URL(`pic.png`,import.meta.url),b={src:`dot.svg`},c={download:`list.csv`};" }), "x"],
-    { encoding: "utf8" },
-  );
-  expect(bare).toContain("new URL(`data:image/png;base64,");
-  expect(bare).toContain("src:`data:image/svg+xml;base64,");
-  expect(bare).toContain("download:`list.csv`");
-  const says = (code: string, why: string, more: Record<string, string> = {}) => expect(refused({ "assets/app.js": code, ...more })).toContain(why);
-  says("x={src:`/gone.png`}", "missing: /gone.png");
-  says("x={src:`gone.png`}", "missing: gone.png");
-  says("x={srcSet:`/dot.svg 1x, /gone.png 2x`}", "missing: /gone.png");
-  says("new URL(`gone.png`,import.meta.url)", "missing: gone.png");
-  says("fetch(`data.json`)", "reads the file data.json", { "data.json": "{}" });
-  says("fetch(`other`)", "reads from a server");
-  says("fetch(`${location.origin}/api/items`)", "server of its own");
-  says("const base=`/api`;", "server of its own");
-  says("x=`/img/${n}.png`", "file names together", { "img/1.png": "png" });
-  says('x="/img/"+n+".png"', "file names together", { "img/1.png": "png" });
+  // The only thing refused in a script: one that is not in one file, or cannot be read.
+  const says = (code: string, why: string, more: Record<string, string> = {}) => expect(refused({ "assets/app.js": code, ...more }), code).toContain(why);
+  for (const code of ['import("./more.js")', "import(`./more.js`)", 'import{a}from"./more.js";a()', 'export*from"./more.js"', 'export{a}from"./more.js"'])
+    says(code, "split into several files", { "assets/more.js": "export const a=()=>1" });
+  says("const = ;", "could not be read");
 
-  // What a name is depends on where it stands: a key to look something up with is not a file.
   const fits = (code: string, more: Record<string, string> = {}) =>
     execFileSync(process.execPath, [tool, pages({ ...good, "assets/app.js": code, ...more }), "x"], { encoding: "utf8" });
   const png = `data:image/png;base64,${btoa("png")}`;
-  const glob = 'const all=Object.assign({"./pics/1.png":`/assets/pic.png`});';
-  expect(fits(`${glob}x={src:all["./pics/1.png"]}`)).toContain(`{"./pics/1.png":\`${png}\`}`);
-  expect(fits(`${glob}x={src:all[\`./pics/\${n}.png\`]}`)).toContain(png);
-  expect(
-    fits(`${glob}const key="./pics/2.png";x=all[key]??Object.keys(all).find((k)=>k.endsWith("/2.png"))`.replace("./pics/2.png", "./pics/1.png")),
-  ).toContain(png);
-  fits('jsx("p",{children:["/gone.png"," is gone"]})');
+  const svg = `data:image/svg+xml;base64,${btoa("<svg/>")}`;
+  // A name is put in however a real build writes it: from the root, from the script's folder, bare.
+  const bare = fits("const a=new URL(`pic.png`,import.meta.url),b={src:`dot.svg`},c={poster:'./pic.png#t=1'};");
+  expect(bare).toContain(`new URL(\`${png}\`,import.meta.url)`);
+  expect(bare).toContain(`src:\`${svg}\``);
+  expect(bare).toContain(`poster:'${png}#t=1'`);
+  // Also inside a longer text: CSS, a list of pictures, HTML, and between parts put together later.
+  const long = fits(
+    'x={backgroundImage:"url(/assets/pic.png)"};y={srcSet:"/dot.svg 1x, /assets/pic.png 2x"};z=\'<img src="/dot.svg" alt="/dot.svg">\';w=`${n}px url("/assets/pic.png")`;',
+  );
+  expect(long).toContain(`"url(${png})"`);
+  expect(long).toContain(`"${svg} 1x, ${png} 2x"`);
+  expect(long).toContain(`'<img src="${svg}" alt="/dot.svg">'`);
+  expect(long).toContain(`\`\${n}px url("${png}")\``);
 
-  // Nothing a picture loads may come from elsewhere, wherever its address is written.
-  const far = "https://example.com/a";
+  // Left alone: a key of an object, a text equal to such a key, and the name of a property.
+  const glob = 'const all=Object.assign({"./pics/1.png":`/assets/pic.png`,"/dot.svg":1});';
+  expect(fits(`${glob}x={src:all["./pics/1.png"]};y=all["/dot.svg"];z="/dot.svg";`)).toContain(
+    `{"./pics/1.png":\`${png}\`,"/dot.svg":1});x={src:all["./pics/1.png"]};y=all["/dot.svg"];z="/dot.svg";`,
+  );
+  const names = 'class A{"/dot.svg"(){}}new A()["/dot.svg"]();const a={}["/assets/pic.png"];';
+  expect(fits(names)).toContain(`${names}</script>`);
+  // So is every name that is no picture, font, sound or film of the finished pages, and every
+  // address: whether the page can do without them is seen when it is opened (open-page.mjs).
   for (const code of [
-    `jsx("img",{src:"${far}.png"})`,
-    `jsx("img",{src:\`${far}/\${n}\`})`,
-    `jsx("img",{srcSet:"/dot.svg 1x, ${far}.png 2x"})`,
-    `jsx("video",{poster:"${far}.png"})`,
-    `x={backgroundImage:"url(${far}.png)"}`,
-    `picture.src="${far}"`,
-    `const pic="${far}";jsx("img",{src:pic})`,
-    `const list=[{photo:"${far}"}];list.map((e)=>jsx("img",{src:e.photo}))`,
-    `const list=["${far}"];list.map((e)=>jsx("img",{src:e}))`,
-    `const Card=({photo:e})=>jsx("img",{src:e});jsx(Card,{photo:"${far}"})`,
-    `const [e,t]=useState("${far}");jsx("img",{src:e})`,
-    `x={__html:'<img src="${far}">'}`,
+    "x={src:`/gone.png`}",
+    'fetch("data.json")',
+    "fetch(`${location.origin}/api/items`)",
+    'x="/img/"+n+".png"',
+    'new Worker("/assets/more.js")',
+    'new WebSocket("wss://example.com")',
+    'jsx("img",{src:"https://example.com/a.png"})',
+    'jsx("a",{href:"/more.html",children:"/gone.png"})',
   ])
-    expect(refused({ "assets/app.js": code }), code).toContain(`from elsewhere (${far}`);
-  // A link may lead anywhere, also from the same list as a picture.
-  fits(`jsx("a",{href:"${far}.png",children:"${far}.png"})`);
-  fits(`[{url:"${far}",pic:"/dot.svg"}].map((e)=>jsx("a",{href:e.url,children:jsx("img",{src:e.pic})}))`);
-  // A first value that can change is not the only one.
-  says("const [n,set]=useState(`1`);jsx(`img`,{src:`/img/${n}.png`})", "file names together", { "img/1.png": "png" });
-  says('jsx("use",{href:"/dot.svg#a"})', "drawing out of another");
-  says('jsx("a",{href:"/more.html"})', "more than one page", { "more.html": "<p>" });
+    expect(fits(code, { "data.json": "{}", "img/1.png": "png", "assets/more.js": "1", "more.html": "<p>" }), code).toContain(`${code}</script>`);
   // Many small runs of the tool, next to a Rust build in ./check.
 }, 60_000);

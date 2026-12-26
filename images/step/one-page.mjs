@@ -1,15 +1,19 @@
 // Makes the finished pages of a product into one page that needs no other file, for a Claude
 // artifact. Prints the page. What does not fit is said in plain words and nothing is printed.
+// What HTML and CSS load is certain, and is refused here when it does not fit. What the script loads
+// is not: names of files are put in where they stand, and open-page.mjs opens the page to see the rest.
 //   node one-page.mjs <folder with the pages> <title>
 import { readdirSync, readFileSync } from "node:fs";
 import { join, posix, relative, sep } from "node:path";
-import { drawing, makeWhole } from "./page-script.mjs";
+import { makeWhole } from "./page-script.mjs";
 
 const LIMIT = 16 * 1024 * 1024;
 const TYPES = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml", ico: "image/x-icon",
   woff: "font/woff", woff2: "font/woff2", ttf: "font/ttf", otf: "font/otf", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", mp4: "video/mp4", webm: "video/webm",
 };
+
+const DRAWING = "The page takes a drawing out of another picture file (use href), which a browser does not do inside one page. Put the drawing into the page itself.";
 
 class Unfit extends Error {}
 const unfit = (why) => {
@@ -70,9 +74,7 @@ function lookup(ref, from) {
 }
 
 function script(code, from) {
-  // Also behind an address put together while running: ${location.origin}/api/items.
-  if (/["'`}](\.{0,2}\/)?api\/|["'`}]\.{0,2}\/api(?=["'`?])/.test(code)) unfit("The page needs a server of its own (it asks for /api/), and an artifact has none.");
-  const out = makeWhole(code, from, { files, types: TYPES, lookup, dataUrl, unfit, elsewhere, inside });
+  const out = makeWhole(code, from, { types: TYPES, lookup, dataUrl, unfit, elsewhere, inside });
   return out.replace(/<\/script/gi, "<\\/script").replace(/<!--/g, "\\x3C!--");
 }
 
@@ -112,7 +114,7 @@ function page() {
         // Hints and the like: there is nothing left to fetch ahead.
         return /preload|prefetch|preconnect|manifest/.test(rel) ? "" : all;
       }
-      if (element === "use" && !inside(a.get("href") ?? a.get("xlink:href") ?? "")) drawing(unfit);
+      if (element === "use" && !inside(a.get("href") ?? a.get("xlink:href") ?? "")) unfit(DRAWING);
       let changed = false;
       for (const k of ["src", "poster", "srcset", "style", ...(element === "image" || element === "use" ? ["href", "xlink:href"] : [])]) {
         const v = a.get(k);
