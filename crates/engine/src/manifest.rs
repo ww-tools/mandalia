@@ -7,10 +7,41 @@ use std::path::Path;
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub schema: u32,
+    /// What its steps need beyond Node and a browser.
+    #[serde(default)]
+    pub tools: Tools,
+    /// Fetches its packages, with only the npm registry in reach.
+    #[serde(default = "npm_ci")]
+    pub install: String,
+    /// Run with the name of a test; passes when that test exists and passes. Vitest and Playwright when left out.
+    #[serde(default)]
+    pub test: Option<String>,
+    /// What a developer runs before handing in.
+    #[serde(default = "npm_check")]
+    pub self_check: String,
     pub checks: Vec<Check>,
     pub run: Run,
     #[serde(default)]
     pub schedules: Vec<Timer>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tools {
+    #[default]
+    Web,
+    Rust,
+}
+
+impl Tools {
+    /// The image for these tools, beside the ordinary one: mandalia/step:1 and mandalia/step-rust:1.
+    pub fn image(self, step: &str) -> String {
+        match (self, step.split_once(':')) {
+            (Tools::Web, _) => step.to_owned(),
+            (Tools::Rust, Some((name, version))) => format!("{name}-rust:{version}"),
+            (Tools::Rust, None) => format!("{step}-rust"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -39,6 +70,14 @@ pub struct Timer {
     pub command: String,
 }
 
+fn npm_ci() -> String {
+    "npm ci --no-audit --no-fund".into()
+}
+
+fn npm_check() -> String {
+    "npm run check".into()
+}
+
 fn utc() -> String {
     "UTC".into()
 }
@@ -61,4 +100,15 @@ pub fn read(text: &str) -> Result<Manifest> {
 
 pub async fn load(dir: &Path) -> Result<Manifest> {
     read(&tokio::fs::read_to_string(dir.join("mandalia.json")).await.context("mandalia.json is missing")?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mandalia_and_the_template_describe_themselves_correctly() {
+        assert_eq!(read(include_str!("../../../template/mandalia.json")).unwrap().tools, Tools::Web);
+        assert_eq!(read(include_str!("../../../mandalia.json")).unwrap().tools.image("mandalia/step:1"), "mandalia/step-rust:1");
+    }
 }

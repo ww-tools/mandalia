@@ -6,6 +6,8 @@ v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 out=dist/mandalia-$v; rm -rf "$out"; mkdir -p "$out"
 docker build -q -t mandalia-toolchain -f images/toolchain.Dockerfile images >/dev/null
 docker build -q -t "mandalia/step:$v" -f images/step/Dockerfile . >/dev/null
+# For work on mandalia itself, on this computer only. It is not part of the release.
+docker build -q -t "mandalia/step-rust:$v" --build-arg "STEP=mandalia/step:$v" -f images/step-rust.Dockerfile . >/dev/null
 docker build -q -t "mandalia/engine:$v" -f images/engine.Dockerfile . >/dev/null
 db=postgres:18.7-trixie
 docker save "mandalia/engine:$v" | gzip -1 > "$out/engine.tar.gz" &

@@ -163,6 +163,15 @@ impl Engine {
         }
     }
 
+    /// The image with what a product needs to be worked on.
+    async fn tools_of(&self, product: i64) -> Result<String> {
+        let p = self.store.product_by_id(product).await?;
+        if p.main_commit.is_none() {
+            return Ok(self.config.step_image.clone());
+        }
+        Ok(self.manifest(&p, "main").await?.tools.image(&self.config.step_image))
+    }
+
     /// Puts a step on a network of its own with only the relay on it.
     pub(crate) async fn join_relay(&self, s: &mut Spec) -> Result<()> {
         let relay = format!("{}-relay", self.config.name);
@@ -245,6 +254,7 @@ impl Engine {
             self.docker.remove(&name).await;
             let command = if self.config.scripted { vec!["node".into(), "/opt/mandalia/scripted.mjs".into(), a.kind.to_string()] } else { claude::command(model, claude::effort(a.kind)) };
             let mut s = self.step_spec(a, work, read_only, command);
+            s.image = self.tools_of(a.product_id).await?;
             s.env.extend(claude::env());
             s.mounts.push((self.volume("programs"), "/opt/claude".into(), true));
             s.mounts.push((self.volume("claude"), "/claude".into(), false));
@@ -440,9 +450,19 @@ impl Engine {
             if t.reverts.is_some() {
                 trouble.push_str("\nThis ticket takes back an earlier change that later work built on. Remove that change and keep the later work.\n");
             }
+            let m = self.manifest(p, "main").await?;
             let text = fill(
                 brief::BUILD,
-                &[("key", &t.key), ("slug", &p.slug), ("title", &t.title), ("body", &t.body), ("criteria", &brief::criteria(&t.criteria)), ("trouble", &trouble), ("rules", &BuildAnswer::rules())],
+                &[
+                    ("check", &m.self_check),
+                    ("key", &t.key),
+                    ("slug", &p.slug),
+                    ("title", &t.title),
+                    ("body", &t.body),
+                    ("criteria", &brief::criteria(&t.criteria)),
+                    ("trouble", &trouble),
+                    ("rules", &BuildAnswer::rules()),
+                ],
             );
             self.put(a, "brief.md", &text).await?;
         }
@@ -526,12 +546,15 @@ impl Engine {
         let runs = |k: CriterionKind| criteria.iter().filter(move |c| c.kind == k).filter_map(|c| c.run.clone()).collect::<Vec<_>>();
         let plan = json!({
             "checks": m.checks.iter().map(|c| json!({ "name": c.name, "run": c.run })).collect::<Vec<_>>(),
+            "install": m.install,
+            "test": m.test,
             "tests": runs(CriterionKind::Test),
             "commands": runs(CriterionKind::Command),
             "health": { "command": m.run.command, "path": m.run.health, "port": manifest::PORT },
         })
         .to_string();
-        let config: String = Sha256::digest(format!("{plan}{}", self.config.step_image)).iter().map(|b| format!("{b:02x}")).collect();
+        let image = m.tools.image(&self.config.step_image);
+        let config: String = Sha256::digest(format!("{plan}{image}")).iter().map(|b| format!("{b:02x}")).collect();
         if let Some((passed, detail)) = self.store.check_result(&tree, &config).await? {
             if passed && dir.exists() {
                 return Ok(Done::ok());
@@ -552,6 +575,7 @@ impl Engine {
             let name = self.step_name(a.id);
             self.docker.remove(&name).await;
             let mut s = self.step_spec(a, &rel, false, vec!["node".into(), "/opt/mandalia/check.mjs".into(), phase.into()]);
+            s.image.clone_from(&image);
             if phase == "install" {
                 self.join_relay(&mut s).await?;
             }
@@ -603,9 +627,18 @@ impl Engine {
                 }
             }
             previous.push_str(&Self::handed_back(&earlier, StepKind::Review));
+            let m = self.manifest(p, &head).await?;
             let text = fill(
                 brief::REVIEW,
-                &[("key", &t.key), ("title", &t.title), ("body", &t.body), ("criteria", &brief::criteria(&t.criteria)), ("previous", &previous), ("rules", &ReviewAnswer::rules())],
+                &[
+                    ("run", &m.run.command),
+                    ("key", &t.key),
+                    ("title", &t.title),
+                    ("body", &t.body),
+                    ("criteria", &brief::criteria(&t.criteria)),
+                    ("previous", &previous),
+                    ("rules", &ReviewAnswer::rules()),
+                ],
             );
             self.put(a, "brief.md", &text).await?;
         }

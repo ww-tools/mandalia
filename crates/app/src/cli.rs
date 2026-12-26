@@ -12,6 +12,7 @@ const HELP: &str = "mandalia turns ideas into working products.
   mandalia product list
   mandalia product new \"<idea>\"
   mandalia product change <KEY> \"<what should be different>\"
+  mandalia product adopt <folder> --key KEY --name \"<name>\"   takes in a project from the products folder
   mandalia product start|stop <KEY>
   mandalia ticket list [--product KEY] [--status todo,in_progress] [--search words]
   mandalia ticket show <KEY-n>
@@ -109,6 +110,10 @@ pub async fn run(args: &[String]) -> Result<u8> {
         ["status" | "questions" | "doctor"] | ["product", "list"] => ("GET", "/state".into(), None),
         ["product", "new", idea] => ("POST", "/products".into(), Some(json!({ "idea": idea }))),
         ["product", "change", key, what] => ("POST", format!("/products/{}/plans", enc(key)), Some(json!({ "request": what }))),
+        ["product", "adopt", folder] => {
+            let b = json!({ "folder": folder, "key": a.flag("key").context("Give it a key with --key, such as PDF")?, "name": a.flag("name").context("Give it a name with --name")? });
+            ("POST", "/products/adopt".into(), Some(b))
+        }
         ["product", verb @ ("start" | "stop"), key] => ("POST", format!("/products/{}/{verb}", enc(key)), None),
         ["ticket", "list"] => {
             let q: Vec<String> = [("product", "product"), ("status", "status"), ("search", "q")]

@@ -63,6 +63,7 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/state", get(state))
         .route("/products", post(add_product))
+        .route("/products/adopt", post(adopt))
         .route("/products/{key}", get(product).patch(edit_product).delete(remove_product))
         .route("/products/{key}/start", post(start))
         .route("/products/{key}/stop", post(stop))
@@ -139,6 +140,20 @@ async fn add_product(State(a): S, Json(v): In) -> Out {
     let p = a.engine.store.add_product(&body::<Idea>(v)?.idea, PERSON).await?;
     a.engine.tell("state", Some(p.id), None);
     a.engine.nudge();
+    out(p)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Adopt {
+    folder: String,
+    key: String,
+    name: String,
+}
+async fn adopt(State(a): S, Json(v): In) -> Out {
+    let x: Adopt = body(v)?;
+    let p = a.engine.adopt(&x.folder, &x.key, &x.name).await?;
+    a.engine.tell("state", Some(p.id), None);
     out(p)
 }
 

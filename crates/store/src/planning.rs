@@ -65,6 +65,25 @@ impl Store {
         self.product_by_id(n).await
     }
 
+    /// A product that was made elsewhere. It has no plan and has not been started here yet.
+    pub async fn adopt_product(&self, key: &str, folder: &str, name: &str, commit: &str) -> Result<Product> {
+        let taken: bool = sqlx::query_scalar("select exists (select 1 from products where key = $1 or slug = $2)").bind(key).bind(folder).fetch_one(&self.pool).await?;
+        if taken {
+            return refuse("taken", "There is already a product with this key or folder.");
+        }
+        let mut tx = self.pool.begin().await?;
+        let id: i64 = sqlx::query_scalar("insert into products (key, slug, name, idea, main_commit) values ($1,$2,$3,'',$4) returning id")
+            .bind(key)
+            .bind(folder)
+            .bind(name)
+            .bind(commit)
+            .fetch_one(&mut *tx)
+            .await?;
+        event(&mut tx, Some(id), None, "person", "product.adopted", json!({})).await?;
+        tx.commit().await?;
+        self.product_by_id(id).await
+    }
+
     /// A change to a product that already exists.
     pub async fn add_plan(&self, product: i64, request: &str) -> Result<i64> {
         if request.trim().chars().count() < 4 {

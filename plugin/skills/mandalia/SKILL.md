@@ -10,5 +10,6 @@ Everything goes through the command `mandalia`. Run `mandalia help` for all of i
 - A larger change: `mandalia product change KEY "<what should be different>"`. mandalia plans it and asks them to approve.
 - One small change or fix: `mandalia ticket add --product KEY --title "..." --body "..." --type bug|story|task`. It is built as soon as it can be; add `--later` only when the person wants it set aside. Look with `mandalia ticket list --product KEY --search "..."` first, so that nothing is added twice.
 - Questions waiting for them: `mandalia questions`. Show the choices and let the person decide; then `mandalia answer <id> <number>`. Never answer for them.
+- A change to mandalia itself is a ticket too, when `mandalia product list` shows it as a product.
 
 Do not edit files in a product's folder yourself. mandalia builds, checks and reviews each ticket. If the command says that mandalia is not running, ask the person to open it from its shortcut.

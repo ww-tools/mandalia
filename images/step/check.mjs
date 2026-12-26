@@ -39,10 +39,10 @@ async function twice(name, command) {
 
 if (phase === "install") {
   console.log("::Fetching packages");
-  const r = await run("npm ci --no-audit --no-fund");
+  const r = await run(plan.install);
   if (!r.ok) {
     const network = /ECONN|ETIMEDOUT|EAI_AGAIN|ENOSPC|socket hang up|network|50[0-9] /i.test(r.out);
-    fail("The packages could not be installed (npm ci):", r.out, network ? 3 : 1);
+    fail("The packages could not be installed:", r.out, network ? 3 : 1);
   }
   process.exit(0);
 }
@@ -53,6 +53,10 @@ for (const c of plan.checks) {
 }
 for (const name of plan.tests) {
   console.log("::Checking what was asked for");
+  if (plan.test) {
+    await twice(`the test "${name}"`, `${plan.test} '${name.replaceAll("'", "'\\''")}'`);
+    continue;
+  }
   const r = await run(`vitest run --reporter=json --outputFile=/tmp/t.json -t ${JSON.stringify(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).replaceAll("$", "\\$").replaceAll("`", "\\`")}`);
   let passed = 0;
   try {

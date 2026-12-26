@@ -10,6 +10,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `GET /state` | | `State`: `{ version, settings: Settings, products: ProductCard[], questions: Question[], problems: Problem[], usage: Usage[], claude: { signed_in, checked, ends_at }, publishing, paused_until, usual: { plan, build, check, review } }` (`usual` in minutes or null; `publishing` is null or `{ product, state: "preparing" \| "sign_in" \| "publishing" \| "done" \| "failed", since, link, code, message }`, where `message` is the address when done) |
 | `GET /stream` | | server-sent events. Every message is `{ "topic": "state" \| "tickets" \| "plan" \| "attempt", "product": number \| null, "id": number \| null }`. Fetch again what it names |
 | `POST /products` | `{ idea }` | `Product` |
+| `POST /products/adopt` | `{ folder, key, name }` | `Product`. Takes in a Git project that lies in the products folder and has a `mandalia.json` |
 | `GET /products/{key}` | | `{ product: Product, plans: PlanRow[], milestones: MilestoneRow[], components: Named[], releases: Named[], schedules: Schedule[], events: Event[], address }` |
 | `PATCH /products/{key}` | `{ name?, internet?, publish_auto? }` | `Product` |
 | `DELETE /products/{key}` | | `{}`. The person's folder is kept |

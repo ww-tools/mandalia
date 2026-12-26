@@ -120,6 +120,19 @@ const all = {
     same((await settled((await find("Noticed choice")).key)).ticket.resolution, "done", "chosen");
     same((await find("Noticed choice two")).resolution, "dropped", "refused");
   },
+  async "a project made elsewhere is taken in with its history and worked on"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git`;
+    sh(`${g} clone -q /data/repos/${p.slug}.git /products/elsewhere`);
+    const none = await post("/products/adopt", { folder: "nothing", key: "NO", name: "No" }).catch((e) => e);
+    same(none.code, "no_project", "refusal");
+    const made = await post("/products/adopt", { folder: "elsewhere", key: "ELSE", name: "Elsewhere" });
+    same(made.main_commit, sh(`${g} -C /products/elsewhere rev-parse main`), "history");
+    const { key } = await post("/tickets", { product: "ELSE", title: "First here", body: "Plain", status: "todo", priority: "highest" });
+    const t = await settled(key);
+    same(kinds(t), ["build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
+    sh(`${g} -C /products/elsewhere cat-file -e main:src/words/${key}.ts`);
+  },
   async "work that keeps bringing more work comes to an end"() {
     const p = await ready();
     await settled(await add("Digs", "DIGS"));

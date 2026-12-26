@@ -1,0 +1,24 @@
+# The step image with Rust, for products whose mandalia.json says "tools": "rust".
+# The packages of this repository's Cargo.lock are inside, already built: a step has no way to fetch others.
+ARG STEP=mandalia/step
+FROM rust:1.100.1-slim-trixie AS rust
+RUN rustup component add clippy rustfmt
+
+FROM ${STEP}
+USER 0
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+COPY --from=rust /usr/local/rustup /opt/rustup
+COPY --from=rust /usr/local/cargo /opt/cargo
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo CARGO_TARGET_DIR=/opt/target CARGO_INCREMENTAL=0 PATH=/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+RUN mkdir -p /opt/target /workspace && chown -R 1000:1000 /opt/target /opt/cargo /workspace
+USER 1000
+WORKDIR /workspace
+COPY --chown=1000:1000 Cargo.toml Cargo.lock clippy.toml ./
+COPY --chown=1000:1000 crates crates
+COPY --chown=1000:1000 roles roles
+COPY --chown=1000:1000 mandalia.json ./
+COPY --chown=1000:1000 template/mandalia.json template/
+# Our own crates are taken out again, so that a step always builds the ones it was given.
+RUN cargo clippy -q --locked --all-targets && TS_RS_EXPORT_DIR=/tmp/types cargo test -q --locked --no-run \
+ && cargo clean -q -p app -p engine -p store -p domain && rm -rf /workspace/* /tmp/types
+ENV CARGO_NET_OFFLINE=true

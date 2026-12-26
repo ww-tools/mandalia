@@ -26,6 +26,9 @@ impl Engine {
             return Ok(false);
         }
         let earlier = self.store.sorts(p.id).await?;
+        if earlier.last().is_some_and(|a| a.state == AttemptState::Running) {
+            return Ok(false);
+        }
         let since: Vec<&Attempt> = earlier.iter().rev().take_while(|a| a.outcome != Some(Outcome::Ok)).collect();
         let failures = since.iter().filter(|a| a.outcome == Some(Outcome::Work) && !a.returned).count();
         let trouble = since.iter().take_while(|a| a.outcome == Some(Outcome::Environment)).count();

@@ -43,6 +43,31 @@ impl Engine {
         self.hand_over(p).await
     }
 
+    /// Takes in a project that already lies in the products folder, with its history.
+    pub async fn adopt(&self, folder: &str, key: &str, name: &str) -> Result<Product> {
+        let plain = |s: &str| !s.is_empty() && s.len() <= 40 && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if !plain(folder) || !(2..=5).contains(&key.len()) || !key.chars().all(|c| c.is_ascii_uppercase()) || name.trim().is_empty() {
+            return store::refuse("bad_name", "Give the folder's name (a-z, 0-9 and -), a key of 2 to 5 capital letters and a name.");
+        }
+        let dir = self.config.products.join(folder);
+        let Some(commit) = (if dir.join(".git").exists() { git::rev(&dir, "refs/heads/main").await? } else { None }) else {
+            return store::refuse("no_project", format!("There is no Git project with a main branch in the products folder under the name {folder}."));
+        };
+        if let Err(why) = manifest::read(&must(&dir, &["show", "main:mandalia.json"]).await?) {
+            return store::refuse("bad_manifest", format!("{why:#}"));
+        }
+        let repo = self.repo(folder);
+        anyhow::ensure!(!repo.exists(), "a repository with this name is already there");
+        must(&self.config.data, &["clone", "-q", "--bare", "--no-hardlinks", "--single-branch", "-b", "main", path(&dir)?, path(&repo)?]).await?;
+        match self.store.adopt_product(key, folder, name.trim(), &commit).await {
+            Ok(p) => Ok(p),
+            Err(why) => {
+                let _ = fs::remove_dir_all(&repo).await;
+                Err(why)
+            }
+        }
+    }
+
     fn folder(&self, p: &Product) -> std::path::PathBuf {
         self.config.products.join(&p.slug)
     }
@@ -158,6 +183,7 @@ impl Engine {
             self.docker.network(&name, true, &[(&engine, "engine")]).await?;
         }
         let mut s = self.app_spec(p, &tree, &name);
+        s.image = m.tools.image(&self.config.step_image);
         s.network = Some(name.clone());
         s.command = vec!["sh".into(), "-c".into(), format!("exec {}", m.run.command)];
         self.docker.start(&s).await?;
