@@ -52,6 +52,24 @@ pub(crate) async fn bring_in(repo: &Path, dir: &Path) -> Result<TakenIn> {
     Ok(taken)
 }
 
+/// Puts the repository's main in the person's folder. False when it does not fit there.
+pub(crate) async fn bring_up_to_date(repo: &Path, dir: &Path) -> Result<bool> {
+    // By its id: the person or their editor may fetch at any moment, and FETCH_HEAD stays theirs.
+    let main = must(repo, &["rev-parse", "main"]).await?;
+    must(dir, &["fetch", "-q", "--no-write-fetch-head", path(repo)?, &main]).await?;
+    Ok(git::git(dir, &["merge", "-q", "--ff-only", &main]).await?.ok)
+}
+
+/// Whether the person's folder lacks finished work. A folder that is not there lacks nothing.
+pub(crate) async fn is_behind(repo: &Path, dir: &Path) -> Result<bool> {
+    if !dir.join(".git").exists() {
+        return Ok(false);
+    }
+    let main = must(repo, &["rev-parse", "main"]).await?;
+    // Asked in the folder: it does not know the id of work it never got, so that is no ancestor.
+    Ok(!git::is_ancestor(dir, &main, "refs/heads/main").await?)
+}
+
 fn no_fit(files: &str) -> String {
     if files.is_empty() {
         return format!("{NO_FIT} the newest version, so neither is copied to the other. Both are kept.");
@@ -138,20 +156,16 @@ impl Engine {
         if !clean || !on_main {
             return self.store.folder_note(p.id, Some("You have unsaved changes in this product's folder, so the newest version is not in it yet.")).await;
         }
-        must(&dir, &["fetch", "-q", path(&repo)?, "main"]).await?;
-        let mut o = git::git(&dir, &["merge", "-q", "--ff-only", "FETCH_HEAD"]).await?;
-        if !o.ok {
+        let mut fitted = bring_up_to_date(&repo, &dir).await?;
+        if !fitted {
             // The folder has commits of its own. They are joined in first.
             match self.record_take_in(p).await? {
                 TakenIn::DoesNotFit(_) => return Ok(()),
                 TakenIn::Nothing => {}
-                TakenIn::Took(_) | TakenIn::Joined(_) => {
-                    must(&dir, &["fetch", "-q", path(&repo)?, "main"]).await?;
-                    o = git::git(&dir, &["merge", "-q", "--ff-only", "FETCH_HEAD"]).await?;
-                }
+                TakenIn::Took(_) | TakenIn::Joined(_) => fitted = bring_up_to_date(&repo, &dir).await?,
             }
         }
-        self.store.folder_note(p.id, (!o.ok).then_some("This product's folder was changed in a way that does not fit the newest version, so that is not in it.")).await
+        self.store.folder_note(p.id, (!fitted).then_some("This product's folder was changed in a way that does not fit the newest version, so that is not in it.")).await
     }
 
     /// Commits the person made in their folder become part of main. The caller holds the product's turn.
@@ -183,14 +197,18 @@ impl Engine {
         Ok(taken)
     }
 
-    /// Looks again at every folder that was left with a note, so that none waits for the next ticket.
+    /// Looks again at every folder that was left with a note or lacks finished work, so that none
+    /// waits for the next ticket.
     pub(crate) async fn catch_up_folders(self: &Arc<Self>) -> Result<()> {
-        for c in self.store.products().await?.into_iter().filter(|c| c.product.folder_note.is_some()) {
+        for c in self.store.products().await?.into_iter().filter(|c| c.product.main_commit.is_some()) {
             let e = self.clone();
             // A turn can be held for minutes, so each product waits for its own, beside the loop.
             tokio::spawn(async move {
                 let p = c.product;
                 let look = async {
+                    if p.folder_note.is_none() && !is_behind(&e.repo(&p.slug), &e.folder(&p)).await? {
+                        return Ok(());
+                    }
                     let _turn = e.turn(p.id).await;
                     e.take_in(&p).await?;
                     e.hand_over(&p).await
@@ -252,6 +270,11 @@ impl Engine {
                 Ok(Done::ok())
             }
             Some(why) => {
+                // The work is finished all the same. A folder that cannot be updated is looked at
+                // again later, and must not hide why the version did not start.
+                if let Err(e) = self.hand_over(p).await {
+                    eprintln!("{}: {e:#}", p.name);
+                }
                 if let Some(old) = &p.released_commit {
                     self.launch(p, old).await?;
                 }
@@ -472,8 +495,7 @@ mod tests {
     }
 
     async fn update_folder(repo: &Path, dir: &Path) {
-        must(dir, &["fetch", "-q", path(repo).unwrap(), "main"]).await.unwrap();
-        must(dir, &["merge", "-q", "--ff-only", "FETCH_HEAD"]).await.unwrap();
+        assert!(bring_up_to_date(repo, dir).await.unwrap());
     }
 
     #[tokio::test]
@@ -550,6 +572,52 @@ mod tests {
             }
         };
         tokio::join!(looks, keeps);
+        fs::remove_dir_all(base).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_fetch_by_the_person_meanwhile_does_not_reach_the_folder() {
+        let (base, repo, dir) = product("fetching").await;
+        let other = base.join("other");
+        must(&base, &["clone", "-q", path(&repo).unwrap(), path(&other).unwrap()]).await.unwrap();
+        for i in 0..40 {
+            ticket(&base, "ticket.txt", &format!("{i}\n")).await;
+            // Unfinished work on top of what just landed, so that a fast-forward to it would fit.
+            must(&other, &["fetch", "-q", "origin"]).await.unwrap();
+            must(&other, &["reset", "-q", "--hard", "origin/main"]).await.unwrap();
+            commit(&other, "unfinished.txt", "x").await;
+            let updated = std::sync::atomic::AtomicBool::new(false);
+            let update = async {
+                update_folder(&repo, &dir).await;
+                updated.store(true, std::sync::atomic::Ordering::Relaxed);
+            };
+            let fetches = async {
+                while !updated.load(std::sync::atomic::Ordering::Relaxed) {
+                    must(&dir, &["fetch", "-q", path(&other).unwrap(), "main"]).await.unwrap();
+                }
+            };
+            tokio::join!(update, fetches);
+            assert_eq!(head(&dir).await, head(&repo).await);
+            assert!(!dir.join("unfinished.txt").exists());
+        }
+        fs::remove_dir_all(base).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_lacks_finished_work_is_noticed() {
+        let (base, repo, dir) = product("behind").await;
+        assert!(!is_behind(&repo, &dir).await.unwrap());
+        ticket(&base, "ticket.txt", "ticket").await;
+        assert!(is_behind(&repo, &dir).await.unwrap());
+        update_folder(&repo, &dir).await;
+        assert!(!is_behind(&repo, &dir).await.unwrap());
+        commit(&dir, "mine.txt", "mine").await;
+        assert!(!is_behind(&repo, &dir).await.unwrap());
+        ticket(&base, "more.txt", "more").await;
+        assert!(is_behind(&repo, &dir).await.unwrap());
+        // A folder the person removed is not made again.
+        fs::remove_dir_all(&dir).await.unwrap();
+        assert!(!is_behind(&repo, &dir).await.unwrap());
         fs::remove_dir_all(base).await.unwrap();
     }
 }
