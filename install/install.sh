@@ -21,6 +21,9 @@ kept() { v=$(sed -n "s/^$1=//p" "$envfile" 2>/dev/null | head -1); echo "${v:-$2
 port=$(kept PORT "$port") products=$(kept PRODUCTS "$products")
 need_docker=; has docker || need_docker=1
 need_git=; git --version >/dev/null 2>&1 || need_git=1
+# The three large parts are downloaded when they do not lie beside this installer.
+missing=
+for part in engine step db; do [ -f "$here/$part.tar.gz" ] || missing=1; done
 echo
 echo "This will:"
 if [ -n "$need_docker" ]; then
@@ -28,6 +31,7 @@ if [ -n "$need_docker" ]; then
   echo "    Its terms: https://www.docker.com/legal/docker-subscription-service-agreement"
 fi
 [ -z "$need_git" ] || echo "  - install Apple's command line tools, for Git"
+[ -z "$missing" ] || echo "  - download mandalia (about $(field gigabytes) GB)"
 echo "  - load mandalia into Docker (about $(field gigabytes) GB)"
 echo "  - keep your products in $products"
 echo "  - add the command '$name', and mandalia to your Applications"
@@ -73,7 +77,25 @@ if ! docker version >/dev/null 2>&1; then
 fi
 
 # ---- mandalia itself ----
+# Where this version's parts lie. "latest" would give an older download the parts of a newer version.
+from=$(field releases)
+case $from in */releases/latest/download/) from=${from%latest/download/}download/v$(field version)/ ;; esac
+# A part gets its own name only when it is complete and right, so a later run can rely on it.
+fetch() {
+  file="$here/$1.tar.gz"
+  echo "Downloading part $1..."
+  if [ -z "$from" ] || ! curl -fL --progress-bar -o "$file.part" "$from$1.tar.gz"; then
+    rm -f "$file.part"
+    stop "$1.tar.gz could not be downloaded. Check the internet connection, then run this again."
+  fi
+  if [ "$(sum "$file.part")" != "$(field "$1_sha256")" ]; then
+    rm -f "$file.part"
+    stop "The download of $1.tar.gz is damaged and was removed. Check the internet connection, then run this again."
+  fi
+  mv "$file.part" "$file"
+}
 for part in engine step db; do
+  [ -f "$here/$part.tar.gz" ] || fetch "$part"
   echo "Loading part $part..."
   [ "$(sum "$here/$part.tar.gz")" = "$(field "${part}_sha256")" ] || stop "The file $part.tar.gz is damaged. Get mandalia again."
   docker load -q -i "$here/$part.tar.gz" >/dev/null
@@ -152,8 +174,6 @@ if [ "$(uname)" = Darwin ]; then
 EOF
 fi
 if has claude && [ "$name" = mandalia ]; then
-  # A downloaded release has the plugin packed in one file.
-  [ -d "$here/plugin" ] || tar -xzf "$here/plugin.tar.gz" -C "$here"
   rm -rf "$root/plugin"; cp -r "$here/plugin" "$root/plugin"
   note "plugin mandalia"
   claude plugin marketplace add "$root/plugin" >/dev/null 2>&1 || true

@@ -1,5 +1,5 @@
 # Installs, repairs or updates mandalia. Safe to run again at any time.
-#   powershell -ExecutionPolicy Bypass -File install.ps1
+#   double-click install.cmd, or: powershell -ExecutionPolicy Bypass -File install.ps1
 param(
   [string]$Products = (Join-Path $env:USERPROFILE 'mandalia'),
   [int]$Port = 7700,
@@ -55,6 +55,8 @@ if (-not $again -and (Get-NetTCPConnection -LocalPort $Port -State Listen -Error
 }
 $needDocker = -not (Has 'docker')
 $needGit = -not (Has 'git')
+# The three large parts are downloaded when they do not lie beside this installer.
+$missing = @('engine', 'step', 'db' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $here "$_.tar.gz")) })
 
 Say ''
 Say 'This will:'
@@ -63,6 +65,7 @@ if ($needDocker) {
   Say '    Its terms: https://www.docker.com/legal/docker-subscription-service-agreement'
 }
 if ($needGit) { Say '  - install Git' }
+if ($missing) { Say "  - download mandalia (about $($release.gigabytes) GB)" }
 Say "  - load mandalia into Docker (about $($release.gigabytes) GB)"
 Say "  - keep your products in $Products"
 Say "  - add the command '$Name' and a shortcut on your desktop"
@@ -111,8 +114,34 @@ if (-not (Docker-Answers)) {
 }
 
 # ---- mandalia itself ------------------------------------------------------------------------
+# Where this version's parts lie. "latest" would give an older download the parts of a newer version.
+$from = [string]$release.releases
+if ($from.EndsWith('/releases/latest/download/')) { $from = $from.Substring(0, $from.Length - 'latest/download/'.Length) + "download/v$($release.version)/" }
+# A part gets its own name only when it is complete and right, so a later run can rely on it.
+function Fetch($part) {
+  $file = Join-Path $here "$part.tar.gz"
+  Say "Downloading part $part..."
+  $ok = $false
+  if ($from) {
+    # curl.exe by its full name: "curl" alone is something else in PowerShell. It shows the progress.
+    $before = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    curl.exe -fL --progress-bar -o "$file.part" "$from$part.tar.gz"
+    $ok = $LASTEXITCODE -eq 0
+    $ErrorActionPreference = $before
+  }
+  if (-not $ok) {
+    Remove-Item -LiteralPath "$file.part" -ErrorAction SilentlyContinue
+    Stop-Here "$part.tar.gz could not be downloaded. Check the internet connection, then run this again."
+  }
+  if ((Get-FileHash -LiteralPath "$file.part" -Algorithm SHA256).Hash -ne $release."${part}_sha256") {
+    Remove-Item -LiteralPath "$file.part"
+    Stop-Here "The download of $part.tar.gz is damaged and was removed. Check the internet connection, then run this again."
+  }
+  Move-Item -LiteralPath "$file.part" -Destination $file -Force
+}
 foreach ($part in 'engine', 'step', 'db') {
   $file = Join-Path $here "$part.tar.gz"
+  if (-not (Test-Path -LiteralPath $file)) { Fetch $part }
   Say "Loading part $part..."
   if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $release."${part}_sha256") { Stop-Here "The file $part.tar.gz is damaged. Get mandalia again." }
   if (-not (Try-Run { docker load -q -i $file })) { Stop-Here 'Docker could not load it. Check that the disk has free space.' }
@@ -185,8 +214,6 @@ $s.Save()
 if ((Has 'claude') -and $Name -eq 'mandalia') {
   $plugin = Join-Path $root 'plugin'
   if (Test-Path $plugin) { Remove-Item $plugin -Recurse -Force }
-  # A downloaded release has the plugin packed in one file.
-  if (-not (Test-Path (Join-Path $here 'plugin'))) { tar -xzf (Join-Path $here 'plugin.tar.gz') -C $here }
   Copy-Item (Join-Path $here 'plugin') $plugin -Recurse
   Note 'plugin mandalia'
   Try-Run { claude plugin marketplace add $plugin } | Out-Null

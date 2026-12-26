@@ -7,6 +7,7 @@ pub mod brief;
 pub mod claude;
 pub mod docker;
 pub mod git;
+mod installing;
 pub mod manifest;
 pub mod planning;
 pub mod products;
