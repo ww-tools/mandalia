@@ -1,6 +1,6 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
-// PROVES-NOTHING.
+// PROVES-NOTHING, SAME-MISTAKE.
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -101,6 +101,13 @@ if (kind === "sort") {
   end();
 }
 if (kind === "review") {
+  if (has("SAME-MISTAKE") && !has("Problems found last time")) {
+    const claim = "The words lack a full stop";
+    const list = existsSync("/in/found-before.md") ? readFileSync("/in/found-before.md", "utf8") : "";
+    const before = list.split("\n").find((l) => l.endsWith(`: ${claim}`));
+    give({ findings: [{ blocking: true, claim, proof: "Looked", same_as: before ? before.slice(2, before.indexOf(":")) : null }] });
+    end();
+  }
   give({ findings: has("FAIL-REVIEW-ONCE") && !has("Problems found last time") ? [{ blocking: true, claim: "The words are wrong", proof: "Looked" }, { blocking: true, claim: "No proof", proof: "" }] : [] });
   end();
 }

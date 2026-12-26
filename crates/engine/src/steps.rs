@@ -8,6 +8,7 @@ use crate::{Engine, before, blame, locked, manifest};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration as Span, Utc};
 use domain::ladder::{REPAIRS_MAIN, fingerprint};
+use domain::repeats;
 use domain::results::{self, Answer, BuildAnswer, BuildOutcome, DiagnoseAnswer, Finding, ReviewAnswer};
 use domain::*;
 use serde_json::json;
@@ -112,6 +113,12 @@ impl Engine {
     async fn conclude(&self, a: &Attempt, d: Done) -> Result<()> {
         if !self.store.finish(a.id, d.outcome, &d.end).await? {
             return Ok(());
+        }
+        if let Some(found) = &d.end.findings {
+            // Beside the review's own result, which stands whatever happens here.
+            if let Err(why) = self.file_repeats(a, found).await {
+                eprintln!("attempt {}: a check for a mistake that came back was not filed: {why:#}", a.id);
+            }
         }
         let detail = d.end.detail.unwrap_or_default();
         match d.outcome {
@@ -488,7 +495,7 @@ impl Engine {
             Said::Done(d) => return Ok(d),
         };
         for d in &r.discovered {
-            self.store.add_found(t, &p.key, &d.title, &d.body).await?;
+            self.store.add_found(t, &d.title, &d.body).await?;
         }
         let end = End { output_commit: Some(head.clone()), detail: Some(r.summary.clone()), ..End::default() };
         match (r.outcome, r.question) {
@@ -687,6 +694,9 @@ impl Engine {
             }
             previous.push_str(&before::for_reviewer(&earlier, written.max(t.tried_since)));
             previous.push_str(&Self::handed_back(&earlier, StepKind::Review));
+            if let Some(list) = self.found_before(t).await? {
+                self.put(a, "found-before.md", &list).await?;
+            }
             let m = self.manifest(p, &head).await?;
             let text = fill(
                 brief::REVIEW,
@@ -706,7 +716,10 @@ impl Engine {
             Said::Done(d) => Ok(d),
             Said::Answer(r) => {
                 // Without proof it is only an opinion.
-                let findings: Vec<Finding> = r.findings.into_iter().map(|f| Finding { blocking: f.blocking && !f.proof.trim().is_empty(), ..f }).collect();
+                let mut findings: Vec<Finding> = r.findings.into_iter().map(|f| Finding { blocking: f.blocking && !f.proof.trim().is_empty(), ..f }).collect();
+                // What the reviewer was given is still there, also after a restart.
+                let listed = fs::read_to_string(self.run_dir(a.id).join("in/found-before.md")).await.unwrap_or_default();
+                repeats::only_listed(&mut findings, &listed);
                 let bad: Vec<&str> = findings.iter().filter(|f| f.blocking).map(|f| f.claim.as_str()).collect();
                 let mut d = if bad.is_empty() { Done::ok() } else { Done::work("review", bad.join("\n")) };
                 d.end.findings = Some(findings);

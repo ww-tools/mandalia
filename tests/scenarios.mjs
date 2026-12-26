@@ -153,6 +153,20 @@ const all = {
     same([(await deeper()).length, (await ticket(last.key)).ticket.status], [3, "backlog"], "it stays");
     await post(`/tickets/${last.key}/move`, { status: "done" });
   },
+  async "a mistake that comes back in another ticket gets one check"() {
+    const p = await ready();
+    const checks = () => get(`/tickets?product=${p.key}&q=mistake%20that%20came%20back`);
+    const first = await settled(await add("Mistake 1", "SAME-MISTAKE"));
+    same((await checks()).length, 0, "after one ticket");
+    const second = await settled(await add("Mistake 2", "SAME-MISTAKE"));
+    const [made] = await until("the check", async () => { const t = await checks(); return t.length && t; });
+    const body = (await ticket(made.key)).ticket.body;
+    for (const k of [first.ticket.key, second.ticket.key]) if (!body.includes(k)) throw new Error(`${k} is not named: ${body}`);
+    await settled(made.key, 150);
+    if (!(await ticket(made.key)).ticket.body.includes("## The two cases")) throw new Error("sorting lost the cases");
+    await settled(await add("Mistake 3", "SAME-MISTAKE"));
+    same((await checks()).length, 1, "after three tickets");
+  },
   async "what the person set aside stays there"() {
     const p = await ready();
     const { key } = await post("/tickets", { product: p.key, title: "Aside", status: "backlog" });

@@ -11,6 +11,7 @@ pub mod planning;
 pub mod products;
 pub mod publish;
 pub mod relay;
+mod repeats;
 pub mod rules;
 pub mod run;
 pub mod schedule;

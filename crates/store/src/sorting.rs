@@ -1,40 +1,59 @@
 //! What was noticed while building: which of it waits to be sorted, and what sorting decided.
-use crate::tickets::{NewTicket, insert_link, set_status};
+use crate::tickets::{Insert, insert, insert_link, set_status};
 use crate::*;
-use domain::results::{Sorted, Verdict};
+use domain::results::{Criterion, Sorted, Verdict};
 use domain::*;
 
 /// Work noticed this far from the plan is kept, but only a person starts it. Without an end, every
 /// ticket could bring new ones for ever.
 pub const FARTHEST: i32 = 2;
 
+/// The heading in a ticket for a check, above what sorting must not lose.
+pub const CASES: &str = "## The two cases";
+
+/// `add_found` as part of a larger change.
+pub(crate) async fn insert_found(c: &mut PgConnection, from: &Ticket, title: &str, body: &str) -> Result<i64> {
+    let title = title.trim();
+    if title.is_empty() {
+        return refuse("empty_title", "Give the ticket a title.");
+    }
+    // Until it is sorted, it is judged on screen against its own title.
+    let criteria = [Criterion { kind: CriterionKind::Screen, text: title.to_owned(), run: None }];
+    let n = Insert {
+        kind: TicketType::Task,
+        title,
+        body,
+        status: Status::Backlog,
+        priority: Priority::Low,
+        assignee: Assignee::Claude,
+        reporter: "claude",
+        estimate: None,
+        milestone: None,
+        parent: None,
+        criteria: &criteria,
+        reverts: None,
+    };
+    let id = insert(c, from.product_id, &n).await?;
+    event(c, Some(from.product_id), Some(id), "claude", "ticket.created", json!({})).await?;
+    let depth = from.found_depth + 1;
+    let far = depth > FARTHEST;
+    if far {
+        sqlx::query("insert into comments (ticket_id, author, body) values ($1,'mandalia',$2)")
+            .bind(id)
+            .bind("This came up while following up on something that was itself a follow-up. It stays here until you start it, so that work cannot go round in circles.")
+            .execute(&mut *c)
+            .await?;
+    }
+    sqlx::query("update tickets set found_depth = $2, parked = $3, labels = $4 where id = $1").bind(id).bind(depth).bind(far).bind(vec!["found-while-building"]).execute(&mut *c).await?;
+    Ok(id)
+}
+
 impl Store {
     /// Files something noticed while building `from`.
-    pub async fn add_found(&self, from: &Ticket, product: &str, title: &str, body: &str) -> Result<i64> {
-        let n = NewTicket {
-            product: product.to_owned(),
-            title: title.to_owned(),
-            body: Some(body.to_owned()),
-            kind: None,
-            priority: Some(Priority::Low),
-            assignee: None,
-            // Set aside until the line below says otherwise.
-            status: Some(Status::Backlog),
-            estimate: None,
-            milestone_id: None,
-            parent: None,
-            labels: Some(vec!["found-while-building".into()]),
-            criteria: None,
-            depends_on: None,
-        };
-        let id = self.add_ticket(&n, "claude").await?;
-        let depth = from.found_depth + 1;
-        let far = depth > FARTHEST;
-        if far {
-            self.comment(id, "mandalia", "This came up while following up on something that was itself a follow-up. It stays here until you start it, so that work cannot go round in circles.")
-                .await?;
-        }
-        sqlx::query("update tickets set found_depth = $2, parked = $3 where id = $1").bind(id).bind(depth).bind(far).execute(&self.pool).await?;
+    pub async fn add_found(&self, from: &Ticket, title: &str, body: &str) -> Result<i64> {
+        let mut tx = self.pool.begin().await?;
+        let id = insert_found(&mut tx, from, title, body).await?;
+        tx.commit().await?;
         Ok(id)
     }
 
@@ -72,9 +91,15 @@ impl Store {
             }
             sqlx::query("insert into comments (ticket_id, author, body) values ($1,'mandalia',$2)").bind(t.id).bind(i.why.trim()).execute(&mut *tx).await?;
             if matches!(i.verdict, Verdict::Build | Verdict::Ask) {
+                let mut body = i.body.clone().unwrap_or_else(|| t.body.clone());
+                // A check for a mistake that came back keeps both cases and their proof, however it was rewritten.
+                let repeat: bool = sqlx::query_scalar("select exists (select 1 from repeated_findings where ticket_id = $1)").bind(t.id).fetch_one(&mut *tx).await?;
+                if let Some(at) = t.body.find(CASES).filter(|at| repeat && !body.contains(&t.body[*at..])) {
+                    body = format!("{}\n\n{}", body.trim_end(), &t.body[at..]);
+                }
                 sqlx::query("update tickets set body = $2, criteria = $3, priority = $4 where id = $1")
                     .bind(t.id)
-                    .bind(i.body.as_deref().unwrap_or(&t.body))
+                    .bind(body)
                     .bind(Json(&i.criteria))
                     .bind(i.priority.unwrap_or(t.priority))
                     .execute(&mut *tx)
