@@ -30,11 +30,9 @@ pub(crate) enum TakenIn {
 
 /// Makes the commits of the folder's main part of the repository's main. The folder is only read.
 pub(crate) async fn bring_in(repo: &Path, dir: &Path) -> Result<TakenIn> {
-    if git::rev(dir, "refs/heads/main").await?.is_none() {
-        return Ok(TakenIn::Nothing);
-    }
-    must(repo, &["fetch", "-q", path(dir)?, "main"]).await?;
-    let theirs = must(repo, &["rev-parse", "FETCH_HEAD"]).await?;
+    let Some(theirs) = git::rev(dir, "refs/heads/main").await? else { return Ok(TakenIn::Nothing) };
+    // By its id, not through FETCH_HEAD: a fetch for another ticket may write that at any moment.
+    must(repo, &["fetch", "-q", path(dir)?, &theirs]).await?;
     let ours = must(repo, &["rev-parse", "main"]).await?;
     // Not "is the commit known here": it is after the first look, also when that took nothing in.
     if git::is_ancestor(repo, &theirs, &ours).await? {
@@ -525,6 +523,33 @@ mod tests {
         assert!(matches!(bring_in(&repo, &dir).await.unwrap(), TakenIn::Joined(_)));
         update_folder(&repo, &dir).await;
         assert_eq!(fs::read_to_string(dir.join("page.txt")).await.unwrap(), "ticket\n");
+        fs::remove_dir_all(base).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_fetch_for_another_ticket_meanwhile_does_not_reach_main() {
+        let (base, repo, dir) = product("meanwhile").await;
+        ticket(&base, "ticket.txt", "ticket").await;
+        update_folder(&repo, &dir).await;
+        let other = base.join("other");
+        must(&base, &["clone", "-q", path(&repo).unwrap(), path(&other).unwrap()]).await.unwrap();
+        commit(&other, "unfinished.txt", "x").await;
+        let start = head(&repo).await;
+        let looked = std::sync::atomic::AtomicBool::new(false);
+        let looks = async {
+            for _ in 0..200 {
+                assert_eq!(bring_in(&repo, &dir).await.unwrap(), TakenIn::Nothing);
+                assert_eq!(head(&repo).await, start);
+            }
+            looked.store(true, std::sync::atomic::Ordering::Relaxed);
+        };
+        // Tickets built side by side keep their work in the same repository.
+        let keeps = async {
+            while !looked.load(std::sync::atomic::Ordering::Relaxed) {
+                must(&repo, &["fetch", "-q", path(&other).unwrap(), "+HEAD:refs/heads/t/X-1"]).await.unwrap();
+            }
+        };
+        tokio::join!(looks, keeps);
         fs::remove_dir_all(base).await.unwrap();
     }
 }
