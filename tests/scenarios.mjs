@@ -2,6 +2,7 @@
 const [port, token, ...only] = process.argv.slice(2);
 const base = `http://127.0.0.1:${port}/api/v1`;
 const { execSync } = await import("node:child_process");
+const http = await import("node:http");
 const name = process.env.NAME;
 const sh = (c) => execSync(c, { encoding: "utf8" }).trim();
 
@@ -212,6 +213,28 @@ const all = {
     await until("the relay beside it again", async () => joined(), 30);
     await until("the engine to answer", () => get("/state"), 30);
     await post(`/tickets/${key}/move`, { status: "done" });
+  },
+  async "a product stays open when mandalia is made anew"() {
+    const p = await ready();
+    await until("a running product", async () => {
+      const s = (await get("/state")).products.find((x) => x.key === p.key);
+      return s.open === 0 && s.run_state === "running";
+    }, 200);
+    // fetch does not let the host be chosen.
+    const open = () => new Promise((yes, no) => {
+      const headers = { host: `${p.slug}.localhost` };
+      http.get({ host: "127.0.0.1", port, headers, timeout: 5000 }, (r) => { r.resume(); yes(r.statusCode); })
+        .on("timeout", function () { this.destroy(new Error("no answer")); }).on("error", no);
+    });
+    const app = `${name}-app-${p.slug}`;
+    const started = () => sh(`docker inspect ${app} --format "{{.Id}} {{.State.StartedAt}}"`);
+    same(await open(), 200, "before");
+    const before = started();
+    sh(`docker network disconnect ${app} ${name}-engine && docker restart -t 1 ${name}-engine`);
+    await until("the engine to answer", () => get("/state"), 30);
+    // At once, with no waiting: the network is joined before the engine serves.
+    same(await open(), 200, "after");
+    same(started(), before, "the product's container");
   },
   async "the engine is killed in the middle and the work still finishes once"() {
     const key = await add("Survives", "Plain");

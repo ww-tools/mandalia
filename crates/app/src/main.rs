@@ -43,6 +43,10 @@ async fn serve() -> Result<()> {
     let _only_one = store.lock().await?;
     let engine = Engine::new(store, config);
     engine.prepare().await?;
+    // Before the pages are served, so that no product is asked for while it cannot be reached.
+    if let Err(why) = engine.rejoin_products().await {
+        eprintln!("the running products were not joined: {why:#}");
+    }
     let access = access::Access::load(&engine.config.data).await?;
     let mut stop = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {

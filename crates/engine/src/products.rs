@@ -254,6 +254,22 @@ impl Engine {
         Ok(())
     }
 
+    /// An update makes the engine anew, and the new one is on none of the running products' networks.
+    /// The products are left running. One that fails does not keep the others, or mandalia, waiting.
+    pub async fn rejoin_products(&self) -> Result<()> {
+        let engine = format!("{}-engine", self.config.name);
+        for c in self.docker.list("app").await?.into_iter().filter(|c| c.running) {
+            // A product's network has the name of its container.
+            match self.docker.join(&c.name, &engine, "engine").await {
+                Ok(true) => {}
+                // Without its container, `watch_products` starts it again, network and all.
+                Ok(false) => self.docker.remove(&c.name).await,
+                Err(why) => eprintln!("{}: {why:#}", c.name),
+            }
+        }
+        Ok(())
+    }
+
     /// Starts what should run and does not. Too many crashes in an hour stop that and file a bug.
     pub(crate) async fn watch_products(self: &Arc<Self>) -> Result<()> {
         let seen = self.docker.list("app").await?;

@@ -160,12 +160,21 @@ impl Docker {
             self.must(&a).await?;
         }
         for (container, alias) in members {
-            let o = self.call(&["network", "connect", "--alias", alias, net, container], SHORT).await?;
-            if !o.ok && !o.stderr.contains("already exists") {
-                bail!("docker network connect: {}", o.stderr.trim());
-            }
+            anyhow::ensure!(self.join(net, container, alias).await?, "the network {net} is gone");
         }
         Ok(())
+    }
+
+    /// Attaches a container to a network that is there. False when the network is gone.
+    pub async fn join(&self, net: &str, container: &str, alias: &str) -> Result<bool> {
+        let o = self.call(&["network", "connect", "--alias", alias, net, container], SHORT).await?;
+        if o.ok || o.stderr.contains("already exists") {
+            return Ok(true);
+        }
+        if o.stderr.contains(&format!("network {net} not found")) {
+            return Ok(false);
+        }
+        bail!("docker network connect: {}", o.stderr.trim());
     }
 
     pub async fn drop_network(&self, net: &str, members: &[&str]) {
