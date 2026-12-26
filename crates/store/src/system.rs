@@ -192,10 +192,14 @@ impl Store {
         Ok(())
     }
 
-    pub async fn publish_question(&self, product: i64, ask: &domain::results::Ask, why: &str) -> Result<()> {
-        let open: bool = sqlx::query_scalar("select exists (select 1 from questions where product_id = $1 and kind = 'publish' and answered_at is null)").bind(product).fetch_one(&self.pool).await?;
+    /// One open question about publishing a product at a time.
+    pub async fn publish_question(&self, product: i64, kind: QuestionKind, ask: &domain::results::Ask, why: &str) -> Result<()> {
+        let open: bool = sqlx::query_scalar("select exists (select 1 from questions where product_id = $1 and kind in ('publish','publish_new') and answered_at is null)")
+            .bind(product)
+            .fetch_one(&self.pool)
+            .await?;
         if !open {
-            sqlx::query("insert into questions (product_id, kind, ask, why) values ($1,$2,$3,$4)").bind(product).bind(QuestionKind::Publish).bind(Json(ask)).bind(why).execute(&self.pool).await?;
+            sqlx::query("insert into questions (product_id, kind, ask, why) values ($1,$2,$3,$4)").bind(product).bind(kind).bind(Json(ask)).bind(why).execute(&self.pool).await?;
         }
         Ok(())
     }

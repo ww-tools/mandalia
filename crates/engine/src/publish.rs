@@ -1,12 +1,13 @@
 //! Putting a finished product where it can be seen: a website through Cloudflare's own program and
 //! sign-in, an artifact through Claude Code (see `artifact.rs`). The first time always asks. mandalia
 //! never opens a folder where a sign-in is kept.
+use crate::artifact::new_page_question;
 use crate::run::{Out, tail};
 use crate::{Engine, git, locked};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Utc};
 use domain::results::{Ask, Choice};
-use domain::{Outcome, PlanState, ProductKind};
+use domain::{Outcome, PlanState, ProductKind, QuestionKind};
 use serde::Serialize;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -35,7 +36,7 @@ impl Publisher {
     pub fn now(&self) -> Option<Publishing> {
         locked(&self.0).clone()
     }
-    fn goes_on(&self) -> bool {
+    pub(crate) fn goes_on(&self) -> bool {
         self.now().is_some_and(|p| matches!(p.state, "preparing" | "sign_in" | "publishing"))
     }
     pub fn dismiss(&self) {
@@ -47,9 +48,13 @@ impl Publisher {
 
 impl Engine {
     /// The person pressed Publish. Nothing leaves the computer before they say yes to the question.
-    pub async fn publish(self: &Arc<Self>, p: &Product) -> Result<()> {
+    /// With `new_page`, they asked for an artifact to get a new page, which is also asked about.
+    pub async fn publish(self: &Arc<Self>, p: &Product, new_page: bool) -> Result<()> {
         if p.kind == ProductKind::App {
             return store::refuse("not_public", "This product runs on your own computer only. Ask for a website version to publish it.");
+        }
+        if new_page && (p.kind != ProductKind::Artifact || p.public_url.is_none()) {
+            return store::refuse("no_page", "Only a product that is published as a page in Claude can be published as a new page.");
         }
         if p.released_commit.is_none() {
             return store::refuse("not_built", "There is nothing to publish yet. The first version is still being built.");
@@ -62,11 +67,15 @@ impl Engine {
                 return store::refuse("signed_out", "Claude is not signed in. Sign in under Settings, Claude, then press Publish again.");
             }
         }
-        if p.public_url.is_some() {
+        if new_page {
+            let why = "The old page stays in Claude, and mandalia no longer updates it.";
+            self.store.publish_question(p.id, QuestionKind::PublishNew, &new_page_question(&p.name, false), why).await?;
+        } else if p.public_url.is_some() {
             self.start_publishing(p);
             return Ok(());
+        } else {
+            self.store.publish_question(p.id, QuestionKind::Publish, &question(p), "").await?;
         }
-        self.store.publish_question(p.id, &question(p), "").await?;
         self.tell("state", Some(p.id), None);
         Ok(())
     }

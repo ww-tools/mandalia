@@ -52,7 +52,7 @@ kind!(
     }
 );
 kind!(Model { Fable = "claude-fable-5-2", Opus = "claude-opus-5-6", Sonnet = "claude-sonnet-5-6", Haiku = "claude-haiku-5-5" });
-kind!(QuestionKind { Choice = "choice", Stuck = "stuck", Dependency = "dependency", Usage = "usage", Publish = "publish" });
+kind!(QuestionKind { Choice = "choice", Stuck = "stuck", Dependency = "dependency", Usage = "usage", Publish = "publish", PublishNew = "publish_new" });
 
 impl Model {
     /// The next choice when a plan does not include this model.

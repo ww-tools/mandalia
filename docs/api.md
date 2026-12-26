@@ -14,7 +14,8 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `GET /products/{key}` | | `{ product: Product, plans: PlanRow[], milestones: MilestoneRow[], components: Named[], releases: Named[], schedules: Schedule[], events: Event[], address }` |
 | `PATCH /products/{key}` | `{ name?, internet?, publish_auto? }` | `Product` |
 | `DELETE /products/{key}` | | `{}`. The person's folder is kept |
-| `POST /products/{key}/start` `/stop` `/publish` | | `{}` |
+| `POST /products/{key}/start` `/stop` | | `{}` |
+| `POST /products/{key}/publish` | nothing, or `{ new_page? }` | `{}`. With `new_page`, for a published artifact only, it asks whether to publish it as a new page (a question of kind `publish_new`) and publishes nothing before the yes |
 | `POST /products/{key}/plans` | `{ request }` | `{ id }` |
 | `POST /products/{key}/milestones` `/components` `/releases` | `{ name }` | `{ id }` |
 | `PATCH /milestones/{id}` | `{ name, starts_on, due_on }` | `{}` |

@@ -1,6 +1,6 @@
 //! The API of docs/api.md.
 use crate::server::App;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -205,8 +205,15 @@ async fn stop(State(a): S, Path(key): Path<String>) -> Out {
     a.engine.stop_product(&a.engine.store.product(&key).await?).await?;
     nothing()
 }
-async fn publish(State(a): S, Path(key): Path<String>) -> Out {
-    a.engine.publish(&a.engine.store.product(&key).await?).await?;
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Publish {
+    new_page: bool,
+}
+/// The body may be left out.
+async fn publish(State(a): S, Path(key): Path<String>, sent: Bytes) -> Out {
+    let x: Publish = if sent.is_empty() { Publish::default() } else { body(serde_json::from_slice(&sent).unwrap_or(Value::Null))? };
+    a.engine.publish(&a.engine.store.product(&key).await?, x.new_page).await?;
     nothing()
 }
 

@@ -271,6 +271,10 @@ impl Engine {
         if option < 0 || option as usize >= q.ask.options.len() {
             return store::refuse("bad_option", "That is not one of the answers.");
         }
+        // It would be answered and then not done.
+        if q.kind == QuestionKind::PublishNew && option == 0 && self.publisher.goes_on() {
+            return store::refuse("busy", "Something is being published now. Answer again when that is finished.");
+        }
         self.store.mark_answered(q.id, option, actor).await?;
         match (q.kind, q.ticket_id, option) {
             (QuestionKind::Choice, Some(t), n) if q.ask.drops == Some(n as usize) => self.store.set_status(t, Status::Done, Some(Resolution::Dropped), actor).await?,
@@ -300,7 +304,13 @@ impl Engine {
                     self.start_publishing(&self.store.product_by_id(p).await?);
                 }
             }
-            (QuestionKind::Usage | QuestionKind::Publish | QuestionKind::Choice | QuestionKind::Stuck | QuestionKind::Dependency, _, _) => {}
+            (QuestionKind::PublishNew, _, 0) => {
+                if let Some(p) = q.product_id {
+                    let p = self.store.product_by_id(p).await?;
+                    self.start_publishing(&crate::artifact::without_old_page(&p));
+                }
+            }
+            (QuestionKind::Usage | QuestionKind::Publish | QuestionKind::PublishNew | QuestionKind::Choice | QuestionKind::Stuck | QuestionKind::Dependency, _, _) => {}
         }
         self.tell("state", q.product_id, q.ticket_id);
         self.tell("tickets", q.product_id, q.ticket_id);
