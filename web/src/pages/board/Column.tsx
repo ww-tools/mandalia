@@ -9,6 +9,8 @@ import type { DragControl } from "./useDrag.ts";
 
 const FITS: Record<Status, number> = { backlog: 10, todo: 10, in_progress: 10, in_review: 10, needs_you: 10, done: 7 };
 
+const SORTS = "mandalia sorts these and starts what it can.";
+
 const NOTHING: Record<Status, string> = {
   backlog: "Nothing waits to be sorted or is set aside.",
   todo: "Nothing is waiting to be built.",
@@ -63,8 +65,8 @@ export function Column({ status, tickets, usual, address, drag, sorting, front }
       </h2>
       {tickets.length === 0 && <p className="soft small nothing">{NOTHING[status]}</p>}
       {status === "backlog" && tickets.some((t) => !t.parked) && (
-        <p className="soft small" aria-live="polite">
-          {sorting ? "Sorting these now." : "mandalia sorts these and starts what it can."}
+        <p className="soft small sorts" aria-live="polite" data-usual={SORTS}>
+          <span>{sorting ? "Sorting these now." : SORTS}</span>
         </p>
       )}
       <ul>

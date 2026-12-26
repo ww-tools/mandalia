@@ -42,7 +42,7 @@ test("the backlog says when it is being sorted", async ({ page, request }) => {
   const now = column(page, "Backlog").getByText("Sorting these now.");
   await expect(usual).toBeVisible();
   await sorting(true);
-  await expect(now).toHaveAttribute("aria-live", "polite");
+  await expect(column(page, "Backlog").locator('[aria-live="polite"]')).toHaveText("Sorting these now.");
   await expect(usual).toHaveCount(0);
   await sorting(false);
   await expect(usual).toBeVisible();
