@@ -1,5 +1,6 @@
 //! The engine: one loop that decides, and the steps it starts.
 pub mod backup;
+mod before;
 pub mod brief;
 pub mod claude;
 pub mod docker;

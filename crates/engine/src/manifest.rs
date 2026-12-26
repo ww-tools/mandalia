@@ -19,6 +19,9 @@ pub struct Manifest {
     /// What a developer runs before handing in.
     #[serde(default = "npm_check")]
     pub self_check: String,
+    /// Builds the pages, to try new tests on the product without the change.
+    #[serde(default = "npm_build")]
+    pub build: String,
     pub checks: Vec<Check>,
     pub run: Run,
     #[serde(default)]
@@ -78,6 +81,10 @@ fn npm_check() -> String {
     "npm run check".into()
 }
 
+fn npm_build() -> String {
+    "npm run build".into()
+}
+
 fn utc() -> String {
     "UTC".into()
 }
@@ -108,7 +115,8 @@ mod tests {
 
     #[test]
     fn mandalia_and_the_template_describe_themselves_correctly() {
-        assert_eq!(read(include_str!("../../../template/mandalia.json")).unwrap().tools, Tools::Web);
+        let template = read(include_str!("../../../template/mandalia.json")).unwrap();
+        assert_eq!((template.tools, template.build.as_str()), (Tools::Web, "npm run build"));
         assert_eq!(read(include_str!("../../../mandalia.json")).unwrap().tools.image("mandalia/step:1"), "mandalia/step-rust:1");
     }
 }
