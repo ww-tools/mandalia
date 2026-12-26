@@ -18,17 +18,33 @@ node "$here/sign.mjs" sign "$out"
 node "$here/sign.mjs" verify "$out"
 
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-tar -czf "$tmp/plugin.tar.gz" -C "$out" plugin
-set -- "$tmp/plugin.tar.gz"
-for f in "$out"/*; do [ ! -f "$f" ] || set -- "$@" "$f"; done
+node "$here/setup.mjs" "$out" "$tmp/mandalia-setup.zip"
+# The last six are what installed copies update from, so they keep these names.
+set -- "$tmp/mandalia-setup.zip"
+for f in release.json release.json.sig compose.yaml engine.tar.gz step.tar.gz db.tar.gz; do set -- "$@" "$out/$f"; done
+# The page says more than the notes: how to install is for the page only, not for inside mandalia.
+node -e '
+const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+process.stdout.write(`${r.notes}
+
+## Installing for the first time
+
+1. Download \`mandalia-setup.zip\` below and unpack it. Open the folder \`mandalia-${r.version}\` that comes out.
+2. On Windows: double-click \`install.cmd\`.
+3. On a Mac: open Terminal, type \`cd \` with a space after it, drag the folder into the window and press Enter. Then run \`sh install.sh\`.
+
+The installer downloads the rest, about ${r.gigabytes} GB.
+
+If you have mandalia already, do not download this: use the button in Settings.
+`);
+' "$out/release.json" > "$tmp/page"
 
 echo "Version $v becomes public at https://github.com/$repo/releases. Anyone can download these files:"
 for f in "$@"; do printf '  %-20s %s bytes\n' "$(basename "$f")" "$(wc -c < "$f" | tr -d ' ')"; done
 echo "GitHub marks it with the tag v$v on the code that is already in the repository. No code is sent."
 echo "What people read about it:"
-node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).notes)' "$out/release.json" | sed 's/^/  /'
+sed 's/^/  /' "$tmp/page"
 printf 'Make this public? (y/n) '; read -r answer || answer=
 case $answer in [yY]*) ;; *) echo "Nothing was uploaded."; exit 0 ;; esac
-node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).notes)' "$out/release.json" > "$tmp/notes"
-gh release create "v$v" --repo "$repo" --latest --title "mandalia $v" --notes-file "$tmp/notes" "$@"
+gh release create "v$v" --repo "$repo" --latest --title "mandalia $v" --notes-file "$tmp/page" "$@"
 echo "Version $v is out."
