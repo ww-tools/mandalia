@@ -255,7 +255,11 @@ impl Engine {
                 let mut s = self.step_spec(a, &format!("runs/{}/before", a.id), false, vec!["node".into(), "/opt/mandalia/check.mjs".into(), "before".into()]);
                 s.image = image;
                 self.docker.start(&s).await?;
+                // Following starts the log afresh; what the checks said stays in front.
+                let mut log = fs::read(self.log_path(a.id)).await.unwrap_or_default();
                 let ran = self.follow(a, &name, |l| l.strip_prefix("::").map(str::to_owned)).await?;
+                log.extend(fs::read(self.log_path(a.id)).await.unwrap_or_default());
+                fs::write(self.log_path(a.id), log).await?;
                 let report = fs::read_to_string(self.run_dir(a.id).join("out/before.json")).await.ok();
                 let Some(passed) = heard(&ran, report.as_deref(), &tests) else {
                     let why = match ran {
