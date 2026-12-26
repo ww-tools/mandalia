@@ -147,6 +147,14 @@ pub struct Finding {
     pub blocking: bool,
     pub claim: String,
     pub proof: String,
+    /// The id of an earlier finding, from another ticket, that is the same kind of mistake.
+    #[serde(default, deserialize_with = "text_or_nothing")]
+    pub same_as: Option<String>,
+}
+
+/// A wrong kind of value is as good as none: it is no reason to hand a whole review back.
+fn text_or_nothing<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_str().map(str::to_owned))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -423,7 +431,7 @@ impl Answer for ReviewAnswer {
     }
     fn rules() -> String {
         format!(
-            "{{ \"findings\": [ {{ \"blocking\": true | false, \"claim\", \"proof\" }} ] }}. An empty list means it passes.\n- `claim` at most {BODY} characters.\n- `proof` is a command you ran with its output, or a file and line with the criterion it breaks. A blocking finding with an empty `proof` is treated as a note.\n"
+            "{{ \"findings\": [ {{ \"blocking\": true | false, \"claim\", \"proof\", \"same_as\" }} ] }}. An empty list means it passes.\n- `claim` at most {BODY} characters.\n- `proof` is a command you ran with its output, or a file and line with the criterion it breaks. A blocking finding with an empty `proof` is treated as a note.\n- `same_as` is an id from /in/found-before.md, as a string, when both are the same kind of mistake AND one automatic check (a test, a lint rule, a small script) could have caught both. Otherwise null.\n"
         )
     }
 }

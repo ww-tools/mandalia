@@ -290,7 +290,7 @@ const QUESTIONS: Question[] = [
     id: 2,
     product_id: 2,
     ticket_id: 204,
-    kind: "stuck",
+    kind: "choice",
     ask: {
       text: "Email needs an account to send from. What should happen?",
       options: [

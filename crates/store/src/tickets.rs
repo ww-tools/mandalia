@@ -62,6 +62,16 @@ pub struct NewTicket {
     pub depends_on: Option<Vec<String>>,
 }
 
+/// What becomes of a ticket whose every try failed, in words for its comments and its brief.
+pub struct GiveUp {
+    /// The simpler version, for the first time.
+    pub body: String,
+    pub criteria: Vec<Criterion>,
+    pub simpler: String,
+    /// The comment when that was done already.
+    pub aside: String,
+}
+
 /// Tells "leave it" (missing) from "clear it" (null).
 fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(d).map(Some)
@@ -311,6 +321,7 @@ impl Store {
             sqlx::query("update tickets set parked = $2 where id = $1").bind(id).bind(to == Status::Backlog).execute(&mut *tx).await?;
             if to == Status::Todo {
                 restart(&mut tx, id, 0).await?;
+                sqlx::query("update tickets set simplified = false where id = $1").bind(id).execute(&mut *tx).await?;
             }
         }
         tx.commit().await?;
@@ -497,6 +508,41 @@ impl Store {
         restart(&mut tx, id, rung).await?;
         let p: i64 = sqlx::query_scalar("select product_id from tickets where id = $1").bind(id).fetch_one(&mut *tx).await?;
         event(&mut tx, Some(p), Some(id), "mandalia", "ticket.rewritten", json!({})).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Makes a ticket simpler, or sets it aside when that was done before. All at once, so that a
+    /// restart can neither lose nor repeat it. Also closes a question about it from an older version.
+    pub async fn give_up(&self, id: i64, g: &GiveUp) -> Result<()> {
+        let t = self.ticket(id).await?;
+        let mut tx = self.pool.begin().await?;
+        let (status, back, simplified): (Status, Option<Status>, bool) =
+            sqlx::query_as("select status, resume_status, simplified from tickets where id = $1 for update").bind(id).fetch_one(&mut *tx).await?;
+        sqlx::query("update questions set answered_at = now() where ticket_id = $1 and kind = 'stuck' and answered_at is null").bind(id).execute(&mut *tx).await?;
+        // The person may have moved it in the meantime. Then theirs counts.
+        if status == t.status && matches!(status, Status::InProgress | Status::InReview | Status::NeedsYou) {
+            let comment = if simplified {
+                set_status(&mut tx, &t, Status::Backlog, None, "mandalia").await?;
+                sqlx::query("update tickets set parked = true where id = $1").bind(id).execute(&mut *tx).await?;
+                &g.aside
+            } else {
+                if status == Status::NeedsYou {
+                    set_status(&mut tx, &t, back.unwrap_or(Status::Todo), None, "mandalia").await?;
+                }
+                sqlx::query("update tickets set body = $2, criteria = $3, simplified = true, version = version + 1, updated_at = now() where id = $1")
+                    .bind(id)
+                    .bind(&g.body)
+                    .bind(Json(&g.criteria))
+                    .execute(&mut *tx)
+                    .await?;
+                // Two rungs up: fewer tries are left for the smaller version.
+                restart(&mut tx, id, 2).await?;
+                event(&mut tx, Some(t.product_id), Some(id), "mandalia", "ticket.rewritten", json!({})).await?;
+                &g.simpler
+            };
+            sqlx::query("insert into comments (ticket_id, author, body) values ($1,'mandalia',$2)").bind(id).bind(comment).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
         Ok(())
     }

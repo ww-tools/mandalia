@@ -21,9 +21,30 @@ pub enum Next {
     Merge,
     Release,
     Diagnose,
-    /// Every approach was tried. Ask: keep trying, simplify or drop.
-    AskPerson,
+    /// Every approach was tried. Make it simpler, or set it aside when that was done already.
+    GiveUp,
     Finished,
+}
+
+/// How a check ends that found the product itself at fault. It counts for nothing on the ladder.
+pub const MAINS_FAULT: Outcome = Outcome::Stopped;
+/// The label of a ticket that repairs the product itself.
+pub const REPAIRS_MAIN: &str = "repairs-main";
+
+/// Reviews after one build that may run out of time without it counting.
+const LATE_REVIEWS: usize = 2;
+
+/// Whether this failure was running out of time, going by its fingerprint.
+pub fn ran_out_of_time(fingerprint: Option<&str>) -> bool {
+    fingerprint.is_some_and(|f| f.starts_with("time:"))
+}
+
+/// How a review that ran out of time ends. Nobody found anything, so it is read over again, until
+/// that has happened so often since the last build that it has to count, or nothing would end.
+pub fn late_review(past: &[Past]) -> Outcome {
+    let late = past.iter().rev().take_while(|p| !(p.kind == StepKind::Build && p.outcome == Outcome::Ok)).filter(|p| p.kind == StepKind::Review && ran_out_of_time(p.fingerprint.as_deref())).count();
+    // `next` passes over a stopped attempt, so the same work is reviewed again.
+    if late < LATE_REVIEWS { Outcome::Stopped } else { Outcome::Work }
 }
 
 pub const RUNGS: usize = 6;
@@ -75,7 +96,7 @@ pub fn next(past: &[Past], start: usize) -> Next {
         };
     }
     if at >= RUNGS {
-        Next::AskPerson
+        Next::GiveUp
     } else if diagnose {
         Next::Diagnose
     } else {
@@ -145,6 +166,62 @@ mod tests {
     }
 
     #[test]
+    fn a_check_that_was_mains_fault_leaves_the_rung_alone() {
+        let mut past = vec![p(StepKind::Build, Outcome::Ok, "")];
+        past.extend(vec![p(StepKind::Check, MAINS_FAULT, ""); 9]);
+        assert_eq!(rung(&past), 0);
+        assert_eq!(next(&past, 0), Next::Check);
+    }
+
+    /// A review of `past` that runs out of time, recorded the way the engine records it.
+    fn run_out(past: &mut Vec<Past>) -> Outcome {
+        let outcome = late_review(past);
+        past.push(p(StepKind::Review, outcome, &fingerprint("time", "It took longer than 20 minutes.")));
+        outcome
+    }
+
+    fn built_and_checked() -> [Past; 2] {
+        [p(StepKind::Build, Outcome::Ok, ""), p(StepKind::Check, Outcome::Ok, "")]
+    }
+
+    #[test]
+    fn a_review_that_runs_out_of_time_is_done_again() {
+        let mut past = built_and_checked().to_vec();
+        for _ in 0..2 {
+            run_out(&mut past);
+            assert_eq!(next(&past, 0), Next::Review);
+            assert_eq!(rung(&past), 0);
+        }
+    }
+
+    #[test]
+    fn reviews_that_always_run_out_of_time_come_to_an_end() {
+        let mut past = built_and_checked().to_vec();
+        assert_eq!([run_out(&mut past), run_out(&mut past)], [Outcome::Stopped; 2]);
+        // Other trouble in between does not start the count afresh.
+        past.push(p(StepKind::Review, Outcome::Environment, ""));
+        assert_eq!(run_out(&mut past), Outcome::Work);
+        assert_eq!(rung(&past), 1);
+        assert!(matches!(next(&past, 0), Next::Build { .. }));
+        past.extend(built_and_checked());
+        assert_eq!(run_out(&mut past), Outcome::Stopped);
+
+        let (mut past, mut start) = (vec![], 0);
+        for _ in 0..60 {
+            match next(&past, start) {
+                Next::GiveUp => return,
+                Next::Build { .. } => past.push(p(StepKind::Build, Outcome::Ok, "")),
+                Next::Check => past.push(p(StepKind::Check, Outcome::Ok, "")),
+                Next::Review => _ = run_out(&mut past),
+                // The most hopeful thing a troubleshooter can do: rewrite, which clears the history.
+                Next::Diagnose => (past, start) = (vec![], DIAGNOSE + 1),
+                Next::Merge | Next::Release | Next::Finished => panic!("no review passed"),
+            }
+        }
+        panic!("goes round for ever");
+    }
+
+    #[test]
     fn the_same_failure_twice_moves_up_at_once() {
         let past = [p(StepKind::Check, Outcome::Work, "lint: a"), p(StepKind::Check, Outcome::Work, "lint: a")];
         assert_eq!(next(&past, 0), Next::Diagnose);
@@ -157,14 +234,14 @@ mod tests {
 
     /// Once ran for ever: each rewrite cleared the history, so each failure asked for another one.
     #[test]
-    fn a_rewritten_ticket_that_still_fails_reaches_the_person() {
+    fn a_rewritten_ticket_that_still_fails_is_given_up() {
         for start in [0, DIAGNOSE] {
             let (mut past, mut start, mut tries) = (vec![], start, 0);
             loop {
                 tries += 1;
                 assert!(tries < 12, "goes round for ever");
                 match next(&past, start) {
-                    Next::AskPerson => break,
+                    Next::GiveUp => break,
                     Next::Diagnose => (past, start) = (vec![], DIAGNOSE + 1),
                     Next::Build { .. } => past.push(p(StepKind::Build, Outcome::Work, "x")),
                     Next::Check | Next::Review | Next::Merge | Next::Release | Next::Finished => panic!("nothing passed yet"),
@@ -175,18 +252,18 @@ mod tests {
 
     proptest! {
         #[test]
-        fn failing_forever_always_reaches_the_person(names in prop::collection::vec("[a-c]", 1..30)) {
+        fn failing_forever_always_ends(names in prop::collection::vec("[a-c]", 1..30)) {
             let mut past: Vec<Past> = vec![];
-            let mut asked = false;
+            let mut ended = false;
             for n in names.iter().cycle().take(40) {
                 match next(&past, 0) {
-                    Next::AskPerson => { asked = true; break; }
+                    Next::GiveUp => { ended = true; break; }
                     Next::Diagnose => past.push(p(StepKind::Diagnose, Outcome::Ok, "")),
                     Next::Build { .. } => past.push(p(StepKind::Build, Outcome::Work, n)),
                     Next::Check | Next::Review | Next::Merge | Next::Release | Next::Finished => prop_assert!(false),
                 }
             }
-            prop_assert!(asked);
+            prop_assert!(ended);
         }
     }
 }

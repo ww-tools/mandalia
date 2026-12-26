@@ -11,7 +11,7 @@ const SETTINGS: &str = "/tmp/mandalia.gitconfig";
 pub async fn prepare() -> Result<()> {
     Ok(tokio::fs::write(
         SETTINGS,
-        "[safe]\n\tdirectory = *\n[core]\n\thooksPath = /dev/null\n\tfsmonitor = false\n[gc]\n\tauto = 0\n[protocol]\n\tallow = never\n[protocol \"file\"]\n\tallow = always\n",
+        "[safe]\n\tdirectory = *\n[core]\n\thooksPath = /dev/null\n\tfsmonitor = false\n\tquotePath = false\n[gc]\n\tauto = 0\n[protocol]\n\tallow = never\n[protocol \"file\"]\n\tallow = always\n",
     )
     .await?)
 }

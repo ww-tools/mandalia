@@ -1,5 +1,6 @@
 //! PostgreSQL. The only place with SQL.
 pub mod planning;
+pub mod repeats;
 pub mod rows;
 pub mod sorting;
 pub mod system;

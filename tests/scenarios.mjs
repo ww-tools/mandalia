@@ -2,6 +2,7 @@
 const [port, token, ...only] = process.argv.slice(2);
 const base = `http://127.0.0.1:${port}/api/v1`;
 const { execSync } = await import("node:child_process");
+const http = await import("node:http");
 const name = process.env.NAME;
 const sh = (c) => execSync(c, { encoding: "utf8" }).trim();
 
@@ -153,6 +154,20 @@ const all = {
     same([(await deeper()).length, (await ticket(last.key)).ticket.status], [3, "backlog"], "it stays");
     await post(`/tickets/${last.key}/move`, { status: "done" });
   },
+  async "a mistake that comes back in another ticket gets one check"() {
+    const p = await ready();
+    const checks = () => get(`/tickets?product=${p.key}&q=mistake%20that%20came%20back`);
+    const first = await settled(await add("Mistake 1", "SAME-MISTAKE"));
+    same((await checks()).length, 0, "after one ticket");
+    const second = await settled(await add("Mistake 2", "SAME-MISTAKE"));
+    const [made] = await until("the check", async () => { const t = await checks(); return t.length && t; });
+    const body = (await ticket(made.key)).ticket.body;
+    for (const k of [first.ticket.key, second.ticket.key]) if (!body.includes(k)) throw new Error(`${k} is not named: ${body}`);
+    await settled(made.key, 150);
+    if (!(await ticket(made.key)).ticket.body.includes("## The two cases")) throw new Error("sorting lost the cases");
+    await settled(await add("Mistake 3", "SAME-MISTAKE"));
+    same((await checks()).length, 1, "after three tickets");
+  },
   async "what the person set aside stays there"() {
     const p = await ready();
     const { key } = await post("/tickets", { product: p.key, title: "Aside", status: "backlog" });
@@ -160,16 +175,23 @@ const all = {
     await settled(open);
     same((await ticket(key)).ticket.status, "backlog", "status");
   },
-  async "work that never passes ends with the person, and dropping it works"() {
+  async "work that never passes is made simpler once and then set aside"() {
     const key = await add("Never works", "NEVER");
-    const q = await until("the stuck question", async () => (await get("/state")).questions.find((q) => q.ticket_key === key), 60);
-    same(q.kind, "stuck", "kind");
-    const t = await ticket(key);
-    if (t.attempts.length > 14) throw new Error(`it took ${t.attempts.length} steps to give up`);
-    const models = [...new Set(t.attempts.filter((a) => a.kind === "build").map((a) => a.model))];
-    same(models, ["claude-sonnet-5-6", "claude-fable-5-2"], "models");
-    await post(`/questions/${q.id}/answer`, { option: 2 });
-    same((await ticket(key)).ticket.resolution, "dropped", "resolution");
+    const aside = async () => { const t = await ticket(key); return t.ticket.status === "backlog" && t; };
+    const simpler = (t) => t.comments.filter((c) => c.body.includes("trying a simpler version")).length;
+    const t = await until("it to be set aside", aside, 120);
+    same([t.ticket.parked, simpler(t)], [true, 1], "set aside after one simpler version");
+    const said = t.comments.at(-1).body;
+    if (!said.includes("is set aside") || !said.includes("Move it to To do")) throw new Error(said);
+    same((await get("/state")).questions.filter((q) => q.ticket_key === key), [], "questions");
+    const models = t.attempts.filter((a) => a.kind === "build").map((a) => a.model);
+    if (!models.includes("claude-sonnet-5-6") || !models.includes("claude-fable-5-2")) throw new Error(`models: ${models}`);
+    await new Promise((r) => setTimeout(r, 6000));
+    same((await ticket(key)).attempts.length, t.attempts.length, "it stays");
+    await post(`/tickets/${key}/move`, { status: "todo" });
+    const again = await until("it to be set aside again", async () => { const x = await aside(); return x && x.attempts.length > t.attempts.length && x; }, 120);
+    same(simpler(again), 2, "made simpler once more after the person moved it");
+    await post(`/tickets/${key}/move`, { status: "done" });
   },
   async "stopping one ticket stops only its own work"() {
     const key = await add("Hangs", "HANG");
@@ -191,6 +213,28 @@ const all = {
     await until("the relay beside it again", async () => joined(), 30);
     await until("the engine to answer", () => get("/state"), 30);
     await post(`/tickets/${key}/move`, { status: "done" });
+  },
+  async "a product stays open when mandalia is made anew"() {
+    const p = await ready();
+    await until("a running product", async () => {
+      const s = (await get("/state")).products.find((x) => x.key === p.key);
+      return s.open === 0 && s.run_state === "running";
+    }, 200);
+    // fetch does not let the host be chosen.
+    const open = () => new Promise((yes, no) => {
+      const headers = { host: `${p.slug}.localhost` };
+      http.get({ host: "127.0.0.1", port, headers, timeout: 5000 }, (r) => { r.resume(); yes(r.statusCode); })
+        .on("timeout", function () { this.destroy(new Error("no answer")); }).on("error", no);
+    });
+    const app = `${name}-app-${p.slug}`;
+    const started = () => sh(`docker inspect ${app} --format "{{.Id}} {{.State.StartedAt}}"`);
+    same(await open(), 200, "before");
+    const before = started();
+    sh(`docker network disconnect ${app} ${name}-engine && docker restart -t 1 ${name}-engine`);
+    await until("the engine to answer", () => get("/state"), 30);
+    // At once, with no waiting: the network is joined before the engine serves.
+    same(await open(), 200, "after");
+    same(started(), before, "the product's container");
   },
   async "the engine is killed in the middle and the work still finishes once"() {
     const key = await add("Survives", "Plain");
@@ -255,6 +299,40 @@ const all = {
     sh(`${g} commit -qm mine`);
     await settled(await add("After mine"));
     sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git show main:mine.txt`);
+  },
+  async "a change made by hand while a ticket finishes is kept beside it"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    const r = `docker exec ${name}-engine git -C /data/repos/${p.slug}.git`;
+    await until("a clean folder", async () => sh(`${g} status --porcelain`) === "" && sh(`${g} rev-parse HEAD`) === sh(`${r} rev-parse main`));
+    sh(`docker exec ${name}-engine sh -c "echo later > /products/${p.slug}/later.txt"`);
+    const first = await add("Beside an unsaved change");
+    await settled(first);
+    sh(`${g} add -A`);
+    sh(`${g} commit -qm later`);
+    const second = await add("After the saved change");
+    await settled(second);
+    const wanted = ["later.txt", `src/words/${first}.ts`, `src/words/${second}.ts`];
+    for (const [where, git, at] of [["main", r, "main"], ["the folder", g, "HEAD"]]) {
+      const files = sh(`${git} ls-tree -r --name-only ${at}`).split("\n");
+      same(wanted.filter((f) => !files.includes(f)), [], `missing in ${where}`);
+    }
+  },
+  async "a break made by hand is repaired once, and no ticket is blamed for it"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0, 60);
+    await until("a clean folder", async () => sh(`${g} status --porcelain`) === "" && sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
+    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/src/broken.ts"`, { input: 'export const broken: number = "no";\n' });
+    sh(`${g} add -A`);
+    sh(`${g} commit -qm broken`);
+    const keys = [await add("Beside the break 1", "SLOW"), await add("Beside the break 2", "SLOW")];
+    for (const k of keys) {
+      const t = await settled(k, 200);
+      same([t.ticket.resolution, t.attempts.filter((a) => a.outcome === "work").length], ["done", 0], `${k} is not blamed`);
+    }
+    const repairs = await get(`/tickets?product=${p.key}&label=repairs-main`);
+    same(repairs.map((r) => r.resolution), ["done"], "one repair");
   },
   async "a product's own timed job runs with its data"() {
     const p = await ready();

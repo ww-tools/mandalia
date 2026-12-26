@@ -21,19 +21,29 @@ function run(command) {
   });
 }
 
-function fail(what, out, code = 1) {
-  writeFileSync("/out/failure.txt", `${what}\n${out.slice(-8000)}`);
+// Each check that failed, by name: "check:<name>", "install", "start", or "asked" for what the ticket
+// asked for. With `plan.all` the run goes on after a failure, to find every one.
+const failed = [];
+
+function stop(code) {
+  writeFileSync("/out/failures.json", JSON.stringify(failed));
   process.exit(code);
 }
 
+function fail(name, what, out, code = 1) {
+  failed.push({ name, output: out.slice(-4000) });
+  writeFileSync("/out/failure.txt", `${what}\n${out.slice(-8000)}`);
+  if (!plan.all || name === "install") stop(code);
+}
+
 // A check that fails once and then passes is flaky; that is noted and not held against the work.
-async function twice(name, command) {
+async function twice(id, name, command) {
   const first = await run(command);
   if (first.ok) return first;
   console.log(`::Trying ${name} once more`);
   const second = await run(command);
-  if (!second.ok) fail(`${name} failed (${command}):`, second.out);
-  console.log(`flaky: ${name}`);
+  if (!second.ok) fail(id, `${name} failed (${command}):`, second.out);
+  else console.log(`flaky: ${name}`);
   return second;
 }
 
@@ -72,27 +82,27 @@ if (phase === "install") {
   const r = await run(plan.install);
   if (!r.ok) {
     const network = /ECONN|ETIMEDOUT|EAI_AGAIN|ENOSPC|socket hang up|network|50[0-9] /i.test(r.out);
-    fail("The packages could not be installed:", r.out, network ? 3 : 1);
+    fail("install", "The packages could not be installed:", r.out, network ? 3 : 1);
   }
   process.exit(0);
 }
 
 for (const c of plan.checks) {
   console.log(`::Checking: ${c.name}`);
-  await twice(c.name, c.run);
+  await twice(`check:${c.name}`, c.name, c.run);
 }
 for (const name of plan.tests) {
   console.log("::Checking what was asked for");
   if (plan.test) {
-    await twice(`the test "${name}"`, given(name));
+    await twice("asked", `the test "${name}"`, given(name));
     continue;
   }
   const r = await named(name);
-  if (!r.ok) fail(`The test "${name}" does not exist or does not pass:`, r.out);
+  if (!r.ok) fail("asked", `The test "${name}" does not exist or does not pass:`, r.out);
 }
 for (const command of plan.commands) {
   console.log("::Checking what was asked for");
-  await twice("what was asked for", command);
+  await twice("asked", "what was asked for", command);
 }
 
 console.log("::Starting it once");
@@ -107,6 +117,7 @@ app.on("exit", () => (gone = true));
 for (let i = 0; i < 60 && !gone; i++) {
   await new Promise((r) => setTimeout(r, 500));
   const ok = await fetch(`http://127.0.0.1:${port}${path}`).then((r) => r.ok, () => false);
-  if (ok) process.exit(0);
+  if (ok) stop(failed.length ? 1 : 0);
 }
-fail(`It does not start and answer at ${path} (${command}):`, said);
+fail("start", `It does not start and answer at ${path} (${command}):`, said);
+stop(1);

@@ -1,6 +1,6 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
-// PROVES-NOTHING.
+// PROVES-NOTHING, SAME-MISTAKE.
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -67,6 +67,8 @@ if (kind === "build") {
     give({ outcome: "done", summary: "s", plain_summary: "Joined.", question: null, discovered: [] });
     end();
   }
+  // The repair of a break made by hand mends the file that was broken.
+  if (/^# \S+: Changes made by hand broke a check/.test(brief)) writeFileSync("/workspace/src/broken.ts", "export const mended: number = 1;\n");
   if (has("CLASH")) writeFileSync("/workspace/src/shared.ts", `export const from_${key.replace("-", "_")} = 1;\n`);
   const discovered = has("NOTICES") ? ["plain", "again", "choice", "choice two", "untrue"].map((x) => ({ title: `Noticed ${x}`, body: "Plain" })) : has("DIGS") ? [{ title: "Deeper", body: "DIGS" }] : [];
   const tried = has("The last try did not pass");
@@ -101,6 +103,13 @@ if (kind === "sort") {
   end();
 }
 if (kind === "review") {
+  if (has("SAME-MISTAKE") && !has("Problems found last time")) {
+    const claim = "The words lack a full stop";
+    const list = existsSync("/in/found-before.md") ? readFileSync("/in/found-before.md", "utf8") : "";
+    const before = list.split("\n").find((l) => l.endsWith(`: ${claim}`));
+    give({ findings: [{ blocking: true, claim, proof: "Looked", same_as: before ? before.slice(2, before.indexOf(":")) : null }] });
+    end();
+  }
   give({ findings: has("FAIL-REVIEW-ONCE") && !has("Problems found last time") ? [{ blocking: true, claim: "The words are wrong", proof: "Looked" }, { blocking: true, claim: "No proof", proof: "" }] : [] });
   end();
 }
