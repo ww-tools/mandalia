@@ -159,6 +159,27 @@ esac"#;
     }
 
     #[test]
+    fn what_is_set_in_the_shell_does_not_reach_compose() {
+        let t = folder("shell");
+        // Every name compose.yaml is filled in with, so that a new one cannot be forgotten.
+        let yaml = read(&repository().join("install/compose.yaml"));
+        let mut names: Vec<&str> = yaml.split("${").skip(1).map(|r| r.split(['}', ':']).next().unwrap()).collect();
+        names.sort_unstable();
+        names.dedup();
+        let installer = read(&repository().join("install/install.sh"));
+        let start = installer.lines().find(|l| l.starts_with("start() {")).unwrap();
+        let shows: String = names.iter().map(|n| format!("echo \"{n}=${{{n}-unset}}\" >> \"$LOG\"\n")).collect();
+        let path = stand_ins(&t.join("bin"), &[("docker", &shows)]);
+        let script = format!("set -eu\nroot=r envfile=e\n{start}\nstart\necho \"$NAME\"");
+        let mut c = Command::new("sh");
+        c.args(["-c", &script]).env("PATH", path).env("LOG", t.join("log")).envs(names.iter().map(|n| (n, "theirs")));
+        let o = run(&mut c, "");
+        // The shell keeps what it had.
+        assert!(o.status.success() && said(&o).trim() == "theirs", "{}", said(&o));
+        assert_eq!(read(&t.join("log")), names.iter().map(|n| format!("{n}=unset\n")).collect::<String>());
+    }
+
+    #[test]
     fn the_installer_fetches_what_is_missing() {
         let t = folder("install");
         let (served, log) = (t.join("served"), t.join("log"));
