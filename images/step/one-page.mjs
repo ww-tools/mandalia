@@ -58,25 +58,44 @@ function style(css, from) {
 
 const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const MEDIA = Object.keys(TYPES).join("|");
+const NAME = "[^\"'`\\s(){}<>?#,$:]";
+// What a script names in one of these ways is a file of the pages, so it has to be there.
+const NAMED = [
+  // "/gone.png", "./data.json", and each entry of a list like "/a.png 1x, /b.png 2x".
+  new RegExp(`(?:["'\`(]|,\\s*)(\\.{0,2}/(?!/)${NAME}+\\.(?:${MEDIA}|json|csv|txt|xml|pdf|wasm|webmanifest|m?js|css|html))(?=["'\`)?#,\\s])`, "g"),
+  // "gone.png" where a picture, sound or font belongs. A name to save a download under is not one.
+  new RegExp(`\\b(?:src|href|poster|srcSet|image|img|photo|icon):\\s*["'\`](${NAME}+\\.(?:${MEDIA}))(?=["'\`?#\\s])`, "g"),
+  new RegExp(`\\bnew URL\\(\\s*["'\`](?!data:)(${NAME}+\\.\\w+)(?=["'\`?#][^)]{0,3},\\s*import\\.meta\\.url)`, "g"),
+];
+
 function script(code, from) {
-  if (/["'`](\.{0,2}\/)?api\//.test(code)) unfit("The page needs a server of its own (it asks for /api/), and an artifact has none.");
-  if (/\bfetch\(\s*["'`]\.{0,2}\/(?!\/)/.test(code)) unfit("The page reads files from a server while it runs, and an artifact has none.");
+  // Also behind an address put together while running: `${location.origin}/api/items`.
+  if (/["'`}](\.{0,2}\/)?api\/|["'`}]\.{0,2}\/api(?=["'`?])/.test(code)) unfit("The page needs a server of its own (it asks for /api/), and an artifact has none.");
+  if (/\bnew\s+(WebSocket|EventSource)\(/.test(code)) unfit("The page talks to a server while it runs, and an artifact has none.");
   const split = () => unfit("The page's script is split into several files that load each other. An artifact needs it in one.");
   if (/(\bimport\s*\(|\bfrom|\bimport)\s*["'`]\.{1,2}\/[^"'`]*\.m?js["'`]/.test(code)) split();
   let out = code;
-  for (const file of files) {
+  // The longest names first, so that no file is taken for one whose name ends the same way.
+  for (const file of [...files].sort((a, b) => b.length - a.length)) {
     if (file === from || extension(file) === "html") continue;
-    // As the build writes it: "/assets/x.png", or "./x.png" from the script's own folder.
-    const names = [`/${file}`, `./${posix.relative(posix.dirname(from), file)}`];
-    const found = new RegExp(`(?<=["'\`(])(${names.map(escaped).join("|")})(?=["'\`)?#])`, "g");
+    // From the root of the pages or from the script's own folder, as Vite writes them for any base.
+    const near = posix.relative(posix.dirname(from), file);
+    const names = [...new Set([`/${file}`, `./${file}`, file, `./${near}`, near])].map(escaped).join("|");
+    const found = new RegExp(`(?<=["'\`(]|,\\s*(?=\\.?/))(?<!\\bdownload[:=]\\s*["'\`])(${names})(?=["'\`)?#]|\\s+[\\d.]+[wx])`, "g");
     if (!found.test(out)) continue;
     if (["js", "mjs"].includes(extension(file))) split();
     if (!TYPES[extension(file)]) unfit(`The page reads the file ${file} while it runs, which does not fit into one page.`);
     out = out.replace(found, () => dataUrl(file));
   }
-  // A file of the build that is named but not there.
-  const gone = out.match(/["'`](\/assets\/[\w.-]+\.\w+)["'`]/);
-  if (gone) find(gone[1], from);
+  // What is left names no file that could be put in.
+  for (const pattern of NAMED) for (const [, ref] of out.matchAll(pattern)) find(ref, files.has(posix.join(posix.dirname(from), ref)) ? from : "index.html");
+  // A name put together while running cannot be followed: `/img/${n}.png`, "/img/" + n.
+  const folders = new Set([...files].flatMap((f) => f.split("/").slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join("/"))));
+  const made = new RegExp(`\`\\.{0,2}/[^\`\\s]*\\$\\{[^\`\\s]*\\.(${MEDIA}|json|csv|txt)\``).test(out);
+  if (made || [...folders].some((f) => new RegExp(`["'\`}](\\.?/)?${escaped(f)}/(["'\`]|\\$\\{)`).test(out))) unfit("The page puts file names together while it runs, so the files cannot be put into one page.");
+  // Anything still fetched by a written address is not in the page.
+  if (/\bfetch\(\s*(["'](?!data:|blob:)|`(?!data:|blob:))|\bfetch\(\s*(window\.|document\.)?location\b/.test(out)) unfit("The page reads from a server while it runs, and an artifact has none.");
   return out.replace(/<\/script/gi, "<\\/script").replace(/<!--/g, "\\x3C!--");
 }
 

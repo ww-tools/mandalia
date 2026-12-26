@@ -1,4 +1,5 @@
 // @vitest-environment node
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: these are pieces of a built script
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,4 +57,25 @@ test("the_finished_pages_become_one_page", () => {
   expect(refused({ "assets/app.js": 'new Worker("/assets/work.js")', "assets/work.js": "1" })).toContain("split into several files");
   expect(refused({ "assets/app.js": 'fetch("/api/items")' })).toContain("server of its own");
   expect(refused({ "index.html": html.replace("/dot.svg", "https://example.com/a.png") })).toContain("from elsewhere");
+
+  // The same, in the other ways a real build writes a name.
+  const bare = execFileSync(
+    process.execPath,
+    [tool, pages({ ...good, "assets/app.js": "const a=new URL(`pic.png`,import.meta.url),b={src:`dot.svg`},c={download:`list.csv`};" }), "x"],
+    { encoding: "utf8" },
+  );
+  expect(bare).toContain("new URL(`data:image/png;base64,");
+  expect(bare).toContain("src:`data:image/svg+xml;base64,");
+  expect(bare).toContain("download:`list.csv`");
+  const says = (code: string, why: string, more: Record<string, string> = {}) => expect(refused({ "assets/app.js": code, ...more })).toContain(why);
+  says("x={src:`/gone.png`}", "missing: /gone.png");
+  says("x={src:`gone.png`}", "missing: gone.png");
+  says("x={srcSet:`/dot.svg 1x, /gone.png 2x`}", "missing: /gone.png");
+  says("new URL(`gone.png`,import.meta.url)", "missing: gone.png");
+  says("fetch(`data.json`)", "reads the file data.json", { "data.json": "{}" });
+  says("fetch(`other`)", "reads from a server");
+  says("fetch(`${location.origin}/api/items`)", "server of its own");
+  says("const base=`/api`;", "server of its own");
+  says("x=`/img/${n}.png`", "file names together", { "img/1.png": "png" });
+  says('x="/img/"+n+".png"', "file names together", { "img/1.png": "png" });
 });
