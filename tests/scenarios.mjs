@@ -411,6 +411,48 @@ const all = {
     same(done.message, "https://claude.ai/code/artifact/66666666-7777-8888-9999-000000000000", "a new address");
     same(await stored(), done.message, "stored");
   },
+  async "a yes to publishing is not lost while something else is published"() {
+    const made = async (wish) => {
+      const p = await product(wish);
+      await until(`a finished ${wish}`, async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
+      return p;
+    };
+    const site = await made("WEBSITE for a florist");
+    const page = await made("ARTIFACT for a packing list");
+    const asked = async (p) => (await get("/state")).questions.find((q) => q.kind === "publish" && q.product_id === p.id);
+    const yes = async (p) => post(`/questions/${(await asked(p)).id}/answer`, { option: 0 });
+    const ended = async () => (await get("/state")).publishing?.state === "done" && (await get("/state")).publishing;
+    // Keeps the website at its sign-in, whether or not an earlier scenario signed in.
+    const pub = (c) => sh(`docker run --rm --user 0 --label mandalia.name=${name} -v ${name}-publisher:/pub mandalia/step sh -c "${c}"`);
+    const held = async (begin, look) => {
+      sh(`docker volume create --label mandalia.name=${name} ${name}-publisher`);
+      pub("touch /pub/hold; rm -f /pub/signed-in");
+      try {
+        await begin();
+        const before = await until("the sign-in", async () => (await get("/state")).publishing?.state === "sign_in" && (await get("/state")).publishing);
+        await look();
+        same((await get("/state")).publishing, before, "what is shown about the website");
+      } finally {
+        pub("rm -f /pub/hold");
+      }
+      await until("the website to be published", ended);
+    };
+    await post(`/products/${site.key}/publish`);
+    await post(`/products/${page.key}/publish`);
+    await held(
+      () => yes(site),
+      async () => {
+        same((await yes(page).catch((e) => e)).code, "busy", "a yes during another publishing");
+        if (!(await asked(page))) throw new Error("the question is gone");
+      },
+    );
+    await yes(page);
+    await until("the artifact to be published", ended);
+    await held(
+      () => post(`/products/${site.key}/publish`),
+      async () => same((await post(`/products/${page.key}/publish`).catch((e) => e)).code, "busy", "Publish it again"),
+    );
+  },
   async "a backup can be restored"() {
     const { file } = await post("/backup");
     if (!(await get("/backups")).some((b) => b.file === file)) throw new Error("not listed");

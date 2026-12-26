@@ -36,12 +36,41 @@ impl Publisher {
     pub fn now(&self) -> Option<Publishing> {
         locked(&self.0).clone()
     }
-    pub(crate) fn goes_on(&self) -> bool {
-        self.now().is_some_and(|p| matches!(p.state, "preparing" | "sign_in" | "publishing"))
-    }
     pub fn dismiss(&self) {
-        if !self.goes_on() {
-            *locked(&self.0) = None;
+        let mut shown = locked(&self.0);
+        if !shown.as_ref().is_some_and(Publishing::goes_on) {
+            *shown = None;
+        }
+    }
+    /// Takes the one place for publishing `product`, which then shows as being prepared. None
+    /// when something else has it, and what is shown about that stays as it is.
+    pub(crate) fn take(&self, product: &str) -> Option<Place<'_>> {
+        let mut shown = locked(&self.0);
+        if shown.as_ref().is_some_and(Publishing::goes_on) {
+            return None;
+        }
+        let preparing = Publishing { product: product.to_owned(), state: "preparing", since: Utc::now(), link: None, code: None, message: None };
+        Some(Place { publisher: self, before: Some(shown.replace(preparing)) })
+    }
+}
+
+impl Publishing {
+    fn goes_on(&self) -> bool {
+        matches!(self.state, "preparing" | "sign_in" | "publishing")
+    }
+}
+
+/// The place for one publishing. Dropped before the publishing began, it is given back and the
+/// line on screen is as before.
+pub(crate) struct Place<'a> {
+    publisher: &'a Publisher,
+    before: Option<Option<Publishing>>,
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        if let Some(before) = self.before.take() {
+            *locked(&self.publisher.0) = before;
         }
     }
 }
@@ -71,7 +100,10 @@ impl Engine {
             let why = "The old page stays in Claude, and mandalia no longer updates it.";
             self.store.publish_question(p.id, QuestionKind::PublishNew, &new_page_question(&p.name, false), why).await?;
         } else if p.public_url.is_some() {
-            self.start_publishing(p);
+            let Some(place) = self.publisher.take(&p.name) else {
+                return store::refuse("busy", "Something is being published now. Press Publish it again when that is finished.");
+            };
+            self.publish_in(place, p);
             return Ok(());
         } else {
             self.store.publish_question(p.id, QuestionKind::Publish, &question(p), "").await?;
@@ -86,11 +118,17 @@ impl Engine {
         self.tell("state", Some(p.id), None);
     }
 
+    /// Publishes if nothing else is being published, and does nothing otherwise.
     pub(crate) fn start_publishing(self: &Arc<Self>, p: &Product) {
-        if self.publisher.goes_on() {
-            return;
+        if let Some(place) = self.publisher.take(&p.name) {
+            self.publish_in(place, p);
         }
-        self.say(p, "preparing", None, None);
+    }
+
+    /// Publishes in the place that was taken for it.
+    pub(crate) fn publish_in(self: &Arc<Self>, mut place: Place<'_>, p: &Product) {
+        place.before = None;
+        self.tell("state", Some(p.id), None);
         let (e, p) = (self.clone(), p.clone());
         tokio::spawn(async move {
             match e.put_online(&p).await {
@@ -258,6 +296,30 @@ fn plain(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_publishing_can_begin_at_a_time() {
+        let publisher = Publisher::default();
+        let shown = || publisher.now().map(|p| (p.product, p.state));
+        let mut first = publisher.take("Bakery").unwrap();
+        first.before = None; // It began.
+        for state in ["preparing", "sign_in", "publishing"] {
+            locked(&publisher.0).as_mut().unwrap().state = state;
+            assert!(publisher.take("Tips").is_none(), "{state}");
+            publisher.dismiss();
+            assert_eq!(shown(), Some(("Bakery".into(), state)));
+        }
+        for state in ["done", "failed"] {
+            locked(&publisher.0).as_mut().unwrap().state = state;
+            // Given back before it began: the line about the last one is there again.
+            drop(publisher.take("Tips").unwrap());
+            assert_eq!(shown(), Some(("Bakery".into(), state)));
+            assert!(publisher.take("Tips").is_some(), "{state}");
+        }
+        publisher.dismiss();
+        drop(publisher.take("Tips").unwrap());
+        assert_eq!(shown(), None);
+    }
 
     #[test]
     fn the_code_is_shown_only_when_whole_and_only_for_cloudflare() {

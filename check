@@ -45,7 +45,7 @@ if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage engine-base docker build -q -t mandalia/engine-base --target base -f images/engine.Dockerfile . &
   stage program ./cargo.sh build -q -p app &
   wait
-  stage scenarios-1 scenarios mcheck1 7721 "an idea" "failed check" "failed review" "wrong answer" "proves nothing" "a question stops" "stopping one" "after an update" "made anew" "cannot wait" "dropping a ticket" "old version" "website" "artifact" &
+  stage scenarios-1 scenarios mcheck1 7721 "an idea" "failed check" "failed review" "wrong answer" "proves nothing" "a question stops" "stopping one" "after an update" "made anew" "cannot wait" "dropping a ticket" "old version" "website" "artifact" "is not lost" &
   stage scenarios-2 scenarios mcheck2 7722 "killed" "never passes" "at the same time" "same place" &
   stage scenarios-4 scenarios mcheck4 7724 "is noticed" "more work comes" "comes back" "set aside" "taken in" &
   stage scenarios-3 scenarios mcheck3 7723 "usage limit" "taken back" "by hand" "backup" "timed job" &
