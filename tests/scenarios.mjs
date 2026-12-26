@@ -387,6 +387,30 @@ const all = {
     await post(`/products/${p.key}/publish`);
     same((await until("it to be updated", done)).message, address, "the same address");
   },
+  async "an artifact whose page was deleted gets a new one after a yes"() {
+    const p = await product("ARTIFACT for a unit converter");
+    await until("a finished artifact", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
+    const ended = async (state) => (await get("/state")).publishing?.state === state && (await get("/state")).publishing;
+    const stored = async () => (await get(`/products/${p.key}`)).product.public_url;
+    const asked = async (kind) => (await get("/state")).questions.find((q) => q.kind === kind && q.product_id === p.id);
+    await post(`/products/${p.key}/publish`);
+    await post(`/questions/${(await asked("publish")).id}/answer`, { option: 0 });
+    await until("it to be published", () => ended("done"));
+    const old = await stored();
+    await call("DELETE", "/publishing");
+    // The stand-in takes this name to mean that the page was deleted.
+    await call("PATCH", `/products/${p.key}`, { name: "GONE converter" });
+    await post(`/products/${p.key}/publish`);
+    await until("it to be refused", () => ended("failed"));
+    const q = await asked("publish_new");
+    same(q.ask.text, "The page of GONE converter in Claude can no longer be updated. Publish it as a new page?", "the question");
+    same(await stored(), old, "the old address stays until the new page is there");
+    await call("DELETE", "/publishing");
+    await post(`/questions/${q.id}/answer`, { option: 0 });
+    const done = await until("the new page", () => ended("done"));
+    same(done.message, "https://claude.ai/code/artifact/66666666-7777-8888-9999-000000000000", "a new address");
+    same(await stored(), done.message, "stored");
+  },
   async "a backup can be restored"() {
     const { file } = await post("/backup");
     if (!(await get("/backups")).some((b) => b.file === file)) throw new Error("not listed");

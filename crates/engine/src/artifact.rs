@@ -5,7 +5,8 @@ use crate::claude::{Ending, Reader};
 use crate::run::tail;
 use crate::{Config, Engine, git};
 use anyhow::{Context, Result, bail, ensure};
-use domain::Model;
+use domain::results::{Ask, Choice};
+use domain::{Model, QuestionKind};
 use serde_json::Value;
 use std::time::Duration;
 use store::Product;
@@ -14,6 +15,16 @@ use store::Product;
 const PAGE: &str = "/site/page.html";
 const LIMIT: Duration = Duration::from_secs(300);
 
+const GONE: &str = "This page in Claude can no longer be updated. mandalia has a question for you about it.";
+/// What says that the artifact at the old address is gone, or no longer this account's. Read in
+/// Claude Code 2.1.358, not seen in a real run. In lower case.
+const GONE_WORDS: [&str; 5] = [
+    "the artifact you're updating was deleted, or you no longer have write access to it",
+    "the server does not recognize this artifact for updating (it may no longer exist or may not be yours to update)",
+    "the artifact no longer exists or isn't yours to update",
+    "no such artifact",
+    "artifact not found",
+];
 const NOT_AVAILABLE: &str = "Publishing artifacts is not in your Claude plan, or it is turned off for your account. The product stays on this computer.";
 
 impl Engine {
@@ -51,7 +62,12 @@ impl Engine {
             if read.ending == Some(Ending::SignIn) {
                 self.sign_in.lost();
             }
-            bail!(why_not(&read));
+            let why = why_not(&read);
+            if why == GONE {
+                self.store.publish_question(p.id, QuestionKind::PublishNew, &new_page_question(&p.name, true), GONE_WHY).await?;
+                self.tell("state", Some(p.id), None);
+            }
+            bail!(why);
         }
     }
 
@@ -99,6 +115,25 @@ impl Engine {
             self.docker.remove(name).await;
         }
         out
+    }
+}
+
+const GONE_WHY: &str = "It was probably deleted, or it belongs to another Claude account.";
+
+/// The product as it is published on a new page: Claude is told of no old address. The stored one
+/// stays until the new page is there.
+pub(crate) fn without_old_page(p: &Product) -> Product {
+    Product { public_url: None, ..p.clone() }
+}
+
+/// Asked before a new page takes the place of one that was published.
+pub(crate) fn new_page_question(name: &str, gone: bool) -> Ask {
+    let yes = "It gets a new address, and links to the old one do not lead to it. Only you can open it until you share it in Claude.";
+    Ask {
+        text: if gone { format!("The page of {name} in Claude can no longer be updated. Publish it as a new page?") } else { format!("Publish {name} as a new page?") },
+        options: vec![Choice { label: "Publish a new page".into(), effect: yes.into() }, Choice { label: "Not now".into(), effect: "Nothing changes.".into() }],
+        recommended: 0,
+        drops: None,
     }
 }
 
@@ -187,7 +222,8 @@ fn prompt(name: &str, url: Option<&str>) -> String {
     if let Some(url) = url {
         p.push_str(&format!(
             "\nThis updates the artifact at {url}: pass that as `url`. The person asked for the page there to be replaced. \
-             If publishing is refused until the artifact has been read, read it with action \"read\" and that url, then publish the file again."
+             If publishing is refused until the artifact has been read, read it with action \"read\" and that url, then publish the file again. \
+             If the artifact there cannot be read or updated, stop: never publish without that `url`."
         ));
     }
     p
@@ -208,11 +244,13 @@ struct Run {
     no_tool: bool,
     /// What the tool said when it refused.
     refusal: String,
+    /// The old artifact was said to be gone, and no address came back.
+    gone: bool,
 }
 
 /// Reads the `stream-json` lines. With `old`, only publishing to that artifact counts.
 fn read(output: &str, old: Option<&str>) -> Run {
-    let (mut reader, mut run, mut asked) = (Reader::default(), Run::default(), Vec::<String>::new());
+    let (mut reader, mut run, mut asked, mut reads) = (Reader::default(), Run::default(), Vec::<String>::new(), Vec::<String>::new());
     for line in output.lines() {
         reader.line(line);
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
@@ -227,15 +265,26 @@ fn read(output: &str, old: Option<&str>) -> Run {
                     if publishes && old.is_none_or(|old| i["url"] == old) {
                         asked.extend(c["id"].as_str().map(str::to_owned));
                     }
+                    if c["name"] == "Artifact" && i["action"] == "read" && old.is_some_and(|old| i["url"] == old) {
+                        reads.extend(c["id"].as_str().map(str::to_owned));
+                    }
                 }
             }
             Some("user") => {
                 for c in v["message"]["content"].as_array().into_iter().flatten() {
-                    if !asked.iter().any(|id| c["tool_use_id"] == id.as_str()) {
+                    let answers = |ids: &[String]| ids.iter().any(|id| c["tool_use_id"] == id.as_str());
+                    let publish = answers(&asked);
+                    if !publish && !answers(&reads) {
                         continue;
                     }
                     if c["is_error"] == true {
-                        run.refusal = c["content"].to_string().to_lowercase();
+                        let said = c["content"].to_string().to_lowercase();
+                        run.gone |= old.is_some() && GONE_WORDS.iter().any(|w| said.contains(w));
+                        if publish {
+                            run.refusal = said;
+                        }
+                    } else if !publish {
+                        continue;
                     } else if let Some(a) = v["tool_use_result"]["url"].as_str().and_then(artifact_address) {
                         run.address = Some(a.to_owned());
                     }
@@ -244,6 +293,7 @@ fn read(output: &str, old: Option<&str>) -> Run {
             _ => {}
         }
     }
+    run.gone &= run.address.is_none();
     run.ending = reader.ending;
     run
 }
@@ -258,6 +308,7 @@ fn why_not(run: &Run) -> &'static str {
         _ if refused(&["/login", "not logged in", "sign in"]) => "Claude is no longer signed in. Sign in again under Settings, Claude, then press Publish.",
         _ if refused(&["outcome unknown"]) => "It is not certain that the page was published. Look at your artifacts on claude.ai before you press Publish again.",
         Some(Ending::Trouble(_)) => "Claude could not be reached. Check your internet connection, then press Publish again.",
+        _ if run.gone => GONE,
         _ => "Claude did not publish the page. Press Publish to try again.",
     }
 }
@@ -350,5 +401,71 @@ mod tests {
         let unsure = answer("a", json!("publish outcome unknown (deploy request failed)"), true);
         assert!(said(&[&publish, &unsure, fine]).contains("not certain"));
         assert_eq!(said(&[fine]), "Claude did not publish the page. Press Publish to try again.");
+    }
+
+    #[test]
+    fn a_deleted_artifact_is_told_apart_from_other_refusals() {
+        let publish = call("a", json!({"file_path": PAGE, "url": URL}));
+        let look = call("r", json!({"action": "read", "url": URL}));
+        let why = |lines: &[String], old: Option<&str>| why_not(&read(&lines.join("\n"), old));
+        for words in GONE_WORDS {
+            // As the program might write it, with capitals and more around it.
+            let said = json!(format!("Error: {}.", words.to_uppercase()));
+            assert_eq!(why(&[publish.clone(), answer("a", said.clone(), true)], Some(URL)), GONE, "{words}");
+            assert_eq!(why(&[look.clone(), answer("r", said.clone(), true)], Some(URL)), GONE, "{words}");
+            // Without an old address nothing can be gone, and only an error counts.
+            assert_ne!(why(&[call("a", json!({"file_path": PAGE})), answer("a", said.clone(), true)], None), GONE);
+            assert_ne!(why(&[look.clone(), answer("r", said.clone(), false)], Some(URL)), GONE);
+            // Nor what Claude says, or an answer about some other artifact.
+            let claim = json!({"type": "result", "subtype": "success", "is_error": false, "result": words}).to_string();
+            assert_ne!(why(&[claim], Some(URL)), GONE);
+            let other = call("r", json!({"action": "read", "url": "https://claude.ai/artifact/7Hk9mQ2xVbN4pLrT8sWdZa"}));
+            assert_ne!(why(&[other, answer("r", said.clone(), true)], Some(URL)), GONE);
+            // It was published after all.
+            let done = [look.clone(), answer("r", said, true), publish.clone(), answer("a", json!({"url": URL}), false)];
+            assert!(!read(&done.join("\n"), Some(URL)).gone);
+        }
+        for words in ["Not logged in. Please run /login", "publish outcome unknown (deploy request failed)", "Artifacts are turned off in settings", "connect ECONNREFUSED"] {
+            assert_ne!(why(&[publish.clone(), answer("a", json!(words), true)], Some(URL)), GONE, "{words}");
+        }
+        // What ended the run says more than a refused call before it.
+        let gone = answer("a", json!("artifact not found"), true);
+        let limit = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}"#.to_owned();
+        let ends = |text: &str| json!({"type": "result", "subtype": "success", "is_error": true, "result": text}).to_string();
+        for end in [vec![limit, ends("stopped")], vec![ends("Not logged in · Please run /login")], vec![ends("API Error: Connection error.")]] {
+            let mut lines = vec![publish.clone(), gone.clone()];
+            lines.extend(end);
+            assert_ne!(why(&lines, Some(URL)), GONE, "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_page_is_published_without_the_old_address() {
+        let old = Product {
+            id: 1,
+            key: "TIP".into(),
+            slug: "tips".into(),
+            name: "Tips".into(),
+            kind: domain::ProductKind::Artifact,
+            run_state: domain::RunState::Running,
+            idea: String::new(),
+            internet: false,
+            publish_auto: false,
+            public_url: Some(URL.into()),
+            main_commit: None,
+            released_commit: None,
+            folder_note: None,
+            crashes: 0,
+            created_at: Default::default(),
+            updated_at: Default::default(),
+        };
+        let new = without_old_page(&old);
+        let asked = prompt(&new.name, new.public_url.as_deref());
+        assert!(!asked.contains("claude.ai") && !asked.contains("`url`"), "{asked}");
+        let address_of_new = "https://claude.ai/code/artifact/66666666-7777-8888-9999-000000000000";
+        let lines = [call("a", json!({"file_path": PAGE})), answer("a", json!({"url": address_of_new}), false)];
+        assert_eq!(address(&lines, new.public_url.as_deref()).as_deref(), Some(address_of_new));
+        // The stored address is not touched before the new page is there.
+        assert_eq!(old.public_url.as_deref(), Some(URL));
     }
 }

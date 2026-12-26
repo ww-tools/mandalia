@@ -1,12 +1,14 @@
 import { useState } from "react";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { Product } from "../../api/types/Product.ts";
+import type { Question } from "../../api/types/Question.ts";
 import type { Schedule } from "../../api/types/Schedule.ts";
 import { attempt, send, useQuery } from "../../data/cache.ts";
 import { type Address, go } from "../../data/url.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Confirm } from "../../ui/Confirm.tsx";
 import { EditableText } from "../../ui/EditableText.tsx";
+import { QuestionView } from "../../ui/QuestionView.tsx";
 import { Radios } from "../../ui/Radios.tsx";
 import { Skeleton, When } from "../../ui/Waiting.tsx";
 import { ago, until, useMinute } from "../../words/time.ts";
@@ -45,7 +47,7 @@ function ScheduleRow({ schedule: s }: { schedule: Schedule }) {
   );
 }
 
-function OneProduct({ detail }: { detail: ProductDetail }) {
+function OneProduct({ detail, asked }: { detail: ProductDetail; asked: Question | undefined }) {
   const { product: p } = detail;
   const path = `/products/${p.key}`;
   const save = (change: Partial<Pick<Product, "name" | "internet" | "publish_auto">>) => attempt(send<Product>("PATCH", path, change, ["state"]));
@@ -85,8 +87,14 @@ function OneProduct({ detail }: { detail: ProductDetail }) {
               </>
             )}
           </p>
-          <Button onPress={() => send("POST", `${path}/publish`, undefined, ["state"])}>{p.public_url === null ? "Publish it" : "Publish it again"}</Button>
+          <span className="across">
+            <Button onPress={() => send("POST", `${path}/publish`, undefined, ["state"])}>{p.public_url === null ? "Publish it" : "Publish it again"}</Button>
+            {p.kind === "artifact" && p.public_url !== null && (
+              <Button onPress={() => send("POST", `${path}/publish`, { new_page: true }, ["state"])}>Publish as a new page</Button>
+            )}
+          </span>
         </div>
+        {asked !== undefined && <QuestionView question={asked} source={false} />}
       </Section>
       <Section name="Milestones">
         <Milestones productPath={path} milestones={detail.milestones} />
@@ -125,11 +133,13 @@ function OneProduct({ detail }: { detail: ProductDetail }) {
   );
 }
 
-function LoadedProduct({ productKey }: { productKey: string }) {
+function LoadedProduct({ productKey, questions }: { productKey: string; questions: State["questions"] }) {
   const loaded = useQuery<ProductDetail>(`/products/${productKey}`);
   return (
     <When of={loaded} meanwhile={<Skeleton rows={8} height={64} />}>
-      {(detail) => <OneProduct detail={detail} />}
+      {(detail) => (
+        <OneProduct detail={detail} asked={questions.find((q) => q.product_id === detail.product.id && (q.kind === "publish" || q.kind === "publish_new"))} />
+      )}
     </When>
   );
 }
@@ -145,7 +155,7 @@ export function ProductSettings({ state, address }: { state: State; address: Add
           <ProductSelect state={state} address={{ path: address.path, query }} all={false} />
         </div>
       </Section>
-      <LoadedProduct key={chosen.key} productKey={chosen.key} />
+      <LoadedProduct key={chosen.key} productKey={chosen.key} questions={state.questions} />
     </>
   );
 }
