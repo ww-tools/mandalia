@@ -232,7 +232,13 @@ impl Store {
         let miles: Vec<i64> = t.milestone_id.into_iter().collect();
         let new = add_drafts(&mut tx, t.product_id, drafts, &miles, Some(&t)).await?;
         for n in &new {
-            sqlx::query("update tickets set found_depth = $2 where id = $1").bind(n).bind(t.found_depth).execute(&mut *tx).await?;
+            // Parts of a ticket that was made simpler are not made simpler again.
+            sqlx::query("update tickets set found_depth = $2, simplified = (select simplified from tickets where id = $3) where id = $1")
+                .bind(n)
+                .bind(t.found_depth)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
             // What repairs the product stays a repair, in however many parts.
             if t.labels.iter().any(|l| l == domain::ladder::REPAIRS_MAIN) {
                 sqlx::query("update tickets set labels = array_append(labels, $2) where id = $1 and not $2 = any(labels)").bind(n).bind(domain::ladder::REPAIRS_MAIN).execute(&mut *tx).await?;

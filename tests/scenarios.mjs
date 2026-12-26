@@ -175,16 +175,23 @@ const all = {
     await settled(open);
     same((await ticket(key)).ticket.status, "backlog", "status");
   },
-  async "work that never passes ends with the person, and dropping it works"() {
+  async "work that never passes is made simpler once and then set aside"() {
     const key = await add("Never works", "NEVER");
-    const q = await until("the stuck question", async () => (await get("/state")).questions.find((q) => q.ticket_key === key), 60);
-    same(q.kind, "stuck", "kind");
-    const t = await ticket(key);
-    if (t.attempts.length > 14) throw new Error(`it took ${t.attempts.length} steps to give up`);
-    const models = [...new Set(t.attempts.filter((a) => a.kind === "build").map((a) => a.model))];
-    same(models, ["claude-sonnet-5-6", "claude-fable-5-2"], "models");
-    await post(`/questions/${q.id}/answer`, { option: 2 });
-    same((await ticket(key)).ticket.resolution, "dropped", "resolution");
+    const aside = async () => { const t = await ticket(key); return t.ticket.status === "backlog" && t; };
+    const simpler = (t) => t.comments.filter((c) => c.body.includes("trying a simpler version")).length;
+    const t = await until("it to be set aside", aside, 120);
+    same([t.ticket.parked, simpler(t)], [true, 1], "set aside after one simpler version");
+    const said = t.comments.at(-1).body;
+    if (!said.includes("is set aside") || !said.includes("Move it to To do")) throw new Error(said);
+    same((await get("/state")).questions.filter((q) => q.ticket_key === key), [], "questions");
+    const models = t.attempts.filter((a) => a.kind === "build").map((a) => a.model);
+    if (!models.includes("claude-sonnet-5-6") || !models.includes("claude-fable-5-2")) throw new Error(`models: ${models}`);
+    await new Promise((r) => setTimeout(r, 6000));
+    same((await ticket(key)).attempts.length, t.attempts.length, "it stays");
+    await post(`/tickets/${key}/move`, { status: "todo" });
+    const again = await until("it to be set aside again", async () => { const x = await aside(); return x && x.attempts.length > t.attempts.length && x; }, 120);
+    same(simpler(again), 2, "made simpler once more after the person moved it");
+    await post(`/tickets/${key}/move`, { status: "done" });
   },
   async "stopping one ticket stops only its own work"() {
     const key = await add("Hangs", "HANG");
