@@ -10,4 +10,8 @@ export type ProductCard = { open: number, done: number, needs_you: number,
 /**
  * The plan being worked on, if any.
  */
-plan_id: number | null, plan_state: PlanState | null, id: number, key: string, slug: string, name: string, kind: ProductKind, run_state: RunState, idea: string, internet: boolean, publish_auto: boolean, public_url: string | null, main_commit: string | null, released_commit: string | null, folder_note: string | null, crashes: number, created_at: string, updated_at: string, };
+plan_id: number | null, plan_state: PlanState | null, 
+/**
+ * The backlog is being sorted right now.
+ */
+sorting: boolean, id: number, key: string, slug: string, name: string, kind: ProductKind, run_state: RunState, idea: string, internet: boolean, publish_auto: boolean, public_url: string | null, main_commit: string | null, released_commit: string | null, folder_note: string | null, crashes: number, created_at: string, updated_at: string, };

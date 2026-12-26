@@ -9,6 +9,8 @@ import type { DragControl } from "./useDrag.ts";
 
 const FITS: Record<Status, number> = { backlog: 10, todo: 10, in_progress: 10, in_review: 10, needs_you: 10, done: 7 };
 
+const SORTS = "mandalia sorts these and starts what it can.";
+
 const NOTHING: Record<Status, string> = {
   backlog: "Nothing waits to be sorted or is set aside.",
   todo: "Nothing is waiting to be built.",
@@ -24,6 +26,8 @@ interface Props {
   usual: Usual;
   address: Address;
   drag: DragControl;
+  /** mandalia is sorting tickets shown in this column right now. */
+  sorting: boolean;
   /** The one column shown on a narrow screen. */
   front: boolean;
 }
@@ -37,7 +41,7 @@ function cardBelow(event: DragEvent<HTMLElement>): string | null {
   return null;
 }
 
-export function Column({ status, tickets, usual, address, drag, front }: Props) {
+export function Column({ status, tickets, usual, address, drag, sorting, front }: Props) {
   const [all, setAll] = useState(false);
   const shown = all ? tickets : tickets.slice(0, FITS[status]);
   const more = tickets.length - shown.length;
@@ -60,7 +64,11 @@ export function Column({ status, tickets, usual, address, drag, front }: Props) 
         {STATUS[status]} <span className="figures">{tickets.length}</span>
       </h2>
       {tickets.length === 0 && <p className="soft small nothing">{NOTHING[status]}</p>}
-      {status === "backlog" && tickets.some((t) => !t.parked) && <p className="soft small">mandalia sorts these and starts what it can.</p>}
+      {status === "backlog" && tickets.some((t) => !t.parked) && (
+        <p className="soft small sorts" aria-live="polite" data-usual={SORTS}>
+          <span>{sorting ? "Sorting these now." : SORTS}</span>
+        </p>
+      )}
       <ul>
         {shown.map((t, i) => (
           <Card

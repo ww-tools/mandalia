@@ -226,7 +226,10 @@ function test(what: string, b: Body): unknown {
     mode = b.mode as typeof mode;
     if (mode !== "up") for (const s of streams) s.destroy();
   }
-  if (what === "state") world.state = { ...world.state, ...b, settings: { ...world.state.settings, ...(b.settings as Body | undefined) } };
+  if (what === "state") {
+    world.state = { ...world.state, ...b, settings: { ...world.state.settings, ...(b.settings as Body | undefined) } };
+    tell("state");
+  }
   if (what === "ticket") change(String(b.key), b.part as Partial<Ticket>);
   return what === "seen" ? seen : {};
 }

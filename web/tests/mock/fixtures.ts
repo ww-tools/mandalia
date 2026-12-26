@@ -35,6 +35,7 @@ function product(p: Partial<ProductCard> & Pick<ProductCard, "id" | "key" | "slu
     needs_you: 0,
     plan_id: null,
     plan_state: null,
+    sorting: false,
     ...p,
   };
 }

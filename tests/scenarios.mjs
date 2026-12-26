@@ -114,6 +114,10 @@ const all = {
   async "what is noticed while building is sorted and done without the person"() {
     const p = await ready();
     const key = await add("Notices", "NOTICES");
+    // Sorting can start before the ticket has settled, so this watches from the start.
+    const sorting = async () => (await get("/state")).products.find((x) => x.key === p.key).sorting;
+    await until("it to say that it sorts", sorting, 120);
+    await until("it to say that sorting is over", async () => !(await sorting()));
     await settled(key);
     const all = () => get(`/tickets?product=${p.key}&q=Noticed`);
     const find = async (title) => (await all()).find((t) => t.title === title);
