@@ -85,6 +85,8 @@ export function sentence(e: Event): string {
       return `${who} asked for this product.`;
     case "product.crashed":
       return "It stopped by itself.";
+    case "product.main_fails":
+      return "A check failed on the product itself, so a ticket to repair it was added.";
     case "plan.approved":
       return `${who} approved the plan.`;
     default:

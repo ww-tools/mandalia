@@ -252,6 +252,22 @@ const all = {
     await settled(await add("After mine"));
     sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git show main:mine.txt`);
   },
+  async "a break made by hand is repaired once, and no ticket is blamed for it"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0, 60);
+    await until("a clean folder", async () => sh(`${g} status --porcelain`) === "" && sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
+    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/src/broken.ts"`, { input: 'export const broken: number = "no";\n' });
+    sh(`${g} add -A`);
+    sh(`${g} commit -qm broken`);
+    const keys = [await add("Beside the break 1", "SLOW"), await add("Beside the break 2", "SLOW")];
+    for (const k of keys) {
+      const t = await settled(k, 200);
+      same([t.ticket.resolution, t.attempts.filter((a) => a.outcome === "work").length], ["done", 0], `${k} is not blamed`);
+    }
+    const repairs = await get(`/tickets?product=${p.key}&label=repairs-main`);
+    same(repairs.map((r) => r.resolution), ["done"], "one repair");
+  },
   async "a product's own timed job runs with its data"() {
     const p = await ready();
     const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;

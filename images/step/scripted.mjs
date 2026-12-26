@@ -67,6 +67,8 @@ if (kind === "build") {
     give({ outcome: "done", summary: "s", plain_summary: "Joined.", question: null, discovered: [] });
     end();
   }
+  // The repair of a break made by hand mends the file that was broken.
+  if (/^# \S+: Changes made by hand broke a check/.test(brief)) writeFileSync("/workspace/src/broken.ts", "export const mended: number = 1;\n");
   if (has("CLASH")) writeFileSync("/workspace/src/shared.ts", `export const from_${key.replace("-", "_")} = 1;\n`);
   const discovered = has("NOTICES") ? ["plain", "again", "choice", "choice two", "untrue"].map((x) => ({ title: `Noticed ${x}`, body: "Plain" })) : has("DIGS") ? [{ title: "Deeper", body: "DIGS" }] : [];
   const tried = has("The last try did not pass");

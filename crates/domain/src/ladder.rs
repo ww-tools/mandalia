@@ -26,6 +26,11 @@ pub enum Next {
     Finished,
 }
 
+/// How a check ends that found the product itself at fault. It counts for nothing on the ladder.
+pub const MAINS_FAULT: Outcome = Outcome::Stopped;
+/// The label of a ticket that repairs the product itself.
+pub const REPAIRS_MAIN: &str = "repairs-main";
+
 pub const RUNGS: usize = 6;
 /// Where a troubleshooter looks at it. What it rewrites starts one rung higher.
 pub const DIAGNOSE: usize = 3;
@@ -142,6 +147,14 @@ mod tests {
     fn a_clash_with_another_ticket_is_not_a_failure() {
         let past = vec![p(StepKind::Merge, Outcome::Conflict, ""); 9];
         assert_eq!(next(&past, 0), Next::Build { model: Model::Sonnet, fresh: false });
+    }
+
+    #[test]
+    fn a_check_that_was_mains_fault_leaves_the_rung_alone() {
+        let mut past = vec![p(StepKind::Build, Outcome::Ok, "")];
+        past.extend(vec![p(StepKind::Check, MAINS_FAULT, ""); 9]);
+        assert_eq!(rung(&past), 0);
+        assert_eq!(next(&past, 0), Next::Check);
     }
 
     #[test]

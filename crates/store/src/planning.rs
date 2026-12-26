@@ -232,6 +232,10 @@ impl Store {
         let new = add_drafts(&mut tx, t.product_id, drafts, &miles, Some(&t)).await?;
         for n in &new {
             sqlx::query("update tickets set found_depth = $2 where id = $1").bind(n).bind(t.found_depth).execute(&mut *tx).await?;
+            // What repairs the product stays a repair, in however many parts.
+            if t.labels.iter().any(|l| l == domain::ladder::REPAIRS_MAIN) {
+                sqlx::query("update tickets set labels = array_append(labels, $2) where id = $1 and not $2 = any(labels)").bind(n).bind(domain::ladder::REPAIRS_MAIN).execute(&mut *tx).await?;
+            }
             sqlx::query("insert into ticket_links select from_ticket, $2, kind from ticket_links where to_ticket = $1 and kind = 'depends_on' on conflict do nothing")
                 .bind(id)
                 .bind(n)
