@@ -132,3 +132,16 @@
     display: block;
   }
 }
+
+/* As high as the usual line whatever it says, so that the cards below stay where they are. */
+.sorts {
+  display: grid;
+}
+.sorts > span,
+.sorts::after {
+  grid-area: 1 / 1;
+}
+.sorts::after {
+  content: attr(data-usual);
+  visibility: hidden;
+}

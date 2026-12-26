@@ -33,6 +33,22 @@ test("a card can be moved without a mouse, and only to where it may go", async (
   expect(await seen(request)).toEqual([{ method: "POST", path: "/tickets/PDF-12/move", body: { status: "todo", before: "PDF-14" } }]);
 });
 
+test("the backlog says when it is being sorted", async ({ page, request }) => {
+  await request.post("/test/ticket", { data: { key: "PDF-15", part: { status: "backlog", parked: false } } });
+  const { products } = (await (await request.get("/api/v1/state")).json()) as { products: { key: string }[] };
+  const sorting = (on: boolean) => request.post("/test/state", { data: { products: products.map((p) => (p.key === "PDF" ? { ...p, sorting: on } : p)) } });
+  await page.goto("/board?product=PDF");
+  const usual = column(page, "Backlog").getByText("mandalia sorts these and starts what it can.");
+  const now = column(page, "Backlog").getByText("Sorting these now.");
+  await expect(usual).toBeVisible();
+  await sorting(true);
+  await expect(column(page, "Backlog").locator('[aria-live="polite"]')).toHaveText("Sorting these now.");
+  await expect(usual).toHaveCount(0);
+  await sorting(false);
+  await expect(usual).toBeVisible();
+  await expect(now).toHaveCount(0);
+});
+
 test("the open ticket and its highlight follow the address", async ({ page }) => {
   await page.goto("/board?product=PDF");
   const card = page.locator('[data-key="PDF-12"]');

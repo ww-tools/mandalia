@@ -65,6 +65,7 @@ impl Engine {
     pub(crate) async fn begin(self: &Arc<Self>, s: Start) -> Result<bool> {
         let Some(a) = self.store.start(&s).await? else { return Ok(false) };
         self.tell("tickets", Some(a.product_id), a.ticket_id);
+        self.tell_sorting(&a);
         self.look_after(a, false);
         Ok(true)
     }
@@ -89,8 +90,16 @@ impl Engine {
             e.tidy_step(a.id).await;
             locked(&e.live).remove(&a.id);
             e.tell(if a.plan_id.is_some() { "plan" } else { "tickets" }, Some(a.product_id), a.plan_id.or(a.ticket_id));
+            e.tell_sorting(&a);
             e.nudge();
         });
+    }
+
+    /// The board says while a backlog is sorted, so open pages hear when that starts and ends.
+    fn tell_sorting(&self, a: &Attempt) {
+        if a.kind == StepKind::Sort {
+            self.tell("state", Some(a.product_id), None);
+        }
     }
 
     async fn tidy_step(&self, id: i64) {

@@ -85,6 +85,8 @@ if (kind === "build") {
   end();
 }
 if (kind === "sort") {
+  // Long enough for a test to see that sorting is under way.
+  await new Promise((r) => setTimeout(r, 2000));
   const waiting = JSON.parse(readFileSync("/in/waiting.json", "utf8"));
   const first = waiting.find((x) => !/again|choice|untrue/.test(x.title));
   give({
