@@ -97,7 +97,7 @@ impl Engine {
     }
 
     /// Downloads the one pinned version from the maker's package. Done once.
-    async fn fetch_claude(&self) -> Result<()> {
+    pub(crate) async fn fetch_claude(&self) -> Result<()> {
         let v = self.volume("programs");
         let mount = format!("type=volume,src={v},dst=/opt/claude");
         let has = self.docker.helper("none", &mount, &self.config.step_image, &["/opt/claude/bin/claude", "--version"], Duration::from_secs(60)).await?;

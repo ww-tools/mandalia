@@ -7,7 +7,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 
 | Call | Body | Returns |
 | --- | --- | --- |
-| `GET /state` | | `State`: `{ version, settings: Settings, products: ProductCard[], questions: Question[], problems: Problem[], usage: Usage[], claude: { signed_in, checked, ends_at }, publishing, paused_until, usual: { plan, build, check, review } }` (`usual` in minutes or null; `publishing` is null or `{ product, state: "preparing" \| "sign_in" \| "publishing" \| "done" \| "failed", since, link, code, message }`, where `message` is the address when done). Each `ProductCard` has `sorting`, true while mandalia sorts that product's backlog |
+| `GET /state` | | `State`: `{ version, settings: Settings, products: ProductCard[], questions: Question[], problems: Problem[], usage: Usage[], claude: { signed_in, checked, ends_at }, publishing, paused_until, usual: { plan, build, check, review } }` (`usual` in minutes or null; `publishing` is null or `{ product, state: "preparing" \| "sign_in" \| "publishing" \| "done" \| "failed", since, link, code, message }`, where `message` is the address when done; it covers websites and Claude artifacts, and only a website has a `link` and `code` to sign in with). Each `ProductCard` has `sorting`, true while mandalia sorts that product's backlog |
 | `GET /stream` | | server-sent events. Every message is `{ "topic": "state" \| "tickets" \| "plan" \| "attempt", "product": number \| null, "id": number \| null }`. Fetch again what it names |
 | `POST /products` | `{ idea }` | `Product` |
 | `POST /products/adopt` | `{ folder, key, name }` | `Product`. Takes in a Git project that lies in the products folder and has a `mandalia.json` |

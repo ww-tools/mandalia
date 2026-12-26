@@ -29,6 +29,7 @@ export function PublishLine({ now }: { now: Publishing | null }) {
             <a href={now.message} target="_blank" rel="noreferrer">
               {now.message}
             </a>
+            {now.message.startsWith("https://claude.ai/") && ". Only you can open it until you share it in Claude."}
           </p>
           {putAway}
         </>
