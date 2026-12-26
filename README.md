@@ -24,7 +24,7 @@ mandalia fixes failed work by itself. It comes to you only for decisions that ar
 - **Public websites**, published through your own free Cloudflare account.
 - **Claude artifacts**, published as a page in your own Claude account.
 
-Nothing goes online until you say yes. Apps can't have user accounts or take payments yet.
+Nothing goes online until you say yes. Apps have no user accounts and can't take payments.
 
 ## What you need
 
@@ -33,12 +33,12 @@ Nothing goes online until you say yes. Apps can't have user accounts or take pay
 - A paid Claude plan that includes Claude Code. Building uses your plan's allowance, and mandalia keeps 20% of it free for your own chats unless you change that.
 - Docker Desktop and Git. The installer offers to install them if they're missing.
 
-There is an installer for Mac too, but it hasn't been tried on one yet.
+Two things haven't been tried yet: the Mac installer, and installing on a computer that doesn't have Docker. If Docker gives you trouble, install [Docker Desktop](https://www.docker.com/products/docker-desktop) yourself first.
 
 ## Install it
 
 1. Download `mandalia-setup.zip` from the [newest release](https://github.com/ww-tools/mandalia/releases/latest) and unpack it.
-2. Double-click `install.cmd`. It shows what it will do and asks before it changes anything, then downloads about 0.8 GB.
+2. Double-click `install.cmd`. It shows what it will do and asks before it changes anything, then downloads about 0.8 GB. Windows may show a warning first, because the installer isn't signed.
 3. Open mandalia from the shortcut on your desktop and sign in to Claude when it asks.
 
 To update later, open **Settings**, then **Backups and updates**, and press **Look for a newer version**.
@@ -53,7 +53,7 @@ This also removes your tickets and whatever you saved inside your apps. The fold
 
 ## Where your things are kept
 
-Everything stays on your computer. Your apps' files are in the folder `mandalia` in your user folder, and what you save inside an app is kept by Docker. mandalia has no server of its own. To do the building, Claude reads your idea and the app's code, which are sent to Anthropic through your Claude account.
+Your apps run on your computer and are kept there. Their files are in the folder `mandalia` in your user folder, and what you save inside an app is kept by Docker. mandalia has no server of its own. To plan and build, Claude reads your idea and the app's code, so those are sent to Anthropic through your Claude account.
 
 Claude works in a sealed space on your computer. It can reach the project it's working on, but not the rest of your files.
 
