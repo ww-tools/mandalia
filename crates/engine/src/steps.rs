@@ -4,7 +4,7 @@ use crate::claude::{self, Ending, Reader};
 use crate::docker::Spec;
 use crate::git::{self, Merged, must};
 use crate::run::tail;
-use crate::{Engine, locked, manifest};
+use crate::{Engine, before, locked, manifest};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration as Span, Utc};
 use domain::ladder::fingerprint;
@@ -530,6 +530,9 @@ impl Engine {
             return Ok(Done::work("check", "Nothing in the product was changed."));
         }
         let mut d = self.check_commit(a, p, &head, &t.criteria).await?;
+        if d.outcome == Outcome::Ok {
+            d = self.prove(a, t, p, &head).await;
+        }
         d.end.output_commit = Some(head);
         Ok(d)
     }
@@ -626,6 +629,7 @@ impl Engine {
                     previous.push_str(&format!("- {}\n", f.claim));
                 }
             }
+            previous.push_str(&before::for_reviewer(&earlier, written.max(t.tried_since)));
             previous.push_str(&Self::handed_back(&earlier, StepKind::Review));
             let m = self.manifest(p, &head).await?;
             let text = fill(

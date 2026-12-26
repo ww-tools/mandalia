@@ -11,13 +11,13 @@
 | Tickets at once | 1 in a product, 2 products | every ticket that waits for nothing, up to what the computer carries (1 to 8) | Asked for by the owner on 25 December 2026. Merging still takes turns; a ticket whose lines were changed meanwhile joins the two without it counting as a failure. |
 | Work noticed while building | waits in the backlog for the person | a `sort` step looks at it: built, joined to another ticket, dropped when already done or untrue, or asked about when only the person can decide | Asked for by the owner on 26 December 2026. What the person set aside stays. Work noticed more than two steps from the plan waits for the person, so that it ends. |
 | mandalia itself | built by hand | a product of its own (`MAND`): tickets are built and checked sealed with `check --sealed`; the whole-system tests and installing run outside, with `release/update.sh` | Asked for by the owner on 26 December 2026. Those tests need Docker, and handing Docker to a ticket's work would hand it the computer. |
+| A new test must fail without the change | it must fail on main | after its checks pass, `check` runs the named tests once on the point where the branch left main (`git merge-base`) with the branch's test files laid over it (for Rust also the tests at the end of each source file). Only a pass counts against the work: a test that fails, is not found or does not compile there counts as failing, as do old pages that do not build. A new test that passes is handed back once, then left to the reviewer; a name that was there before goes to the reviewer at once. When the computer runs out of time or memory, the ticket goes on. | Plain main does not have the new test. A ticket whose wish other work already met must still be able to finish. |
 | Sprints | milestones or sprints | milestones | One idea for the same thing. |
 
 ## Not built yet
 
 | What | Note |
 | --- | --- |
-| A new test must fail on main | A named test must exist and pass; that it fails without the change is not checked. |
 | A check that also fails on main is main's fault | Main only moves after passing, so this can come only from changes made by hand. |
 | A finding seen twice files a ticket for a check | |
 | Publishing Claude artifacts | The button says so. Websites go to Cloudflare Pages. |
