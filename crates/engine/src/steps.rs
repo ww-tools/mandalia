@@ -7,7 +7,7 @@ use crate::run::tail;
 use crate::{Engine, before, blame, locked, manifest};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration as Span, Utc};
-use domain::ladder::{REPAIRS_MAIN, fingerprint};
+use domain::ladder::{REPAIRS_MAIN, fingerprint, late_review, ran_out_of_time};
 use domain::repeats;
 use domain::results::{self, Answer, BuildAnswer, BuildOutcome, DiagnoseAnswer, Finding, ReviewAnswer};
 use domain::*;
@@ -527,6 +527,12 @@ impl Engine {
     fn trouble(&self, a: &Attempt, t: &Ticket, earlier: &[Attempt]) -> String {
         let since: Vec<&Attempt> = earlier.iter().filter(|x| x.id > t.tried_since && x.id < a.id && x.outcome == Some(Outcome::Work) && !x.returned).collect();
         let Some(last) = since.last() else { return String::new() };
+        if last.kind == StepKind::Review && ran_out_of_time(last.fingerprint.as_deref()) {
+            return format!(
+                "\n## The last try did not pass\nIt failed at: {}. No reviewer found a fault: reading it over ran out of time three times. The earlier work is still in /workspace. Look for what makes the product slow or hard to start and try, and fix that. If there is nothing of the kind, leave the work as it is.\n",
+                last.kind
+            );
+        }
         let mut o = format!("\n## The last try did not pass\nIt failed at: {}. Fix this first; the earlier work is still in /workspace.\n", last.kind);
         if let Some(f) = &last.findings {
             for f in f.0.iter().filter(|f| f.blocking) {
@@ -693,6 +699,9 @@ impl Engine {
                 }
             }
             previous.push_str(&before::for_reviewer(&earlier, written.max(t.tried_since)));
+            if earlier.iter().any(|x| x.kind == StepKind::Review && x.id > written.max(t.tried_since) && ran_out_of_time(x.fingerprint.as_deref())) {
+                previous.push_str("\n## The last review ran out of time\nIt was not finished. Check the criteria first and take no long side trips.\n");
+            }
             previous.push_str(&Self::handed_back(&earlier, StepKind::Review));
             if let Some(list) = self.found_before(t).await? {
                 self.put(a, "found-before.md", &list).await?;
@@ -701,6 +710,7 @@ impl Engine {
             let text = fill(
                 brief::REVIEW,
                 &[
+                    ("minutes", &StepKind::Review.limits().0.to_string()),
                     ("run", &m.run.command),
                     ("key", &t.key),
                     ("title", &t.title),
@@ -713,7 +723,18 @@ impl Engine {
             self.put(a, "brief.md", &text).await?;
         }
         match self.ask_claude::<ReviewAnswer>(a, adopted, &format!("trees/{tree}"), true, 0).await? {
-            Said::Done(d) => Ok(d),
+            Said::Done(mut d) => {
+                if ran_out_of_time(d.end.fingerprint.as_deref()) {
+                    d.outcome = late_review(&self.store.past(t).await?);
+                    let then = if d.outcome == Outcome::Work {
+                        "but reading it over has now run out of time three times, so this counts as a try that did not pass."
+                    } else {
+                        "so it is being read over again."
+                    };
+                    d.end.detail = d.end.detail.map(|why| format!("{why} Nothing was found wrong with the work, {then}"));
+                }
+                Ok(d)
+            }
             Said::Answer(r) => {
                 // Without proof it is only an opinion.
                 let mut findings: Vec<Finding> = r.findings.into_iter().map(|f| Finding { blocking: f.blocking && !f.proof.trim().is_empty(), ..f }).collect();
