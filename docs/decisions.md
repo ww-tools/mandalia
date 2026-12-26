@@ -13,6 +13,7 @@
 | mandalia itself | built by hand | a product of its own (`MAND`): tickets are built and checked sealed with `check --sealed`; the whole-system tests and installing run outside, with `release/update.sh` | Asked for by the owner on 26 December 2026. Those tests need Docker, and handing Docker to a ticket's work would hand it the computer. |
 | A new test must fail without the change | it must fail on main | after its checks pass, `check` runs the named tests once on the point where the branch left main (`git merge-base`) with the branch's test files laid over it (for Rust also the tests at the end of each source file). Only a pass counts against the work: a test that fails, is not found or does not compile there counts as failing, as do old pages that do not build. A new test that passes is handed back once, then left to the reviewer; a name that was there before goes to the reviewer at once. When the computer runs out of time or memory, the ticket goes on. | Plain main does not have the new test. A ticket whose wish other work already met must still be able to finish. |
 | Sprints | milestones or sprints | milestones | One idea for the same thing. |
+| Publishing Claude artifacts | a button that publishes them | the finished pages become one page (`images/step/one-page.mjs`), and Claude Code 2.1.358 runs once, with Haiku, to publish it with its `Artifact` tool. **Not yet tried with a real account.** | Read from the program and tried against a stand-in server on this computer, never against Claude: the tool is there with `-p` only with `CLAUDE_CODE_ARTIFACT=1` and without `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, so this run alone changes these. Publishing is refused without `Read`, so the run has it for the one page only, with `dontAsk` and `/claude` denied. |
 
 ## Not built yet
 
@@ -20,5 +21,4 @@
 | --- | --- |
 | A check that also fails on main is main's fault | Main only moves after passing, so this can come only from changes made by hand. |
 | A finding seen twice files a ticket for a check | |
-| Publishing Claude artifacts | The button says so. Websites go to Cloudflare Pages. |
 | One-click update | Needs a public place for releases. |

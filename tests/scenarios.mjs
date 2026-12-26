@@ -289,6 +289,26 @@ const all = {
     await settled(key);
     await until("the change to be published by itself", async () => (await get("/state")).publishing?.state === "done");
   },
+  async "an artifact is published only after a yes, and updated at the same address"() {
+    const p = await product("ARTIFACT for a tip calculator");
+    await until("a finished artifact", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
+    await post(`/products/${p.key}/publish`);
+    const s = await get("/state");
+    const q = s.questions.find((q) => q.kind === "publish");
+    same(q.ask.text, "Put Test product in your Claude account?", "the question");
+    same(s.publishing, null, "nothing happens before the yes");
+    await post(`/questions/${q.id}/answer`, { option: 0 });
+    const address = "https://claude.ai/code/artifact/11111111-2222-3333-4444-555555555555";
+    const done = async () => {
+      const now = (await get("/state")).publishing;
+      if (now?.state === "failed") throw new Error(now.message);
+      return now?.state === "done" && now;
+    };
+    same((await until("it to be published", done)).message, address, "address");
+    await call("DELETE", "/publishing");
+    await post(`/products/${p.key}/publish`);
+    same((await until("it to be updated", done)).message, address, "the same address");
+  },
   async "a backup can be restored"() {
     const { file } = await post("/backup");
     if (!(await get("/backups")).some((b) => b.file === file)) throw new Error("not listed");

@@ -459,6 +459,9 @@ impl Engine {
             if t.reverts.is_some() {
                 trouble.push_str("\nThis ticket takes back an earlier change that later work built on. Remove that change and keep the later work.\n");
             }
+            if p.kind == ProductKind::Artifact {
+                trouble.push_str(brief::ARTIFACT);
+            }
             let m = self.manifest(p, "main").await?;
             let text = fill(
                 brief::BUILD,

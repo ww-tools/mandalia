@@ -5,6 +5,8 @@ use std::fmt::Write;
 pub const PLAN: &str = include_str!("../../../roles/plan.md");
 pub const TICKETS: &str = include_str!("../../../roles/tickets.md");
 pub const BUILD: &str = include_str!("../../../roles/build.md");
+/// Added to the build brief of a product that is published as a Claude artifact.
+pub const ARTIFACT: &str = "\n## This product is a Claude artifact\nThe finished pages are put into one page: one page, no server (nothing under /api/), no script that loads another script file, no files fetched while it runs, and nothing loaded from elsewhere.\n";
 pub const REVIEW: &str = include_str!("../../../roles/review.md");
 pub const DIAGNOSE: &str = include_str!("../../../roles/diagnose.md");
 pub const SORT: &str = include_str!("../../../roles/sort.md");

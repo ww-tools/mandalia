@@ -81,6 +81,7 @@ function OneProduct({ detail }: { detail: ProductDetail }) {
                 <a href={p.public_url} target="_blank" rel="noreferrer">
                   {p.public_url}
                 </a>
+                {p.kind === "artifact" && ". Only you can open it until you share it in Claude."}
               </>
             )}
           </p>

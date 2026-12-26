@@ -1,5 +1,6 @@
-//! Putting a finished website where others can see it, through Cloudflare's own program and sign-in.
-//! The first time always asks. mandalia never opens the folder where the sign-in is kept.
+//! Putting a finished product where it can be seen: a website through Cloudflare's own program and
+//! sign-in, an artifact through Claude Code (see `artifact.rs`). The first time always asks. mandalia
+//! never opens a folder where a sign-in is kept.
 use crate::run::{Out, tail};
 use crate::{Engine, git, locked};
 use anyhow::{Context, Result, bail, ensure};
@@ -50,31 +51,27 @@ impl Engine {
         if p.kind == ProductKind::App {
             return store::refuse("not_public", "This product runs on your own computer only. Ask for a website version to publish it.");
         }
-        if p.kind == ProductKind::Artifact {
-            return store::refuse("not_yet", "mandalia cannot publish Claude artifacts yet. The finished page is in the product's folder.");
-        }
         if p.released_commit.is_none() {
             return store::refuse("not_built", "There is nothing to publish yet. The first version is still being built.");
+        }
+        if p.kind == ProductKind::Artifact {
+            if !self.sign_in.status().checked {
+                self.look_at_sign_in().await?;
+            }
+            if !self.sign_in.status().signed_in {
+                return store::refuse("signed_out", "Claude is not signed in. Sign in under Settings, Claude, then press Publish again.");
+            }
         }
         if p.public_url.is_some() {
             self.start_publishing(p);
             return Ok(());
         }
-        let ask = Ask {
-            text: format!("Put {} on the public internet?", p.name),
-            options: vec![
-                Choice { label: "Publish it".into(), effect: "Anyone with its address can open it. It goes to Cloudflare, which is free. The first time, you sign in there.".into() },
-                Choice { label: "Not now".into(), effect: "It stays on this computer only.".into() },
-            ],
-            recommended: 0,
-            drops: None,
-        };
-        self.store.publish_question(p.id, &ask, "").await?;
+        self.store.publish_question(p.id, &question(p), "").await?;
         self.tell("state", Some(p.id), None);
         Ok(())
     }
 
-    fn say(&self, p: &Product, state: &'static str, sign_in: Option<(String, String)>, message: Option<String>) {
+    pub(crate) fn say(&self, p: &Product, state: &'static str, sign_in: Option<(String, String)>, message: Option<String>) {
         let (link, code) = sign_in.unzip();
         *locked(&self.publisher.0) = Some(Publishing { product: p.name.clone(), state, since: Utc::now(), link, code, message });
         self.tell("state", Some(p.id), None);
@@ -95,6 +92,9 @@ impl Engine {
     }
 
     async fn put_online(&self, p: &Product) -> Result<String> {
+        if p.kind == ProductKind::Artifact {
+            return self.put_artifact(p).await;
+        }
         self.fetch_wrangler().await?;
         if !self.wrangler(None, &["whoami", "--json"], Duration::from_secs(60)).await?.ok {
             self.cloudflare_sign_in(p).await?;
@@ -201,6 +201,24 @@ impl Engine {
             self.remove_product(&p).await?;
         }
         Ok(())
+    }
+}
+
+/// What is asked before the first publishing.
+fn question(p: &Product) -> Ask {
+    let (text, yes) = match p.kind {
+        ProductKind::Artifact => {
+            (format!("Put {} in your Claude account?", p.name), "It becomes a page in your Claude account, which only you can open until you share it there. It uses a little of your Claude plan.")
+        }
+        ProductKind::App | ProductKind::Website => {
+            (format!("Put {} on the public internet?", p.name), "Anyone with its address can open it. It goes to Cloudflare, which is free. The first time, you sign in there.")
+        }
+    };
+    Ask {
+        text,
+        options: vec![Choice { label: "Publish it".into(), effect: yes.into() }, Choice { label: "Not now".into(), effect: "It stays on this computer only.".into() }],
+        recommended: 0,
+        drops: None,
     }
 }
 

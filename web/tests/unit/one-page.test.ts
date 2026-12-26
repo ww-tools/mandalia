@@ -1,0 +1,59 @@
+// @vitest-environment node
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, expect, test } from "vitest";
+
+const tool = join(import.meta.dirname, "../../../images/step/one-page.mjs");
+const made: string[] = [];
+afterAll(() => {
+  for (const d of made) rmSync(d, { recursive: true, force: true });
+});
+
+function pages(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "one-page-"));
+  made.push(root);
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, name)), { recursive: true });
+    writeFileSync(join(root, name), content);
+  }
+  return root;
+}
+
+const html = `<!doctype html><html><head><meta charset="utf-8" /><title>x</title>
+<link rel="icon" href="/dot.svg" />
+<script type="module" crossorigin src="/assets/app.js"></script>
+<link rel="stylesheet" crossorigin href="/assets/app.css">
+</head><body><div id="root"></div><img src="/dot.svg" alt="a dot"></body></html>`;
+const good = {
+  "index.html": html,
+  "assets/app.js": 'const end="</script>",pic="/assets/pic.png";document.title=end+pic;',
+  "assets/app.css": '@font-face{font-family:a;src:url(./font.woff2)}body{background:url("/assets/pic.png")}',
+  "assets/pic.png": "png",
+  "assets/font.woff2": "font",
+  "dot.svg": "<svg/>",
+};
+
+test("the_finished_pages_become_one_page", () => {
+  const out = execFileSync(process.execPath, [tool, pages(good), "Bread & <Butter>"], { encoding: "utf8" });
+  expect(out).toContain('<script type="module">');
+  expect(out).toContain('end="<\\/script>"');
+  expect(out).toContain(`pic="data:image/png;base64,${btoa("png")}"`);
+  expect(out).toContain(`url("data:font/woff2;base64,${btoa("font")}")`);
+  expect(out).toContain(`url("data:image/png;base64,${btoa("png")}")`);
+  expect(out).toContain(`src="data:image/svg+xml;base64,${btoa("<svg/>")}"`);
+  expect(out).toContain("<title>Bread &amp; &lt;Butter></title>");
+  expect(out).not.toMatch(/(src|href)="\/|url\(\.?\/|"\/assets/);
+
+  const refused = (change: Record<string, string>) => {
+    const run = spawnSync(process.execPath, [tool, pages({ ...good, ...change }), "x"], { encoding: "utf8" });
+    expect([run.status, run.stdout]).toEqual([2, ""]);
+    return run.stderr;
+  };
+  expect(refused({ "assets/app.css": "body{background:url(/assets/gone.png)}" })).toContain("missing: /assets/gone.png");
+  expect(refused({ "assets/app.js": 'import("./more.js")', "assets/more.js": "1" })).toContain("split into several files");
+  expect(refused({ "assets/app.js": 'new Worker("/assets/work.js")', "assets/work.js": "1" })).toContain("split into several files");
+  expect(refused({ "assets/app.js": 'fetch("/api/items")' })).toContain("server of its own");
+  expect(refused({ "index.html": html.replace("/dot.svg", "https://example.com/a.png") })).toContain("from elsewhere");
+});

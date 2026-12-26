@@ -11,7 +11,7 @@ sealed=; [ "$1" = --sealed ] && sealed=1 && export TS_RS_EXPORT_DIR="$root/web/s
 cargo() { if [ -n "$sealed" ]; then command cargo "$@"; else ./cargo.sh "$@"; fi; }
 web() {
   if [ -n "$sealed" ]; then while [ "$1" != npm ] && [ "$1" != npx ]; do shift; done; (cd web && "$@"); return; fi
-  docker run --rm -v "$root/web:/web" -v mandalia-web-modules:/web/node_modules -w /web "$@";
+  docker run --rm -v "$root/web:/web" -v "$root/images:/images:ro" -v mandalia-web-modules:/web/node_modules -w /web "$@";
 }
 # Each stage writes to its own file, which is shown whole only when the stage fails.
 stage() { n=$1; shift; s=$(date +%s); if "$@" > "$tmp/$n" 2>&1; then echo "ok    $n ($(($(date +%s) - s)) s)"; else echo "FAIL  $n"; cat "$tmp/$n"; : > "$tmp/failed"; fi; }
@@ -45,7 +45,7 @@ if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage engine-base docker build -q -t mandalia/engine-base --target base -f images/engine.Dockerfile . &
   stage program ./cargo.sh build -q -p app &
   wait
-  stage scenarios-1 scenarios mcheck1 7721 "an idea" "failed check" "failed review" "wrong answer" "proves nothing" "a question stops" "stopping one" "after an update" "cannot wait" "dropping a ticket" "old version" "website" &
+  stage scenarios-1 scenarios mcheck1 7721 "an idea" "failed check" "failed review" "wrong answer" "proves nothing" "a question stops" "stopping one" "after an update" "cannot wait" "dropping a ticket" "old version" "website" "artifact" &
   stage scenarios-2 scenarios mcheck2 7722 "killed" "never passes" "at the same time" "same place" &
   stage scenarios-4 scenarios mcheck4 7724 "is noticed" "more work comes" "set aside" "taken in" &
   stage scenarios-3 scenarios mcheck3 7723 "usage limit" "taken back" "by hand" "backup" "timed job" &
