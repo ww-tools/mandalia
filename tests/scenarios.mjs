@@ -44,6 +44,11 @@ async function product(wish = "Show words on a page") {
 const ready = () => (shared ??= product());
 const ticket = (key) => get(`/tickets/${key}`);
 const settled = (key, seconds) => until(`${key} done`, async () => (await ticket(key)).ticket.status === "done" && ticket(key), seconds);
+// Runs a command where the stand-in for Cloudflare keeps its sign-in, also before anything was published.
+const publisher = (c) => {
+  sh(`docker volume create --label mandalia.name=${name} ${name}-publisher`);
+  sh(`docker run --rm --user 0 --label mandalia.name=${name} -v ${name}-publisher:/pub mandalia/step sh -c "${c}"`);
+};
 async function add(title, body = "Plain", more = {}) {
   const p = await ready();
   return (await post("/tickets", { product: p.key, title, body, status: "todo", priority: "highest", ...more })).key;
@@ -352,9 +357,12 @@ const all = {
     await until("a finished website", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
     const own = await ready();
     same((await post(`/products/${own.key}/publish`).catch((e) => e)).code, "not_public", "an app");
+    // An earlier scenario may have signed in, and may still show what it published.
+    publisher("rm -f /pub/signed-in");
+    await call("DELETE", "/publishing");
     await post(`/products/${p.key}/publish`);
     const s = await get("/state");
-    const q = s.questions.find((q) => q.kind === "publish");
+    const q = s.questions.find((q) => q.kind === "publish" && q.product_id === p.id);
     same(s.publishing, null, "nothing happens before the yes");
     await post(`/questions/${q.id}/answer`, { option: 0 });
     const asked = await until("the sign-in", async () => (await get("/state")).publishing?.code && (await get("/state")).publishing);
@@ -370,9 +378,11 @@ const all = {
   async "an artifact is published only after a yes, and updated at the same address"() {
     const p = await product("ARTIFACT for a tip calculator");
     await until("a finished artifact", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
+    // An earlier scenario may still show what it published.
+    await call("DELETE", "/publishing");
     await post(`/products/${p.key}/publish`);
     const s = await get("/state");
-    const q = s.questions.find((q) => q.kind === "publish");
+    const q = s.questions.find((q) => q.kind === "publish" && q.product_id === p.id);
     same(q.ask.text, "Put Test product in your Claude account?", "the question");
     same(s.publishing, null, "nothing happens before the yes");
     await post(`/questions/${q.id}/answer`, { option: 0 });
@@ -423,17 +433,15 @@ const all = {
     const yes = async (p) => post(`/questions/${(await asked(p)).id}/answer`, { option: 0 });
     const ended = async () => (await get("/state")).publishing?.state === "done" && (await get("/state")).publishing;
     // Keeps the website at its sign-in, whether or not an earlier scenario signed in.
-    const pub = (c) => sh(`docker run --rm --user 0 --label mandalia.name=${name} -v ${name}-publisher:/pub mandalia/step sh -c "${c}"`);
     const held = async (begin, look) => {
-      sh(`docker volume create --label mandalia.name=${name} ${name}-publisher`);
-      pub("touch /pub/hold; rm -f /pub/signed-in");
+      publisher("touch /pub/hold; rm -f /pub/signed-in");
       try {
         await begin();
         const before = await until("the sign-in", async () => (await get("/state")).publishing?.state === "sign_in" && (await get("/state")).publishing);
         await look();
         same((await get("/state")).publishing, before, "what is shown about the website");
       } finally {
-        pub("rm -f /pub/hold");
+        publisher("rm -f /pub/hold");
       }
       await until("the website to be published", ended);
     };
