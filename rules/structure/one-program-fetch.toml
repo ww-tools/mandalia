@@ -1,6 +1,0 @@
-# A program the product did not ship is fetched by one function only, which takes a row of
-# the release's declarations: no second place may ask wire for a file.
-id = "one-program-fetch"
-paths = ["crates"]
-forbid = ["fetch_file", "FileWanted"]
-allow_files = ["crates/adapters/src/program.rs", "crates/wire/src/fetch.rs", "crates/wire/src/lib.rs"]

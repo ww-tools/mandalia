@@ -1,0 +1,138 @@
+// Pictures of every page, to be looked at. Needs `npm run build` first. Usage: node tests/shots.ts [name part]
+import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { chromium, type Page } from "@playwright/test";
+
+const BASE = "http://localhost:7799";
+const OUT = new URL("./shots/", import.meta.url).pathname;
+const only = process.argv[2] ?? "";
+
+interface Shot {
+  name: string;
+  path: string;
+  width?: number;
+  settings?: Record<string, unknown>;
+  state?: Record<string, unknown>;
+  act?: (page: Page) => Promise<unknown>;
+  /** The whole page, not just the window. */
+  full?: boolean;
+}
+
+const LAMP = { light: "lamplight" };
+const SAGE = { colors: "sage" };
+const PAGES: Shot[] = [
+  { name: "home", path: "/" },
+  { name: "board", path: "/board" },
+  { name: "board-ticket", path: "/board?product=PDF&ticket=PDF-8" },
+  { name: "board-new", path: "/board?ticket=new" },
+  { name: "list", path: "/list" },
+  { name: "timeline", path: "/timeline", full: true },
+  { name: "ticket", path: "/ticket/PDF-8", full: true },
+  { name: "ticket-question", path: "/ticket/PDF-10" },
+  { name: "plan-question", path: "/plan/3" },
+  { name: "plan-draft", path: "/plan/2" },
+  { name: "reports", path: "/reports?product=PDF" },
+  { name: "settings-look", path: "/settings/look" },
+  { name: "settings-claude", path: "/settings/claude" },
+  { name: "settings-products", path: "/settings/products?product=BOOK", full: true },
+  { name: "settings-rules", path: "/settings/rules" },
+  { name: "settings-backups", path: "/settings/backups" },
+  { name: "setup", path: "/", settings: { setup_done: false, terms_accepted_at: null, person_name: "" }, full: true },
+];
+const SHOTS: Shot[] = [
+  ...PAGES,
+  {
+    name: "home-problem",
+    path: "/",
+    state: {
+      problems: [
+        {
+          fingerprint: "x",
+          message: "Docker is not running.",
+          fix: "Start Docker Desktop. Work goes on by itself after that.",
+          first_at: "",
+          last_at: "",
+          count: 3,
+        },
+      ],
+    },
+  },
+  ...[1040, 1920, 390].flatMap((width) =>
+    ["home", "board"].flatMap((page) => [
+      { name: `${page}-${width}`, path: page === "home" ? "/" : "/board", width },
+      { name: `${page}-${width}-lamplight`, path: page === "home" ? "/" : "/board", width, settings: LAMP },
+    ]),
+  ),
+  ...["home", "board"].flatMap((page) => [
+    { name: `${page}-lamplight`, path: page === "home" ? "/" : "/board", settings: LAMP },
+    { name: `${page}-sage`, path: page === "home" ? "/" : "/board", settings: SAGE },
+    { name: `${page}-sage-lamplight`, path: page === "home" ? "/" : "/board", settings: { ...SAGE, ...LAMP } },
+    ...[1040, 1920, 390].map((width) => ({
+      name: `${page}-${width}-sage-lamplight`,
+      path: page === "home" ? "/" : "/board",
+      width,
+      settings: { ...SAGE, ...LAMP },
+    })),
+  ]),
+  {
+    name: "list-chosen",
+    path: "/list?sort=-priority",
+    act: (p) =>
+      p
+        .getByLabel("Choose PDF-12")
+        .check()
+        .then(() => p.getByLabel("Choose PDF-11").check()),
+  },
+  { name: "board-menu", path: "/board", act: (p) => p.getByRole("button", { name: "Move PDF-12" }).click() },
+  { name: "plan-thinking", path: "/plan/2", act: (p) => p.getByRole("button", { name: "Approve" }).click() },
+  { name: "plan-change", path: "/plan/2", act: (p) => p.getByRole("button", { name: "Change something" }).click() },
+  { name: "home-change", path: "/", act: (p) => p.getByRole("button", { name: "Ask for a change" }).click() },
+  { name: "home-unreachable", path: "/", act: (p) => post("/test/mode", { mode: "down" }).then(() => p.waitForTimeout(1500)) },
+  { name: "rule-form", path: "/settings/rules", act: (p) => p.getByRole("button", { name: "Add a rule" }).click() },
+  { name: "ticket-done", path: "/ticket/PDF-4" },
+  { name: "ticket-help", path: "/board?ticket=PDF-8", act: (p) => p.getByRole("button", { name: "About finished when" }).click() },
+  { name: "timeline-390", path: "/timeline", width: 390 },
+  { name: "reports-390", path: "/reports", width: 390, full: true },
+  { name: "settings-390", path: "/settings/products", width: 390, full: true },
+  {
+    name: "no-session",
+    path: "/",
+    act: (p) =>
+      post("/test/mode", { mode: "no_session" })
+        .then(() => p.reload())
+        .then(() => p.waitForTimeout(800)),
+  },
+  { name: "list-390", path: "/list", width: 390 },
+  { name: "ticket-390", path: "/board?ticket=PDF-8", width: 390 },
+  { name: "plan-390", path: "/plan/3", width: 390, full: true },
+  { name: "draft-1920", path: "/plan/2", width: 1920 },
+  { name: "ticket-1920", path: "/ticket/PDF-8", width: 1920 },
+  { name: "list-1920", path: "/list", width: 1920 },
+  { name: "board-largest", path: "/board", settings: { text_size: "largest" } },
+];
+
+const post = (path: string, body: unknown): Promise<Response> => fetch(BASE + path, { method: "POST", body: JSON.stringify(body) });
+
+mkdirSync(OUT, { recursive: true });
+const server = spawn("node", ["tests/mock/server.ts"], { stdio: "inherit" });
+for (let tries = 0; tries < 50 && !(await fetch(BASE).catch(() => null)); tries++) await new Promise((r) => setTimeout(r, 100));
+const browser = await chromium.launch();
+for (const shot of SHOTS.filter((s) => s.name.includes(only))) {
+  await post("/test/reset", {});
+  await post("/test/state", { ...shot.state, settings: shot.settings });
+  const page = await browser.newPage({ viewport: { width: shot.width ?? 1280, height: shot.width === 390 ? 844 : shot.width === 1920 ? 1080 : 800 } });
+  page.on(
+    "console",
+    (m) => m.type() === "error" && !shot.name.includes("unreachable") && !shot.name.includes("session") && console.log(`${shot.name}: ${m.text()}`),
+  );
+  await page.goto(BASE + shot.path);
+  await page.waitForTimeout(500);
+  await shot.act?.(page);
+  if (shot.act !== undefined) await page.waitForTimeout(400);
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  if (wide > 0) console.log(`${shot.name} is ${wide} px too wide`);
+  await page.screenshot({ path: `${OUT}${shot.name}.png`, fullPage: shot.full ?? false });
+  await page.close();
+}
+await browser.close();
+server.kill();

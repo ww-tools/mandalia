@@ -1,32 +1,70 @@
-//! The only crate that talks to the database: the audit events, one table per kind of row,
-//! the outbox, the blob store, backups and migrations (ADR 0001 point 2, ADR 0006 section 4).
-//!
-//! The in-memory `domain::state::State` is the working copy and the tables are the durable
-//! one. After each command the engine calls `Store::persist` with what `take_changes` named,
-//! and on start it calls `Store::load`. Raw SQL appears in this crate and nowhere else.
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+//! PostgreSQL. The only place with SQL.
+pub mod planning;
+pub mod repeats;
+pub mod rows;
+pub mod sorting;
+pub mod system;
+pub mod tickets;
+pub mod work;
 
-pub mod backup;
-pub mod blobs;
-pub mod error;
-mod figures;
-pub mod history;
-mod load;
-pub mod migrate;
-pub mod outbox;
-pub mod persist;
-pub mod store;
-mod tables;
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{PgConnection, PgPool};
 
-pub use backup::{BackupInfo, Verified, restore, verify_backup};
-pub use blobs::{BlobReport, Blobs};
-pub use error::{Result, StoreError};
-pub use figures::{FigureLine, Figures, InputUse};
-pub use history::{EventQuery, Order, Page, SpendGroup, SpendTotal, StoredEvent};
-pub use migrate::SCHEMA_VERSION;
-pub use outbox::OutboxCounts;
-pub use persist::{Idempotency, Persisted, ReplayRow};
-pub use store::{Durability, Layout, Options, Store};
+pub use rows::*;
+pub use sqlx::types::Json;
 
-#[cfg(test)]
-mod tests;
+const LOCK: i64 = 0x6d61_6e64;
+
+#[derive(Clone)]
+pub struct Store {
+    pub pool: PgPool,
+}
+
+/// A refusal a person can act on. Anything else is a fault.
+#[derive(Debug)]
+pub struct Refused {
+    pub code: &'static str,
+    pub message: String,
+}
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for Refused {}
+
+pub fn refuse<T>(code: &'static str, message: impl Into<String>) -> Result<T> {
+    Err(Refused { code, message: message.into() }.into())
+}
+
+impl Store {
+    /// Connects and brings the schema up to date.
+    pub async fn open(url: &str) -> Result<Store> {
+        let options: PgConnectOptions = url.parse()?;
+        let pool = PgPoolOptions::new().max_connections(12).connect_with(options).await.context("The database did not answer")?;
+        sqlx::migrate!().run(&pool).await.context("The database could not be brought up to date")?;
+        Ok(Store { pool })
+    }
+
+    /// Held for the life of the engine, so that two never write at once. Keep the connection.
+    pub async fn lock(&self) -> Result<PgConnection> {
+        let mut c = self.pool.acquire().await?.detach();
+        let got: bool = sqlx::query_scalar("select pg_try_advisory_lock($1)").bind(LOCK).fetch_one(&mut c).await?;
+        if !got {
+            bail!("Another mandalia engine is already using this database");
+        }
+        Ok(c)
+    }
+}
+
+/// Records what happened, in the same transaction as the change.
+pub async fn event(c: &mut PgConnection, product: Option<i64>, ticket: Option<i64>, actor: &str, kind: &str, payload: Value) -> Result<()> {
+    sqlx::query("insert into events (product_id, ticket_id, actor, kind, payload) values ($1,$2,$3,$4,$5)").bind(product).bind(ticket).bind(actor).bind(kind).bind(payload).execute(c).await?;
+    Ok(())
+}
+
+pub(crate) fn changed(field: &str, from: Value, to: Value) -> Value {
+    json!({ "field": field, "from": from, "to": to })
+}

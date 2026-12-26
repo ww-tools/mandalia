@@ -1,21 +1,48 @@
-import { useFormat } from '../format/useFormat.ts';
-import { tn, useWords } from '../words/index.ts';
-import { useStatus } from './status.tsx';
+import type { State } from "../api/shapes.ts";
+import type { Usage } from "../api/types/Usage.ts";
+import { send } from "../data/cache.ts";
+import { Button } from "../ui/Button.tsx";
+import { until } from "../words/time.ts";
+import { usageName } from "../words/words.ts";
 
-/** The footer: workers busy, requests waiting, and spending against today's limit. */
-export function StatusLine(): React.JSX.Element {
-  const { t } = useWords();
-  const fmt = useFormat();
-  const { status } = useStatus();
-  if (status === null) return <footer className="statusline" />;
-  const { counts, spending_today: spend } = status;
-  const busy = counts.workers_busy;
-  const waiting = counts.waiting;
-  const spent = spend.limit === null ? t('app.status.spent', { spent: fmt.money(spend.spent) }) : t('app.status.spent_of', { spent: fmt.money(spend.spent), limit: fmt.money(spend.limit) });
-  const work = busy === 0 && waiting === 0 ? t('app.status.idle') : t('app.status.joined', { workers: tn('app.status.workers', busy), waiting: tn('app.status.waiting', waiting) });
+function Meter({ usage, reserve }: { usage: Usage; reserve: number }) {
+  const percent = Math.round(usage.used * 100);
+  const resets = usage.resets_at === null ? "" : `. Starts again ${until(usage.resets_at)}`;
   return (
-    <footer className="statusline">
-      {work} {spent}
+    <span className="meter" title={`${100 - reserve}% is for mandalia, ${reserve}% is kept for you${resets}`}>
+      <span>
+        {percent}% of {usageName(usage.name)}
+      </span>
+      <span className="meter-line" aria-hidden="true">
+        <span style={{ width: `${Math.min(percent, 100)}%` }} />
+        <i style={{ left: `${100 - reserve}%` }} />
+      </span>
+    </span>
+  );
+}
+
+function pauseWords(state: State): string {
+  if (state.settings.paused) return "All work is paused.";
+  if (state.paused_until !== null) return `Work rests until ${until(state.paused_until)}, to keep some Claude use for you.`;
+  return "Work goes on by itself.";
+}
+
+export function StatusLine({ state }: { state: State }) {
+  const paused = state.settings.paused;
+  return (
+    <footer className="status-line small">
+      <p className={paused || state.paused_until !== null ? "stuck" : ""}>{pauseWords(state)}</p>
+      <Button kind="bare" onPress={() => send("POST", paused ? "/resume" : "/pause", undefined, ["state"])}>
+        {paused ? "Go on with the work" : "Pause all work"}
+      </Button>
+      {state.usage.length > 0 && (
+        <div className="usage">
+          <span className="soft">Claude use</span>
+          {state.usage.map((u) => (
+            <Meter key={u.name} usage={u} reserve={state.settings.reserve_percent} />
+          ))}
+        </div>
+      )}
     </footer>
   );
 }

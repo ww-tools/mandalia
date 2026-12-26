@@ -1,21 +1,16 @@
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
-import { App } from './app/App.tsx';
-import { installMockForDev } from './api/mock/dev.ts';
-import './fonts/index.ts';
-import '../themes/base.css';
-import './styles/global.css';
-import './ui/ui.css';
+import "./theme/fonts.ts";
+import "./theme/colors.css";
+import "./theme/base.css";
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { App } from "./app/App.tsx";
+import { dressFromMemory } from "./theme/look.ts";
 
-async function start(): Promise<void> {
-  await installMockForDev();
-  const el = document.getElementById('root');
-  if (el === null) throw new Error('the page has no #root');
-  createRoot(el).render(
+dressFromMemory();
+const root = document.getElementById("root");
+if (root !== null)
+  createRoot(root).render(
     <StrictMode>
       <App />
     </StrictMode>,
   );
-}
-
-void start();

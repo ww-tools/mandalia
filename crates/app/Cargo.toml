@@ -1,0 +1,29 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "mandalia"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+chrono.workspace = true
+domain.workspace = true
+engine.workspace = true
+futures-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+store.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tower-http.workspace = true

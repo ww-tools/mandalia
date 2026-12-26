@@ -1,0 +1,119 @@
+// Stands in for Claude in tests. What it does is chosen by words in the brief:
+// FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
+// PROVES-NOTHING, SAME-MISTAKE.
+import { execSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+const kind = process.argv[2];
+const brief = readFileSync("/in/brief.md", "utf8");
+const has = (w) => brief.includes(w);
+const say = (o) => console.log(JSON.stringify(o));
+const give = (o) => writeFileSync("/out/result.json", JSON.stringify(o));
+const end = (more = {}) => {
+  say({ type: "result", subtype: "success", is_error: false, usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0.01, ...more });
+  process.exit(0);
+};
+say({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "/in/brief.md" } }] } });
+
+if (has("HANG")) await new Promise((r) => setTimeout(r, 3_600_000));
+if (has("LIMIT") && !has("Their answer")) {
+  say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 15 } });
+  end({ is_error: true, result: "limit" });
+}
+
+const ask = { text: "Which color should it be?", options: [{ label: "Pink", effect: "Warm" }, { label: "Blue", effect: "Cool" }], recommended: 0 };
+const criteria = [{ kind: "screen", text: "It shows the new words" }];
+
+if (kind === "plan") {
+  if (!existsSync("/in/answers.md")) {
+    give({ outcome: "questions", questions: [ask, { ...ask, text: "Who is it for?" }] });
+    end();
+  }
+  mkdirSync("/out/screens", { recursive: true });
+  writeFileSync("/out/screens/home.html", "<h1>Home</h1>");
+  const wish = readFileSync("/in/request.md", "utf8");
+  give({
+    outcome: "plan",
+    plan: { name: "Test product", key: "TST", kind: wish.includes("WEBSITE") ? "website" : wish.includes("ARTIFACT") ? "artifact" : "app", purpose: wish.slice(0, 200), audience: "Testers", features: ["One"], left_out: [], screens: [{ id: "home", name: "Home", shows: "Words" }], saves: "Nothing", internet: false, milestones: [{ name: "First", try_it: "Open it" }], assumptions: [] },
+  });
+  end();
+}
+if (kind === "tickets") {
+  const t = (title, depends_on = []) => ({ title, type: "story", epic: "All", body: readFileSync("/in/request.md", "utf8"), priority: "high", estimate: 1, milestone: 0, depends_on, criteria });
+  give({ tickets: [t("Show the first words"), t("Show more words", [0])] });
+  end();
+}
+if (kind === "build") {
+  const key = brief.match(/^# (\S+):/)[1];
+  if (has("ASK") && !has("Decided by the person")) {
+    give({ outcome: "blocked", summary: "s", plain_summary: "A choice is needed.", question: ask, discovered: [] });
+    end();
+  }
+  if (has("BAD-ANSWER-ONCE") && !has("Your last answer was refused")) {
+    give({ outcome: "done", nonsense: true });
+    end();
+  }
+  if (has("SLOW")) await new Promise((r) => setTimeout(r, 6000));
+  const git = (c) => execSync(`git -c user.name=t -c user.email=t@t ${c}`, { cwd: "/workspace", encoding: "utf8" });
+  if (has("another ticket changed the same places first")) {
+    const shared = "/workspace/src/shared.ts";
+    const both = readFileSync(shared, "utf8") + git("show origin/main:src/shared.ts");
+    try {
+      git("merge origin/main");
+    } catch {}
+    writeFileSync(shared, both);
+    git("add -A");
+    git("commit -qm joined");
+    give({ outcome: "done", summary: "s", plain_summary: "Joined.", question: null, discovered: [] });
+    end();
+  }
+  // The repair of a break made by hand mends the file that was broken.
+  if (/^# \S+: Changes made by hand broke a check/.test(brief)) writeFileSync("/workspace/src/broken.ts", "export const mended: number = 1;\n");
+  if (has("CLASH")) writeFileSync("/workspace/src/shared.ts", `export const from_${key.replace("-", "_")} = 1;\n`);
+  const discovered = has("NOTICES") ? ["plain", "again", "choice", "choice two", "untrue"].map((x) => ({ title: `Noticed ${x}`, body: "Plain" })) : has("DIGS") ? [{ title: "Deeper", body: "DIGS" }] : [];
+  const tried = has("The last try did not pass");
+  const bad = (has("FAIL-CHECK-ONCE") && !tried) || has("NEVER");
+  mkdirSync("/workspace/src/words", { recursive: true });
+  writeFileSync(`/workspace/src/words/${key}.ts`, bad ? `export const bad: number = "${Date.now()}";\n` : `export const word = "${key} ${Date.now()}";\n`);
+  if (has("PROVES-NOTHING")) {
+    // The first test would pass without the change; after it is handed back, the next one would not.
+    const [load, look] = tried ? [`import { word } from "./${key}";\n`, `expect(word).toContain("${key}")`] : ["", "expect(1).toBe(1)"];
+    writeFileSync(`/workspace/src/words/${key}.test.ts`, `import { expect, test } from "vitest";\n${load}\ntest("the new words are there", () => ${look});\n`);
+  }
+  // An artifact is opened in a browser before it is published, and an empty page is refused.
+  if (has("ARTIFACT")) writeFileSync("/workspace/src/App.tsx", "export function App() {\n  return <main>Words to see</main>;\n}\n");
+  execSync("git add -A && git -c user.name=t -c user.email=t@t commit -qm work", { cwd: "/workspace" });
+  give({ outcome: "done", summary: "s", plain_summary: `New words from ${key}.`, question: null, discovered });
+  end();
+}
+if (kind === "sort") {
+  // Long enough for a test to see that sorting is under way.
+  await new Promise((r) => setTimeout(r, 2000));
+  const waiting = JSON.parse(readFileSync("/in/waiting.json", "utf8"));
+  const first = waiting.find((x) => !/again|choice|untrue/.test(x.title));
+  give({
+    items: waiting.map(({ ticket, title, body }) => {
+      const it = { ticket, why: "Looked at it." };
+      if (title.includes("untrue")) return { ...it, verdict: "drop" };
+      if (title.includes("again")) return { ...it, verdict: "same", into: first.ticket };
+      const work = { body, priority: "medium", criteria };
+      return title.includes("choice") ? { ...it, ...work, verdict: "ask", question: { ...ask, drops: 1 } } : { ...it, ...work, verdict: "build" };
+    }),
+  });
+  end();
+}
+if (kind === "review") {
+  if (has("SAME-MISTAKE") && !has("Problems found last time")) {
+    const claim = "The words lack a full stop";
+    const list = existsSync("/in/found-before.md") ? readFileSync("/in/found-before.md", "utf8") : "";
+    const before = list.split("\n").find((l) => l.endsWith(`: ${claim}`));
+    give({ findings: [{ blocking: true, claim, proof: "Looked", same_as: before ? before.slice(2, before.indexOf(":")) : null }] });
+    end();
+  }
+  give({ findings: has("FAIL-REVIEW-ONCE") && !has("Problems found last time") ? [{ blocking: true, claim: "The words are wrong", proof: "Looked" }, { blocking: true, claim: "No proof", proof: "" }] : [] });
+  end();
+}
+if (kind === "diagnose") {
+  give(has("NEVER") ? { outcome: "rewrite", why: "It was unclear.", body: "NEVER, but clearer", criteria } : { outcome: "rewrite", why: "It was unclear.", body: "Clearer now", criteria });
+  end();
+}

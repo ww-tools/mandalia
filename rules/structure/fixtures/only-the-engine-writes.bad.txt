@@ -1,3 +1,0 @@
-fn save(store: &mut Store) {
-    store.persist(&changes, &state, None, None);
-}

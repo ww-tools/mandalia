@@ -1,0 +1,569 @@
+// Whole-system scenarios against a running scripted instance: node tests/scenarios.mjs PORT TOKEN [names...]
+const [port, token, ...only] = process.argv.slice(2);
+const base = `http://127.0.0.1:${port}/api/v1`;
+const { execSync } = await import("node:child_process");
+const http = await import("node:http");
+const name = process.env.NAME;
+const sh = (c, env) => execSync(c, { encoding: "utf8", env }).trim();
+
+async function call(method, path, body) {
+  const r = await fetch(base + path, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body && JSON.stringify(body) });
+  const text = await r.text();
+  const v = text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : text;
+  if (!r.ok) throw Object.assign(new Error(`${method} ${path}: ${r.status} ${v.message ?? text}`), { code: v.code, status: r.status });
+  return v;
+}
+const get = (p) => call("GET", p);
+const post = (p, b) => call("POST", p, b ?? {});
+async function until(what, look, seconds = 90) {
+  const end = Date.now() + seconds * 1000;
+  let last;
+  while (Date.now() < end) {
+    last = await look().catch((e) => e);
+    if (last && !(last instanceof Error)) return last;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  throw new Error(`waited ${seconds} s for: ${what} (${last instanceof Error ? last.message : "not yet"})`);
+}
+const same = (a, b, what) => {
+  if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} is not ${JSON.stringify(b)}`);
+};
+
+// A finished small product, made once and shared by the scenarios that only need tickets.
+let shared;
+async function product(wish = "Show words on a page") {
+  const p = await post("/products", { idea: wish });
+  const plan = (await get(`/products/${p.key}`)).plans[0].id;
+  const asked = await until("questions", async () => (await get(`/plans/${plan}`)).items.length && (await get(`/plans/${plan}`)));
+  for (const i of asked.items) await post(`/plans/${plan}/answers`, { item: i.id, answer: i.ask.options[0].label });
+  await until("a plan", async () => (await get(`/plans/${plan}`)).plan.state === "draft");
+  const made = await post(`/plans/${plan}/approve`);
+  await until("tickets", async () => (await get(`/tickets?product=${made.key}`)).length >= 3);
+  return made;
+}
+const ready = () => (shared ??= product());
+const ticket = (key) => get(`/tickets/${key}`);
+const settled = (key, seconds) => until(`${key} done`, async () => (await ticket(key)).ticket.status === "done" && ticket(key), seconds);
+// Runs a command where the stand-in for Cloudflare keeps its sign-in, also before anything was published.
+const publisher = (c) => {
+  sh(`docker volume create --label mandalia.name=${name} ${name}-publisher`);
+  sh(`docker run --rm --user 0 --label mandalia.name=${name} -v ${name}-publisher:/pub mandalia/step sh -c "${c}"`);
+};
+async function add(title, body = "Plain", more = {}) {
+  const p = await ready();
+  return (await post("/tickets", { product: p.key, title, body, status: "todo", priority: "highest", ...more })).key;
+}
+const kinds = (t) => t.attempts.map((a) => `${a.kind}:${a.outcome}`);
+
+const all = {
+  async "an idea becomes a product that opens"() {
+    const p = await ready();
+    const work = await until("both tickets done", async () => {
+      const t = await get(`/tickets?product=${p.key}`);
+      return t.every((x) => x.status === "done") && t;
+    }, 200);
+    same(work.filter((t) => t.type === "epic").length, 1, "epics");
+    const first = await ticket(work.find((t) => t.type !== "epic").key);
+    same(kinds(first), ["build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
+    const state = (await get("/state")).products.find((x) => x.key === p.key);
+    same(state.run_state, "running", "state");
+    const page = await fetch(`http://127.0.0.1:${port}/`, { headers: { host: `${p.slug}.localhost` } }).catch(() => null);
+    const html = sh(`docker exec ${name}-engine bash -c "exec 3<>/dev/tcp/${name}-app-${p.slug}/3000; printf 'GET / HTTP/1.0\\r\\n\\r\\n' >&3; cat <&3"`);
+    if (!html.includes("<title>Test product</title>")) throw new Error(`the product does not show its page (${page?.status})`);
+    const files = sh(`docker exec ${name}-engine git -C /products/${p.slug} log --oneline`);
+    if (files.split("\n").length < 5) throw new Error("the person's folder is behind");
+  },
+  async "a failed check is given back and fixed"() {
+    const t = await settled(await add("Fails once", "FAIL-CHECK-ONCE"));
+    same(kinds(t), ["build:ok", "check:work", "build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
+  },
+  async "a test that proves nothing is handed back once"() {
+    const criteria = [{ kind: "test", text: "The words are there", run: "the new words are there" }];
+    const t = await settled(await add("Weak test", "PROVES-NOTHING", { criteria }), 150);
+    same(kinds(t), ["build:ok", "check:work", "build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
+    const why = t.attempts[1].detail;
+    if (!/passes without your change/.test(why) || !why.includes("the new words are there")) throw new Error(why);
+  },
+  async "a failed review is given back, and a claim without proof does not block"() {
+    const t = await settled(await add("Review fails once", "FAIL-REVIEW-ONCE"));
+    same(t.attempts.filter((a) => a.kind === "review").map((a) => a.outcome), ["work", "ok"], "reviews");
+    same(t.attempts.find((a) => a.kind === "review").findings.map((f) => f.blocking), [true, false], "findings");
+  },
+  async "a wrong answer is handed back once with the reasons"() {
+    const t = await settled(await add("Bad answer", "BAD-ANSWER-ONCE"));
+    same(t.attempts[0].returned && t.attempts[0].outcome, "work", "first");
+    if (!/nonsense/.test(t.attempts[0].detail)) throw new Error(t.attempts[0].detail);
+    same(t.attempts[1].model, "claude-sonnet-5-6", "it does not raise the model");
+  },
+  async "independent tickets are built at the same time"() {
+    const keys = [];
+    for (const n of [1, 2, 3]) keys.push(await add(`Side ${n}`, "SLOW"));
+    await until("three at once", async () => (await Promise.all(keys.map(ticket))).every((t) => t.ticket.working_on === "build"), 20);
+    for (const k of keys) same((await settled(k)).attempts.filter((a) => a.outcome === "work").length, 0, `${k} failures`);
+  },
+  async "two tickets that change the same place both land"() {
+    const keys = [await add("Clash 1", "SLOW CLASH"), await add("Clash 2", "SLOW CLASH")];
+    const done = [];
+    for (const k of keys) done.push(await settled(k));
+    const outcomes = done.flatMap((t) => t.attempts.map((a) => a.outcome));
+    same([outcomes.filter((o) => o === "conflict").length, outcomes.filter((o) => o === "work").length], [1, 0], "clashes and failures");
+    const file = sh(`docker exec ${name}-engine git -C /data/repos/${(await ready()).slug}.git show main:src/shared.ts`);
+    for (const k of keys) if (!file.includes(k.replace("-", "_"))) throw new Error(`${k} was lost: ${file}`);
+  },
+  async "a question stops one ticket and its answer starts it again"() {
+    const key = await add("Asks", "ASK");
+    const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.ticket_key === key));
+    same((await ticket(key)).ticket.status, "needs_you", "status");
+    await post(`/questions/${q.id}/answer`, { option: 1 });
+    await settled(key);
+  },
+  async "what is noticed while building is sorted and done without the person"() {
+    const p = await ready();
+    const key = await add("Notices", "NOTICES");
+    // Sorting can start before the ticket has settled, so this watches from the start.
+    const sorting = async () => (await get("/state")).products.find((x) => x.key === p.key).sorting;
+    await until("it to say that it sorts", sorting, 120);
+    await until("it to say that sorting is over", async () => !(await sorting()));
+    await settled(key);
+    const all = () => get(`/tickets?product=${p.key}&q=Noticed`);
+    const find = async (title) => (await all()).find((t) => t.title === title);
+    const plain = await until("the plain one built", async () => ((await find("Noticed plain"))?.status === "done" ? find("Noticed plain") : null), 120);
+    same(plain.resolution, "done", "plain");
+    same([(await find("Noticed again")).resolution, (await find("Noticed untrue")).resolution], ["duplicate", "dropped"], "again and untrue");
+    const asked = async (title) => (await get("/state")).questions.find((q) => q.ticket_title === title);
+    const [yes, no] = [await until("a question", () => asked("Noticed choice")), await until("another", () => asked("Noticed choice two"))];
+    await post(`/questions/${yes.id}/answer`, { option: 0 });
+    await post(`/questions/${no.id}/answer`, { option: 1 });
+    same((await settled((await find("Noticed choice")).key)).ticket.resolution, "done", "chosen");
+    same((await find("Noticed choice two")).resolution, "dropped", "refused");
+  },
+  async "a project made elsewhere is taken in with its history and worked on"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git`;
+    sh(`${g} clone -q /data/repos/${p.slug}.git /products/elsewhere`);
+    const none = await post("/products/adopt", { folder: "nothing", key: "NO", name: "No" }).catch((e) => e);
+    same(none.code, "no_project", "refusal");
+    const made = await post("/products/adopt", { folder: "elsewhere", key: "ELSE", name: "Elsewhere" });
+    same(made.main_commit, sh(`${g} -C /products/elsewhere rev-parse main`), "history");
+    const { key } = await post("/tickets", { product: "ELSE", title: "First here", body: "Plain", status: "todo", priority: "highest" });
+    const t = await settled(key);
+    same(kinds(t), ["build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
+    sh(`${g} -C /products/elsewhere cat-file -e main:src/words/${key}.ts`);
+  },
+  async "work that keeps bringing more work comes to an end"() {
+    const p = await ready();
+    await settled(await add("Digs", "DIGS"));
+    const deeper = () => get(`/tickets?product=${p.key}&q=Deeper`);
+    const last = await until("the end", async () => { const t = await deeper(); return t.length === 3 && t.filter((x) => x.status === "done").length === 2 && t.find((x) => x.parked); }, 150);
+    await new Promise((r) => setTimeout(r, 6000));
+    same([(await deeper()).length, (await ticket(last.key)).ticket.status], [3, "backlog"], "it stays");
+    await post(`/tickets/${last.key}/move`, { status: "done" });
+  },
+  async "a mistake that comes back in another ticket gets one check"() {
+    const p = await ready();
+    const checks = () => get(`/tickets?product=${p.key}&q=mistake%20that%20came%20back`);
+    const first = await settled(await add("Mistake 1", "SAME-MISTAKE"));
+    same((await checks()).length, 0, "after one ticket");
+    const second = await settled(await add("Mistake 2", "SAME-MISTAKE"));
+    const [made] = await until("the check", async () => { const t = await checks(); return t.length && t; });
+    const body = (await ticket(made.key)).ticket.body;
+    for (const k of [first.ticket.key, second.ticket.key]) if (!body.includes(k)) throw new Error(`${k} is not named: ${body}`);
+    await settled(made.key, 150);
+    if (!(await ticket(made.key)).ticket.body.includes("## The two cases")) throw new Error("sorting lost the cases");
+    await settled(await add("Mistake 3", "SAME-MISTAKE"));
+    same((await checks()).length, 1, "after three tickets");
+  },
+  async "what the person set aside stays there"() {
+    const p = await ready();
+    const { key } = await post("/tickets", { product: p.key, title: "Aside", status: "backlog" });
+    const open = (await post("/tickets", { product: p.key, title: "Not aside", body: "Plain" })).key;
+    await settled(open);
+    same((await ticket(key)).ticket.status, "backlog", "status");
+  },
+  async "work that never passes is made simpler once and then set aside"() {
+    const key = await add("Never works", "NEVER");
+    const aside = async () => { const t = await ticket(key); return t.ticket.status === "backlog" && t; };
+    const simpler = (t) => t.comments.filter((c) => c.body.includes("trying a simpler version")).length;
+    const t = await until("it to be set aside", aside, 120);
+    same([t.ticket.parked, simpler(t)], [true, 1], "set aside after one simpler version");
+    const said = t.comments.at(-1).body;
+    if (!said.includes("is set aside") || !said.includes("Move it to To do")) throw new Error(said);
+    same((await get("/state")).questions.filter((q) => q.ticket_key === key), [], "questions");
+    const models = t.attempts.filter((a) => a.kind === "build").map((a) => a.model);
+    if (!models.includes("claude-sonnet-5-6") || !models.includes("claude-fable-5-2")) throw new Error(`models: ${models}`);
+    await new Promise((r) => setTimeout(r, 6000));
+    same((await ticket(key)).attempts.length, t.attempts.length, "it stays");
+    await post(`/tickets/${key}/move`, { status: "todo" });
+    const again = await until("it to be set aside again", async () => { const x = await aside(); return x && x.attempts.length > t.attempts.length && x; }, 120);
+    same(simpler(again), 2, "made simpler once more after the person moved it");
+    await post(`/tickets/${key}/move`, { status: "done" });
+  },
+  async "stopping one ticket stops only its own work"() {
+    const key = await add("Hangs", "HANG");
+    const a = await until("it to run", async () => (await ticket(key)).attempts.find((a) => a.state === "running"));
+    const box = `${name}-step-${a.id}`;
+    await until("its container", async () => sh(`docker ps -q --filter name=${box}`));
+    await post(`/tickets/${key}/move`, { status: "done" });
+    await until("its container to go", async () => !sh(`docker ps -aq --filter name=${box}`));
+    same((await ticket(key)).ticket.resolution, "dropped", "resolution");
+    if (!sh(`docker ps -q --filter name=${name}-app-`)) throw new Error("the product was stopped too");
+  },
+  async "a running step can still reach Claude after an update"() {
+    const key = await add("Updated meanwhile", "HANG");
+    const a = await until("it to run", async () => (await ticket(key)).attempts.find((a) => a.state === "running"));
+    const net = `${name}-step-${a.id}`;
+    const joined = () => sh(`docker network inspect ${net}`).includes(`${name}-relay`);
+    await until("the relay beside it", async () => joined());
+    sh(`docker network disconnect ${net} ${name}-relay && docker restart -t 1 ${name}-engine`);
+    await until("the relay beside it again", async () => joined(), 30);
+    await until("the engine to answer", () => get("/state"), 30);
+    await post(`/tickets/${key}/move`, { status: "done" });
+  },
+  async "a product stays open when mandalia is made anew"() {
+    const p = await ready();
+    await until("a running product", async () => {
+      const s = (await get("/state")).products.find((x) => x.key === p.key);
+      return s.open === 0 && s.run_state === "running";
+    }, 200);
+    // fetch does not let the host be chosen.
+    const open = () => new Promise((yes, no) => {
+      const headers = { host: `${p.slug}.localhost` };
+      http.get({ host: "127.0.0.1", port, headers, timeout: 5000 }, (r) => { r.resume(); yes(r.statusCode); })
+        .on("timeout", function () { this.destroy(new Error("no answer")); }).on("error", no);
+    });
+    const app = `${name}-app-${p.slug}`;
+    const started = () => sh(`docker inspect ${app} --format "{{.Id}} {{.State.StartedAt}}"`);
+    same(await open(), 200, "before");
+    const before = started();
+    sh(`docker network disconnect ${app} ${name}-engine && docker restart -t 1 ${name}-engine`);
+    await until("the engine to answer", () => get("/state"), 30);
+    // At once, with no waiting: the network is joined before the engine serves.
+    same(await open(), 200, "after");
+    same(started(), before, "the product's container");
+  },
+  async "the engine is killed in the middle and the work still finishes once"() {
+    const key = await add("Survives", "Plain");
+    for (const step of ["build", "check", "review", "merge", "release"]) {
+      await until(step, async () => (await ticket(key)).attempts.some((a) => a.kind === step), 60);
+      sh(`docker kill ${name}-engine && docker start ${name}-engine`);
+    }
+    const t = await settled(key, 150);
+    const merges = sh(`docker exec ${name}-engine git -C /data/repos/${(await ready()).slug}.git log --oneline --merges --grep="^${key}:" main`).split("\n");
+    same(merges.length, 1, "merges");
+    same(t.attempts.filter((a) => a.outcome === "work").length, 0, "failures held against it");
+  },
+  async "a usage limit waits for its reset and is nobody's fault"() {
+    const key = await add("Limited", "LIMIT");
+    const a = await until("the limit", async () => (await ticket(key)).attempts.find((a) => a.outcome === "usage"));
+    if (!(await get("/state")).paused_until) throw new Error("nothing says how long it waits");
+    same(a.fingerprint, null, "fault");
+    await post(`/tickets/${key}/move`, { status: "done" });
+    await until("the pause to end", async () => !(await get("/state")).paused_until);
+  },
+  async "tickets cannot wait for each other"() {
+    const p = await ready();
+    const mk = async (t) => (await post("/tickets", { product: p.key, title: t, status: "backlog" })).key;
+    const [a, b] = [await mk("A"), await mk("B")];
+    await post(`/tickets/${a}/links`, { to: b, kind: "depends_on" });
+    const e = await post(`/tickets/${b}/links`, { to: a, kind: "depends_on" }).catch((e) => e);
+    same(e.code, "cycle", "refusal");
+    if (!e.message.includes(a) || !e.message.includes(b)) throw new Error(e.message);
+  },
+  async "dropping a ticket asks about the one that waits for it"() {
+    const p = await ready();
+    const a = (await post("/tickets", { product: p.key, title: "Gone", status: "backlog" })).key;
+    const b = (await post("/tickets", { product: p.key, title: "Waits", status: "todo", depends_on: [a] })).key;
+    same((await ticket(b)).ticket.waits_for, [a], "waits");
+    await post(`/tickets/${a}/move`, { status: "done", resolution: "dropped" });
+    const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.ticket_key === b));
+    await post(`/questions/${q.id}/answer`, { option: 1 });
+    same((await ticket(b)).ticket.resolution, "dropped", "resolution");
+  },
+  async "an edit made on an old version is refused"() {
+    const p = await ready();
+    const t = await post("/tickets", { product: p.key, title: "Edited", status: "backlog" });
+    await call("PATCH", `/tickets/${t.key}`, { version: t.version, title: "One" });
+    const e = await call("PATCH", `/tickets/${t.key}`, { version: t.version, title: "Two" }).catch((e) => e);
+    same([e.status, e.code], [409, "stale"], "refusal");
+  },
+  async "a finished change can be taken back"() {
+    const key = await add("To undo");
+    await settled(key);
+    const u = await post(`/tickets/${key}/undo`);
+    const t = await settled(u.key);
+    same(t.attempts.reduce((n, a) => n + a.tokens_out, 0), 0, "Claude was needed for it");
+    const files = sh(`docker exec ${name}-engine git -C /data/repos/${(await ready()).slug}.git ls-tree -r --name-only main`);
+    if (files.includes(`words/${key}.ts`)) throw new Error("the change is still there");
+  },
+  async "changes made by hand in the folder are joined in"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    await until("a clean folder", async () => sh(`${g} status --porcelain`) === "" && sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
+    sh(`docker exec ${name}-engine sh -c "echo mine > /products/${p.slug}/mine.txt"`);
+    sh(`${g} add -A`);
+    sh(`${g} commit -qm mine`);
+    await settled(await add("After mine"));
+    sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git show main:mine.txt`);
+  },
+  async "a change made by hand while a ticket finishes is kept beside it"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    const r = `docker exec ${name}-engine git -C /data/repos/${p.slug}.git`;
+    await until("a clean folder", async () => sh(`${g} status --porcelain`) === "" && sh(`${g} rev-parse HEAD`) === sh(`${r} rev-parse main`));
+    sh(`docker exec ${name}-engine sh -c "echo later > /products/${p.slug}/later.txt"`);
+    const first = await add("Beside an unsaved change");
+    await settled(first);
+    sh(`${g} add -A`);
+    sh(`${g} commit -qm later`);
+    const second = await add("After the saved change");
+    await settled(second);
+    const wanted = ["later.txt", `src/words/${first}.ts`, `src/words/${second}.ts`];
+    for (const [where, git, at] of [["main", r, "main"], ["the folder", g, "HEAD"]]) {
+      const files = sh(`${git} ls-tree -r --name-only ${at}`).split("\n");
+      same(wanted.filter((f) => !files.includes(f)), [], `missing in ${where}`);
+    }
+  },
+  async "a break made by hand is repaired once, and no ticket is blamed for it"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0, 60);
+    await until("a clean folder", async () => sh(`${g} status --porcelain`) === "" && sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
+    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/src/broken.ts"`, { input: 'export const broken: number = "no";\n' });
+    sh(`${g} add -A`);
+    sh(`${g} commit -qm broken`);
+    const keys = [await add("Beside the break 1", "SLOW"), await add("Beside the break 2", "SLOW")];
+    for (const k of keys) {
+      const t = await settled(k, 200);
+      same([t.ticket.resolution, t.attempts.filter((a) => a.outcome === "work").length], ["done", 0], `${k} is not blamed`);
+    }
+    const repairs = await get(`/tickets?product=${p.key}&label=repairs-main`);
+    same(repairs.map((r) => r.resolution), ["done"], "one repair");
+  },
+  async "a product's own timed job runs with its data"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0, 60);
+    await until("a clean folder", async () => sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
+    const m = JSON.parse(sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`));
+    m.schedules = [{ name: "tick", cron: "* * * * *", command: "date >> /data/ticks; cat /data/ticks" }];
+    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
+    sh(`${g} commit -qam timer`);
+    await settled(await add("After the timer", "Plain"));
+    const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at), 80);
+    same(ran.last_ok, true, ran.last_output);
+  },
+  async "a website is published only after a yes, and through the person's own sign-in"() {
+    const p = await product("WEBSITE for a bakery");
+    await until("a finished website", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
+    const own = await ready();
+    same((await post(`/products/${own.key}/publish`).catch((e) => e)).code, "not_public", "an app");
+    // An earlier scenario may have signed in, and may still show what it published.
+    publisher("rm -f /pub/signed-in");
+    await call("DELETE", "/publishing");
+    await post(`/products/${p.key}/publish`);
+    const s = await get("/state");
+    const q = s.questions.find((q) => q.kind === "publish" && q.product_id === p.id);
+    same(s.publishing, null, "nothing happens before the yes");
+    await post(`/questions/${q.id}/answer`, { option: 0 });
+    const asked = await until("the sign-in", async () => (await get("/state")).publishing?.code && (await get("/state")).publishing);
+    same([asked.link, asked.code], ["https://dash.cloudflare.com/oauth2/device/verify", "niaL9h9k"], "sign-in");
+    const done = await until("it to be published", async () => (await get("/state")).publishing.state === "done" && (await get("/state")).publishing);
+    same(done.message, "https://test-site.pages.dev", "address");
+    await call("PATCH", `/products/${p.key}`, { publish_auto: true });
+    await call("DELETE", "/publishing");
+    const key = (await post("/tickets", { product: p.key, title: "More", body: "Plain", status: "todo", priority: "highest" })).key;
+    await settled(key);
+    await until("the change to be published by itself", async () => (await get("/state")).publishing?.state === "done");
+  },
+  async "an artifact is published only after a yes, and updated at the same address"() {
+    const p = await product("ARTIFACT for a tip calculator");
+    await until("a finished artifact", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
+    // An earlier scenario may still show what it published.
+    await call("DELETE", "/publishing");
+    await post(`/products/${p.key}/publish`);
+    const s = await get("/state");
+    const q = s.questions.find((q) => q.kind === "publish" && q.product_id === p.id);
+    same(q.ask.text, "Put Test product in your Claude account?", "the question");
+    same(s.publishing, null, "nothing happens before the yes");
+    await post(`/questions/${q.id}/answer`, { option: 0 });
+    const address = "https://claude.ai/code/artifact/11111111-2222-3333-4444-555555555555";
+    const done = async () => {
+      const now = (await get("/state")).publishing;
+      if (now?.state === "failed") throw new Error(now.message);
+      return now?.state === "done" && now;
+    };
+    same((await until("it to be published", done)).message, address, "address");
+    await call("DELETE", "/publishing");
+    await post(`/products/${p.key}/publish`);
+    same((await until("it to be updated", done)).message, address, "the same address");
+  },
+  async "an artifact whose page was deleted gets a new one after a yes"() {
+    const p = await product("ARTIFACT for a unit converter");
+    await until("a finished artifact", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
+    const ended = async (state) => (await get("/state")).publishing?.state === state && (await get("/state")).publishing;
+    const stored = async () => (await get(`/products/${p.key}`)).product.public_url;
+    const asked = async (kind) => (await get("/state")).questions.find((q) => q.kind === kind && q.product_id === p.id);
+    await post(`/products/${p.key}/publish`);
+    await post(`/questions/${(await asked("publish")).id}/answer`, { option: 0 });
+    await until("it to be published", () => ended("done"));
+    const old = await stored();
+    await call("DELETE", "/publishing");
+    // The stand-in takes this name to mean that the page was deleted.
+    await call("PATCH", `/products/${p.key}`, { name: "GONE converter" });
+    await post(`/products/${p.key}/publish`);
+    await until("it to be refused", () => ended("failed"));
+    const q = await asked("publish_new");
+    same(q.ask.text, "The page of GONE converter in Claude can no longer be updated. Publish it as a new page?", "the question");
+    same(await stored(), old, "the old address stays until the new page is there");
+    await call("DELETE", "/publishing");
+    await post(`/questions/${q.id}/answer`, { option: 0 });
+    const done = await until("the new page", () => ended("done"));
+    same(done.message, "https://claude.ai/code/artifact/66666666-7777-8888-9999-000000000000", "a new address");
+    same(await stored(), done.message, "stored");
+  },
+  async "a yes to publishing is not lost while something else is published"() {
+    const made = async (wish) => {
+      const p = await product(wish);
+      await until(`a finished ${wish}`, async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
+      return p;
+    };
+    const site = await made("WEBSITE for a florist");
+    const page = await made("ARTIFACT for a packing list");
+    const asked = async (p) => (await get("/state")).questions.find((q) => q.kind === "publish" && q.product_id === p.id);
+    const yes = async (p) => post(`/questions/${(await asked(p)).id}/answer`, { option: 0 });
+    const ended = async () => (await get("/state")).publishing?.state === "done" && (await get("/state")).publishing;
+    // Keeps the website at its sign-in, whether or not an earlier scenario signed in.
+    const held = async (begin, look) => {
+      publisher("touch /pub/hold; rm -f /pub/signed-in");
+      try {
+        await begin();
+        const before = await until("the sign-in", async () => (await get("/state")).publishing?.state === "sign_in" && (await get("/state")).publishing);
+        await look();
+        same((await get("/state")).publishing, before, "what is shown about the website");
+      } finally {
+        publisher("rm -f /pub/hold");
+      }
+      await until("the website to be published", ended);
+    };
+    await post(`/products/${site.key}/publish`);
+    await post(`/products/${page.key}/publish`);
+    await held(
+      () => yes(site),
+      async () => {
+        same((await yes(page).catch((e) => e)).code, "busy", "a yes during another publishing");
+        if (!(await asked(page))) throw new Error("the question is gone");
+      },
+    );
+    await yes(page);
+    await until("the artifact to be published", ended);
+    await held(
+      () => post(`/products/${site.key}/publish`),
+      async () => same((await post(`/products/${page.key}/publish`).catch((e) => e)).code, "busy", "Publish it again"),
+    );
+  },
+  async "a backup can be restored"() {
+    const { file } = await post("/backup");
+    if (!(await get("/backups")).some((b) => b.file === file)) throw new Error("not listed");
+    sh(`docker exec ${name}-engine sh -c "mkdir -p /tmp/r && tar -xzf /data/backups/${file} -C /tmp/r"`);
+    const url = `postgres://postgres:test@${name}-db`;
+    sh(`docker exec ${name}-engine psql ${url}/mandalia -qc "create database proof"`);
+    sh(`docker exec ${name}-engine pg_restore --no-owner -d ${url}/proof /tmp/r/backups/database.dump`);
+    const n = sh(`docker exec ${name}-db psql -U postgres -d proof -tAc "select count(*) from tickets"`);
+    if (!(Number(n) > 0)) throw new Error(`restored ${n} tickets`);
+    if (sh(`docker exec ${name}-engine tar -tzf /data/backups/${file}`).includes("secrets")) throw new Error("secrets are in the backup");
+  },
+  // Needs an installation that Compose looks after, so it makes its own, and releases to update it from.
+  async "a new version is installed, and one that does not start is put back"() {
+    const fs = await import("node:fs");
+    const { createHash, generateKeyPairSync, sign } = await import("node:crypto");
+    const { fileURLToPath } = await import("node:url");
+    const { tmpdir } = await import("node:os");
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    const u = `${name}-upd`;
+    const at = Number(port) + 100;
+    const dir = fs.mkdtempSync(`${tmpdir()}/mandalia-update-`).replaceAll("\\", "/");
+    const install = (file) => `${dir}/install/${file}`;
+    const [first, good, broken] = ["mandalia/engine:scenario", "mandalia/engine:99.0.0-scenario", "mandalia/engine:99.0.1-scenario"];
+    for (const d of ["install", "products", "releases"]) fs.mkdirSync(`${dir}/${d}`);
+    const compose = `docker compose -f "${install("compose.yaml")}" --env-file "${install(".env")}"`;
+    try {
+      sh(`docker build -q -t ${first} -f "${root}images/engine.Dockerfile" "${root}."`);
+      sh(`docker tag ${first} ${good}`);
+      execSync(`docker build -q -t ${broken} -`, { input: `FROM ${first}\nENTRYPOINT ["false"]\n` });
+      const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+      const key = publicKey.export({ format: "der", type: "spki" }).toString("base64");
+      const test = `      MANDALIA_SCRIPTED: "1"\n      MANDALIA_CLAUDE_OF: scripted\n      MANDALIA_RELEASE_KEY: "${key}"\n`;
+      const yaml = fs.readFileSync(`${root}install/compose.yaml`, "utf8").replace(/^ +MANDALIA_RELEASES: .*\n/m, (line) => line + test);
+      fs.writeFileSync(install("compose.yaml"), yaml);
+      const env = [`NAME=${u}`, `PORT=${at}`, `PRODUCTS=${dir}/products`, "DB_PASSWORD=test", `ENGINE_IMAGE=${first}`, "STEP_IMAGE=mandalia/step", "DB_IMAGE=postgres:18.7-trixie", `RELEASES=http://${u}-releases:8000/`];
+      fs.writeFileSync(install(".env"), `${env.join("\n")}\n`);
+      // Compose takes a variable of the environment before the one in .env, and tests/run.sh sets NAME.
+      const env_of_compose = { ...process.env };
+      // Windows does not tell capitals apart in these names.
+      const ours = /^(NAME|PORT|PRODUCTS|DB_PASSWORD|ENGINE_IMAGE|STEP_IMAGE|DB_IMAGE|RELEASES|MANDALIA_FOLDER)$/i;
+      for (const key of Object.keys(env_of_compose)) if (ours.test(key)) delete env_of_compose[key];
+      sh(`${compose} up -d`, env_of_compose);
+      fs.writeFileSync(`${dir}/releases/server.js`, 'require("http").createServer((q, a) => require("fs").readFile("/r" + q.url, (e, b) => { a.statusCode = e ? 404 : 200; a.end(b); })).listen(8000);');
+      sh(`docker run -d --name ${u}-releases --label mandalia.name=${u} --network ${u}-core -v "${dir}/releases:/r:ro" mandalia/step node /r/server.js`);
+
+      // Every image is here already, so only compose.yaml is downloaded.
+      const offer = (version, engine) => {
+        const none = "0".repeat(64);
+        const release = JSON.stringify({ version, notes: "A test.", gigabytes: 0.1, engine, step: "mandalia/step", db: "postgres:18.7-trixie", engine_sha256: none, step_sha256: none, db_sha256: none, compose_sha256: createHash("sha256").update(yaml).digest("hex") });
+        fs.writeFileSync(`${dir}/releases/compose.yaml`, yaml);
+        fs.writeFileSync(`${dir}/releases/release.json`, release);
+        fs.writeFileSync(`${dir}/releases/release.json.sig`, sign(null, Buffer.from(release), privateKey).toString("base64"));
+      };
+      const ask = async (method, path) => {
+        const token = sh(`docker exec ${u}-engine cat /data/secrets/cli`);
+        const r = await fetch(`http://127.0.0.1:${at}/api/v1${path}`, { method, headers: { authorization: `Bearer ${token}` } });
+        const v = await r.json();
+        if (!r.ok) throw new Error(`${path}: ${v.message}`);
+        return v;
+      };
+      const install_newest = async () => {
+        await until("the installation to answer", () => ask("GET", "/state"));
+        await ask("POST", "/update");
+        return until("the update to end", async () => {
+          const { updating } = await ask("GET", "/state");
+          return ["done", "failed"].includes(updating?.state) && updating;
+        }, 240);
+      };
+      const chosen = () => fs.readFileSync(install(".env"), "utf8");
+
+      offer("99.0.0", good);
+      const done = await install_newest();
+      same([done.state, done.message], ["done", null], "the good update");
+      same(chosen(), `${env.join("\n")}\n`.replace(first, good), "what was chosen");
+      same((await ask("GET", "/backups")).length, 1, "a backup first");
+      await ask("DELETE", "/update");
+
+      // A second one, which also shows that the folder is still known after the first.
+      offer("99.0.1", broken);
+      const back = await install_newest();
+      same(back.state, "failed", "the broken update");
+      if (!back.message.includes("put back")) throw new Error(back.message);
+      same(chosen(), `${env.join("\n")}\n`.replace(first, good), "put back");
+      same((await ask("GET", "/backups")).length, 2, "a backup first again");
+    } finally {
+      sh(`docker ps -aq --filter label=mandalia.name=${u}`).split(/\s+/).filter(Boolean).forEach((id) => sh(`docker rm -f ${id}`));
+      for (const kind of ["network", "volume"]) sh(`docker ${kind} ls -q --filter label=mandalia.name=${u}`).split(/\s+/).filter(Boolean).forEach((id) => sh(`docker ${kind} rm ${id}`));
+      for (const image of [first, good, broken]) execSync(`docker image rm -f ${image}`, { stdio: "ignore" });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+};
+
+let bad = 0;
+for (const [title, test] of Object.entries(all)) {
+  if (only.length && !only.some((o) => title.includes(o))) continue;
+  const t = Date.now();
+  try {
+    await test();
+    console.log(`ok    ${title} (${((Date.now() - t) / 1000).toFixed(0)} s)`);
+  } catch (e) {
+    bad++;
+    console.log(`FAIL  ${title}\n      ${e.message}`);
+  }
+}
+process.exit(bad ? 1 : 0);

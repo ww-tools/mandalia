@@ -1,3 +1,0 @@
-use std::collections::BTreeMap;
-// std::fs is only named in a comment
-fn pure(a: u8) -> u8 { a }

@@ -1,5 +1,0 @@
-[
-  { "key": "fixture.ok.1", "level": "simple", "text": "Nothing is waiting for you." },
-  { "key": "fixture.ok.2", "level": "simple", "text": "{N_word} requests are being checked." },
-  { "key": "fixture.ok.3", "level": "advanced", "text": "Pipeline run RUN-1 failed; see config.toml and run npm test." }
-]

@@ -1,4 +1,0 @@
-Problem: limits.max_parallel: must be a whole number from 1 to 64
-Problem: runtime_account[main].api_key: must be a reference (`secret:<name>`, `env:<NAME>` or `file:<path>`), never the value itself; store the value with `mandalia secret set`
-Warning: limits.colour_of_the_week: is not a key mandalia knows and is ignored
-2 problems, 1 warning.

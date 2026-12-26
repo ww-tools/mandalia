@@ -1,0 +1,61 @@
+# HTTP API
+
+Base `/api/v1`, JSON. Types named below are generated from Rust into `web/src/api/types`.
+Errors: status 4xx/5xx with `{ "code", "message", "fix" }`; `message` can be shown to a person.
+Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_session`.
+`{key}` is a product key (`PDF`), `{ticket}` a ticket key (`PDF-12`).
+
+| Call | Body | Returns |
+| --- | --- | --- |
+| `GET /state` | | `State`: `{ version, settings: Settings, products: ProductCard[], questions: Question[], problems: Problem[], usage: Usage[], claude: { signed_in, checked, ends_at }, publishing, updating, paused_until, usual: { plan, build, check, review } }` (`usual` in minutes or null; `publishing` is null or `{ product, state: "preparing" \| "sign_in" \| "publishing" \| "done" \| "failed", since, link, code, message }`, where `message` is the address when done; it covers websites and Claude artifacts, and only a website has a `link` and `code` to sign in with). `updating` is null or `{ version, state: "downloading" \\| "backing_up" \\| "installing" \\| "done" \\| "failed", since, backup, message }`: mandalia's own update, and how the last one ended until it is put away. Each `ProductCard` has `sorting`, true while mandalia sorts that product's backlog |
+| `GET /stream` | | server-sent events. Every message is `{ "topic": "state" \| "tickets" \| "plan" \| "attempt", "product": number \| null, "id": number \| null }`. Fetch again what it names |
+| `POST /products` | `{ idea }` | `Product` |
+| `POST /products/adopt` | `{ folder, key, name }` | `Product`. Takes in a Git project that lies in the products folder and has a `mandalia.json` |
+| `GET /products/{key}` | | `{ product: Product, plans: PlanRow[], milestones: MilestoneRow[], components: Named[], releases: Named[], schedules: Schedule[], events: Event[], address }` |
+| `PATCH /products/{key}` | `{ name?, internet?, publish_auto? }` | `Product` |
+| `DELETE /products/{key}` | | `{}`. The person's folder is kept |
+| `POST /products/{key}/start` `/stop` | | `{}` |
+| `POST /products/{key}/publish` | nothing, or `{ new_page? }` | `{}`. With `new_page`, for a published artifact only, it asks whether to publish it as a new page (a question of kind `publish_new`) and publishes nothing before the yes. For a product that is already published it publishes at once, and is refused with `busy` while something is being published |
+| `POST /products/{key}/plans` | `{ request }` | `{ id }` |
+| `POST /products/{key}/milestones` `/components` `/releases` | `{ name }` | `{ id }` |
+| `PATCH /milestones/{id}` | `{ name, starts_on, due_on }` | `{}` |
+| `PATCH /schedules/{id}` | `{ enabled }` | `{}` |
+| `GET /plans/{id}` | | `{ plan: PlanRow, items: InterviewItem[], screens: string[], attempts: Attempt[] }` |
+| `GET /plans/{id}/screens/{screen}` | | HTML with a policy that blocks scripts and the network. Show in `<iframe sandbox="">` |
+| `POST /plans/{id}/answers` | `{ item, answer }` | `{}`. When every question of the round is answered, planning continues by itself |
+| `POST /plans/{id}/changes` | `{ note }` | `{}` |
+| `POST /plans/{id}/approve` | | `Product` (its key changes from the working one) |
+| `POST /plans/{id}/retry` `/cancel` | | `{}` |
+| `GET /tickets?product&status&type&priority&assignee&label&milestone&q` | | `Ticket[]`. `status`, `type`, `priority` take comma lists |
+| `POST /tickets` | `NewTicket` | `Ticket`. `status: "backlog"` sets it aside (`parked`); without a status mandalia sorts it and starts it itself |
+| `GET /tickets/{ticket}` | | `{ ticket: Ticket, links: Link[], comments: Comment[], attachments: Attachment[], attempts: Attempt[], events: Event[], children: Ticket[], question: Question \| null }` |
+| `PATCH /tickets/{ticket}` | `Edit` | `Ticket` |
+| `POST /tickets/{ticket}/move` | `{ status, resolution?, before? }` (`before`: ticket key to sit above) | `Ticket` |
+| `POST /tickets/bulk` | `{ tickets: string[], edit?: Edit, move?: Status }` | `{ failed: { ticket, message }[] }` |
+| `POST /tickets/{ticket}/links` | `{ to, kind }` | `{}` |
+| `DELETE /tickets/{ticket}/links` | `{ to, kind }` | `{}` |
+| `POST /tickets/{ticket}/comments` | `{ body }` | `{}` |
+| `POST /tickets/{ticket}/attachments` | multipart, field `file`, 20 MB at most | `{}` |
+| `GET /attachments/{id}` | | the file |
+| `POST /tickets/{ticket}/undo` | | `Ticket` |
+| `POST /questions/{id}/answer` | `{ option }` (position from 0) | `{}`. A yes to publishing (`publish` or `publish_new`, option 0) is refused with `busy` while something is being published; the question stays open |
+| `GET /attempts/{id}/log` | | plain text, last 200 KB |
+| `GET /reports/{key}?milestone&days` | | `Day[]` |
+| `GET, POST /views` | `{ name, query }` | `SavedView[]` |
+| `DELETE /views/{id}` | | `{}` |
+| `GET, POST /rules` | `{ id?, name, rule: Rule, enabled }` | `RuleRow[]` |
+| `DELETE /rules/{id}` | | `{}` |
+| `PATCH /settings` | any part of `Settings` | `Settings` |
+| `POST /pause` `/resume` | | `{}` |
+| `POST /claude/terms` | | `{}`. The person accepted Anthropic's terms |
+| `POST /claude/sign-in` | | `{}`. Starts Claude's own sign-in |
+| `GET /claude/sign-in` | | `{ state: "idle" \| "starting" \| "waiting_for_code" \| "checking" \| "done" \| "failed", link, message }` |
+| `POST /claude/sign-in/code` | `{ code }` | `{}`. Passed to Claude Code, never kept |
+| `POST /backup` | | `{ file }` |
+| `GET /backups` | | `{ file, size, at }[]` |
+| `DELETE /publishing` | | `{}`. Puts away the line about a finished or failed publishing |
+| `GET /update` | | `{ current, latest, notes, trouble }`, asks the release address only when called. `latest` is never older than `current`. It is null when updating is off (no address, or no key in the build), and also when looking did not work, which `trouble` then says; neither is an error |
+| `POST /update` | | `{}`. Installs the newest version and goes on by itself; see `updating` in `State`. Refused with `off`, `busy`, `no_release`, `nothing_newer`, `not_installed` or `no_space` |
+| `DELETE /update` | | `{}`. Puts away the line about a finished or failed update |
+
+A running product is at `http://<slug>.localhost:7700` (`address` above).

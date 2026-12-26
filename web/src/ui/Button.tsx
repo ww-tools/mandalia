@@ -1,37 +1,29 @@
-import type { ButtonHTMLAttributes } from 'react';
+import { type ReactNode, useState } from "react";
+import { attempt } from "../data/cache.ts";
+import { Busy } from "./Busy.tsx";
 
-type ButtonVariant = 'main' | 'second' | 'text';
-
-interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'className' | 'disabled' | 'aria-disabled'> {
-  /**
-   * Cannot be pressed just now, for example while its action is on the way. It says so and ignores the press, but is
-   * never `disabled`: that would drop the keyboard to the page.
-   */
-  off?: boolean | undefined;
-  /** main: the fill of the button colour; second: a soft tint of the surface; text: no fill, drawn underline. */
-  variant?: ButtonVariant;
-  /** A second button on the pink needs-you box has its own tint. */
-  onNeed?: boolean;
-  /** Buttons in one column share one width, so their edges line up. */
-  block?: boolean;
+interface Props {
+  kind?: "main" | "second" | "bare";
+  /** While the returned promise runs the button cannot be pressed again. A refusal is shown to the person. */
+  onPress: () => unknown;
+  label?: string;
+  pressed?: boolean;
+  children: ReactNode;
 }
 
-/** Flat, borderless, at least 44 px tall. Hover is a colour change; focus is a 2 px ring. */
-export function Button({ variant = 'main', onNeed = false, block = false, type = 'button', off = false, onClick, ...rest }: ButtonProps): React.JSX.Element {
-  const cls = ['ui-btn', `ui-btn--${variant}`, onNeed && variant === 'second' ? 'ui-btn--on-need' : '', block ? 'ui-btn--block' : '']
-    .filter(Boolean)
-    .join(' ');
+export function Button({ kind = "second", onPress, label, pressed, children }: Props) {
+  const [busy, setBusy] = useState(false);
+  const press = async (): Promise<void> => {
+    if (busy) return;
+    const work = onPress();
+    if (!(work instanceof Promise)) return;
+    setBusy(true);
+    await attempt(work);
+    setBusy(false);
+  };
   return (
-    <button
-      type={type}
-      className={cls}
-      {...rest}
-      aria-disabled={off || undefined}
-      onClick={(e) => {
-        // Preventing the default also stops a submit button from sending its form.
-        if (off) e.preventDefault();
-        else onClick?.(e);
-      }}
-    />
+    <button type="button" className={`button ${kind}`} aria-busy={busy} aria-label={label} aria-pressed={pressed} onClick={() => void press()}>
+      {busy ? <Busy>{children}</Busy> : children}
+    </button>
   );
 }

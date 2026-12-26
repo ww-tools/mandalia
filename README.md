@@ -63,4 +63,6 @@ If you have Claude Code, the installer adds a mandalia plugin to it. You can the
 
 ## About the code here
 
-The code in this repository belongs to an earlier version of mandalia. The downloads are the new one, and its code isn't published here yet.
+The engine is written in Rust and lives in `crates/`. The browser app is in `web/`, the installers are in `install/`, and the starting point for every new app is in `template/`. `docs/decisions.md` explains the choices behind it.
+
+mandalia builds its own changes too, as tickets on its own board. The earlier version of mandalia is still in this repository's history.

@@ -1,0 +1,23 @@
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding-bottom: var(--s3);
+}
+.filters > .select-box {
+  flex: 1 1 128px;
+  max-width: 220px;
+}
+.filters > .search {
+  flex: 2 1 110px;
+  width: auto;
+}
+.view-name {
+  width: 180px;
+}
+@media (max-width: 700px) {
+  .filters > :is(.select-box, .search, .button) {
+    flex: 1 1 calc(50% - 8px);
+    max-width: none;
+  }
+}

@@ -1,0 +1,65 @@
+.mark {
+  flex: none;
+  display: block;
+}
+.mark-none {
+  fill: none;
+}
+.mark-light {
+  fill: var(--mark-wash-light);
+}
+.mark-deep {
+  fill: var(--mark-wash-deep);
+}
+.mark-leaf {
+  fill: var(--mark-leaf);
+}
+.mark-leaf2 {
+  fill: color-mix(in srgb, var(--mark-leaf) 70%, var(--ground));
+}
+.mark-gold {
+  fill: var(--mark-gold);
+}
+.mark-cutout {
+  fill: var(--ground);
+}
+.mark-line-cutout {
+  stroke: var(--ground);
+}
+.mark-paper1 {
+  fill: color-mix(in srgb, var(--mark-wash-light) 40%, var(--ground));
+}
+.mark-paper2 {
+  fill: color-mix(in srgb, var(--mark-wash-light) 85%, var(--mark-wash-deep));
+}
+.mark-paper3 {
+  fill: var(--mark-wash-deep);
+}
+.mark-paper4 {
+  fill: color-mix(in srgb, var(--mark-wash-deep) 70%, var(--ink));
+}
+[data-light="day"] .mark-wash {
+  mix-blend-mode: multiply;
+}
+
+@keyframes petal {
+  from {
+    opacity: 0.15;
+  }
+  45%,
+  to {
+    opacity: 1;
+  }
+}
+.mark-opening :is(path, circle) {
+  animation: petal 2.4s ease-in-out infinite alternate;
+}
+.mark-opening :nth-child(3n + 1) {
+  animation-delay: -0.8s;
+}
+.mark-opening :nth-child(3n + 2) {
+  animation-delay: -1.6s;
+}
+[data-light="lamplight"] .mark-wash {
+  mix-blend-mode: screen;
+}
