@@ -53,6 +53,7 @@ function facts(t: Ticket): string {
   }
   if (t.priority === "highest" || t.priority === "high") said.push(`${t.priority}\u00a0priority`);
   if (t.assignee === "person") said.push("yours to do");
+  if (t.status === "backlog" && t.parked) said.push("set aside");
   if (t.due_on !== null) said.push(`due\u00a0${day(t.due_on)}`);
   return said.join(", ");
 }

@@ -13,6 +13,8 @@ pub const OPTIONS: (usize, usize) = (2, 4);
 pub const TICKETS: usize = 30;
 pub const SPLIT: usize = 6;
 pub const POINTS: [i32; 5] = [1, 2, 3, 5, 8];
+/// The most entries sorted in one go.
+pub const SORT: usize = 40;
 pub const ROUNDS: i64 = 4;
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
@@ -30,6 +32,10 @@ pub struct Ask {
     pub text: String,
     pub options: Vec<Choice>,
     pub recommended: usize,
+    /// The option that means this is not done at all, if there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub drops: Option<usize>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
@@ -158,6 +164,42 @@ pub enum DiagnoseAnswer {
     Ask { why: String, question: Ask },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Build,
+    Same,
+    Ask,
+    Drop,
+}
+
+/// What happens to one thing that was noticed while building.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sorted {
+    pub ticket: String,
+    pub verdict: Verdict,
+    pub why: String,
+    #[serde(default)]
+    pub into: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub priority: Option<Priority>,
+    #[serde(default)]
+    pub criteria: Vec<Criterion>,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub question: Option<Ask>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SortAnswer {
+    pub items: Vec<Sorted>,
+}
+
 /// Problems found, in words that can be handed straight back to Claude.
 #[derive(Default)]
 pub struct Problems(pub Vec<String>);
@@ -178,6 +220,9 @@ impl Problems {
         }
         if a.recommended >= a.options.len() {
             self.0.push(format!("{what} recommends option {}, which does not exist (they count from 0).", a.recommended));
+        }
+        if a.drops.is_some_and(|d| d >= a.options.len()) {
+            self.0.push(format!("{what}: `drops` names an option that does not exist (they count from 0)."));
         }
         for o in &a.options {
             self.text(&format!("{what} option label"), &o.label, TITLE);
@@ -250,6 +295,8 @@ fn ask_rules(out: &mut String) {
         OPTIONS.0, OPTIONS.1
     );
 }
+
+const DROPS: &str = "  - Add \"drops\" with its position when choosing one of the options means that this is not done at all.\n";
 
 fn ticket_rules(out: &mut String) {
     let _ = writeln!(out, "- A ticket: {{ \"title\", \"type\", \"epic\", \"body\", \"priority\", \"estimate\", \"milestone\", \"depends_on\", \"criteria\" }}.");
@@ -361,6 +408,7 @@ impl Answer for BuildAnswer {
         let _ = writeln!(o, "- `plain_summary`: what is different now and how to see it, for someone who does not read code. At most {PLAIN} characters.");
         let _ = writeln!(o, "- `summary` at most {BODY} characters. `question` is null unless the outcome is blocked. A discovered `title` is at most {TITLE} characters.");
         ask_rules(&mut o);
+        o.push_str(DROPS);
         o
     }
 }
@@ -413,6 +461,49 @@ impl Answer for DiagnoseAnswer {
         let _ = writeln!(o, "- `why` is plain words for someone who does not read code, at most {PLAIN} characters. `body` at most {BODY}.");
         ticket_rules(&mut o);
         ask_rules(&mut o);
+        o.push_str(DROPS);
+        o
+    }
+}
+
+impl Answer for SortAnswer {
+    /// `n` is the number of entries that were handed over.
+    fn check(&self, n: usize) -> Result<(), Vec<String>> {
+        let mut p = Problems::default();
+        if self.items.len() != n {
+            p.0.push(format!("{} items; give one for each of the {n} entries.", self.items.len()));
+        }
+        for i in &self.items {
+            let what = &i.ticket;
+            p.text(&format!("{what} why"), &i.why, PLAIN);
+            if (i.verdict == Verdict::Same) != i.into.is_some() {
+                p.0.push(format!("{what}: `into` belongs to the verdict `same`, and only there."));
+            }
+            if (i.verdict == Verdict::Ask) != i.question.is_some() {
+                p.0.push(format!("{what}: `question` belongs to the verdict `ask`, and only there."));
+            }
+            if let Some(q) = &i.question {
+                p.ask(&format!("{what} question"), q);
+            }
+            if matches!(i.verdict, Verdict::Build | Verdict::Ask) {
+                p.text(&format!("{what} body"), i.body.as_deref().unwrap_or(""), BODY);
+                p.criteria(what, &i.criteria);
+            }
+        }
+        p.done()
+    }
+    fn rules() -> String {
+        let mut o = String::from(
+            "{ \"items\": [ { \"ticket\", \"verdict\", \"why\", \"into\", \"body\", \"priority\", \"criteria\", \"depends_on\", \"question\" } ] } with exactly one item for each entry.\n",
+        );
+        let _ = writeln!(o, "- `ticket`, `into` and `depends_on` hold keys such as PDF-12. `why` is plain words for someone who does not read code, at most {PLAIN} characters.");
+        let _ = writeln!(
+            o,
+            "- `build` and `ask` need `body` (at most {BODY} characters), `priority` (highest, high, medium, low or lowest) and `criteria`. Only `same` has `into`. Only `ask` has `question`."
+        );
+        criteria_rules(&mut o);
+        ask_rules(&mut o);
+        o.push_str(DROPS);
         o
     }
 }
@@ -424,7 +515,7 @@ mod tests {
     /// Plans were once refused for limits that no brief mentioned.
     #[test]
     fn every_limit_that_is_enforced_is_in_the_rules() {
-        let all = [PlanAnswer::rules(), TicketsAnswer::rules(), BuildAnswer::rules(), DiagnoseAnswer::rules()];
+        let all = [PlanAnswer::rules(), TicketsAnswer::rules(), BuildAnswer::rules(), DiagnoseAnswer::rules(), SortAnswer::rules()];
         for r in &all {
             assert!(r.contains(&PLAIN.to_string()), "{r}");
         }

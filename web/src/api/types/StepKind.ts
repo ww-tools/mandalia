@@ -3,4 +3,4 @@
 /**
  * What an attempt does.
  */
-export type StepKind = "plan" | "tickets" | "build" | "check" | "review" | "merge" | "release" | "diagnose";
+export type StepKind = "plan" | "tickets" | "build" | "check" | "review" | "merge" | "release" | "diagnose" | "sort";

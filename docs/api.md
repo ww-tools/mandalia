@@ -25,7 +25,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `POST /plans/{id}/approve` | | `Product` (its key changes from the working one) |
 | `POST /plans/{id}/retry` `/cancel` | | `{}` |
 | `GET /tickets?product&status&type&priority&assignee&label&milestone&q` | | `Ticket[]`. `status`, `type`, `priority` take comma lists |
-| `POST /tickets` | `NewTicket` | `Ticket` |
+| `POST /tickets` | `NewTicket` | `Ticket`. `status: "backlog"` sets it aside (`parked`); without a status mandalia sorts it and starts it itself |
 | `GET /tickets/{ticket}` | | `{ ticket: Ticket, links: Link[], comments: Comment[], attachments: Attachment[], attempts: Attempt[], events: Event[], children: Ticket[], question: Question \| null }` |
 | `PATCH /tickets/{ticket}` | `Edit` | `Ticket` |
 | `POST /tickets/{ticket}/move` | `{ status, resolution?, before? }` (`before`: ticket key to sit above) | `Ticket` |

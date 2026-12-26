@@ -15,7 +15,7 @@ const HELP: &str = "mandalia turns ideas into working products.
   mandalia product start|stop <KEY>
   mandalia ticket list [--product KEY] [--status todo,in_progress] [--search words]
   mandalia ticket show <KEY-n>
-  mandalia ticket add --product KEY --title \"...\" [--body \"...\"] [--type bug] [--priority high] [--now]
+  mandalia ticket add --product KEY --title \"...\" [--body \"...\"] [--type bug] [--priority high] [--later]
   mandalia ticket edit <KEY-n> [--title ..] [--body ..] [--priority ..]
   mandalia ticket move <KEY-n> backlog|todo|done
   mandalia ticket link <KEY-n> depends_on|relates_to|duplicates <KEY-n>
@@ -24,7 +24,7 @@ const HELP: &str = "mandalia turns ideas into working products.
   mandalia answer <id> <option, counted from 1>
   mandalia pause | resume | backup | doctor
 
-Add --json for the full answer as data. A ticket waits in the backlog unless --now is given.
+Add --json for the full answer as data. A ticket is built as soon as it can be, unless --later sets it aside in the backlog.
 ";
 
 struct Args {
@@ -39,7 +39,8 @@ fn parse(args: &[String]) -> Result<Args> {
     while let Some(x) = i.next() {
         match x.strip_prefix("--") {
             Some("json") => a.json = true,
-            Some("now") => a.flags.push(("now".into(), "1".into())),
+            // `--now` is what older instructions say; it is how it works anyway.
+            Some(f @ ("now" | "later")) => a.flags.push((f.to_owned(), "1".into())),
             Some(f) => a.flags.push((f.to_owned(), i.next().with_context(|| format!("--{f} needs a value"))?.clone())),
             None => a.words.push(x.clone()),
         }
@@ -118,7 +119,7 @@ pub async fn run(args: &[String]) -> Result<u8> {
         }
         ["ticket", "show", key] => ("GET", format!("/tickets/{}", enc(key)), None),
         ["ticket", "add"] => {
-            let mut b = json!({ "product": a.flag("product").context("Say which product with --product KEY")?, "title": a.flag("title").context("Give a title with --title")?, "status": if a.flag("now").is_some() { "todo" } else { "backlog" } });
+            let mut b = json!({ "product": a.flag("product").context("Say which product with --product KEY")?, "title": a.flag("title").context("Give a title with --title")?, "status": if a.flag("later").is_some() { "backlog" } else { "todo" } });
             for f in ["body", "type", "priority"] {
                 if let Some(v) = a.flag(f) {
                     b[f] = json!(v);

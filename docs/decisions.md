@@ -9,6 +9,7 @@
 | Docker library | a Rust client | the `docker` program | Less code, and its errors are ones people can look up. |
 | Crate `core` | `core` | `domain` | `core` is a name of the Rust language. |
 | Tickets at once | 1 in a product, 2 products | every ticket that waits for nothing, up to what the computer carries (1 to 8) | Asked for by the owner on 25 December 2026. Merging still takes turns; a ticket whose lines were changed meanwhile joins the two without it counting as a failure. |
+| Work noticed while building | waits in the backlog for the person | a `sort` step looks at it: built, joined to another ticket, dropped when already done or untrue, or asked about when only the person can decide | Asked for by the owner on 26 December 2026. What the person set aside stays. Work noticed more than two steps from the plan waits for the person, so that it ends. |
 | Sprints | milestones or sprints | milestones | One idea for the same thing. |
 
 ## Not built yet

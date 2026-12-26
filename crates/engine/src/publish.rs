@@ -67,6 +67,7 @@ impl Engine {
                 Choice { label: "Not now".into(), effect: "It stays on this computer only.".into() },
             ],
             recommended: 0,
+            drops: None,
         };
         self.store.publish_question(p.id, &ask, "").await?;
         self.tell("state", Some(p.id), None);

@@ -72,6 +72,7 @@ function ticket(product_id: number, prefix: string, t: Given): Ticket {
     started_at: null,
     closed_at: null,
     waits_for: [],
+    parked: t.status === "backlog",
     working_on: null,
     working_model: null,
     working_since: null,

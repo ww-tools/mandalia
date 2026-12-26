@@ -40,7 +40,7 @@ kind!(
     /// What an attempt does.
     StepKind {
         Plan = "plan", Tickets = "tickets", Build = "build", Check = "check", Review = "review",
-        Merge = "merge", Release = "release", Diagnose = "diagnose",
+        Merge = "merge", Release = "release", Diagnose = "diagnose", Sort = "sort",
     }
 );
 kind!(AttemptState { Running = "running", Finished = "finished" });
@@ -78,7 +78,7 @@ impl StepKind {
     /// Minutes a step may run, and minutes it may go without progress.
     pub fn limits(self) -> (i64, i64) {
         match self {
-            StepKind::Plan | StepKind::Tickets | StepKind::Review => (20, 5),
+            StepKind::Plan | StepKind::Tickets | StepKind::Review | StepKind::Sort => (20, 5),
             StepKind::Build => (60, 10),
             StepKind::Check | StepKind::Diagnose | StepKind::Merge => (15, 5),
             StepKind::Release => (5, 5),
@@ -86,7 +86,7 @@ impl StepKind {
     }
     pub fn uses_claude(self) -> bool {
         match self {
-            StepKind::Plan | StepKind::Tickets | StepKind::Build | StepKind::Review | StepKind::Diagnose => true,
+            StepKind::Plan | StepKind::Tickets | StepKind::Build | StepKind::Review | StepKind::Diagnose | StepKind::Sort => true,
             StepKind::Check | StepKind::Merge | StepKind::Release => false,
         }
     }

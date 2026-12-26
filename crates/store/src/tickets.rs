@@ -127,6 +127,11 @@ impl Store {
             .await?)
     }
 
+    /// `rest` is a fixed condition on one number, never text from outside.
+    pub(crate) async fn tickets_where(&self, rest: &'static str, n: i64) -> Result<Vec<Ticket>> {
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} {rest} order by t.id"))).bind(n).fetch_all(&self.pool).await?)
+    }
+
     pub async fn ticket(&self, id: i64) -> Result<Ticket> {
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} and t.id = $1"))).bind(id).fetch_one(&self.pool).await?)
     }
@@ -212,6 +217,9 @@ impl Store {
             },
         )
         .await?;
+        if n.status == Some(Status::Backlog) {
+            sqlx::query("update tickets set parked = true where id = $1").bind(id).execute(&mut *tx).await?;
+        }
         if let Some(l) = &n.labels {
             sqlx::query("update tickets set labels = $2 where id = $1").bind(id).bind(l).execute(&mut *tx).await?;
         }
@@ -300,6 +308,7 @@ impl Store {
             let res = resolution.unwrap_or(if t.assignee == Assignee::Person || t.kind == TicketType::Epic { Resolution::Done } else { Resolution::Dropped });
             set_status(&mut tx, &t, to, (to == Status::Done).then_some(res), actor).await?;
             sqlx::query("update questions set answered_at = now() where ticket_id = $1 and answered_at is null").bind(id).execute(&mut *tx).await?;
+            sqlx::query("update tickets set parked = $2 where id = $1").bind(id).bind(to == Status::Backlog).execute(&mut *tx).await?;
             if to == Status::Todo {
                 restart(&mut tx, id, 0).await?;
             }
@@ -313,21 +322,7 @@ impl Store {
             return refuse("self_link", "A ticket cannot be linked to itself.");
         }
         let mut tx = self.pool.begin().await?;
-        sqlx::query("select pg_advisory_xact_lock(7)").execute(&mut *tx).await?;
-        if kind == LinkKind::DependsOn {
-            let edges: Vec<(i64, i64)> = sqlx::query_as("select from_ticket, to_ticket from ticket_links where kind = 'depends_on'").fetch_all(&mut *tx).await?;
-            if let Some(path) = cycle(&edges, from, to) {
-                let names: Vec<String> = sqlx::query_scalar(
-                    "select p.key || '-' || t.number from unnest($1::bigint[]) with ordinality u(id, n) join tickets t on t.id = u.id join products p on p.id = t.product_id order by u.n",
-                )
-                .bind(&path)
-                .fetch_all(&mut *tx)
-                .await?;
-                return refuse("cycle", format!("These tickets would wait for each other: {}.", names.join(", ")));
-            }
-        }
-        sqlx::query("insert into ticket_links values ($1,$2,$3) on conflict do nothing").bind(from).bind(to).bind(kind).execute(&mut *tx).await?;
-        link_event(&mut tx, from, to, kind, actor, "ticket.linked").await?;
+        insert_link(&mut tx, from, to, kind, actor).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -592,6 +587,25 @@ async fn restart(c: &mut PgConnection, id: i64, rung: i32) -> Result<()> {
         .execute(c)
         .await?;
     Ok(())
+}
+
+/// Links two tickets, unless they would then wait for each other.
+pub(crate) async fn insert_link(c: &mut PgConnection, from: i64, to: i64, kind: LinkKind, actor: &str) -> Result<()> {
+    sqlx::query("select pg_advisory_xact_lock(7)").execute(&mut *c).await?;
+    if kind == LinkKind::DependsOn {
+        let edges: Vec<(i64, i64)> = sqlx::query_as("select from_ticket, to_ticket from ticket_links where kind = 'depends_on'").fetch_all(&mut *c).await?;
+        if let Some(path) = cycle(&edges, from, to) {
+            let names: Vec<String> = sqlx::query_scalar(
+                "select p.key || '-' || t.number from unnest($1::bigint[]) with ordinality u(id, n) join tickets t on t.id = u.id join products p on p.id = t.product_id order by u.n",
+            )
+            .bind(&path)
+            .fetch_all(&mut *c)
+            .await?;
+            return refuse("cycle", format!("These tickets would wait for each other: {}.", names.join(", ")));
+        }
+    }
+    sqlx::query("insert into ticket_links values ($1,$2,$3) on conflict do nothing").bind(from).bind(to).bind(kind).execute(&mut *c).await?;
+    link_event(c, from, to, kind, actor, "ticket.linked").await
 }
 
 async fn link_event(c: &mut PgConnection, from: i64, to: i64, kind: LinkKind, actor: &str, what: &str) -> Result<()> {

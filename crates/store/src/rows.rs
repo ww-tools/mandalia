@@ -143,6 +143,8 @@ pub struct Ticket {
     #[ts(as = "Vec<Criterion>")]
     pub criteria: Json<Vec<Criterion>>,
     pub plain_summary: Option<String>,
+    /// Set aside: mandalia leaves it in the backlog.
+    pub parked: bool,
     pub hold_until: Option<Time>,
     pub hold_reason: Option<String>,
     pub merged_commit: Option<String>,
@@ -171,6 +173,9 @@ pub struct Ticket {
     #[serde(skip)]
     #[ts(skip)]
     pub reverts: Option<i64>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub found_depth: i32,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, TS)]

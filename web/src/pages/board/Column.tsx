@@ -10,7 +10,7 @@ import type { DragControl } from "./useDrag.ts";
 const FITS: Record<Status, number> = { backlog: 10, todo: 10, in_progress: 10, in_review: 10, needs_you: 10, done: 7 };
 
 const NOTHING: Record<Status, string> = {
-  backlog: "Nothing is set aside for later.",
+  backlog: "Nothing waits to be sorted or is set aside.",
   todo: "Nothing is waiting to be built.",
   in_progress: "Nothing is being built.",
   in_review: "Nothing is being checked.",
@@ -60,6 +60,7 @@ export function Column({ status, tickets, usual, address, drag, front }: Props) 
         {STATUS[status]} <span className="figures">{tickets.length}</span>
       </h2>
       {tickets.length === 0 && <p className="soft small nothing">{NOTHING[status]}</p>}
+      {status === "backlog" && tickets.some((t) => !t.parked) && <p className="soft small">mandalia sorts these and starts what it can.</p>}
       <ul>
         {shown.map((t, i) => (
           <Card

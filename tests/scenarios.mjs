@@ -104,6 +104,38 @@ const all = {
     await post(`/questions/${q.id}/answer`, { option: 1 });
     await settled(key);
   },
+  async "what is noticed while building is sorted and done without the person"() {
+    const p = await ready();
+    const key = await add("Notices", "NOTICES");
+    await settled(key);
+    const all = () => get(`/tickets?product=${p.key}&q=Noticed`);
+    const find = async (title) => (await all()).find((t) => t.title === title);
+    const plain = await until("the plain one built", async () => ((await find("Noticed plain"))?.status === "done" ? find("Noticed plain") : null), 120);
+    same(plain.resolution, "done", "plain");
+    same([(await find("Noticed again")).resolution, (await find("Noticed untrue")).resolution], ["duplicate", "dropped"], "again and untrue");
+    const asked = async (title) => (await get("/state")).questions.find((q) => q.ticket_title === title);
+    const [yes, no] = [await until("a question", () => asked("Noticed choice")), await until("another", () => asked("Noticed choice two"))];
+    await post(`/questions/${yes.id}/answer`, { option: 0 });
+    await post(`/questions/${no.id}/answer`, { option: 1 });
+    same((await settled((await find("Noticed choice")).key)).ticket.resolution, "done", "chosen");
+    same((await find("Noticed choice two")).resolution, "dropped", "refused");
+  },
+  async "work that keeps bringing more work comes to an end"() {
+    const p = await ready();
+    await settled(await add("Digs", "DIGS"));
+    const deeper = () => get(`/tickets?product=${p.key}&q=Deeper`);
+    const last = await until("the end", async () => { const t = await deeper(); return t.length === 3 && t.filter((x) => x.status === "done").length === 2 && t.find((x) => x.parked); }, 150);
+    await new Promise((r) => setTimeout(r, 6000));
+    same([(await deeper()).length, (await ticket(last.key)).ticket.status], [3, "backlog"], "it stays");
+    await post(`/tickets/${last.key}/move`, { status: "done" });
+  },
+  async "what the person set aside stays there"() {
+    const p = await ready();
+    const { key } = await post("/tickets", { product: p.key, title: "Aside", status: "backlog" });
+    const open = (await post("/tickets", { product: p.key, title: "Not aside", body: "Plain" })).key;
+    await settled(open);
+    same((await ticket(key)).ticket.status, "backlog", "status");
+  },
   async "work that never passes ends with the person, and dropping it works"() {
     const key = await add("Never works", "NEVER");
     const q = await until("the stuck question", async () => (await get("/state")).questions.find((q) => q.ticket_key === key), 60);
@@ -157,7 +189,7 @@ const all = {
   },
   async "tickets cannot wait for each other"() {
     const p = await ready();
-    const mk = async (t) => (await post("/tickets", { product: p.key, title: t })).key;
+    const mk = async (t) => (await post("/tickets", { product: p.key, title: t, status: "backlog" })).key;
     const [a, b] = [await mk("A"), await mk("B")];
     await post(`/tickets/${a}/links`, { to: b, kind: "depends_on" });
     const e = await post(`/tickets/${b}/links`, { to: a, kind: "depends_on" }).catch((e) => e);
@@ -166,7 +198,7 @@ const all = {
   },
   async "dropping a ticket asks about the one that waits for it"() {
     const p = await ready();
-    const a = (await post("/tickets", { product: p.key, title: "Gone" })).key;
+    const a = (await post("/tickets", { product: p.key, title: "Gone", status: "backlog" })).key;
     const b = (await post("/tickets", { product: p.key, title: "Waits", status: "todo", depends_on: [a] })).key;
     same((await ticket(b)).ticket.waits_for, [a], "waits");
     await post(`/tickets/${a}/move`, { status: "done", resolution: "dropped" });
@@ -176,7 +208,7 @@ const all = {
   },
   async "an edit made on an old version is refused"() {
     const p = await ready();
-    const t = await post("/tickets", { product: p.key, title: "Edited" });
+    const t = await post("/tickets", { product: p.key, title: "Edited", status: "backlog" });
     await call("PATCH", `/tickets/${t.key}`, { version: t.version, title: "One" });
     const e = await call("PATCH", `/tickets/${t.key}`, { version: t.version, title: "Two" }).catch((e) => e);
     same([e.status, e.code], [409, "stale"], "refusal");

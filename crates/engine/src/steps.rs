@@ -78,6 +78,7 @@ impl Engine {
         tokio::spawn(async move {
             let done = match a.plan_id {
                 Some(_) => e.plan_step(&a, adopted).await,
+                None if a.kind == StepKind::Sort => e.sort_step(&a, adopted).await,
                 None => e.ticket_step(&a, adopted).await,
             };
             // A fault of ours is never held against the work.
@@ -123,6 +124,7 @@ impl Engine {
                 self.store.problem("sign-in", "Claude's sign-in has ended, so building has stopped.", "Sign in again under Settings.").await?;
             }
             Outcome::Ok => self.store.solved("steps").await?,
+            Outcome::Work if a.kind == StepKind::Sort => self.sorting_failed(a, &detail).await?,
             Outcome::Work | Outcome::Usage | Outcome::Question | Outcome::Conflict | Outcome::Stopped => {}
         }
         Ok(())
@@ -298,7 +300,7 @@ impl Engine {
         let earlier = match (a.ticket_id, a.plan_id) {
             (Some(t), _) => self.store.attempts_of(t).await?,
             (_, Some(p)) => self.store.attempts_of_plan(p).await?,
-            _ => vec![],
+            _ => self.store.sorts(a.product_id).await?,
         };
         let second = earlier.iter().rev().find(|x| x.id < a.id).is_some_and(|x| x.returned && x.kind == a.kind);
         let mut d = Done::work("answer", format!("The answer broke these rules: {}", why.join(" ")));
@@ -347,7 +349,7 @@ impl Engine {
                 self.release(&self.store.product_by_id(p.id).await?).await
             }
             StepKind::Diagnose => self.diagnose(a, adopted, &t, &p).await,
-            StepKind::Plan | StepKind::Tickets => anyhow::bail!("a planning step on a ticket"),
+            StepKind::Plan | StepKind::Tickets | StepKind::Sort => anyhow::bail!("not a step of one ticket"),
         }
     }
 
@@ -357,7 +359,7 @@ impl Engine {
     }
 
     /// The approved plan and its mockups, for a role to read.
-    async fn plan_files(&self, a: &Attempt, p: &Product) -> Result<()> {
+    pub(crate) async fn plan_files(&self, a: &Attempt, p: &Product) -> Result<()> {
         if let Some(plan) = self.store.plans(p.id).await?.into_iter().find(|x| x.state == PlanState::Approved) {
             if let Some(d) = &plan.document {
                 self.put(a, "plan.json", &serde_json::to_string_pretty(&d.0)?).await?;
@@ -367,6 +369,21 @@ impl Engine {
                     self.put(a, &format!("screens/{s}.html"), &html).await?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// What the person wrote under the ticket and the files they added to it.
+    async fn persons_files(&self, a: &Attempt, t: &Ticket) -> Result<()> {
+        let said: Vec<String> = self.store.comments(t.id).await?.into_iter().filter(|c| c.author == "person").map(|c| c.body).collect();
+        if !said.is_empty() {
+            self.put(a, "person.md", &said.join("\n\n")).await?;
+        }
+        for f in self.store.attachments(t.id).await? {
+            let name: String = f.name.chars().map(|c| if c.is_alphanumeric() || ".-_ ".contains(c) { c } else { '_' }).collect();
+            let to = self.run_dir(a.id).join("in/files");
+            fs::create_dir_all(&to).await?;
+            fs::copy(self.config.data.join("attachments").join(&f.hash), to.join(format!("{}-{name}", f.id))).await?;
         }
         Ok(())
     }
@@ -405,10 +422,13 @@ impl Engine {
             own(&work).await?;
             self.folders(a).await?;
             self.plan_files(a, p).await?;
-            let others = self.store.tickets(&store::tickets::Filter { product: Some(p.key.clone()), ..Default::default() }).await?;
-            self.put(a, "tickets.md", &others.iter().map(|o| format!("- {} ({}): {}\n", o.key, domain::tickets::plain(o.status), o.title)).collect::<String>()).await?;
+            self.put(a, "tickets.md", &self.ticket_list(p).await?).await?;
+            self.persons_files(a, t).await?;
             let mut trouble = self.trouble(a, t, &earlier);
             trouble.push_str(&Self::handed_back(&earlier, StepKind::Build));
+            if t.found_depth > 0 {
+                trouble.push_str("\nThis ticket came out of other work. Put in `discovered` only what loses the person's work, gives a wrong result, or breaks something the plan promises.\n");
+            }
             for (asked, chosen) in self.store.decisions(t.id).await? {
                 trouble.push_str(&format!("\n## Decided by the person\n{asked}\nTheir answer: {chosen}\n"));
             }
@@ -434,26 +454,7 @@ impl Engine {
             Said::Done(d) => return Ok(d),
         };
         for d in &r.discovered {
-            self.store
-                .add_ticket(
-                    &store::tickets::NewTicket {
-                        product: p.key.clone(),
-                        title: d.title.clone(),
-                        body: Some(d.body.clone()),
-                        kind: None,
-                        priority: Some(Priority::Low),
-                        assignee: None,
-                        status: Some(Status::Backlog),
-                        estimate: None,
-                        milestone_id: None,
-                        parent: None,
-                        labels: Some(vec!["found-while-building".into()]),
-                        criteria: None,
-                        depends_on: None,
-                    },
-                    "claude",
-                )
-                .await?;
+            self.store.add_found(t, &p.key, &d.title, &d.body).await?;
         }
         let end = End { output_commit: Some(head.clone()), detail: Some(r.summary.clone()), ..End::default() };
         match (r.outcome, r.question) {

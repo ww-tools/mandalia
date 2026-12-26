@@ -71,7 +71,7 @@ pub fn next(past: &[Past], start: usize) -> Next {
             StepKind::Review => Next::Merge,
             StepKind::Merge => Next::Release,
             StepKind::Release => Next::Finished,
-            StepKind::Diagnose | StepKind::Plan | StepKind::Tickets => build(at, true),
+            StepKind::Diagnose | StepKind::Plan | StepKind::Tickets | StepKind::Sort => build(at, true),
         };
     }
     if at >= RUNGS {

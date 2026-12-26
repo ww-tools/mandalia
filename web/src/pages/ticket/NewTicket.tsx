@@ -46,7 +46,7 @@ export function NewTicket({ state, address }: { state: State; address: Address }
         <Labeled name="When">
           <Select
             label="When"
-            words={{ ...STATUS, todo: "As soon as it can", backlog: "Later, keep it in the backlog" }}
+            words={{ ...STATUS, todo: "As soon as it can", backlog: "Later, set it aside in the backlog" }}
             only={["todo", "backlog"]}
             value={draft.status ?? "todo"}
             onChoose={(status) => change({ status })}

@@ -39,6 +39,7 @@ export const STEP: Words<StepKind> = {
   merge: "Adding it to the product",
   release: "Starting the new version",
   diagnose: "Finding out what went wrong",
+  sort: "Sorting the backlog",
 };
 
 export const STEP_DONE: Words<StepKind> = {
@@ -50,6 +51,7 @@ export const STEP_DONE: Words<StepKind> = {
   merge: "Added it to the product",
   release: "Started the new version",
   diagnose: "Looked for what went wrong",
+  sort: "Sorted the backlog",
 };
 
 export const OUTCOME: Words<Outcome> = {

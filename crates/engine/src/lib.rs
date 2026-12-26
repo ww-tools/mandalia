@@ -13,6 +13,7 @@ pub mod rules;
 pub mod run;
 pub mod schedule;
 pub mod sign_in;
+mod sorting;
 pub mod steps;
 pub mod tick;
 

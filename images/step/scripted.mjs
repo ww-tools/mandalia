@@ -1,5 +1,5 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
-// FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER.
+// FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS.
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -67,12 +67,27 @@ if (kind === "build") {
     end();
   }
   if (has("CLASH")) writeFileSync("/workspace/src/shared.ts", `export const from_${key.replace("-", "_")} = 1;\n`);
+  const discovered = has("NOTICES") ? ["plain", "again", "choice", "choice two", "untrue"].map((x) => ({ title: `Noticed ${x}`, body: "Plain" })) : has("DIGS") ? [{ title: "Deeper", body: "DIGS" }] : [];
   const tried = has("The last try did not pass");
   const bad = (has("FAIL-CHECK-ONCE") && !tried) || has("NEVER");
   mkdirSync("/workspace/src/words", { recursive: true });
   writeFileSync(`/workspace/src/words/${key}.ts`, bad ? `export const bad: number = "${Date.now()}";\n` : `export const word = "${key} ${Date.now()}";\n`);
   execSync("git add -A && git -c user.name=t -c user.email=t@t commit -qm work", { cwd: "/workspace" });
-  give({ outcome: "done", summary: "s", plain_summary: `New words from ${key}.`, question: null, discovered: [] });
+  give({ outcome: "done", summary: "s", plain_summary: `New words from ${key}.`, question: null, discovered });
+  end();
+}
+if (kind === "sort") {
+  const waiting = JSON.parse(readFileSync("/in/waiting.json", "utf8"));
+  const first = waiting.find((x) => !/again|choice|untrue/.test(x.title));
+  give({
+    items: waiting.map(({ ticket, title, body }) => {
+      const it = { ticket, why: "Looked at it." };
+      if (title.includes("untrue")) return { ...it, verdict: "drop" };
+      if (title.includes("again")) return { ...it, verdict: "same", into: first.ticket };
+      const work = { body, priority: "medium", criteria };
+      return title.includes("choice") ? { ...it, ...work, verdict: "ask", question: { ...ask, drops: 1 } } : { ...it, ...work, verdict: "build" };
+    }),
+  });
   end();
 }
 if (kind === "review") {

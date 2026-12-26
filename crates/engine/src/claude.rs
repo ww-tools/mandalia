@@ -7,7 +7,7 @@ use store::work::Spent;
 pub fn effort(kind: StepKind) -> &'static str {
     match kind {
         StepKind::Diagnose => "high",
-        StepKind::Plan | StepKind::Tickets | StepKind::Build | StepKind::Review | StepKind::Check | StepKind::Merge | StepKind::Release => "medium",
+        StepKind::Plan | StepKind::Tickets | StepKind::Build | StepKind::Review | StepKind::Sort | StepKind::Check | StepKind::Merge | StepKind::Release => "medium",
     }
 }
 

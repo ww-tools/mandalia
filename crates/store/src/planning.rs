@@ -212,6 +212,7 @@ impl Store {
         let miles: Vec<i64> = t.milestone_id.into_iter().collect();
         let new = add_drafts(&mut tx, t.product_id, drafts, &miles, Some(&t)).await?;
         for n in &new {
+            sqlx::query("update tickets set found_depth = $2 where id = $1").bind(n).bind(t.found_depth).execute(&mut *tx).await?;
             sqlx::query("insert into ticket_links select from_ticket, $2, kind from ticket_links where to_ticket = $1 and kind = 'depends_on' on conflict do nothing")
                 .bind(id)
                 .bind(n)

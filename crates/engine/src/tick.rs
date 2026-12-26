@@ -134,6 +134,16 @@ impl Engine {
                 started += 1;
             }
         }
+        // Tickets come first; what is left of the room goes to sorting what was noticed meanwhile.
+        for c in self.store.products().await? {
+            let busy = all
+                .values()
+                .any(|t| t.product == c.product.id && (t.under_way() || (t.status == Status::Todo && t.buildable && t.assignee == Assignee::Claude && waiting(t.id, &all, &edges) == Wait::Ready)));
+            if may(claude) && self.sort_next(&c.product, busy).await? {
+                claude += 1;
+                started += 1;
+            }
+        }
         for t in all.values().filter(|t| t.status == Status::Todo) {
             if let Wait::Lost(dep) = waiting(t.id, &all, &edges) {
                 self.ask_about_lost(t.id, dep).await?;
@@ -202,6 +212,7 @@ impl Engine {
                 choice("Drop it", "This part is left out. The rest goes on."),
             ],
             recommended: 1,
+            drops: None,
         };
         self.store.ask(id, QuestionKind::Stuck, &ask, &format!("The last try ended with: {}", crate::run::tail(&last, 400))).await?;
         self.tell("state", Some(t.product_id), Some(id));
@@ -214,6 +225,7 @@ impl Engine {
             text: format!("\"{}\" was waiting for \"{}\", which was dropped. What should happen to it?", t.title, d.title),
             options: vec![choice("Build it anyway", "It no longer waits, and Claude works around the missing part."), choice("Drop it too", "This part is left out as well.")],
             recommended: 0,
+            drops: None,
         };
         self.store.ask(id, QuestionKind::Dependency, &ask, "").await?;
         self.tell("state", Some(t.product_id), Some(id));
@@ -232,6 +244,7 @@ impl Engine {
                 choice("Use the rest now", "Building goes on at once. You may reach your limit in your own chats."),
             ],
             recommended: 0,
+            drops: None,
         };
         self.store.usage_question(&ask, until).await?;
         self.tell("state", None, None);
@@ -245,6 +258,7 @@ impl Engine {
         }
         self.store.mark_answered(q.id, option, actor).await?;
         match (q.kind, q.ticket_id, option) {
+            (QuestionKind::Choice, Some(t), n) if q.ask.drops == Some(n as usize) => self.store.set_status(t, Status::Done, Some(Resolution::Dropped), actor).await?,
             (QuestionKind::Choice, Some(t), _) => self.store.resume(t, 0, false).await?,
             (QuestionKind::Stuck, Some(t), 0) => self.store.resume(t, 3, true).await?,
             (QuestionKind::Stuck, Some(t), 1) => {
