@@ -6,6 +6,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 COPY template /opt/mandalia/template
 # The browser is the one the template's Playwright wants.
 RUN cd /tmp && npx --yes playwright@1.66.1 install --with-deps --only-shell chromium && rm -rf /root/.npm /var/lib/apt/lists/* && chmod -R a+rX /opt/browsers
-COPY images/step/check.mjs images/step/scripted.mjs images/step/scripted-wrangler.mjs images/step/one-page.mjs images/step/scripted-artifact.mjs /opt/mandalia/
+# Reads a built script for page-script.mjs. The same version as in web/package.json.
+RUN npm install --prefix /opt/mandalia --no-audit --no-fund acorn@8.19.2 && rm -rf /root/.npm
+COPY images/step/check.mjs images/step/scripted.mjs images/step/scripted-wrangler.mjs images/step/one-page.mjs images/step/page-script.mjs images/step/scripted-artifact.mjs /opt/mandalia/
 RUN git config --system user.name Claude && git config --system user.email claude@localhost && git config --system safe.directory '*' && mkdir -p /cache /claude && chown 1000:1000 /cache /claude
 USER 1000

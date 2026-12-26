@@ -78,4 +78,42 @@ test("the_finished_pages_become_one_page", () => {
   says("const base=`/api`;", "server of its own");
   says("x=`/img/${n}.png`", "file names together", { "img/1.png": "png" });
   says('x="/img/"+n+".png"', "file names together", { "img/1.png": "png" });
-});
+
+  // What a name is depends on where it stands: a key to look something up with is not a file.
+  const fits = (code: string, more: Record<string, string> = {}) =>
+    execFileSync(process.execPath, [tool, pages({ ...good, "assets/app.js": code, ...more }), "x"], { encoding: "utf8" });
+  const png = `data:image/png;base64,${btoa("png")}`;
+  const glob = 'const all=Object.assign({"./pics/1.png":`/assets/pic.png`});';
+  expect(fits(`${glob}x={src:all["./pics/1.png"]}`)).toContain(`{"./pics/1.png":\`${png}\`}`);
+  expect(fits(`${glob}x={src:all[\`./pics/\${n}.png\`]}`)).toContain(png);
+  expect(
+    fits(`${glob}const key="./pics/2.png";x=all[key]??Object.keys(all).find((k)=>k.endsWith("/2.png"))`.replace("./pics/2.png", "./pics/1.png")),
+  ).toContain(png);
+  fits('jsx("p",{children:["/gone.png"," is gone"]})');
+
+  // Nothing a picture loads may come from elsewhere, wherever its address is written.
+  const far = "https://example.com/a";
+  for (const code of [
+    `jsx("img",{src:"${far}.png"})`,
+    `jsx("img",{src:\`${far}/\${n}\`})`,
+    `jsx("img",{srcSet:"/dot.svg 1x, ${far}.png 2x"})`,
+    `jsx("video",{poster:"${far}.png"})`,
+    `x={backgroundImage:"url(${far}.png)"}`,
+    `picture.src="${far}"`,
+    `const pic="${far}";jsx("img",{src:pic})`,
+    `const list=[{photo:"${far}"}];list.map((e)=>jsx("img",{src:e.photo}))`,
+    `const list=["${far}"];list.map((e)=>jsx("img",{src:e}))`,
+    `const Card=({photo:e})=>jsx("img",{src:e});jsx(Card,{photo:"${far}"})`,
+    `const [e,t]=useState("${far}");jsx("img",{src:e})`,
+    `x={__html:'<img src="${far}">'}`,
+  ])
+    expect(refused({ "assets/app.js": code }), code).toContain(`from elsewhere (${far}`);
+  // A link may lead anywhere, also from the same list as a picture.
+  fits(`jsx("a",{href:"${far}.png",children:"${far}.png"})`);
+  fits(`[{url:"${far}",pic:"/dot.svg"}].map((e)=>jsx("a",{href:e.url,children:jsx("img",{src:e.pic})}))`);
+  // A first value that can change is not the only one.
+  says("const [n,set]=useState(`1`);jsx(`img`,{src:`/img/${n}.png`})", "file names together", { "img/1.png": "png" });
+  says('jsx("use",{href:"/dot.svg#a"})', "drawing out of another");
+  says('jsx("a",{href:"/more.html"})', "more than one page", { "more.html": "<p>" });
+  // Many small runs of the tool, next to a Rust build in ./check.
+}, 60_000);
