@@ -4,10 +4,10 @@ use crate::claude::{self, Ending, Reader};
 use crate::docker::Spec;
 use crate::git::{self, Merged, must};
 use crate::run::tail;
-use crate::{Engine, before, locked, manifest};
+use crate::{Engine, before, blame, locked, manifest};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration as Span, Utc};
-use domain::ladder::fingerprint;
+use domain::ladder::{REPAIRS_MAIN, fingerprint};
 use domain::results::{self, Answer, BuildAnswer, BuildOutcome, DiagnoseAnswer, Finding, ReviewAnswer};
 use domain::*;
 use serde_json::json;
@@ -196,9 +196,14 @@ impl Engine {
     }
 
     /// Follows a container to its end. Every line goes to the log and to `line`.
-    pub(crate) async fn follow(&self, a: &Attempt, container: &str, mut line: impl FnMut(&str) -> Option<String>) -> Result<Ran> {
+    pub(crate) async fn follow(&self, a: &Attempt, container: &str, line: impl FnMut(&str) -> Option<String>) -> Result<Ran> {
+        self.follow_from(a.started_at, a, container, line).await
+    }
+
+    /// As `follow`, with the time limit counted from `since`.
+    pub(crate) async fn follow_from(&self, since: DateTime<Utc>, a: &Attempt, container: &str, mut line: impl FnMut(&str) -> Option<String>) -> Result<Ran> {
         let (hard, quiet) = a.kind.limits();
-        let end = a.started_at + Span::minutes(hard);
+        let end = since + Span::minutes(hard);
         let mut child = tokio::process::Command::new("docker").args(["logs", "-f", container]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn()?;
         let mut out = BufReader::new(child.stdout.take().context("no output")?).lines();
         let mut err = BufReader::new(child.stderr.take().context("no output")?).lines();
@@ -532,28 +537,68 @@ impl Engine {
     /// Tree, checks and their fingerprint for a commit. The same content is never checked twice.
     async fn check(&self, a: &Attempt, t: &Ticket, p: &Product) -> Result<Done> {
         let repo = self.repo(&p.slug);
-        let head = t.branch_commit.clone().context("nothing was built")?;
+        let mut head = t.branch_commit.clone().context("nothing was built")?;
+        // It waited for the product to be repaired, and still holds the broken version.
+        let earlier = self.store.attempts_of(t.id).await?;
+        if blame::was_excused(&earlier, a.id) {
+            let _turn = self.turn(p.id).await;
+            self.take_in(p).await?;
+            let main = must(&repo, &["rev-parse", "main"]).await?;
+            if !git::is_ancestor(&repo, &main, &head).await? {
+                match self.join_main(t, p, &head, &main).await? {
+                    Merged::Conflict(files) => return Ok(clash(files)),
+                    Merged::Commit(joined) => head = joined,
+                }
+            }
+        }
         self.store.input_commit(a.id, &head).await?;
         let main = must(&repo, &["rev-parse", "main"]).await?;
-        if t.reverts.is_none() && must(&repo, &["rev-parse", &format!("{head}^{{tree}}")]).await? == must(&repo, &["rev-parse", &format!("{main}^{{tree}}")]).await? {
+        let repairs = t.labels.iter().any(|l| l == REPAIRS_MAIN);
+        let same = must(&repo, &["rev-parse", &format!("{head}^{{tree}}")]).await? == must(&repo, &["rev-parse", &format!("{main}^{{tree}}")]).await?;
+        // A repair that holds nothing of its own has nothing to say about a main that moved on.
+        if t.reverts.is_none() && (same || (repairs && git::is_ancestor(&repo, &head, &main).await?)) {
+            if repairs && let Some(d) = self.repaired_already(a, t, p, &main).await? {
+                return Ok(d);
+            }
             return Ok(Done::work("check", "Nothing in the product was changed."));
         }
-        let mut d = self.check_commit(a, p, &head, &t.criteria).await?;
+        let (mut d, failed) = self.check_commit(a, p, &head, &t.criteria).await?;
         if d.outcome == Outcome::Ok {
             d = self.prove(a, t, p, &head).await;
+        } else if let Some(failed) = failed.filter(|_| !repairs)
+            && let Some(excused) = self.blame_main(a, t, p, &head, &failed, d.end.detail.as_deref().unwrap_or("")).await?
+        {
+            d = excused;
         }
         d.end.output_commit = Some(head);
         Ok(d)
     }
 
-    async fn check_commit(&self, a: &Attempt, p: &Product, commit: &str, criteria: &[results::Criterion]) -> Result<Done> {
+    /// Brings a ticket's branch up to the newest version, without a working copy of its own.
+    async fn join_main(&self, t: &Ticket, p: &Product, head: &str, main: &str) -> Result<Merged> {
+        let repo = self.repo(&p.slug);
+        let (_, work) = self.work(p, t);
+        let merged = git::merge(&repo, head, main, "Join in the newest version").await?;
+        if let Merged::Commit(joined) = &merged {
+            must(&repo, &["update-ref", &format!("refs/heads/t/{}", t.key), joined]).await?;
+            if work.exists() {
+                git::disarm(&work).await?;
+                must(&work, &["fetch", "-q", path(&repo)?, joined]).await?;
+                must(&work, &["reset", "-q", "--hard", joined]).await?;
+            }
+            self.store.branch(t.id, joined).await?;
+        }
+        Ok(merged)
+    }
+
+    async fn check_commit(&self, a: &Attempt, p: &Product, commit: &str, criteria: &[results::Criterion]) -> Result<(Done, Option<String>)> {
         let repo = self.repo(&p.slug);
         let tree = must(&repo, &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
         let dir = self.tree_dir(&tree);
         let text = must(&repo, &["show", &format!("{commit}:mandalia.json")]).await;
         let m = match text.and_then(|t| manifest::read(&t)) {
             Ok(m) => m,
-            Err(why) => return Ok(Done::work("check", format!("{why:#}"))),
+            Err(why) => return Ok((Done::work("check", format!("{why:#}")), None)),
         };
         let runs = |k: CriterionKind| criteria.iter().filter(move |c| c.kind == k).filter_map(|c| c.run.clone()).collect::<Vec<_>>();
         let plan = json!({
@@ -569,10 +614,11 @@ impl Engine {
         let config: String = Sha256::digest(format!("{plan}{image}")).iter().map(|b| format!("{b:02x}")).collect();
         if let Some((passed, detail)) = self.store.check_result(&tree, &config).await? {
             if passed && dir.exists() {
-                return Ok(Done::ok());
+                return Ok((Done::ok(), None));
             }
             if !passed {
-                return Ok(Done::work("check", detail));
+                let (failed, detail) = blame::kept_apart(&detail);
+                return Ok((Done::work("check", detail), failed.map(str::to_owned)));
             }
         }
         let _ = fs::remove_dir_all(&dir).await;
@@ -597,18 +643,19 @@ impl Engine {
             match ran {
                 Ran::Exit(0) => {}
                 // 3: the registry or the disk, not the work.
-                Ran::Exit(3) => return Ok(Done::trouble(detail)),
-                Ran::NoMemory => return Ok(Done::trouble("The checks ran out of memory.")),
-                Ran::TooLong(why) => return Ok(Done::work("check", format!("{why} {}", tail(&fs::read_to_string(self.log_path(a.id)).await.unwrap_or_default(), 2000)))),
+                Ran::Exit(3) => return Ok((Done::trouble(detail), None)),
+                Ran::NoMemory => return Ok((Done::trouble("The checks ran out of memory."), None)),
+                Ran::TooLong(why) => return Ok((Done::work("check", format!("{why} {}", tail(&fs::read_to_string(self.log_path(a.id)).await.unwrap_or_default(), 2000))), None)),
                 Ran::Exit(1) if !detail.is_empty() => {
-                    self.store.save_check(&tree, &config, false, &detail).await?;
-                    return Ok(Done::work("check", detail));
+                    let failed = self.failures(a).await.into_iter().next().map(|f| f.name);
+                    self.store.save_check(&tree, &config, false, &blame::kept(failed.as_deref(), &detail)).await?;
+                    return Ok((Done::work("check", detail), failed));
                 }
-                Ran::Exit(code) => return Ok(Done::trouble(format!("The checks stopped with code {code}."))),
+                Ran::Exit(code) => return Ok((Done::trouble(format!("The checks stopped with code {code}.")), None)),
             }
         }
         self.store.save_check(&tree, &config, true, "").await?;
-        Ok(Done::ok())
+        Ok((Done::ok(), None))
     }
 
     async fn review(&self, a: &Attempt, adopted: bool, t: &Ticket, p: &Product) -> Result<Done> {
@@ -672,29 +719,21 @@ impl Engine {
         // Tickets of one product take turns here, however many are built side by side.
         let _turn = self.turn(p.id).await;
         let repo = self.repo(&p.slug);
-        let (_, work) = self.work(p, t);
         self.take_in(p).await?;
         let head = t.branch_commit.clone().context("nothing was built")?;
         let main = must(&repo, &["rev-parse", "main"]).await?;
         if !git::is_ancestor(&repo, &main, &head).await? {
             // Another ticket, or the person, changed the product meanwhile. That is joined in, then checked again.
-            return match git::merge(&repo, &head, &main, "Join in the newest version").await? {
-                Merged::Conflict(files) => Ok(Done { outcome: Outcome::Conflict, end: End { detail: Some(files), ..End::default() } }),
+            return match self.join_main(t, p, &head, &main).await? {
+                Merged::Conflict(files) => Ok(clash(files)),
                 Merged::Commit(joined) => {
-                    must(&repo, &["update-ref", &format!("refs/heads/t/{}", t.key), &joined]).await?;
-                    if work.exists() {
-                        git::disarm(&work).await?;
-                        must(&work, &["fetch", "-q", path(&repo)?, &joined]).await?;
-                        must(&work, &["reset", "-q", "--hard", &joined]).await?;
-                    }
-                    self.store.branch(t.id, &joined).await?;
                     self.store.finish(a.id, Outcome::Stopped, &End { detail: Some("Joined in the newest version; checking again.".into()), ..End::default() }).await?;
                     self.store.joined(p.id, t.id, &joined).await?;
                     Ok(Done::ok())
                 }
             };
         }
-        let d = self.check_commit(a, p, &head, &t.criteria).await?;
+        let (d, _) = self.check_commit(a, p, &head, &t.criteria).await?;
         if d.outcome != Outcome::Ok {
             return Ok(d);
         }
@@ -764,6 +803,11 @@ impl Engine {
         }
         Ok(m)
     }
+}
+
+/// Two sides changed the same lines.
+fn clash(files: String) -> Done {
+    Done { outcome: Outcome::Conflict, end: End { detail: Some(files), ..End::default() } }
 }
 
 pub(crate) fn path(p: &Path) -> Result<&str> {

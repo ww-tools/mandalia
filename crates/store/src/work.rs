@@ -162,6 +162,30 @@ impl Store {
         Ok(sqlx::query_as("select passed, detail from check_results where tree_hash = $1 and config_hash = $2").bind(tree).bind(config).fetch_optional(&self.pool).await?)
     }
 
+    /// Whether the product's checks ever passed on exactly these files. A passed row with a
+    /// detail is from trying new tests on old code, where the checks were not run.
+    pub async fn passed_before(&self, tree: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar("select exists (select 1 from check_results where tree_hash = $1 and passed and detail = '')").bind(tree).fetch_one(&self.pool).await?)
+    }
+
+    /// The ticket that is repairing this product now.
+    pub async fn open_repair(&self, product: i64) -> Result<Option<i64>> {
+        Ok(sqlx::query_scalar("select id from tickets where product_id = $1 and $2 = any(labels) and status <> 'done' order by id limit 1")
+            .bind(product)
+            .bind(domain::ladder::REPAIRS_MAIN)
+            .fetch_optional(&self.pool)
+            .await?)
+    }
+
+    /// Whether a repair was ever asked for this version of main.
+    pub async fn repair_filed(&self, product: i64, commit: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar("select exists (select 1 from events where product_id = $1 and kind = 'product.main_fails' and payload->>'commit' = $2)")
+            .bind(product)
+            .bind(commit)
+            .fetch_one(&self.pool)
+            .await?)
+    }
+
     pub async fn save_check(&self, tree: &str, config: &str, passed: bool, detail: &str) -> Result<()> {
         sqlx::query("insert into check_results (tree_hash, config_hash, passed, detail) values ($1,$2,$3,$4) on conflict (tree_hash, config_hash) do update set passed = excluded.passed, detail = excluded.detail, at = now()")
             .bind(tree)
