@@ -71,6 +71,13 @@ const all = {
     const t = await settled(await add("Fails once", "FAIL-CHECK-ONCE"));
     same(kinds(t), ["build:ok", "check:work", "build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
   },
+  async "a test that proves nothing is handed back once"() {
+    const criteria = [{ kind: "test", text: "The words are there", run: "the new words are there" }];
+    const t = await settled(await add("Weak test", "PROVES-NOTHING", { criteria }), 150);
+    same(kinds(t), ["build:ok", "check:work", "build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
+    const why = t.attempts[1].detail;
+    if (!/passes without your change/.test(why) || !why.includes("the new words are there")) throw new Error(why);
+  },
   async "a failed review is given back, and a claim without proof does not block"() {
     const t = await settled(await add("Review fails once", "FAIL-REVIEW-ONCE"));
     same(t.attempts.filter((a) => a.kind === "review").map((a) => a.outcome), ["work", "ok"], "reviews");

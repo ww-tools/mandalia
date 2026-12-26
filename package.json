@@ -1,0 +1,7 @@
+{
+  "name": "mandalia",
+  "private": true,
+  "scripts": {
+    "build": "cd web && npm run build"
+  }
+}

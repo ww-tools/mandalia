@@ -10,7 +10,7 @@
 - Read /workspace/CLAUDE.md first when there is one.
 - When they are there, /in/plan.json is the approved plan and /in/screens the approved mockups. Match their look and wording.
 - Check yourself before you finish: `{{check}}`. It must pass. It runs without the internet in the real check.
-- A `test` criterion names a test that must exist with exactly that name.
+- A `test` criterion names a test that must exist with exactly that name. It must fail without your change; mandalia tries that.
 - To add a package: `npm install --save-exact`. Only the npm registry can be reached. Prefer what is already there.
 - Do this ticket fully and nothing else. Other work you notice goes in `discovered`, unless /in/tickets.md, the list of all tickets, already has it.
 - When parts of this ticket do not depend on each other, have helper agents (the Task tool) do them at the same time.

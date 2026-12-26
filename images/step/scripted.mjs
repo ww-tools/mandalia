@@ -1,5 +1,6 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
-// FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS.
+// FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
+// PROVES-NOTHING.
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -72,6 +73,11 @@ if (kind === "build") {
   const bad = (has("FAIL-CHECK-ONCE") && !tried) || has("NEVER");
   mkdirSync("/workspace/src/words", { recursive: true });
   writeFileSync(`/workspace/src/words/${key}.ts`, bad ? `export const bad: number = "${Date.now()}";\n` : `export const word = "${key} ${Date.now()}";\n`);
+  if (has("PROVES-NOTHING")) {
+    // The first test would pass without the change; after it is handed back, the next one would not.
+    const [load, look] = tried ? [`import { word } from "./${key}";\n`, `expect(word).toContain("${key}")`] : ["", "expect(1).toBe(1)"];
+    writeFileSync(`/workspace/src/words/${key}.test.ts`, `import { expect, test } from "vitest";\n${load}\ntest("the new words are there", () => ${look});\n`);
+  }
   execSync("git add -A && git -c user.name=t -c user.email=t@t commit -qm work", { cwd: "/workspace" });
   give({ outcome: "done", summary: "s", plain_summary: `New words from ${key}.`, question: null, discovered });
   end();

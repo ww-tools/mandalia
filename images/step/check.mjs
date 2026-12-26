@@ -1,7 +1,7 @@
 // Runs a product's checks inside a step container. Lines starting with :: are shown to the person.
 // Exit codes: 0 passed, 1 the product fails, 3 the computer or the registry is at fault.
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const phase = process.argv[2];
 const plan = JSON.parse(readFileSync("/in/checks.json", "utf8"));
@@ -37,6 +37,36 @@ async function twice(name, command) {
   return second;
 }
 
+const literal = (name) => JSON.stringify(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).replaceAll("$", "\\$").replaceAll("`", "\\`");
+const given = (name) => `${plan.test} '${name.replaceAll("'", "'\\''")}'`;
+
+// Runs one named test, once: the product's own way, or Vitest and then Playwright.
+async function named(name) {
+  if (plan.test) return run(given(name));
+  rmSync("/tmp/t.json", { force: true });
+  const r = await run(`vitest run --reporter=json --outputFile=/tmp/t.json -t ${literal(name)}`);
+  let report = {};
+  try {
+    report = JSON.parse(readFileSync("/tmp/t.json", "utf8"));
+  } catch {}
+  // On the old code, other new test files may not load. That does not undo a pass of this one.
+  if (report.numPassedTests > 0 && (r.ok || (phase === "before" && report.numFailedTests === 0))) return { ok: true, out: r.out };
+  const e = await run(`playwright test -g ${literal(name)}`);
+  return { ok: e.ok, out: `${r.out.slice(-3000)}\n${e.out.slice(-3000)}` };
+}
+
+// The product without the change: which of the named tests pass there all the same.
+if (phase === "before") {
+  console.log("::Checking that the new tests prove something");
+  const passed = [];
+  // Pages that cannot be built from the old code cannot show what is new.
+  if ((await run(plan.build)).ok) {
+    for (const name of plan.tests) if ((await named(name)).ok) passed.push(name);
+  }
+  writeFileSync("/out/before.json", JSON.stringify(passed));
+  process.exit(0);
+}
+
 if (phase === "install") {
   console.log("::Fetching packages");
   const r = await run(plan.install);
@@ -54,17 +84,11 @@ for (const c of plan.checks) {
 for (const name of plan.tests) {
   console.log("::Checking what was asked for");
   if (plan.test) {
-    await twice(`the test "${name}"`, `${plan.test} '${name.replaceAll("'", "'\\''")}'`);
+    await twice(`the test "${name}"`, given(name));
     continue;
   }
-  const r = await run(`vitest run --reporter=json --outputFile=/tmp/t.json -t ${JSON.stringify(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).replaceAll("$", "\\$").replaceAll("`", "\\`")}`);
-  let passed = 0;
-  try {
-    passed = JSON.parse(readFileSync("/tmp/t.json", "utf8")).numPassedTests;
-  } catch {}
-  if (passed > 0 && r.ok) continue;
-  const e = await run(`playwright test -g ${JSON.stringify(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).replaceAll("$", "\\$").replaceAll("`", "\\`")}`);
-  if (!e.ok) fail(`The test "${name}" does not exist or does not pass:`, `${r.out.slice(-3000)}\n${e.out.slice(-3000)}`);
+  const r = await named(name);
+  if (!r.ok) fail(`The test "${name}" does not exist or does not pass:`, r.out);
 }
 for (const command of plan.commands) {
   console.log("::Checking what was asked for");
