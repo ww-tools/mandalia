@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname } from "node:path";
 import type { StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
-import { ago, countProducts, days, newWorld, productDetail } from "./fixtures.ts";
+import { ago, countProducts, days, newWorld, productDetail, publishedArtifact, publishQuestion } from "./fixtures.ts";
 import { SCREENS, thinking } from "./plans.ts";
 
 const DIST = new URL("../../dist/", import.meta.url);
@@ -140,6 +140,15 @@ function ticketCall(method: string, key: string, what: string, b: Body): unknown
   return {};
 }
 
+/** As the engine: a new page and a first publishing are asked about first. */
+function publish(key: string, newPage: boolean): void {
+  const p = world.state.products.find((x) => x.key === key);
+  if (p === undefined || (p.public_url !== null && !newPage)) return;
+  world.state.questions = [...world.state.questions, publishQuestion(p, newPage)];
+  countProducts(world);
+  tell("state");
+}
+
 function answer(method: string, url: URL, b: Body): unknown {
   const [, , , area = "", id = "", what = "", last = ""] = url.pathname.split("/");
   const { state } = world;
@@ -159,6 +168,7 @@ function answer(method: string, url: URL, b: Body): unknown {
       if (what === "start" || what === "stop")
         state.products = state.products.map((p) => (p.key === id ? { ...p, run_state: what === "start" ? "running" : "stopped" } : p));
       if (what === "plans") return { id: 3 };
+      if (what === "publish") publish(id, b.new_page === true);
       return id === "" ? state.products[2] : state.products.find((p) => p.key === id);
     case "plans":
       return planCall(Number(id), what === "screens" ? "" : what, b);
@@ -230,6 +240,7 @@ function test(what: string, b: Body): unknown {
     world.state = { ...world.state, ...b, settings: { ...world.state.settings, ...(b.settings as Body | undefined) } };
     tell("state");
   }
+  if (what === "artifact") publishedArtifact(world, String(b.key));
   if (what === "ticket") change(String(b.key), b.part as Partial<Ticket>);
   return what === "seen" ? seen : {};
 }

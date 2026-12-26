@@ -1,4 +1,5 @@
 //! The loop. Every phase stands alone: one that fails is recorded and the others still run.
+use crate::publish::{Place, Publisher};
 use crate::steps::held;
 use crate::{Engine, locked};
 use anyhow::Result;
@@ -52,12 +53,13 @@ impl Engine {
             b.hourly = Some(Instant::now());
             self.phase("sign-in", self.look_at_sign_in()).await;
             self.phase("cleaning", self.clean()).await;
+            self.phase("folders", self.catch_up_folders()).await;
             let e = self.clone();
             tokio::spawn(async move { e.phase("backup", e.keep_backups()).await });
         }
     }
 
-    async fn phase(&self, name: &str, work: impl Future<Output = Result<()>>) {
+    pub(crate) async fn phase(&self, name: &str, work: impl Future<Output = Result<()>>) {
         let key = format!("phase-{name}");
         let r = match work.await {
             Ok(()) => self.store.solved(&key).await,
@@ -270,7 +272,17 @@ impl Engine {
         if option < 0 || option as usize >= q.ask.options.len() {
             return store::refuse("bad_option", "That is not one of the answers.");
         }
-        self.store.mark_answered(q.id, option, actor).await?;
+        // Read and take the place first: a yes must not be used up and then not done.
+        let publish = match q.product_id {
+            Some(id) if publishes(q.kind, option) => Some(self.store.product_by_id(id).await?),
+            _ => None,
+        };
+        let place = match &publish {
+            Some(p) => place_for(&self.publisher, q.kind, option, &p.name)?,
+            None => None,
+        };
+        // Someone may have looked while the place was taken, so they are told to look again.
+        self.store.mark_answered(q.id, option, actor).await.inspect_err(|_| self.tell("state", q.product_id, None))?;
         match (q.kind, q.ticket_id, option) {
             (QuestionKind::Choice, Some(t), n) if q.ask.drops == Some(n as usize) => self.store.set_status(t, Status::Done, Some(Resolution::Dropped), actor).await?,
             (QuestionKind::Choice, Some(t), _) => self.store.resume(t, 0, false).await?,
@@ -294,12 +306,13 @@ impl Engine {
                 s.use_reserve_until = q.default_at;
                 self.store.save_settings(&s).await?;
             }
-            (QuestionKind::Publish, _, 0) => {
-                if let Some(p) = q.product_id {
-                    self.start_publishing(&self.store.product_by_id(p).await?);
+            (QuestionKind::Publish | QuestionKind::PublishNew, _, 0) => {
+                if let (Some(place), Some(p)) = (place, publish) {
+                    let p = if q.kind == QuestionKind::PublishNew { crate::artifact::without_old_page(&p) } else { p };
+                    self.publish_in(place, &p);
                 }
             }
-            (QuestionKind::Usage | QuestionKind::Publish | QuestionKind::Choice | QuestionKind::Stuck | QuestionKind::Dependency, _, _) => {}
+            (QuestionKind::Usage | QuestionKind::Publish | QuestionKind::PublishNew | QuestionKind::Choice | QuestionKind::Stuck | QuestionKind::Dependency, _, _) => {}
         }
         self.tell("state", q.product_id, q.ticket_id);
         self.tell("tickets", q.product_id, q.ticket_id);
@@ -379,6 +392,48 @@ impl Engine {
     }
 }
 
+/// Whether this answer is a yes to publishing.
+fn publishes(kind: QuestionKind, option: i32) -> bool {
+    matches!(kind, QuestionKind::Publish | QuestionKind::PublishNew) && option == 0
+}
+
+/// The place for what this answer publishes, if it publishes. Refused while something else is
+/// being published, so that the question stays open.
+fn place_for<'a>(publisher: &'a Publisher, kind: QuestionKind, option: i32, product: &str) -> Result<Option<Place<'a>>> {
+    if !publishes(kind, option) {
+        return Ok(None);
+    }
+    match publisher.take(product) {
+        Some(place) => Ok(Some(place)),
+        None => store::refuse("busy", "Something is being published now. Answer again when that is finished."),
+    }
+}
+
 fn choice(label: &str, effect: &str) -> Choice {
     Choice { label: label.into(), effect: effect.into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_yes_to_publishing_is_refused_while_something_is_published() {
+        use QuestionKind::{Choice, Dependency, Publish, PublishNew, Stuck, Usage};
+        let free = Publisher::default();
+        for kind in [Publish, PublishNew] {
+            assert!(matches!(place_for(&free, kind, 0, "Tips"), Ok(Some(_))), "{kind:?}");
+        }
+        let busy = Publisher::default();
+        let _held = busy.take("Bakery");
+        for kind in [Publish, PublishNew] {
+            let why = place_for(&busy, kind, 0, "Tips").err().and_then(|e| e.downcast::<store::Refused>().ok()).unwrap();
+            assert_eq!((why.code, why.message.as_str()), ("busy", "Something is being published now. Answer again when that is finished."));
+            assert!(matches!(place_for(&busy, kind, 1, "Tips"), Ok(None)), "Not now, {kind:?}");
+        }
+        for kind in [Choice, Dependency, Stuck, Usage] {
+            assert!(matches!(place_for(&busy, kind, 0, "Tips"), Ok(None)), "{kind:?}");
+        }
+        assert_eq!(busy.now().unwrap().product, "Bakery");
+    }
 }

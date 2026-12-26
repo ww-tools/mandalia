@@ -300,6 +300,24 @@ const all = {
     await settled(await add("After mine"));
     sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git show main:mine.txt`);
   },
+  async "a change made by hand while a ticket finishes is kept beside it"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    const r = `docker exec ${name}-engine git -C /data/repos/${p.slug}.git`;
+    await until("a clean folder", async () => sh(`${g} status --porcelain`) === "" && sh(`${g} rev-parse HEAD`) === sh(`${r} rev-parse main`));
+    sh(`docker exec ${name}-engine sh -c "echo later > /products/${p.slug}/later.txt"`);
+    const first = await add("Beside an unsaved change");
+    await settled(first);
+    sh(`${g} add -A`);
+    sh(`${g} commit -qm later`);
+    const second = await add("After the saved change");
+    await settled(second);
+    const wanted = ["later.txt", `src/words/${first}.ts`, `src/words/${second}.ts`];
+    for (const [where, git, at] of [["main", r, "main"], ["the folder", g, "HEAD"]]) {
+      const files = sh(`${git} ls-tree -r --name-only ${at}`).split("\n");
+      same(wanted.filter((f) => !files.includes(f)), [], `missing in ${where}`);
+    }
+  },
   async "a break made by hand is repaired once, and no ticket is blamed for it"() {
     const p = await ready();
     const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
@@ -348,6 +366,92 @@ const all = {
     const key = (await post("/tickets", { product: p.key, title: "More", body: "Plain", status: "todo", priority: "highest" })).key;
     await settled(key);
     await until("the change to be published by itself", async () => (await get("/state")).publishing?.state === "done");
+  },
+  async "an artifact is published only after a yes, and updated at the same address"() {
+    const p = await product("ARTIFACT for a tip calculator");
+    await until("a finished artifact", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
+    await post(`/products/${p.key}/publish`);
+    const s = await get("/state");
+    const q = s.questions.find((q) => q.kind === "publish");
+    same(q.ask.text, "Put Test product in your Claude account?", "the question");
+    same(s.publishing, null, "nothing happens before the yes");
+    await post(`/questions/${q.id}/answer`, { option: 0 });
+    const address = "https://claude.ai/code/artifact/11111111-2222-3333-4444-555555555555";
+    const done = async () => {
+      const now = (await get("/state")).publishing;
+      if (now?.state === "failed") throw new Error(now.message);
+      return now?.state === "done" && now;
+    };
+    same((await until("it to be published", done)).message, address, "address");
+    await call("DELETE", "/publishing");
+    await post(`/products/${p.key}/publish`);
+    same((await until("it to be updated", done)).message, address, "the same address");
+  },
+  async "an artifact whose page was deleted gets a new one after a yes"() {
+    const p = await product("ARTIFACT for a unit converter");
+    await until("a finished artifact", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
+    const ended = async (state) => (await get("/state")).publishing?.state === state && (await get("/state")).publishing;
+    const stored = async () => (await get(`/products/${p.key}`)).product.public_url;
+    const asked = async (kind) => (await get("/state")).questions.find((q) => q.kind === kind && q.product_id === p.id);
+    await post(`/products/${p.key}/publish`);
+    await post(`/questions/${(await asked("publish")).id}/answer`, { option: 0 });
+    await until("it to be published", () => ended("done"));
+    const old = await stored();
+    await call("DELETE", "/publishing");
+    // The stand-in takes this name to mean that the page was deleted.
+    await call("PATCH", `/products/${p.key}`, { name: "GONE converter" });
+    await post(`/products/${p.key}/publish`);
+    await until("it to be refused", () => ended("failed"));
+    const q = await asked("publish_new");
+    same(q.ask.text, "The page of GONE converter in Claude can no longer be updated. Publish it as a new page?", "the question");
+    same(await stored(), old, "the old address stays until the new page is there");
+    await call("DELETE", "/publishing");
+    await post(`/questions/${q.id}/answer`, { option: 0 });
+    const done = await until("the new page", () => ended("done"));
+    same(done.message, "https://claude.ai/code/artifact/66666666-7777-8888-9999-000000000000", "a new address");
+    same(await stored(), done.message, "stored");
+  },
+  async "a yes to publishing is not lost while something else is published"() {
+    const made = async (wish) => {
+      const p = await product(wish);
+      await until(`a finished ${wish}`, async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
+      return p;
+    };
+    const site = await made("WEBSITE for a florist");
+    const page = await made("ARTIFACT for a packing list");
+    const asked = async (p) => (await get("/state")).questions.find((q) => q.kind === "publish" && q.product_id === p.id);
+    const yes = async (p) => post(`/questions/${(await asked(p)).id}/answer`, { option: 0 });
+    const ended = async () => (await get("/state")).publishing?.state === "done" && (await get("/state")).publishing;
+    // Keeps the website at its sign-in, whether or not an earlier scenario signed in.
+    const pub = (c) => sh(`docker run --rm --user 0 --label mandalia.name=${name} -v ${name}-publisher:/pub mandalia/step sh -c "${c}"`);
+    const held = async (begin, look) => {
+      sh(`docker volume create --label mandalia.name=${name} ${name}-publisher`);
+      pub("touch /pub/hold; rm -f /pub/signed-in");
+      try {
+        await begin();
+        const before = await until("the sign-in", async () => (await get("/state")).publishing?.state === "sign_in" && (await get("/state")).publishing);
+        await look();
+        same((await get("/state")).publishing, before, "what is shown about the website");
+      } finally {
+        pub("rm -f /pub/hold");
+      }
+      await until("the website to be published", ended);
+    };
+    await post(`/products/${site.key}/publish`);
+    await post(`/products/${page.key}/publish`);
+    await held(
+      () => yes(site),
+      async () => {
+        same((await yes(page).catch((e) => e)).code, "busy", "a yes during another publishing");
+        if (!(await asked(page))) throw new Error("the question is gone");
+      },
+    );
+    await yes(page);
+    await until("the artifact to be published", ended);
+    await held(
+      () => post(`/products/${site.key}/publish`),
+      async () => same((await post(`/products/${page.key}/publish`).catch((e) => e)).code, "busy", "Publish it again"),
+    );
   },
   async "a backup can be restored"() {
     const { file } = await post("/backup");

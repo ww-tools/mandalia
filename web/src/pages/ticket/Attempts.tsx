@@ -13,6 +13,12 @@ function took(a: Attempt): string {
   return a.finished_at === null ? "" : duration(new Date(a.finished_at).getTime() - new Date(a.started_at).getTime());
 }
 
+/** A review that ran out of time found nothing, so it must not read as if the work was wrong. */
+function ended(a: Attempt): string | null {
+  if (a.outcome === null || a.outcome === "ok") return null;
+  return a.kind === "review" && a.fingerprint?.startsWith("time:") ? "It ran out of time." : OUTCOME[a.outcome];
+}
+
 function Step({ attempt: a }: { attempt: Attempt }) {
   const [log, setLog] = useState<string | null>(null);
   const show = async (): Promise<void> => setLog(log === null ? await attempt(text(`/attempts/${a.id}/log`)) : null);
@@ -22,7 +28,7 @@ function Step({ attempt: a }: { attempt: Attempt }) {
         {a.state === "running" ? STEP[a.kind] : STEP_DONE[a.kind]}
         {a.model !== null && ` with ${MODEL[a.model]}`}, {a.state === "running" ? <RunningFor since={a.started_at} /> : took(a)}
       </p>
-      {a.outcome !== null && a.outcome !== "ok" && <p className="small stuck">{OUTCOME[a.outcome]}</p>}
+      {ended(a) !== null && <p className="small stuck">{ended(a)}</p>}
       {a.detail !== null && a.outcome !== "ok" && <p className="small soft">{a.detail}</p>}
       {a.findings !== null && a.findings.length > 0 && (
         <ul className="small findings">

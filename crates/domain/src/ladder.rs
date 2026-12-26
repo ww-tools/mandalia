@@ -31,6 +31,22 @@ pub const MAINS_FAULT: Outcome = Outcome::Stopped;
 /// The label of a ticket that repairs the product itself.
 pub const REPAIRS_MAIN: &str = "repairs-main";
 
+/// Reviews after one build that may run out of time without it counting.
+const LATE_REVIEWS: usize = 2;
+
+/// Whether this failure was running out of time, going by its fingerprint.
+pub fn ran_out_of_time(fingerprint: Option<&str>) -> bool {
+    fingerprint.is_some_and(|f| f.starts_with("time:"))
+}
+
+/// How a review that ran out of time ends. Nobody found anything, so it is read over again, until
+/// that has happened so often since the last build that it has to count, or nothing would end.
+pub fn late_review(past: &[Past]) -> Outcome {
+    let late = past.iter().rev().take_while(|p| !(p.kind == StepKind::Build && p.outcome == Outcome::Ok)).filter(|p| p.kind == StepKind::Review && ran_out_of_time(p.fingerprint.as_deref())).count();
+    // `next` passes over a stopped attempt, so the same work is reviewed again.
+    if late < LATE_REVIEWS { Outcome::Stopped } else { Outcome::Work }
+}
+
 pub const RUNGS: usize = 6;
 /// Where a troubleshooter looks at it. What it rewrites starts one rung higher.
 pub const DIAGNOSE: usize = 3;
@@ -155,6 +171,54 @@ mod tests {
         past.extend(vec![p(StepKind::Check, MAINS_FAULT, ""); 9]);
         assert_eq!(rung(&past), 0);
         assert_eq!(next(&past, 0), Next::Check);
+    }
+
+    /// A review of `past` that runs out of time, recorded the way the engine records it.
+    fn run_out(past: &mut Vec<Past>) -> Outcome {
+        let outcome = late_review(past);
+        past.push(p(StepKind::Review, outcome, &fingerprint("time", "It took longer than 20 minutes.")));
+        outcome
+    }
+
+    fn built_and_checked() -> [Past; 2] {
+        [p(StepKind::Build, Outcome::Ok, ""), p(StepKind::Check, Outcome::Ok, "")]
+    }
+
+    #[test]
+    fn a_review_that_runs_out_of_time_is_done_again() {
+        let mut past = built_and_checked().to_vec();
+        for _ in 0..2 {
+            run_out(&mut past);
+            assert_eq!(next(&past, 0), Next::Review);
+            assert_eq!(rung(&past), 0);
+        }
+    }
+
+    #[test]
+    fn reviews_that_always_run_out_of_time_come_to_an_end() {
+        let mut past = built_and_checked().to_vec();
+        assert_eq!([run_out(&mut past), run_out(&mut past)], [Outcome::Stopped; 2]);
+        // Other trouble in between does not start the count afresh.
+        past.push(p(StepKind::Review, Outcome::Environment, ""));
+        assert_eq!(run_out(&mut past), Outcome::Work);
+        assert_eq!(rung(&past), 1);
+        assert!(matches!(next(&past, 0), Next::Build { .. }));
+        past.extend(built_and_checked());
+        assert_eq!(run_out(&mut past), Outcome::Stopped);
+
+        let (mut past, mut start) = (vec![], 0);
+        for _ in 0..60 {
+            match next(&past, start) {
+                Next::GiveUp => return,
+                Next::Build { .. } => past.push(p(StepKind::Build, Outcome::Ok, "")),
+                Next::Check => past.push(p(StepKind::Check, Outcome::Ok, "")),
+                Next::Review => _ = run_out(&mut past),
+                // The most hopeful thing a troubleshooter can do: rewrite, which clears the history.
+                Next::Diagnose => (past, start) = (vec![], DIAGNOSE + 1),
+                Next::Merge | Next::Release | Next::Finished => panic!("no review passed"),
+            }
+        }
+        panic!("goes round for ever");
     }
 
     #[test]

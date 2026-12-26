@@ -414,6 +414,39 @@ export function productDetail(world: World, key: string): ProductDetail | null {
   };
 }
 
+/** Makes a product one that is published as a page in Claude. */
+export function publishedArtifact(world: World, key: string): void {
+  const public_url = "https://claude.ai/code/artifact/11111111-2222-3333-4444-555555555555";
+  world.state.products = world.state.products.map((p) => (p.key === key ? { ...p, kind: "artifact", public_url } : p));
+}
+
+export function publishQuestion(p: ProductCard, newPage: boolean): Question {
+  return {
+    id: 900 + p.id,
+    product_id: p.id,
+    ticket_id: null,
+    kind: newPage ? "publish_new" : "publish",
+    ask: {
+      text: newPage ? `Publish ${p.name} as a new page?` : `Put ${p.name} on the public internet?`,
+      options: [
+        {
+          label: newPage ? "Publish a new page" : "Publish it",
+          effect: "It gets a new address, and links to the old one do not lead to it. Only you can open it until you share it in Claude.",
+        },
+        { label: "Not now", effect: "Nothing changes." },
+      ],
+      recommended: 0,
+    },
+    why: newPage ? "The old page stays in Claude, and mandalia no longer updates it." : "",
+    default_at: null,
+    answer: null,
+    created_at: ago(0),
+    product_name: p.name,
+    ticket_key: null,
+    ticket_title: null,
+  };
+}
+
 export function newWorld(): World {
   const tickets = [...PDF.map((t) => ticket(1, "PDF", t)), ...BOOK.map((t) => ticket(2, "BOOK", t))];
   const milestone = (id: number, name: string, from: number, to: number): MilestoneRow => ({

@@ -1,11 +1,13 @@
-//! Putting a finished website where others can see it, through Cloudflare's own program and sign-in.
-//! The first time always asks. mandalia never opens the folder where the sign-in is kept.
+//! Putting a finished product where it can be seen: a website through Cloudflare's own program and
+//! sign-in, an artifact through Claude Code (see `artifact.rs`). The first time always asks. mandalia
+//! never opens a folder where a sign-in is kept.
+use crate::artifact::new_page_question;
 use crate::run::{Out, tail};
 use crate::{Engine, git, locked};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Utc};
 use domain::results::{Ask, Choice};
-use domain::{Outcome, PlanState, ProductKind};
+use domain::{Outcome, PlanState, ProductKind, QuestionKind};
 use serde::Serialize;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -34,57 +36,99 @@ impl Publisher {
     pub fn now(&self) -> Option<Publishing> {
         locked(&self.0).clone()
     }
-    fn goes_on(&self) -> bool {
-        self.now().is_some_and(|p| matches!(p.state, "preparing" | "sign_in" | "publishing"))
-    }
     pub fn dismiss(&self) {
-        if !self.goes_on() {
-            *locked(&self.0) = None;
+        let mut shown = locked(&self.0);
+        if !shown.as_ref().is_some_and(Publishing::goes_on) {
+            *shown = None;
+        }
+    }
+    /// Takes the one place for publishing `product`, which then shows as being prepared. None
+    /// when something else has it, and what is shown about that stays as it is.
+    pub(crate) fn take(&self, product: &str) -> Option<Place<'_>> {
+        let mut shown = locked(&self.0);
+        if shown.as_ref().is_some_and(Publishing::goes_on) {
+            return None;
+        }
+        let preparing = Publishing { product: product.to_owned(), state: "preparing", since: Utc::now(), link: None, code: None, message: None };
+        Some(Place { publisher: self, before: Some(shown.replace(preparing)) })
+    }
+}
+
+impl Publishing {
+    fn goes_on(&self) -> bool {
+        matches!(self.state, "preparing" | "sign_in" | "publishing")
+    }
+}
+
+/// The place for one publishing. Dropped before the publishing began, it is given back and the
+/// line on screen is as before.
+pub(crate) struct Place<'a> {
+    publisher: &'a Publisher,
+    before: Option<Option<Publishing>>,
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        if let Some(before) = self.before.take() {
+            *locked(&self.publisher.0) = before;
         }
     }
 }
 
 impl Engine {
     /// The person pressed Publish. Nothing leaves the computer before they say yes to the question.
-    pub async fn publish(self: &Arc<Self>, p: &Product) -> Result<()> {
+    /// With `new_page`, they asked for an artifact to get a new page, which is also asked about.
+    pub async fn publish(self: &Arc<Self>, p: &Product, new_page: bool) -> Result<()> {
         if p.kind == ProductKind::App {
             return store::refuse("not_public", "This product runs on your own computer only. Ask for a website version to publish it.");
         }
-        if p.kind == ProductKind::Artifact {
-            return store::refuse("not_yet", "mandalia cannot publish Claude artifacts yet. The finished page is in the product's folder.");
+        if new_page && (p.kind != ProductKind::Artifact || p.public_url.is_none()) {
+            return store::refuse("no_page", "Only a product that is published as a page in Claude can be published as a new page.");
         }
         if p.released_commit.is_none() {
             return store::refuse("not_built", "There is nothing to publish yet. The first version is still being built.");
         }
-        if p.public_url.is_some() {
-            self.start_publishing(p);
-            return Ok(());
+        if p.kind == ProductKind::Artifact {
+            if !self.sign_in.status().checked {
+                self.look_at_sign_in().await?;
+            }
+            if !self.sign_in.status().signed_in {
+                return store::refuse("signed_out", "Claude is not signed in. Sign in under Settings, Claude, then press Publish again.");
+            }
         }
-        let ask = Ask {
-            text: format!("Put {} on the public internet?", p.name),
-            options: vec![
-                Choice { label: "Publish it".into(), effect: "Anyone with its address can open it. It goes to Cloudflare, which is free. The first time, you sign in there.".into() },
-                Choice { label: "Not now".into(), effect: "It stays on this computer only.".into() },
-            ],
-            recommended: 0,
-            drops: None,
-        };
-        self.store.publish_question(p.id, &ask, "").await?;
+        if new_page {
+            let why = "The old page stays in Claude, and mandalia no longer updates it.";
+            self.store.publish_question(p.id, QuestionKind::PublishNew, &new_page_question(&p.name, false), why).await?;
+        } else if p.public_url.is_some() {
+            let Some(place) = self.publisher.take(&p.name) else {
+                return store::refuse("busy", "Something is being published now. Press Publish it again when that is finished.");
+            };
+            self.publish_in(place, p);
+            return Ok(());
+        } else {
+            self.store.publish_question(p.id, QuestionKind::Publish, &question(p), "").await?;
+        }
         self.tell("state", Some(p.id), None);
         Ok(())
     }
 
-    fn say(&self, p: &Product, state: &'static str, sign_in: Option<(String, String)>, message: Option<String>) {
+    pub(crate) fn say(&self, p: &Product, state: &'static str, sign_in: Option<(String, String)>, message: Option<String>) {
         let (link, code) = sign_in.unzip();
         *locked(&self.publisher.0) = Some(Publishing { product: p.name.clone(), state, since: Utc::now(), link, code, message });
         self.tell("state", Some(p.id), None);
     }
 
+    /// Publishes if nothing else is being published, and does nothing otherwise.
     pub(crate) fn start_publishing(self: &Arc<Self>, p: &Product) {
-        if self.publisher.goes_on() {
-            return;
+        if let Some(place) = self.publisher.take(&p.name) {
+            self.publish_in(place, p);
         }
-        self.say(p, "preparing", None, None);
+    }
+
+    /// Publishes in the place that was taken for it.
+    pub(crate) fn publish_in(self: &Arc<Self>, mut place: Place<'_>, p: &Product) {
+        place.before = None;
+        self.tell("state", Some(p.id), None);
         let (e, p) = (self.clone(), p.clone());
         tokio::spawn(async move {
             match e.put_online(&p).await {
@@ -95,6 +139,9 @@ impl Engine {
     }
 
     async fn put_online(&self, p: &Product) -> Result<String> {
+        if p.kind == ProductKind::Artifact {
+            return self.put_artifact(p).await;
+        }
         self.fetch_wrangler().await?;
         if !self.wrangler(None, &["whoami", "--json"], Duration::from_secs(60)).await?.ok {
             self.cloudflare_sign_in(p).await?;
@@ -204,6 +251,24 @@ impl Engine {
     }
 }
 
+/// What is asked before the first publishing.
+fn question(p: &Product) -> Ask {
+    let (text, yes) = match p.kind {
+        ProductKind::Artifact => {
+            (format!("Put {} in your Claude account?", p.name), "It becomes a page in your Claude account, which only you can open until you share it there. It uses a little of your Claude plan.")
+        }
+        ProductKind::App | ProductKind::Website => {
+            (format!("Put {} on the public internet?", p.name), "Anyone with its address can open it. It goes to Cloudflare, which is free. The first time, you sign in there.")
+        }
+    };
+    Ask {
+        text,
+        options: vec![Choice { label: "Publish it".into(), effect: yes.into() }, Choice { label: "Not now".into(), effect: "It stays on this computer only.".into() }],
+        recommended: 0,
+        drops: None,
+    }
+}
+
 /// Cloudflare's page and the code to type there. Only Cloudflare's own address is ever shown.
 fn sign_in(text: &str) -> Option<(String, String)> {
     let at = text.find("https://dash.cloudflare.com/")?;
@@ -231,6 +296,30 @@ fn plain(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_publishing_can_begin_at_a_time() {
+        let publisher = Publisher::default();
+        let shown = || publisher.now().map(|p| (p.product, p.state));
+        let mut first = publisher.take("Bakery").unwrap();
+        first.before = None; // It began.
+        for state in ["preparing", "sign_in", "publishing"] {
+            locked(&publisher.0).as_mut().unwrap().state = state;
+            assert!(publisher.take("Tips").is_none(), "{state}");
+            publisher.dismiss();
+            assert_eq!(shown(), Some(("Bakery".into(), state)));
+        }
+        for state in ["done", "failed"] {
+            locked(&publisher.0).as_mut().unwrap().state = state;
+            // Given back before it began: the line about the last one is there again.
+            drop(publisher.take("Tips").unwrap());
+            assert_eq!(shown(), Some(("Bakery".into(), state)));
+            assert!(publisher.take("Tips").is_some(), "{state}");
+        }
+        publisher.dismiss();
+        drop(publisher.take("Tips").unwrap());
+        assert_eq!(shown(), None);
+    }
 
     #[test]
     fn the_code_is_shown_only_when_whole_and_only_for_cloudflare() {

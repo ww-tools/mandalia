@@ -134,3 +134,17 @@ test("setup goes from terms to sign-in to the first idea", async ({ page, reques
   await page.getByRole("button", { name: "Start using mandalia" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/What do you want to make/);
 });
+
+test("a published artifact can be published as a new page", async ({ page, request }) => {
+  await request.post("/test/artifact", { data: { key: "PDF" } });
+  await page.goto("/settings/products?product=BOOK");
+  await expect(page.getByRole("button", { name: "Publish it", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Publish as a new page" })).toHaveCount(0);
+
+  await page.goto("/settings/products?product=PDF");
+  await expect(page.getByRole("button", { name: "Publish it again" })).toBeVisible();
+  await page.getByRole("button", { name: "Publish as a new page" }).click();
+  await expect(page.getByRole("heading", { name: "Publish PDF Binder as a new page?" })).toBeVisible();
+  expect(await seen(request)).toContainEqual({ method: "POST", path: "/products/PDF/publish", body: { new_page: true } });
+  expect((await seen(request)).filter((s) => s.path.startsWith("/questions/"))).toEqual([]);
+});
