@@ -20,7 +20,8 @@ impl Store {
               (select count(*) from tickets t where t.product_id = p.id and t.status <> 'done' and t.type <> 'epic') as open,
               (select count(*) from tickets t where t.product_id = p.id and t.status = 'done' and t.resolution = 'done' and t.type <> 'epic') as done,
               (select count(*) from questions q where q.product_id = p.id and q.answered_at is null) as needs_you,
-              l.id as plan_id, l.state as plan_state
+              l.id as plan_id, l.state as plan_state,
+              exists (select 1 from attempts a where a.product_id = p.id and a.kind = 'sort' and a.state = 'running') as sorting
              from products p left join lateral (select id, state from plans where product_id = p.id and state not in ('approved','replaced') order by id desc limit 1) l on true
              where p.removed_at is null order by p.id",
         )

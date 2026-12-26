@@ -49,6 +49,8 @@ pub struct ProductCard {
     #[ts(type = "number | null")]
     pub plan_id: Option<i64>,
     pub plan_state: Option<PlanState>,
+    /// The backlog is being sorted right now.
+    pub sorting: bool,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, TS)]

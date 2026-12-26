@@ -19,6 +19,11 @@ function inColumn(tickets: readonly Ticket[], status: Status): Ticket[] {
   return status === "done" ? own.sort((a, b) => (b.closed_at ?? "").localeCompare(a.closed_at ?? "")) : own;
 }
 
+/** Whether a product that is being sorted has a ticket here that the sorting looks at. */
+function beingSorted(state: State, backlog: readonly Ticket[]): boolean {
+  return state.products.some((p) => p.sorting && backlog.some((t) => t.product_id === p.id && !t.parked && t.assignee === "claude"));
+}
+
 export function BoardPage({ state, address }: { state: State; address: Address }) {
   const loaded = useSteadyQuery<Ticket[]>(ticketsPath(address.query, ["status"]));
   const drag = useDrag();
@@ -41,7 +46,16 @@ export function BoardPage({ state, address }: { state: State; address: Address }
               </nav>
               <div className="board">
                 {keysOf(STATUS).map((s) => (
-                  <Column key={s} status={s} tickets={inColumn(tickets, s)} usual={state.usual} address={address} drag={drag} front={s === narrow} />
+                  <Column
+                    key={s}
+                    status={s}
+                    tickets={inColumn(tickets, s)}
+                    usual={state.usual}
+                    address={address}
+                    drag={drag}
+                    sorting={s === "backlog" && beingSorted(state, inColumn(tickets, s))}
+                    front={s === narrow}
+                  />
                 ))}
               </div>
             </>
