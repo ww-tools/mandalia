@@ -31,8 +31,10 @@ const files = new Set(
 );
 const body = readFileSync(made);
 
-// An artifact does not lie at the root of its site, so neither does the page here.
-const SITE = "http://page.invalid";
+// An artifact does not lie at the root of its site, so neither does the page here. It is on https, as
+// on Claude's site: only there does a browser give a page crypto.randomUUID, crypto.subtle or the
+// clipboard. Every request is answered here, so no certificate is needed.
+const SITE = "https://page.invalid";
 const FOLDER = "/a/";
 const PAGE = `${FOLDER}page.html`;
 const END = Date.now() + 25_000;
@@ -75,8 +77,11 @@ function fileOf(url) {
   return { file: near.map((f) => posix.normalize(f)).find((f) => files.has(f)), name: path.startsWith(FOLDER) ? path.slice(FOLDER.length) : path };
 }
 
-/** What a request means. Gives "page" when it asks for the page itself, the first time. */
+/** What a request means. Gives "page" when it asks for the page itself because it is being opened here,
+ * and "stay" when the page or a new window goes somewhere: that is answered with nothing, so the page
+ * stays as it is and its other buttons can still be pressed. */
 let given = false;
+let opening = false;
 function judge(request, page) {
   const url = new URL(request.url());
   if (!/^https?:$/.test(url.protocol)) return;
@@ -93,17 +98,20 @@ function judge(request, page) {
   const top = moves && (!frame || frame.parentFrame() === null);
 
   if (kind === "eventsource" || kind === "websocket") return note(WHY.talks);
+  if (top && opening && own && url.pathname === PAGE && frame === page.mainFrame()) {
+    opening = false;
+    given = true;
+    return "page";
+  }
+  if (top) {
+    if (own && /\/api(\/|$)/.test(url.pathname)) note(WHY.api);
+    else if (!/^(GET|HEAD)$/.test(request.method())) note(WHY.posts);
+    // Anything else the page goes to is a link, and a link may lead anywhere but to a second page.
+    else if (html && file !== "index.html") note(WHY.another(file));
+    return "stay";
+  }
   if (own && /\/api(\/|$)/.test(url.pathname)) return note(WHY.api);
   if (!/^(GET|HEAD)$/.test(request.method())) return note(moves ? WHY.posts : WHY.server);
-  if (top) {
-    if (own && url.pathname === PAGE && frame === page.mainFrame() && !given) {
-      given = true;
-      return "page";
-    }
-    // Anything else the page goes to is a link, and a link may lead anywhere but to a second page.
-    if (html && file !== "index.html") note(WHY.another(file));
-    return;
-  }
   const asks = kind === "fetch" || kind === "xhr";
   if (asks && !file) return note(WHY.server);
   if (!own) return note(WHY.elsewhere(request.url()));
@@ -114,10 +122,26 @@ function judge(request, page) {
   note(file ? WHY.together : WHY.missing(name));
 }
 
+/** Asks the page something. A page that is just going elsewhere cannot answer: that is no fault, it is
+ * asked again, and `otherwise` stands when it still cannot. */
+async function ask(page, what, otherwise) {
+  for (let i = 0; i < 4 && Date.now() < END; i++) {
+    try {
+      return await page.evaluate(what);
+    } catch (e) {
+      if (!/context was destroyed|navigat|Cannot find context|frame was detached/i.test(String(e))) throw e;
+      await sleep(60);
+    }
+  }
+  return otherwise;
+}
+
 /** Waits until the page has drawn and has asked for nothing for a moment. */
 async function rest(page, quiet) {
   while (!reason && Date.now() < END) {
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0)))));
+    await ask(
+      page,() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0)))),
+    );
     if (Date.now() - last >= quiet) return;
     await sleep(40);
   }
@@ -154,48 +178,75 @@ async function look(browser) {
       last = Date.now();
       try {
         if (/^(data|blob):/.test(route.request().url())) await route.continue();
-        else if (judge(route.request(), page) === "page") await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body });
-        else await route.abort();
+        else {
+          const what = judge(route.request(), page);
+          if (what === "page") await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body });
+          // "No content": the browser stays on the page it has, where stopping would put its error page.
+          else if (what === "stay") await route.fulfill({ status: 204 });
+          else await route.abort();
+        }
       } catch {}
       last = Date.now();
     },
   );
 
   // A page that never finishes loading is still looked at.
-  await page.goto(SITE + PAGE, { waitUntil: "load", timeout: 10_000 }).catch(() => {});
-  if (!given) return;
-  await rest(page, 300);
-  const check = async () => {
-    if (!reason && (await page.evaluate(drawsFromFile))) note(WHY.drawing);
+  const open = async () => {
+    opening = true;
+    await page.goto(SITE + PAGE, { waitUntil: "load", timeout: 10_000 }).catch(() => {});
+    const came = !opening;
+    opening = false;
+    if (came) await rest(page, 300);
+    return came;
   };
-  if (!reason && !(await page.evaluate(shows))) note(WHY.empty);
+  // The page is gone when the browser shows something else in its place (its error page, a blob:).
+  const lost = () => !page.url().startsWith(`${SITE}/`);
+  const check = async () => {
+    if (!reason && !lost() && (await ask(page, drawsFromFile, false))) note(WHY.drawing);
+  };
+  if (!(await open())) return;
+  if (!reason && !(await ask(page, shows, true))) note(WHY.empty);
   await check();
   opened = true;
   if (reason) return;
 
-  // Pictures that load late: down to the end, a screen at a time.
-  await page.evaluate(async () => {
+  // Pictures that load late: down to the end, a screen at a time. At once, also on a page that asks
+  // for smooth scrolling, which would still be on its way when the look moves on.
+  await ask(page, async () => {
     const frame = () => new Promise((r) => requestAnimationFrame(r));
+    const to = (top) => scrollTo({ top, left: 0, behavior: "instant" });
     for (let i = 0; i < 40 && scrollY + innerHeight < document.documentElement.scrollHeight - 1; i++) {
-      scrollBy(0, innerHeight);
+      to(scrollY + innerHeight);
       await frame();
     }
-    scrollTo(0, document.documentElement.scrollHeight);
+    to(document.documentElement.scrollHeight);
     await frame();
   });
   await rest(page, 300);
   await check();
 
-  const buttons = [];
-  for (const b of await page.$$('button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"]')) {
-    if (buttons.length < BUTTONS && (await b.isVisible().catch(() => false)) && (await b.isEnabled().catch(() => false))) buttons.push(b);
-  }
-  for (const b of buttons) {
+  const visible = async () => {
+    const found = [];
+    try {
+      for (const b of await page.$$('button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"]')) {
+        if (found.length < BUTTONS && (await b.isVisible().catch(() => false)) && (await b.isEnabled().catch(() => false))) found.push(b);
+      }
+    } catch {}
+    return found;
+  };
+  let buttons = await visible();
+  for (let i = 0; i < buttons.length; i++) {
     if (reason || Date.now() > END) return;
+    const b = buttons[i];
     // Pressed as a person would. One that is covered or gone is pressed where it is, or not at all.
     await b.click({ timeout: 800 }).catch(() => b.evaluate((e) => e.click()).catch(() => {}));
     await rest(page, 200);
-    await check();
+    if (reason) return;
+    // A button that took the page away: the page is opened again and the buttons after it are pressed there.
+    if (lost()) {
+      if (!(await open())) return;
+      buttons = await visible();
+    } else await check();
   }
 }
 

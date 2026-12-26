@@ -37,6 +37,8 @@ const start = `const root=document.getElementById("root");
 const add=(tag,props={},to=root)=>to.appendChild(Object.assign(document.createElement(tag),props));
 const useMemo=(make)=>make();`;
 const far = "https://example.com/a";
+// The page leaves for one made in the browser, which no answer here can stop.
+const away = 'location.href=URL.createObjectURL(new Blob(["<p>x</p>"],{type:"text/html"}))';
 
 /** Both tools, as mandalia runs them. Gives the reason, or "" when the page fits. */
 async function judged(code: string, more: Record<string, string> = {}): Promise<string> {
@@ -63,6 +65,11 @@ const fits: Record<string, [code: string, more?: Record<string, string>]> = {
   "a link made by a function": [
     `const link=(n)=>"https://example.com/"+n;add("a",{href:link("b"),textContent:"There"});add("button",{textContent:"Go",onclick:()=>{location.href=link("c")}});`,
   ],
+  "an id from crypto.randomUUID() while it draws": ['for(const t of ["Milk"])add("p",{id:crypto.randomUUID(),textContent:t});'],
+  "a form that script does not stop": ['const f=add("form");add("input",{name:"q"},f);add("button",{textContent:"S"},f);'],
+  "buttons that link, reload and leave for a blob:": [
+    `add("button",{textContent:"L",onclick:()=>{location.href="https://example.com/"}});add("button",{textContent:"R",onclick:()=>location.reload()});add("button",{textContent:"B",onclick:()=>{${away}}});add("button",{textContent:"H",onclick:()=>add("p",{textContent:"Hello"})});`,
+  ],
   "a blob: picture": [`add("img",{src:URL.createObjectURL(new Blob([${JSON.stringify(dot)}],{type:"image/svg+xml"}))});`],
 };
 
@@ -87,6 +94,25 @@ const refused: Record<string, [why: string, code: string, more?: Record<string, 
     `from elsewhere (${far}.png)`,
     `add("p",{textContent:"Hello"});add("div",{style:"height:9000px"});add("img",{loading:"lazy",width:50,height:50,src:"${far}.png"});`,
   ],
+  "a late picture below the fold, with smooth scrolling": [
+    `from elsewhere (${far}.png)`,
+    `document.documentElement.style.scrollBehavior="smooth";add("p",{textContent:"Hello"});add("div",{style:"height:9000px"});add("img",{loading:"lazy",width:50,height:50,src:"${far}.png"});`,
+  ],
+  // Each visible button is pressed, also after one that takes the page somewhere.
+  ...Object.fromEntries(
+    Object.entries({
+      "a link in the same window": 'location.href="https://example.com/"',
+      "a reload": "location.reload()",
+      "a form that is sent": 'add("form").submit()',
+      "leaving for a blob:": away,
+    }).map(([first, does]): [string, [string, string]] => [
+      `a picture from elsewhere behind the button after ${first}`,
+      [
+        `from elsewhere (${far}.png)`,
+        `add("button",{textContent:"First",onclick:()=>{${does}}});add("button",{textContent:"Show",onclick:()=>add("img",{src:"${far}.png"})});`,
+      ],
+    ]),
+  ),
   "a name put together": ["puts file names together", 'for(const n of [1])add("img",{src:"/img/"+n+".svg"});', { "img/1.svg": dot }],
   "a worker": ["split into several files", 'add("p",{textContent:"Hello"});new Worker("/assets/work.js");', { "assets/work.js": "postMessage(1)" }],
   "a WebSocket": ["talks to a server", 'add("p",{textContent:"Hello"});new WebSocket("wss://example.com/live");'],
