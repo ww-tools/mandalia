@@ -7,7 +7,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 
 | Call | Body | Returns |
 | --- | --- | --- |
-| `GET /state` | | `State`: `{ version, settings: Settings, products: ProductCard[], questions: Question[], problems: Problem[], usage: Usage[], claude: { signed_in, checked, ends_at }, publishing, paused_until, usual: { plan, build, check, review } }` (`usual` in minutes or null; `publishing` is null or `{ product, state: "preparing" \| "sign_in" \| "publishing" \| "done" \| "failed", since, link, code, message }`, where `message` is the address when done; it covers websites and Claude artifacts, and only a website has a `link` and `code` to sign in with). Each `ProductCard` has `sorting`, true while mandalia sorts that product's backlog |
+| `GET /state` | | `State`: `{ version, settings: Settings, products: ProductCard[], questions: Question[], problems: Problem[], usage: Usage[], claude: { signed_in, checked, ends_at }, publishing, updating, paused_until, usual: { plan, build, check, review } }` (`usual` in minutes or null; `publishing` is null or `{ product, state: "preparing" \| "sign_in" \| "publishing" \| "done" \| "failed", since, link, code, message }`, where `message` is the address when done; it covers websites and Claude artifacts, and only a website has a `link` and `code` to sign in with). `updating` is null or `{ version, state: "downloading" \\| "backing_up" \\| "installing" \\| "done" \\| "failed", since, backup, message }`: mandalia's own update, and how the last one ended until it is put away. Each `ProductCard` has `sorting`, true while mandalia sorts that product's backlog |
 | `GET /stream` | | server-sent events. Every message is `{ "topic": "state" \| "tickets" \| "plan" \| "attempt", "product": number \| null, "id": number \| null }`. Fetch again what it names |
 | `POST /products` | `{ idea }` | `Product` |
 | `POST /products/adopt` | `{ folder, key, name }` | `Product`. Takes in a Git project that lies in the products folder and has a `mandalia.json` |
@@ -54,6 +54,8 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `POST /backup` | | `{ file }` |
 | `GET /backups` | | `{ file, size, at }[]` |
 | `DELETE /publishing` | | `{}`. Puts away the line about a finished or failed publishing |
-| `GET /update` | | `{ current, latest, notes }`, asks the release address only when called |
+| `GET /update` | | `{ current, latest, notes, trouble }`, asks the release address only when called. `latest` is never older than `current`. It is null when updating is off (no address, or no key in the build), and also when looking did not work, which `trouble` then says; neither is an error |
+| `POST /update` | | `{}`. Installs the newest version and goes on by itself; see `updating` in `State`. Refused with `off`, `busy`, `no_release`, `nothing_newer`, `not_installed` or `no_space` |
+| `DELETE /update` | | `{}`. Puts away the line about a finished or failed update |
 
 A running product is at `http://<slug>.localhost:7700` (`address` above).

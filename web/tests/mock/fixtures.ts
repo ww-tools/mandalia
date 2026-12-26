@@ -527,6 +527,7 @@ export function newWorld(): World {
       ],
       claude: { signed_in: true, checked: true, ends_at: new Date(Date.now() + 200 * DAY).toISOString() },
       publishing: null,
+      updating: null,
       paused_until: null,
       usual: { plan: 4, build: 11, check: 2, review: 5 },
     },

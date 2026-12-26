@@ -106,7 +106,7 @@ pub fn routes() -> Router<App> {
         .route("/claude/sign-in/code", post(sign_in_code))
         .route("/backup", post(backup))
         .route("/backups", get(backups))
-        .route("/update", get(update))
+        .route("/update", get(update).post(install_update).delete(dismiss_update))
 }
 
 async fn state(State(a): S) -> Out {
@@ -120,6 +120,7 @@ async fn state(State(a): S) -> Out {
         "usage": s.usage().await?,
         "claude": e.sign_in.status(),
         "publishing": e.publisher.now(),
+        "updating": e.updates.now(),
         "paused_until": e.held_until().await?,
         "usual": {
             "plan": s.usual_minutes(StepKind::Plan).await?,
@@ -609,6 +610,14 @@ async fn backup(State(a): S) -> Out {
 async fn backups(State(a): S) -> Out {
     out(a.engine.backups().await?)
 }
-async fn update() -> Out {
-    out(json!({ "current": env!("CARGO_PKG_VERSION"), "latest": null, "notes": "" }))
+async fn update(State(a): S) -> Out {
+    out(a.engine.look().await)
+}
+async fn install_update(State(a): S) -> Out {
+    a.engine.start_update().await?;
+    nothing()
+}
+async fn dismiss_update(State(a): S) -> Out {
+    a.engine.dismiss_update().await;
+    nothing()
 }

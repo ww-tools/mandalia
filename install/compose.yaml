@@ -20,7 +20,8 @@ services:
     image: ${ENGINE_IMAGE}
     container_name: ${NAME}-engine
     restart: unless-stopped
-    labels: { mandalia.name: "${NAME}" }
+    # The folder of this file is said only by an update that mandalia installs itself.
+    labels: { mandalia.name: "${NAME}", mandalia.folder: "${MANDALIA_FOLDER:-}" }
     depends_on: [db, relay]
     # On this computer only, never on the network.
     ports: ["127.0.0.1:${PORT}:7700"]
@@ -29,6 +30,7 @@ services:
       MANDALIA_NAME: "${NAME}"
       MANDALIA_PORT: "${PORT}"
       MANDALIA_STEP_IMAGE: "${STEP_IMAGE}"
+      MANDALIA_RELEASES: "${RELEASES:-}"
     volumes:
       - "data:/data"
       - type: bind
