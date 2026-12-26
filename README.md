@@ -1,199 +1,66 @@
 # mandalia
 
-Version 0.3.0: the mandalia application's first window, with setup inside it.
-New in 0.3: you choose where the application goes, where new projects go, and
-which folders on this computer already hold projects.
-The mandalia kernel (the factory itself) is not built yet, so this version
-prepares a machine for it and starts nothing. The design it is heading for is
-in the rebuild package, `spec/13-native-app.md`.
+mandalia turns an idea into a working app, on your own computer. You describe what you want in plain words. It asks a few questions, shows you a plan with pictures of the screens, and then has Claude build it. You don't need to know how to program.
 
-## Run it
+**[Download the newest version](https://github.com/ww-tools/mandalia/releases/latest)**
 
-Double-click `dist\mandalia-0.3.0-windows-x86_64.exe`. A window named mandalia
-opens and shows setup.
+![A plan in mandalia, with a list of what the app does on the left and a picture of its first screen on the right](docs/pictures/plan.png)
 
-**Windows may refuse to open the window.** The programs are not signed, and
-with Smart App Control on, Windows decides build by build. On the build
-machine it blocked the last 0.2 window; for 0.3 it allows the window and the
-one file in `dist`, and blocks the command line (`mandalia-cli-…exe`, and so
-the installed `mandalia.exe`). When the window is blocked, a console window
-opens in its place, says so, and runs the same setup in your browser. The lasting fix
-is a code-signing certificate. Do not turn a Windows protection off for this.
+## How it works
 
-Setup does these things, and shows each one before doing it:
+1. **Describe your idea.** One sentence is enough, such as "a page where my book club votes on the next book".
+2. **Answer a few questions.** Each one has answers you can click.
+3. **Approve the plan.** You see what the app will do, what it leaves out, and what each screen looks like. Ask for changes until it's right.
+4. **Watch it get built.** The work is split into tickets on a board. Tickets that don't depend on each other are built at the same time. Each one is tested and reviewed before it becomes part of your app.
+5. **Open your app.** It runs in your browser. Ask for a change whenever you like, and mandalia plans and builds that too.
 
-1. Asks about folders (changes nothing). Each has a suggestion, a field to type
-   in and a Browse button:
-   - **Install mandalia in.** Suggested: `%LOCALAPPDATA%\Programs`. The programs
-     go in a folder named `mandalia` inside the folder you choose. Folders that
-     Windows owns, network folders and folders that already hold something
-     else are refused, with the reason.
-   - **Put new projects in.** Suggested: `mandalia` in your user folder.
-   - **Projects you already have.** Any folders. Setup notes where each one is
-     and gives it a name from the folder's name. It changes nothing inside them.
-2. Checks the computer (changes nothing).
-3. Finds a running container engine, or offers to install Docker Desktop.
-4. Copies the programs to the folder you chose (`mandalia-app.exe` is the
-   window, `mandalia.exe` the command line) and adds that folder to your user
-   PATH. The PATH as it was is saved beside them in `path-before-setup.txt`.
-   Makes the projects folder if it is not there.
-5. Creates the instance in `%LOCALAPPDATA%\mandalia\instances\home\`: `config.toml`
-   (which names the projects folder and your projects) and an owner-only
-   `secrets\` folder.
-6. Tests each credential you enter with its provider and stores it only if the
-   provider accepts it. A credential is optional.
-7. Writes a report and a manifest of everything it changed.
+mandalia fixes failed work by itself. It comes to you only for decisions that are yours, such as how something should behave or whether to put it online.
 
-Once mandalia is installed, the application folder is fixed. To move it,
-uninstall, then run setup again and choose the new folder; your instance and
-its credentials are kept. The projects folder and the list of projects stay
-editable on the Folders page when setup is run again; changing them after an
-install has not been tried yet.
+![The board in mandalia, with tickets in columns from Backlog to Done](docs/pictures/board.png)
 
-Opening the window and closing it without pressing anything changes nothing.
-There is no shortcut yet: after setup, the window is `mandalia-app.exe` in the
-folder you chose (`%LOCALAPPDATA%\Programs\mandalia\` unless you changed it).
+## What you can make
 
-For scripts there is a command line, `dist\mandalia-cli-0.3.0-windows-x86_64.exe`
-(`mandalia` once setup has run):
+- **Apps for yourself**, such as a PDF editor, a tracker or a calculator. They run on your computer and open only there.
+- **Public websites**, published through your own free Cloudflare account.
+- **Claude artifacts**, published as a page in your own Claude account.
 
-| Command | What it does |
-|---|---|
-| `mandalia-cli-…exe setup --defaults --dry-run` | Lists what would change. Changes nothing. |
-| `mandalia-cli-…exe setup --defaults` | Installs with default answers, no questions. |
-| `mandalia-cli-…exe setup --answers FILE` | Installs from an answers file (below). |
-| `mandalia-…exe --root DIR` | Rehearsal: everything is written inside `DIR`, and no dependency is installed. |
-| `mandalia doctor` | Checks an install again. |
-| `mandalia secret list` | Lists stored credentials by name and fingerprint. |
-| `mandalia agents` | Lists the six agent roles and what each may touch. `--brief ROLE` prints one role's brief; `--json` prints the definitions. No role runs until the kernel exists. |
-| `mandalia uninstall` | Removes what setup installed. Keeps the instance. Keeps the projects folder unless it is empty, and never touches a project folder you added. |
-| `mandalia uninstall --delete-data home` | Also deletes the instance and its credentials. |
+Nothing goes online until you say yes. Apps have no user accounts and can't take payments.
 
-Exit codes: 0 done, 1 a check failed, 2 the program could not run, 3 a restart
-is needed (setup continues by itself after you sign in).
+## What you need
 
-### Answers file
+- Windows 11, or Windows 10 version 22H2
+- At least 8 GB of memory and 15 GB of free disk space
+- A paid Claude plan that includes Claude Code. Building uses your plan's allowance, and mandalia keeps 20% of it free for your own chats unless you change that.
+- Docker Desktop and Git. The installer offers to install them if they're missing.
 
-```toml
-[folders]
-install = 'D:\Apps'                    # empty or left out: the suggested folder
-projects = 'D:\Projects'               # empty or left out: the suggested folder
-repositories = ['D:\Sites\My Site']    # projects already on this computer
+Two things haven't been tried yet: the Mac installer, and installing on a computer that doesn't have Docker. If Docker gives you trouble, install [Docker Desktop](https://www.docker.com/products/docker-desktop) yourself first.
 
-[instance]
-name = "home"
-listen = "127.0.0.1:7700"
+## Install it
 
-[dependencies]
-install_missing = true
-accept_terms = true          # you accept Docker's licence; setup never does it for you
+1. Download `mandalia-setup.zip` from the [newest release](https://github.com/ww-tools/mandalia/releases/latest) and unpack it.
+2. Double-click `install.cmd`. It shows what it will do and asks before it changes anything, then downloads about 0.8 GB. Windows may show a warning first, because the installer isn't signed.
+3. Open mandalia from the shortcut on your desktop and sign in to Claude when it asks.
 
-[[runtime_account]]
-id = "main"
-runtime = "claude-code"
-provider = "anthropic-api"
-auth = "api_key"
-api_key = "env:ANTHROPIC_API_KEY"   # a reference: env:NAME, file:PATH or secret:NAME
+To update later, open **Settings**, then **Backups and updates**, and press **Look for a newer version**.
 
-[[forge]]
-id = "gh"
-kind = "github"
-auth = "token"
-token = "env:GH_TOKEN"
-```
-
-A credential value written directly into this file is refused.
-
-## What this version does not do
-
-- **No kernel.** Nothing is started, and the smoke run is reported as "not
-  available", never as passed.
-- **Windows only.** The window program also compiles, lints and passes its
-  tests for Linux, but it has never been run there and has no package.
-  Nothing has been built for macOS: that needs a Mac.
-- **Not the finished application.** No shortcut, no entry among installed
-  programs, no tray icon, no "one instance" rule. Closing the window ends the
-  program once a running step has finished.
-- **Nothing is signed.** See "Run it" for what Windows does about that.
-- **Folders, on Windows:** the Folders page was driven in the real window in a
-  test folder, through to a finished install in the chosen folder. Not run on
-  Windows, because the 0.3 command line is blocked there: the `[folders]`
-  answers, `doctor` and `uninstall` with chosen folders. The test suite covers
-  them on Linux. Never tried: a second drive, a folder Windows owns outside a
-  test folder, and a cloud-synced folder.
-- **No kernel uses the projects yet.** Setup records the projects folder and
-  your project folders in `config.toml`; nothing reads them until the kernel
-  exists.
-- **Never run for real:** installing Docker Desktop, the administrator prompt,
-  the publisher-signature check on a download, turning on WSL, and continuing
-  after a restart. They could not be exercised on the build machine, which
-  already has Docker Desktop. The plan they follow is unit-tested; the actions
-  are not.
-- **Signing in with a Claude subscription is not finished.** Setup can note the
-  account; the sign-in itself happens in the running application, not here.
-- **A good API key was never tried.** A made-up key is refused by both
-  providers as expected; the accepted path is tested only against a stand-in.
-- Not included: cloud routes (Amazon Bedrock, Google Cloud), a GitHub app, a
-  terminal-prompt wizard, an in-page terminal for vendor sign-in, a proxy or a
-  custom certificate authority, `doctor --fix`.
-
-## Check
-
-`./check` (`.\check.ps1` from PowerShell) is the single definition of green. It
-needs Git and Docker. Both run the same stages, `build/stages.sh`, in the `sh`
-that comes with Git.
-
-| Run | Stages, those on one line beside each other |
-|---|---|
-| `./check --fast` (`-Fast`) | `rust-fetch`, `interface-fetch`<br>`rust` (format, structure, lint, tests), `interface-check` (type check, lint, tests, build) |
-| `./check` | `rust-fetch`, `interface-fetch`, `browser-image`<br>`rust` (with the slow suites, the Windows lint and the advisories), `interface-check`<br>`audit`<br>`end-to-end`<br>`browser` |
-
-The fetch stages need the network, so a fresh clone needs nothing done by hand.
-Each stage's output is printed whole when it ends. After a line with a failure
-nothing more is started, and the last line names the failed stages and those not
-run. Ctrl-C stops what was started.
-
-## Build
-
-Needs Docker only.
+To remove mandalia, run this in PowerShell:
 
 ```powershell
-.\build.ps1
+powershell -ExecutionPolicy Bypass -File "$HOME\.mandalia\uninstall.ps1"
 ```
 
-It lints (`clippy -D warnings`, for Linux and for Windows), runs the tests, and
-cross-compiles the Windows programs. `dist\mandalia-0.3.0-windows-x86_64.exe` is
-one file that carries the window, the command line and `WebView2Loader.dll`
-(Microsoft's, which the window needs beside it); it unpacks them to a new
-temporary folder, starts the window, and removes the folder when the window
-closes.
+This also removes your tickets and whatever you saved inside your apps. The folder with your apps' files stays, and a last backup is put in your Documents folder.
 
-To remove everything the build left in Docker:
+## Where your things are kept
 
-```powershell
-docker image rm mandalia-toolchain
-```
+Your apps run on your computer and are kept there. Their files are in the folder `mandalia` in your user folder, and what you save inside an app is kept by Docker. mandalia has no server of its own. To plan and build, Claude reads your idea and the app's code, so those are sent to Anthropic through your Claude account.
 
-```powershell
-docker volume rm mandalia-build-target mandalia-build-cargo mandalia-advisory-db
-docker volume rm mandalia-web-node-modules mandalia-web-npm-cache
-```
+Claude works in a sealed space on your computer. It can reach the project it's working on, but not the rest of your files.
 
-Builders that ran their tests beside each other may also have left these build caches:
+## Use it from Claude Code
 
-```powershell
-docker volume rm mandalia-build-target-run mandalia-build-target-setup
-```
+If you have Claude Code, the installer adds a mandalia plugin to it. You can then say things like "add a ticket to my PDF editor" in a chat, and mandalia builds it.
 
-## Layout
+## About the code here
 
-| Path | Holds |
-|---|---|
-| `crates/shell` | The window: `mandalia-app`. A native window (the `tao` and `wry` libraries) that shows the setup pages and nothing else. |
-| `crates/onefile` | The one file to double-click. Outside the workspace; built last, from the other programs. |
-| `crates/mandalia` | The command line. |
-| `crates/agents` | The agent roles as data: `roles/` (what each may touch), `briefs/` (what each is told, with a byte budget), `examples/` (one valid result each), and `src` (the result types the kernel will parse, and the checker that refuses a persona, a vendor name, a second writer or a seventh role). The reasons are in the rebuild package, `spec/12-agents.md`. |
-| `crates/setup/src` | Setup: `steps` (the ten steps), `folders` (the folder rules and the folder list), `deps` (dependency plan), `checks` (system check), `probe` (tests a credential), `secrets`, `manifest`, `uninstall`, `wizard` (the local page), `host` and `windows` (everything that touches the machine). |
-| `crates/setup/data` | The dependency table. |
-| `crates/providers` | What each adapter offers to sign in to, one file each in `data/`. Vendor facts live here, not in code. |
-| `crates/setup/tests` | Whole-install tests in a test root. |
+The code in this repository belongs to an earlier version of mandalia. The downloads are the new one, and its code isn't published here yet.
