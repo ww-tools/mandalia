@@ -1,12 +1,12 @@
 //! The only way out for a step: `CONNECT` to an exact name on port 443, and nothing else.
 use anyhow::Result;
+use domain::HOSTS;
 use std::net::IpAddr;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, lookup_host};
 
 pub const PORT: u16 = 3128;
-pub const HOSTS: &[&str] = &["api.anthropic.com", "platform.claude.com", "registry.npmjs.org"];
 
 pub async fn serve() -> Result<()> {
     let l = TcpListener::bind(("0.0.0.0", PORT)).await?;
