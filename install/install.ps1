@@ -157,6 +157,8 @@ if ($again) {
   Say 'Saving a backup first...'
   if (-not (Try-Run { docker exec "$Name-engine" mandalia backup })) { Say '  mandalia is not running, so there is no new backup.' }
   Copy-Item $envFile "$envFile.before" -Force
+  if (Test-Path "$compose.before") { Remove-Item "$compose.before" -Force }
+  if (Test-Path $compose) { Copy-Item $compose "$compose.before" -Force }
 }
 # Where newer versions are looked for. A release that does not say keeps what was there.
 $releases = if ($release.releases) { $release.releases } else { $old['RELEASES'] }
@@ -188,6 +190,7 @@ if (-not (Answers)) {
   if ($again) {
     Say 'The new version did not start, so the one before is put back...'
     Copy-Item "$envFile.before" $envFile -Force
+    if (Test-Path "$compose.before") { Copy-Item "$compose.before" $compose -Force }
     Start-All
     if (Answers) { Stop-Here 'mandalia runs again as it was before. Nothing was lost.' }
   }

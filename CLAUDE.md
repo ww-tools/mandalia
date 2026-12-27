@@ -12,6 +12,8 @@ Outside a ticket: `./check --fast` while working, `./check` before a commit to m
 
     MANDALIA_KEY=/path/to/key.pem node release/auto.mjs
 
+When the installer fails or a product that opened before stays closed, it writes back `.env` and `compose.yaml` of `~/.mandalia` as they were before (copy in `~/.mandalia-release/before/`, owner only, removed when the release ends) and starts them. The new version stays only when the one before does not start, for one after a new step in `crates/store/migrations`; when neither starts, the ticket is filed by a later run. The `mandalia` command, shortcut, plugin and uninstaller stay the new ones. Putting back has not been tried with Docker or on Windows.
+
 - `--dry-run` added says what it would do and why, and changes nothing.
 - After three failed releases in a row it stops. When the cause is gone, start it once with `--again`.
 - Its log (the last 30 runs), record and lock are in `~/.mandalia-release/`; the log is the file `log`.

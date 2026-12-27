@@ -737,10 +737,24 @@ esac"#;
         const read = (f, or) => (fs.existsSync(t + "/" + f) ? fs.readFileSync(t + "/" + f, "utf8") : or);
         const tickets = JSON.parse(read("tickets.json", "[]"));
         const value = (f) => a[a.indexOf(f) + 1];
-        if (a.slice(0, 3).join(" ") !== "exec mandalia-engine mandalia") process.exit(1);
+        const running = () => read("installed", "0.1.0").trim();
+        if (a[0] === "compose") {
+          // Starts what .env says, and prints the password, as Compose can.
+          const env = fs.readFileSync(value("--env-file"), "utf8");
+          fs.writeFileSync(t + "/installed", /ENGINE_IMAGE=.*:(.*)/.exec(env)[1]);
+          const theirs = ["NAME", "PORT", "PRODUCTS", "DB_PASSWORD", "ENGINE_IMAGE", "STEP_IMAGE", "DB_IMAGE", "RELEASES", "MANDALIA_FOLDER"].filter((n) => n in process.env);
+          fs.appendFileSync(process.env.GH_DIR + "/log", "up " + running() + (theirs.length ? " with " + theirs : "") + "\n");
+          console.log(env);
+          console.error(env);
+          process.exit(0);
+        }
+        if (a.slice(0, 3).join(" ") !== "exec mandalia-engine mandalia" || read("dead-" + running()) !== undefined) process.exit(1);
         const [what, verb, key] = a.slice(3);
         if (what === "status") {
-          console.log(JSON.stringify({ version: read("installed", "0.1.0").trim(), products: [{ slug: "pdf", run_state: "running" }, { slug: "old", run_state: "stopped" }] }));
+          // What a test says of the product "pdf" for this version: its state, or "gone".
+          const state = read("state-" + running(), "running");
+          const pdf = state === "gone" ? [] : [{ slug: "pdf", run_state: state }];
+          console.log(JSON.stringify({ version: running(), products: [...pdf, { slug: "old", run_state: "stopped" }] }));
         } else if (verb === "list") {
           console.log(JSON.stringify(tickets.filter((k) => value("--status").split(",").includes(k.status))));
         } else if (verb === "show") {
@@ -775,7 +789,7 @@ const fs = require("fs"), [out, version] = process.argv.slice(1);
 const sum = (f) => require("crypto").createHash("sha256").update(fs.readFileSync(out + "/" + f)).digest("hex");
 fs.writeFileSync(out + "/release.json", JSON.stringify({ version, gigabytes: 1, releases: "https://github.com/ww-tools/mandalia/releases/latest/download/",
   notes: fs.readFileSync("release/notes.txt", "utf8").trim(), key: fs.readFileSync("crates/engine/release-key.pub", "utf8").trim(),
-  engine_sha256: sum("engine.tar.gz"), step_sha256: sum("step.tar.gz"), db_sha256: sum("db.tar.gz"), compose_sha256: sum("compose.yaml") }, null, 2));
+  engine: "mandalia/engine:" + version, engine_sha256: sum("engine.tar.gz"), step_sha256: sum("step.tar.gz"), db_sha256: sum("db.tar.gz"), compose_sha256: sum("compose.yaml") }, null, 2));
 ' "$out" "$v"
 "#;
 
@@ -789,6 +803,16 @@ if [ -e "$T/newer" ]; then
 fi
 [ ! -e "$T/sign-out" ] || { rm "$T/sign-out"; touch "$GH_DIR/signed-out"; }
 [ -e "$T/stays-old" ] || { v=${here##*-}; echo "$v" > "$T/installed"; }
+# As the installers do where mandalia is installed already.
+f="$HOME/.mandalia/.env"
+if [ -f "$f" ] && [ ! -e "$T/stays-old" ]; then
+  cp "$f" "$f.before"
+  sed "s/^ENGINE_IMAGE=.*/ENGINE_IMAGE=mandalia\/engine:$v/" "$f.before" > "$f"
+  echo "start file $v" > "$HOME/.mandalia/compose.yaml"
+fi
+[ ! -e "$T/old-breaks" ] || touch "$T/dead-0.1.0"
+# The computer is switched off before the run can look.
+[ ! -e "$T/die" ] || { rm "$T/die"; kill -9 $PPID; }
 "#;
 
     /// The owner's folder with version 0.1.0 published two days ago, and everything around it.
@@ -805,15 +829,18 @@ fi
         }
     }
 
-    /// Answers as mandalia's door does: the running product's page opens.
-    fn door() -> u16 {
+    /// Answers as mandalia's door does: the running product's page opens, unless a test has closed
+    /// it for the version that runs.
+    fn door(t: PathBuf) -> u16 {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for mut s in l.incoming().map_while(Result::ok) {
                 let mut asked = [0; 2048];
                 let n = std::io::Read::read(&mut s, &mut asked).unwrap_or(0);
-                let found = String::from_utf8_lossy(&asked[..n]).to_lowercase().contains("host: pdf.localhost:");
+                let version = fs::read_to_string(t.join("installed")).unwrap_or_else(|_| "0.1.0".into());
+                let closed = t.join(format!("closed-{}", version.trim())).exists();
+                let found = !closed && String::from_utf8_lossy(&asked[..n]).to_lowercase().contains("host: pdf.localhost:");
                 let status = if found { "200 OK" } else { "503 Service Unavailable" };
                 let _ = s.write_all(format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes());
             }
@@ -848,7 +875,8 @@ fi
             assert!(o.status.success(), "{}", said(&o));
             w.commit("Version 0.1.0", "start.txt", "release\n");
             w.github(&["fetch", "-q", "../work", "+main:main"]);
-            let o = Owner { w, port: door(), key };
+            let port = door(w.t.clone());
+            let o = Owner { w, port, key };
             o.released(48);
             o
         }
@@ -1218,6 +1246,189 @@ fi
         refused(&other.display().to_string(), "does not fit");
         o.commit("No key yet", "crates/engine/release-key.pub", "");
         refused(&o.key.display().to_string(), "is empty");
+    }
+
+    const MADE_UP: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
+    impl Owner {
+        /// mandalia 0.1.0 installed, and new work to release.
+        fn installed(name: &str) -> Owner {
+            let o = Owner::new(name);
+            o.done(1, "roles/a.md", serde_json::json!({}));
+            put(&o.mandalia().join(".env"), &Owner::env("0.1.0"));
+            put(&o.mandalia().join("compose.yaml"), "start file 0.1.0\n");
+            o
+        }
+
+        fn mandalia(&self) -> PathBuf {
+            self.t.join("home/someone/.mandalia")
+        }
+
+        fn env(version: &str) -> String {
+            format!("NAME=mandalia\nDB_PASSWORD={MADE_UP}\nENGINE_IMAGE=mandalia/engine:{version}\n")
+        }
+
+        /// The version whose two files are in place.
+        fn has_files_of(&self, version: &str) {
+            assert_eq!(read(&self.mandalia().join(".env")), Owner::env(version));
+            assert_eq!(read(&self.mandalia().join("compose.yaml")), format!("start file {version}\n"));
+        }
+
+        fn starts(&self) -> Vec<String> {
+            self.log().lines().filter(|l| l.starts_with("up ")).map(String::from).collect()
+        }
+
+        /// What the ticket about the failed release says.
+        fn filed(&self) -> String {
+            let all: Vec<_> = self.tickets().into_iter().filter(|t| t["title"] == "A release could not be made").collect();
+            assert!(all.len() < 2);
+            all.first().map_or_else(String::new, |t| t["body"].as_str().unwrap().to_owned())
+        }
+
+        /// Nothing was published, the copy is gone, and the password was shown nowhere.
+        fn ended_badly(&self, out: &str) {
+            assert_eq!(self.releases().len(), 1, "{out}");
+            assert!(!self.state().join("before").exists(), "{out}");
+            for shown in [out, &self.filed(), &read(&self.state().join("log")), &read(&self.state().join("record.json"))] {
+                assert!(!shown.contains(MADE_UP), "{shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_version_that_leaves_a_product_closed_is_put_back() {
+        let o = Owner::installed("back");
+        put(&o.t.join("closed-0.2.0"), "");
+        // Set in the owner's shell, and not to reach Compose.
+        let theirs = ["DB_PASSWORD", "ENGINE_IMAGE", "STEP_IMAGE", "DB_IMAGE", "RELEASES", "MANDALIA_FOLDER", "PORT"].map(|n| (n, "theirs"));
+        let (code, out) = o.auto_with(&[], &theirs);
+        assert_eq!(code, 1, "{out}");
+        o.has_files_of("0.1.0");
+        assert_eq!(o.starts(), ["up 0.1.0"], "{out}");
+        let words = "The version before, 0.1.0, was put back. All products open again.";
+        assert!(out.contains(words) && o.filed().contains(words), "{out}{}", o.filed());
+        o.ended_badly(&out);
+
+        // Closed with the version before as well.
+        let o = Owner::installed("back-closed");
+        put(&o.t.join("closed-0.2.0"), "");
+        // Closed only once the installer has run.
+        put(&o.work().join("install/install.sh"), &format!("{INSTALL}touch \"$T/closed-0.1.0\"\n"));
+        o.git(&["commit", "-q", "-am", "By hand"]);
+        let (code, out) = o.auto();
+        assert_eq!(code, 1, "{out}");
+        o.has_files_of("0.1.0");
+        assert!(o.filed().contains("was put back. These products stay closed: pdf. So the new version may not be the cause."), "{out}{}", o.filed());
+        o.ended_badly(&out);
+    }
+
+    #[test]
+    fn when_the_version_before_does_not_start_the_new_one_stays() {
+        let o = Owner::installed("forward");
+        put(&o.t.join("closed-0.2.0"), "");
+        put(&o.t.join("old-breaks"), "");
+        let (code, out) = o.auto();
+        assert_eq!(code, 1, "{out}");
+        o.has_files_of("0.2.0");
+        assert_eq!(o.starts(), ["up 0.1.0", "up 0.2.0"], "{out}");
+        let words = "The version before, 0.1.0, did not start, so the new one, 0.2.0, stays. These products are closed: pdf.";
+        assert!(out.contains(words) && o.filed().contains(words), "{out}{}", o.filed());
+        o.ended_badly(&out);
+
+        // Neither starts: the ticket waits until mandalia runs again.
+        let o = Owner::installed("neither");
+        put(&o.t.join("dead-0.2.0"), "");
+        put(&o.t.join("old-breaks"), "");
+        let (code, out) = o.auto();
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains("mandalia is not running. Run the installer of version 0.2.0 again"), "{out}");
+        assert_eq!(o.filed(), "");
+        assert!(o.state().join("copy/dist/mandalia-0.2.0/install.sh").exists());
+        o.has_files_of("0.2.0");
+        o.ended_badly(&out);
+        fs::remove_file(o.t.join("dead-0.2.0")).unwrap();
+        o.auto();
+        assert!(o.filed().contains("mandalia is not running"), "{}", o.filed());
+    }
+
+    #[test]
+    fn a_broken_off_installation_still_puts_the_right_version_back() {
+        let o = Owner::installed("broken-off");
+        put(&o.t.join("closed-0.2.0"), "");
+        put(&o.t.join("die"), "");
+        let (code, out) = o.auto();
+        assert_eq!(code, -1, "{out}");
+        o.has_files_of("0.2.0");
+        let copy = o.state().join("before/.env");
+        assert_eq!(read(&copy), Owner::env("0.1.0"));
+        let mode = |f: &Path| std::os::unix::fs::PermissionsExt::mode(&fs::metadata(f).unwrap().permissions()) & 0o777;
+        assert_eq!([mode(&copy), mode(copy.parent().unwrap())], [0o600, 0o700]);
+
+        let (code, out) = o.auto();
+        assert_eq!(code, 1, "{out}");
+        o.has_files_of("0.1.0");
+        assert!(o.filed().contains("The version before, 0.1.0, was put back."), "{out}{}", o.filed());
+        o.ended_badly(&out);
+    }
+
+    #[test]
+    fn a_product_stopped_by_the_person_does_not_undo_a_version() {
+        for state in ["stopped", "gone"] {
+            let o = Owner::installed(&format!("by-person-{state}"));
+            put(&o.t.join("state-0.2.0"), state);
+            put(&o.t.join("closed-0.2.0"), "");
+            let (code, out) = o.auto();
+            assert_eq!(code, 0, "{state}: {out}");
+            assert_eq!(o.releases().len(), 2, "{state}: {out}");
+            o.has_files_of("0.2.0");
+            assert!(o.starts().is_empty() && !o.state().join("before").exists(), "{out}");
+        }
+        for state in ["broken", "starting"] {
+            let o = Owner::installed(&format!("by-itself-{state}"));
+            put(&o.t.join("state-0.2.0"), state);
+            let (code, out) = o.auto();
+            assert!(code == 1 && out.contains("do not open again: pdf"), "{state}: {out}");
+            o.has_files_of("0.1.0");
+        }
+    }
+
+    #[test]
+    fn the_installer_puts_its_start_file_back_too() {
+        let t = folder("start-file");
+        let here = t.join("download");
+        copy(&repository().join("install"), &here);
+        put(&here.join("plugin/plugin.json"), "{}");
+        for part in ["engine", "step", "db"] {
+            put(&here.join(format!("{part}.tar.gz")), part);
+        }
+        let release = format!(
+            "{{\n  \"version\": \"9.8.7\",\n  \"engine\": \"new\",\n  \"engine_sha256\": \"{}\",\n  \"step_sha256\": \"{}\",\n  \"db_sha256\": \"{}\"\n}}\n",
+            sum("engine"),
+            sum("step"),
+            sum("db")
+        );
+        put(&here.join("release.json"), &release);
+        // mandalia answers only with the settings and the start file it had.
+        let docker = "[ \"$1 $4\" != 'exec status' ] || { grep -q ENGINE_IMAGE=old \"$HOME/.mandalia/.env\" && { [ ! -e \"$HOME/had\" ] || grep -q old \"$HOME/.mandalia/compose.yaml\"; }; }";
+        let path = stand_ins(&t.join("bin"), &[("docker", docker), ("sleep", ":"), ("df", "printf 'Filesystem blocks used available\\ndisk 1 1 100000000\\n'"), ("uname", "echo Linux"), ("git", ":")]);
+        for had in [true, false] {
+            let home = t.join(format!("home-{had}"));
+            let root = home.join(".mandalia");
+            put(&root.join(".env"), "ENGINE_IMAGE=old\n");
+            if had {
+                put(&home.join("had"), "");
+                put(&root.join("compose.yaml"), "old\n");
+            }
+            let mut c = Command::new("sh");
+            c.arg(here.join("install.sh")).env_clear().env("PATH", &path).env("HOME", &home).env("YES", "1").env("NO_OPEN", "1");
+            let o = run(&mut c, "");
+            let out = said(&o);
+            assert!(!o.status.success() && out.contains("mandalia runs again as it was before."), "{had}: {out}");
+            assert_eq!(read(&root.join(".env")), "ENGINE_IMAGE=old\n");
+            if had {
+                assert_eq!(read(&root.join("compose.yaml")), "old\n");
+            }
+        }
     }
 
     #[test]
