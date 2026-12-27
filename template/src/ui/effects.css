@@ -5,14 +5,17 @@
 }
 .roll-place {
   display: inline-grid;
+  position: relative;
   overflow: clip;
   text-align: center;
 }
 .roll-place > * {
   grid-area: 1 / 1;
 }
-/* Only seen while it rolls away. */
+/* Only seen while it rolls away. It takes no room, so that a wide one leaves no gap. */
 .roll-old {
+  position: absolute;
+  justify-self: center;
   visibility: hidden;
   user-select: none;
 }
@@ -54,6 +57,7 @@
   background: var(--tab-hover);
 }
 .card-title {
+  --figures: "Even Serif", var(--serif);
   font-family: var(--serif);
   font-size: 1.0625rem;
   font-weight: 700;

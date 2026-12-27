@@ -255,3 +255,17 @@
     --title: 1.5rem;
   }
 }
+
+/* The font of numbers that change, where the text around them has this font. Its digits have one width. */
+body {
+  --figures: "Even Sans", var(--sans);
+}
+h1,
+h2,
+h3 {
+  --figures: "Even Serif", var(--serif);
+}
+code,
+pre {
+  --figures: var(--mono);
+}
