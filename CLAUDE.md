@@ -38,3 +38,4 @@ No check catches these:
 - A version's files are built before its checks run, so `tree_dir` existing does not mean it passed (`passed_before` does). Main can hold what no check saw: changes from the folder or from GitHub.
 - The copies' sender only asks GitHub when main differs from what was sent, and once after a start. A restored backup looks sent; whatever clears the way for a new question has to make the product due (`github_sent` null, or out of `looked_at`).
 - The copies' sender runs beside the person's clicks: it must not write `github` or `github_allowed` (`store/src/github.rs`, `save_mirror`), or it undoes a switch or an answer.
+- `roles/build.md` and `roles/plan.md` are within a few bytes of the limit in `every_brief_stays_short`: a new line there means shortening others, and some tests look for exact words in them.

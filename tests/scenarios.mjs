@@ -303,6 +303,19 @@ const all = {
     await settled(await add("Goes on without it", "Plain", { product: user.key }), 150);
     same(await uses(), [[library.slug, "gone"]], "once removed");
   },
+  async "a library gets the work noticed for it"() {
+    const library = await product("Parts that are asked for");
+    await settled(await add("Shares parts to ask for", "MAKES-LIBRARY", { product: library.key }), 150);
+    await until("the library to be released", async () => (await get(`/products/${library.key}`)).libraries.shares);
+    const user = await product("Asks for a part");
+    const t = await settled(await add("Takes the parts and asks", "USES-LIBRARY FOR-LIBRARY", { product: user.key }), 150);
+    const noticed = (x) => x.title === "Noticed for the parts";
+    const found = await until("it in the library", async () => (await get(`/tickets?product=${library.key}`)).find(noticed));
+    const said = (await ticket(found.key)).comments.map((c) => c.body).join(" ");
+    if (!said.includes(`while building ${t.ticket.key}`)) throw new Error(said);
+    same((await get(`/tickets?product=${user.key}`)).filter(noticed).length, 0, "not where it was noticed");
+    await settled(found.key, 150);
+  },
   async "a library change reaches the products that use it"() {
     const library = await product("Parts that change");
     await settled(await add("Shares parts that change", "MAKES-LIBRARY", { product: library.key }), 150);
