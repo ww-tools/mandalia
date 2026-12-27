@@ -321,7 +321,7 @@ function build(base, decision) {
     const value = tryGit(['config', name]).stdout.trim();
     if (value) git(['config', name, value], copy);
   }
-  const next = run(process.execPath, [join(copy, 'release', 'version.mjs'), 'next', decision.kind], { cwd: copy });
+  const next = run(process.execPath, [join(copy, 'release', 'version.mjs'), 'next', decision.kind, ask('status').version], { cwd: copy });
   if (!next.ok) throw new Stop(lastLine(next.stderr));
   const version = next.stdout.trim();
   const notes = join(home, 'notes.txt');
@@ -592,8 +592,9 @@ async function main() {
   const decision = decide(base);
   if (decision.wait) return say(`No release: ${decision.wait}`);
   if (dry) {
-    const next = run(process.execPath, [join(root, 'release', 'version.mjs'), 'next', decision.kind]).stdout.trim();
-    return say(`Would release version ${next}, because ${decision.why}\nWhat people would read:\n${decision.notes}`);
+    const next = run(process.execPath, [join(root, 'release', 'version.mjs'), 'next', decision.kind, ask('status').version]);
+    if (!next.ok) throw new Stop(lastLine(next.stderr));
+    return say(`Would release version ${next.stdout.trim()}, because ${decision.why}\nWhat people would read:\n${decision.notes}`);
   }
   say(`Releasing, because ${decision.why}`);
   build(base, decision);
