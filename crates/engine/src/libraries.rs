@@ -56,25 +56,39 @@ async fn shared_at(repo: &Path, commit: &str) -> Option<String> {
     is_folder(&shares).then_some(shares)
 }
 
-/// Every tree that was shared in the versions up to `released`, each from the folder that version
-/// shared, which may since have moved. Unfinished work is not in them: only the line of main
-/// itself is followed.
-async fn released_trees(repo: &Path, released: &str) -> Result<Vec<String>> {
-    // The shared folder can change only where mandalia.json does, so go from one such version to the next.
-    let changes = must(repo, &["log", "--first-parent", "--diff-merges=first-parent", "--format=%H", released, "--", "mandalia.json"]).await?;
-    let (mut trees, mut end) = (Vec::new(), released.to_owned());
-    for since in changes.lines() {
-        if let Some(folder) = shared_at(repo, since).await {
-            trees.extend(folder_in(repo, since, &folder).await?);
-            let range = format!("{since}..{end}");
-            let log = must(repo, &["log", "--first-parent", "--diff-merges=first-parent", "-t", "--raw", "--no-abbrev", "--no-renames", "--format=", &range, "--", &folder]).await?;
-            // ":040000 040000 <old> <new> M\t<path>"
-            let after = log.lines().filter_map(|l| l.split_once('\t')).filter(|(_, path)| *path == folder).filter_map(|(what, _)| what.split(' ').nth(3));
-            trees.extend(after.map(str::to_owned));
-        }
-        end = format!("{since}^");
+/// Where a library's repository keeps each tree it released, by the tree's own id. It is written
+/// down at the release and never worked out from the history: the person's own merges decide how
+/// that looks. It is saved and removed with the repository.
+fn kept_at(tree: &str) -> String {
+    format!("refs/shared/{tree}")
+}
+
+/// Writes down what `commit` shares, if anything, as a released version.
+pub(crate) async fn keep_released(repo: &Path, commit: &str) -> Result<()> {
+    if let Some(folder) = shared_at(repo, commit).await
+        && let Some(tree) = folder_in(repo, commit, &folder).await?
+    {
+        must(repo, &["update-ref", &kept_at(&tree), &tree]).await?;
     }
-    Ok(trees)
+    Ok(())
+}
+
+/// For a project that is taken in with a history: which of its versions were released elsewhere is
+/// not known, so everything it shared up to `commit` counts, on whichever side of a merge.
+pub(crate) async fn keep_history(repo: &Path, commit: &str) -> Result<()> {
+    let log = async |paths: &[&str]| must(repo, &[&["log", "--full-history", "--format=%H", commit, "--"], paths].concat()).await;
+    let mut folders = BTreeSet::new();
+    for c in log(&["mandalia.json"]).await?.lines() {
+        folders.extend(shared_at(repo, c).await);
+    }
+    if folders.is_empty() {
+        return Ok(());
+    }
+    let paths: Vec<&str> = folders.iter().map(String::as_str).chain(["mandalia.json"]).collect();
+    for c in log(&paths).await?.lines() {
+        keep_released(repo, c).await?;
+    }
+    Ok(())
 }
 
 impl Shelf {
@@ -101,7 +115,7 @@ impl Shelf {
             From::Product(p, released, folder) => {
                 if folder_in(&p.repo, released, folder).await?.as_deref() == Some(copy) {
                     CopyState::Newest
-                } else if released_trees(&p.repo, released).await?.iter().any(|t| t == copy) {
+                } else if git::rev(&p.repo, &kept_at(copy)).await?.is_some() {
                     CopyState::Older
                 } else {
                     CopyState::Changed
@@ -262,6 +276,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::products::{TakenIn, bring_in, bring_up_to_date};
 
     /// A folder for one test, with a template that has nothing in it yet.
     async fn shelf(test: &str) -> (PathBuf, Shelf) {
@@ -298,9 +313,17 @@ mod tests {
         must(&repo, &["init", "-q", "-b", "main"]).await.unwrap();
         let manifest = file(more);
         let head = commit(&repo, &[files, &[("mandalia.json", manifest.as_str())]].concat()).await;
+        keep_released(&repo, &head).await.unwrap();
         let key = slug.to_uppercase();
         let name = format!("{}{}", &key[..1], &slug[1..]);
         shelf.products.push(Known { slug: slug.into(), key, name, repo, main: Some(head.clone()), released: Some(head) });
+    }
+
+    /// Releases `commit` of a product, as a release does.
+    async fn release(shelf: &mut Shelf, slug: &str, commit: &str) {
+        let p = shelf.products.iter_mut().find(|p| p.slug == slug).unwrap();
+        keep_released(&p.repo, commit).await.unwrap();
+        (p.released, p.main) = (Some(commit.into()), Some(commit.into()));
     }
 
     /// What the check says about a ticket that leaves `slug` with these files.
@@ -354,8 +377,8 @@ mod tests {
         let repo = shelf.product("petal").unwrap().repo.clone();
         let released = commit(&repo, &[("petal/a.ts", "two")]).await;
         let unreleased = commit(&repo, &[("petal/a.ts", "three")]).await;
-        let petal = shelf.products.iter_mut().find(|p| p.slug == "petal").unwrap();
-        (petal.released, petal.main) = (Some(released), Some(unreleased));
+        release(&mut shelf, "petal", &released).await;
+        shelf.products.iter_mut().find(|p| p.slug == "petal").unwrap().main = Some(unreleased);
 
         let copy = |a: &'static str| [("vendor/petal/a.ts", a), ("vendor/petal/deep/b.ts", "b")];
         assert_eq!(said(&shelf, "shop", USES_PETAL, &copy("two")).await, None);
@@ -377,13 +400,13 @@ mod tests {
         // folder held before it was shared is not.
         add(&base, &mut shelf, "kit", r#""shares":"kit","#, &[("kit/k.ts", "first"), ("lib/k.ts", "private")]).await;
         let kit = shelf.product("kit").unwrap().repo.clone();
-        commit(&kit, &[("kit/k.ts", "second")]).await;
+        let second = commit(&kit, &[("kit/k.ts", "second")]).await;
+        release(&mut shelf, "kit", &second).await;
         must(&kit, &["rm", "-r", "-q", "lib"]).await.unwrap();
         must(&kit, &["mv", "kit", "lib"]).await.unwrap();
         commit(&kit, &[("mandalia.json", &file(r#""shares":"lib","#))]).await;
         let moved = commit(&kit, &[("lib/k.ts", "third")]).await;
-        let known = shelf.products.iter_mut().find(|p| p.slug == "kit").unwrap();
-        (known.released, known.main) = (Some(moved.clone()), Some(moved));
+        release(&mut shelf, "kit", &moved).await;
         for text in ["first", "second", "third"] {
             assert_eq!(said(&shelf, "shop", r#""libraries":["kit"],"#, &[("vendor/kit/k.ts", text)]).await, None, "{text}");
         }
@@ -416,6 +439,52 @@ mod tests {
         assert_eq!(fs::read_to_string(came.join("petal/a.ts")).await.unwrap(), "came");
         add(&base.join("again"), &mut shelf, "petal", r#""shares":"petal","#, &[("petal/a.ts", "new")]).await;
         assert!(said(&shelf, "shop", USES_PETAL, &[("vendor/petal/a.ts", "came")]).await.is_some());
+        fs::remove_dir_all(base).await.unwrap();
+    }
+
+    /// The owner works on a branch in the library's folder while tickets are released, joins main
+    /// into it and then it into main: main's first parent is then their commit, not a release.
+    #[tokio::test]
+    async fn released_copies_stay_fine_when_the_owner_merges_a_branch() {
+        let (base, mut shelf) = shelf("merged").await;
+        add(&base, &mut shelf, "petal", r#""shares":"petal","#, &[("petal/a.ts", "one")]).await;
+        add(&base, &mut shelf, "shop", "", &[]).await;
+        let repo = shelf.product("petal").unwrap().repo.clone();
+        let dir = base.join("folder");
+        let (from, to) = (repo.to_str().unwrap(), dir.to_str().unwrap());
+        must(&base, &["clone", "-q", from, to]).await.unwrap();
+        must(&dir, &["checkout", "-q", "-b", "mine"]).await.unwrap();
+        commit(&dir, &[("petal/mine.ts", "half")]).await;
+        for text in ["two", "three"] {
+            let ticket = commit(&repo, &[("petal/a.ts", text)]).await;
+            release(&mut shelf, "petal", &ticket).await;
+        }
+        must(&dir, &["checkout", "-q", "main"]).await.unwrap();
+        assert!(bring_up_to_date(&repo, &dir).await.unwrap());
+        must(&dir, &["checkout", "-q", "mine"]).await.unwrap();
+        must(&dir, &["merge", "-q", "--no-edit", "main"]).await.unwrap();
+        must(&dir, &["checkout", "-q", "main"]).await.unwrap();
+        must(&dir, &["merge", "-q", "mine"]).await.unwrap();
+        let TakenIn::Took(joined) = bring_in(&repo, &dir).await.unwrap() else { panic!("not taken as it is") };
+        release(&mut shelf, "petal", &joined).await;
+
+        for text in ["one", "two", "three"] {
+            assert_eq!(said(&shelf, "shop", USES_PETAL, &[("vendor/petal/a.ts", text)]).await, None, "{text}");
+        }
+        // What the owner had on the way was never released.
+        let half = [("vendor/petal/a.ts", "one"), ("vendor/petal/mine.ts", "half")];
+        assert!(said(&shelf, "shop", USES_PETAL, &half).await.is_some());
+
+        // Taken in elsewhere from that folder, which brings the history and not what was written down.
+        let again = base.join("again");
+        must(&base, &["clone", "-q", "--bare", "--single-branch", "-b", "main", to, again.to_str().unwrap()]).await.unwrap();
+        keep_history(&again, &joined).await.unwrap();
+        shelf.products.iter_mut().find(|p| p.slug == "petal").unwrap().repo = again;
+        for text in ["one", "two", "three"] {
+            let said = said(&shelf, "shop", USES_PETAL, &[("vendor/petal/a.ts", text)]).await;
+            assert_eq!(said, None, "{text}");
+        }
+        assert!(said(&shelf, "shop", USES_PETAL, &[("vendor/petal/a.ts", "by hand")]).await.is_some());
         fs::remove_dir_all(base).await.unwrap();
     }
 }
