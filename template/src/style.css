@@ -174,7 +174,7 @@ textarea.field {
 }
 .select {
   appearance: none;
-  padding-right: 26px;
+  padding-right: 26px; /* design: room for the arrow */
   text-overflow: ellipsis;
   cursor: pointer;
 }

@@ -1,5 +1,6 @@
 // @vitest-environment node
 // The template carries its own copy of the design variables and fonts. They must not drift from the app's.
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 
@@ -67,4 +68,9 @@ test("the template pins the same fonts as the app", () => {
     expect(theirs[name], name).toBe(ours[name]);
     expect(locked[`node_modules/${name}`]?.version, name).toBe(ours[name]);
   }
+});
+
+test("the untouched template passes its own design check", () => {
+  const cwd = new URL("../../../template/", import.meta.url);
+  expect(execFileSync(process.execPath, ["design/check.mjs"], { cwd, encoding: "utf8" })).toBe("");
 });
