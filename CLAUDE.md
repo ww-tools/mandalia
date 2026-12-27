@@ -29,5 +29,5 @@ No check catches these:
 ## Learned here
 
 - mandalia's repositories are bare, test repositories mostly are not. Git commands that need a work tree (`add`, `rm --cached`, `read-tree --prefix`) pass alone in tests and fail for real: go through `git::with_index` and test against a bare clone too.
-- A ticket with `takes` has no build and no review on its usual way (`ladder::next_update`). What asks for a review of every ticket, as `release/github.mjs` does, has to allow for it.
+- A ticket with `takes` has no build and no review on its usual way (`ladder::next_update`). What asks for a review of every ticket, as `release/github.mjs` does, has to allow for it. Attempts from before a fresh start stay in `ticket show`: judge a commit by what came before its own merge (`output_commit`), not by the ticket's last review.
 - A closed update ticket means "this version was dealt with" only while it has `takes_tree`. A close by mandalia itself has to clear it, or a library change that is undone and brought back never reaches the product.
