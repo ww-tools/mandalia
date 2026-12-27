@@ -10,6 +10,7 @@ pub mod docker;
 pub mod git;
 mod installing;
 pub mod manifest;
+mod pictures;
 pub mod planning;
 pub mod products;
 pub mod publish;
@@ -77,6 +78,9 @@ pub struct Engine {
     pub(crate) held_room: AtomicBool,
     /// One app is given its share at a time, so that two do not both take what is left.
     pub(crate) starting: tokio::sync::Mutex<()>,
+    /// Held while a file of a ticket is written or removed, so that removing one never takes
+    /// what another is just adding.
+    pub files: tokio::sync::Mutex<()>,
 }
 
 pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -99,6 +103,7 @@ impl Engine {
             room: AtomicUsize::new(2),
             held_room: AtomicBool::new(false),
             starting: tokio::sync::Mutex::default(),
+            files: tokio::sync::Mutex::default(),
             config,
         })
     }
