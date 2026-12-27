@@ -1,7 +1,9 @@
 #[cfg(test)]
 mod tests {
-    //! The scripts of this repository's own check, run with stand-ins for npm and Docker.
-    //! They are read when a test runs: the engine's image compiles the tests without them.
+    //! The scripts of this repository's own check, run with stand-ins for npm and Docker,
+    //! and what its images copy.
+    //! All are read when a test runs: the engine's image compiles the tests without them.
+    use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Output, Stdio};
     use std::{env, fs};
@@ -34,6 +36,65 @@ mod tests {
     fn calls(dir: &Path) -> Vec<String> {
         let text = fs::read_to_string(dir.join("calls")).unwrap_or_default();
         text.lines().map(str::to_owned).collect()
+    }
+
+    /// The Rust files below `dir`.
+    fn sources(dir: &Path) -> Vec<PathBuf> {
+        let below = |p: PathBuf| if p.is_dir() { sources(&p) } else { vec![p] };
+        fs::read_dir(dir).unwrap().flat_map(|e| below(e.unwrap().path())).filter(|p| p.extension().is_some_and(|x| x == "rs")).collect()
+    }
+
+    /// The files outside crates/ that are built into the program, as paths from the repository.
+    /// Without `tests`, a file is read only up to its tests.
+    fn built_in(tests: bool) -> BTreeSet<String> {
+        let root = repository().canonicalize().unwrap();
+        let mut found = BTreeSet::new();
+        for source in sources(&root.join("crates")) {
+            let text = fs::read_to_string(&source).unwrap();
+            let code: Vec<&str> = text.lines().take_while(|l| tests || !l.starts_with("#[cfg(test)]")).filter(|l| !l.trim_start().starts_with("//")).collect();
+            let code = code.join("\n");
+            for name in ["include_str", "include_bytes"] {
+                for after in code.split(&format!("{name}!(")).skip(1) {
+                    let written = after.trim_start().strip_prefix('"').and_then(|a| a.split_once('"'));
+                    let (path, _) = written.unwrap_or_else(|| panic!("{}: write the path of {name}! as plain text", source.display()));
+                    let file = source.parent().unwrap().join(path).canonicalize().unwrap();
+                    let file = file.strip_prefix(&root).unwrap().to_str().unwrap().replace('\\', "/");
+                    if !file.starts_with("crates/") {
+                        found.insert(file);
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Whether the stage of this Dockerfile that runs cargo has `file` in its place.
+    fn copies(dockerfile: &str, file: &str) -> bool {
+        let stage = dockerfile.split("\nFROM ").find(|s| s.contains("cargo build ") || s.contains("cargo clippy ")).unwrap();
+        stage.lines().filter_map(|l| l.strip_prefix("COPY ")).filter(|l| !l.contains("--from=")).any(|line| {
+            let mut from: Vec<&str> = line.split_whitespace().filter(|w| !w.starts_with("--")).collect();
+            let to = from.pop().unwrap().trim_start_matches("./");
+            let folder = to.trim_end_matches('/');
+            let folder = if folder.is_empty() || folder == "." { String::new() } else { format!("{folder}/") };
+            let into_folder = to.is_empty() || to == "." || to.ends_with('/');
+            from.iter().any(|source| match file.strip_prefix(&format!("{}/", source.trim_end_matches('/'))) {
+                Some(below) => format!("{folder}{below}") == file,
+                None if *source != file => false,
+                None if into_folder => format!("{folder}{}", file.rsplit('/').next().unwrap()) == file,
+                None => to == file,
+            })
+        })
+    }
+
+    #[test]
+    fn the_images_copy_every_file_that_is_built_in() {
+        // The step image builds the tests too, the engine's image only the program.
+        for (image, tests) in [("images/step-rust.Dockerfile", true), ("images/engine.Dockerfile", false)] {
+            let dockerfile = fs::read_to_string(repository().join(image)).unwrap();
+            let files = built_in(tests);
+            let missing: Vec<&String> = files.iter().filter(|f| !copies(&dockerfile, f)).collect();
+            assert!(!files.is_empty() && missing.is_empty(), "{image} does not copy {missing:?}, which Rust code reads");
+        }
     }
 
     #[test]
