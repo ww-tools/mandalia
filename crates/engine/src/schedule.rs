@@ -65,16 +65,32 @@ impl Engine {
         spec.network = Some(if self.docker.running(&self.app_name(&p)).await? { self.app_name(&p) } else { "none".into() });
         spec.command = vec!["sh".into(), "-c".into(), s.command.clone()];
         spec.env.push(("APP_URL".into(), format!("http://app:{PORT}")));
-        self.docker.start(&spec).await?;
+        // A job of an app that does not run has no network, and needs one to reach what it uses.
+        let own = !m.uses.is_empty() && spec.network.as_deref() == Some("none");
+        let engine = format!("{}-engine", self.config.name);
+        if own {
+            self.docker.network(&name, true, &[(&engine, "engine")]).await?;
+            spec.network = Some(name.clone());
+        }
+        self.give_ways(&mut spec, &m.uses).await?;
+        self.starting_one(self.docker.start(&spec)).await?;
+        let ran = self.job_end(&name).await;
+        if own {
+            self.docker.drop_network(&name, &[&engine]).await;
+        }
+        ran
+    }
+
+    async fn job_end(&self, name: &str) -> Result<(bool, String)> {
         for _ in 0..600 {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            if let Some((code, _)) = self.docker.ended(&name).await? {
-                let out = self.docker.logs(&name, 200).await;
-                self.docker.remove(&name).await;
+            if let Some((code, _)) = self.docker.ended(name).await? {
+                let out = self.docker.logs(name, 200).await;
+                self.docker.remove(name).await;
                 return Ok((code == 0, out));
             }
         }
-        self.docker.remove(&name).await;
+        self.docker.remove(name).await;
         Ok((false, "Stopped after 10 minutes.".into()))
     }
 }

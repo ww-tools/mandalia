@@ -68,6 +68,7 @@ const DOCUMENT: Plan = {
   ],
   saves: "The meetings and the answers, in the same place as the votes on this computer.",
   internet: false,
+  uses: ["pdf-binder"],
   milestones: [
     { name: "One meeting", try_it: "Set a date and see the days count down on the vote page." },
     { name: "Who is coming", try_it: "Open the page as two members and answer differently." },

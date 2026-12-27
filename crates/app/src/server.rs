@@ -2,7 +2,7 @@
 use crate::access::{Access, COOKIE};
 use crate::{api, proxy};
 use anyhow::Result;
-use axum::extract::{Query, Request, State};
+use axum::extract::{ConnectInfo, Query, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -14,6 +14,7 @@ use futures_util::{Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio_stream::wrappers::BroadcastStream;
 use tower_http::services::{ServeDir, ServeFile};
@@ -40,16 +41,24 @@ pub async fn serve(engine: Arc<Engine>, access: Access) -> Result<()> {
         .layer(middleware::from_fn_with_state(app.clone(), by_host))
         .with_state(app);
     let l = tokio::net::TcpListener::bind(("0.0.0.0", 7700)).await?;
-    axum::serve(l, router).await?;
+    axum::serve(l, router.into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
 }
 
 /// The host decides: a product, mandalia itself, or nobody.
-async fn by_host(State(app): State<App>, req: Request, next: Next) -> Response {
+async fn by_host(State(app): State<App>, ConnectInfo(from): ConnectInfo<SocketAddr>, req: Request, next: Next) -> Response {
     let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("").to_lowercase();
     let name = host.split(':').next().unwrap_or("");
     if let Some(slug) = name.strip_suffix(".localhost").filter(|s| !s.is_empty() && !s.contains('.')) {
-        return proxy::forward(&app.engine, slug, req).await;
+        // A product reaches only those it uses, and not by the person's way in.
+        return match app.engine.is_a_product(from.ip()).await {
+            Ok(false) => proxy::forward(&app.engine, slug, req).await,
+            Ok(true) => (StatusCode::FORBIDDEN, "A product cannot open another product here.").into_response(),
+            Err(why) => {
+                eprintln!("who asks for {slug}: {why:#}");
+                (StatusCode::SERVICE_UNAVAILABLE, "mandalia cannot open this just now.").into_response()
+            }
+        };
     }
     if name != "localhost" && name != "127.0.0.1" {
         return (StatusCode::MISDIRECTED_REQUEST, "mandalia answers only at http://localhost").into_response();

@@ -505,6 +505,76 @@ const all = {
       async () => same((await post(`/products/${page.key}/publish`).catch((e) => e)).code, "busy", "Publish it again"),
     );
   },
+  async "one product uses another"() {
+    const first = await ready();
+    const [used, using] = ["small-nashor", "small-rift"];
+    const g = (slug) => `docker exec ${name}-engine git -C /products/${slug}`;
+    const write = (slug, file, text) => execSync(`docker exec -i ${name}-engine sh -c "mkdir -p $(dirname /products/${slug}/${file}) && cat > /products/${slug}/${file}"`, { input: text });
+    const commit = (slug) => sh(`${g(slug)} add -A`) + sh(`${g(slug)} -c user.name=t -c user.email=t@t commit -qm change`);
+    // Two products made from the finished one, each with an address of its own in the server.
+    const server = sh(`docker exec ${name}-engine git -C /data/repos/${first.slug}.git show main:server.js`);
+    const more = (route) => server.replace('  if (path === "/api/health")', `${route}\n  if (path === "/api/health")`);
+    const manifest = JSON.parse(sh(`docker exec ${name}-engine git -C /data/repos/${first.slug}.git show main:mandalia.json`));
+    for (const slug of [used, using]) sh(`docker exec ${name}-engine git clone -q /data/repos/${first.slug}.git /products/${slug}`);
+    // The second piece of the stream comes long after the test has stopped listening.
+    write(used, "server.js", more(`  if (path === "/api/moves") {
+    res.setHeader("content-type", "text/event-stream");
+    res.write("data: one\\n\\n");
+    return setTimeout(() => res.end("data: two\\n\\n"), 60_000);
+  }`));
+    write(used, "docs/api.md", "# API\n\n`GET /api/moves` streams the moves.\n");
+    write(using, "server.js", more(`  if (path === "/api/ask") {
+    const answer = fetch(\`\${process.env.SMALL_NASHOR_URL}/api/health\`);
+    return answer.then(async (a) => res.end(\`\${a.status} \${await a.text()}\`));
+  }`));
+    // With the list on one line, as the product's formatter wants it.
+    const naming = (uses) => `${JSON.stringify({ ...manifest, uses: "USES" }, null, 2).replace('"USES"', `["${uses}"]`)}\n`;
+    write(using, "mandalia.json", naming("nobody"));
+    commit(used);
+    commit(using);
+    await post("/products/adopt", { folder: used, key: "SNAS", name: "Small Nashor" });
+    const refused = await post("/products/adopt", { folder: using, key: "SRIFT", name: "Small Rift" }).catch((e) => e);
+    same(refused.code, "bad_uses", "an unknown product");
+    write(using, "mandalia.json", naming(used));
+    commit(using);
+    await post("/products/adopt", { folder: using, key: "SRIFT", name: "Small Rift" });
+
+    const land = async (product) => (await settled((await post("/tickets", { product, title: "Land", body: "Plain", status: "todo", priority: "highest" })).key, 200)).ticket.key;
+    const theirs = await land("SNAS");
+    const ours = await land("SRIFT");
+    const waits = await post("/tickets", { product: "SRIFT", title: "Waits", status: "backlog", depends_on: [theirs] });
+    same(waits.waits_for, [], "a finished one is not waited for");
+    const open = (await post("/tickets", { product: "SNAS", title: "Open", status: "backlog" })).key;
+    await post(`/tickets/${waits.key}/links`, { kind: "depends_on", to: open });
+    same((await ticket(waits.key)).ticket.waits_for, [open], "the key of the other product");
+
+    const at = (slug, path) => new Promise((yes, no) => {
+      http.get({ host: "127.0.0.1", port, path, headers: { host: `${slug}.localhost` }, timeout: 10000 }, (r) => {
+        let text = "";
+        r.on("data", (b) => (text += b)).on("end", () => yes(text));
+      }).on("error", no);
+    });
+    const running = async (key) => (await get("/state")).products.find((x) => x.key === key).run_state === "running";
+    await until("both to run", async () => (await running("SNAS")) && running("SRIFT"));
+    same(await at(using, "/api/ask"), "200 ok", "asked through the variable");
+
+    const inside = (slug, script) => execSync(`docker exec -i ${name}-app-${slug} node -`, { input: script, encoding: "utf8", timeout: 30_000 }).trim();
+    const piece = inside(using, `fetch(process.env.SMALL_NASHOR_URL + "/api/moves", { signal: AbortSignal.timeout(10000) }).then(async (r) => { const { value } = await r.body.getReader().read(); console.log(new TextDecoder().decode(value)); process.exit(0); });`);
+    same(piece, "data: one", "the first piece of a stream, before the second is sent");
+    const get_in = (url, host) => `require("node:http").get(${JSON.stringify(url)}, { headers: { host: ${JSON.stringify(host)} }, timeout: 5000 }, (r) => { console.log(r.statusCode); process.exit(0); }).on("error", () => { console.log("none"); process.exit(0); });`;
+    same(inside(used, get_in("http://engine:7700/", `${using}.localhost`)), "403", "the used one by the person's way");
+    same(inside(used, get_in(`http://${name}-app-${using}:3000/`, "localhost")), "none", "the used one directly");
+
+    sh(`docker network disconnect ${name}-app-${using} ${name}-engine && docker restart -t 1 ${name}-engine`);
+    await until("the engine to answer", () => get("/state"), 30);
+    await until("the address after an update", async () => (await at(using, "/api/ask")) === "200 ok", 30);
+
+    same((await post("/products/SNAS/stop")).used_by, ["Small Rift"], "who is told");
+    if (!(await at(using, "/api/ask")).startsWith("503 ")) throw new Error("a stopped product still answers");
+    await post("/products/SRIFT/stop");
+    await post("/products/SRIFT/start");
+    same(await at(using, "/api/ask"), "200 ok", "started with the one it uses");
+  },
   async "a backup can be restored"() {
     const { file } = await post("/backup");
     if (!(await get("/backups")).some((b) => b.file === file)) throw new Error("not listed");

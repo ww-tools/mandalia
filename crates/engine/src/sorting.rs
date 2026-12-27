@@ -63,7 +63,8 @@ impl Engine {
             self.put(a, "waiting.json", &serde_json::to_string_pretty(&waiting.iter().map(|t| json!({ "ticket": t.key, "title": t.title, "body": t.body })).collect::<Vec<_>>())?).await?;
             self.put(a, "tickets.md", &self.ticket_list(&p).await?).await?;
             let text = fill(brief::SORT, &[("name", &p.name), ("slug", &p.slug), ("rules", &SortAnswer::rules())]);
-            self.put(a, "brief.md", &(text + &Self::handed_back(&earlier, StepKind::Sort))).await?;
+            let used = self.used_notes(a, &self.uses_at(&p, p.main_commit.as_deref()).await, false).await?;
+            self.put(a, "brief.md", &(text + &used + &Self::handed_back(&earlier, StepKind::Sort))).await?;
         }
         let asked: Vec<serde_json::Value> = serde_json::from_str(&tokio::fs::read_to_string(&list).await?)?;
         let asked: Vec<&str> = asked.iter().filter_map(|x| x["ticket"].as_str()).collect();

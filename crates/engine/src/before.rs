@@ -236,7 +236,9 @@ impl Engine {
         let m = self.manifest(p, head).await?;
         let image = m.tools.image(&self.config.step_image);
         let plan = json!({ "test": m.test, "build": m.build, "tests": tests }).to_string();
-        let config: String = Sha256::digest(format!("before{plan}{image}")).iter().map(|b| format!("{b:02x}")).collect();
+        let used = self.used_versions(&m.uses).await?;
+        let config: String = Sha256::digest(format!("before{plan}{image}{used}")).iter().map(|b| format!("{b:02x}")).collect();
+        let uses = m.uses.clone();
 
         // A step left from before a restart may still be writing into these folders.
         let name = self.step_name(a.id);
@@ -254,7 +256,11 @@ impl Engine {
                 self.put(a, "checks.json", &plan).await?;
                 let mut s = self.step_spec(a, &format!("runs/{}/before", a.id), false, vec!["node".into(), "/opt/mandalia/check.mjs".into(), "before".into()]);
                 s.image = image;
-                self.docker.start(&s).await?;
+                if let Some(why) = self.start_beside(a, &mut s, &uses).await? {
+                    self.not_known(a, &why).await;
+                    return Ok(Done::ok());
+                }
+                self.starting_one(self.docker.start(&s)).await?;
                 // Following starts the log afresh; what the checks said stays in front.
                 let mut log = fs::read(self.log_path(a.id)).await.unwrap_or_default();
                 let ran = self.follow(a, &name, |l| l.strip_prefix("::").map(str::to_owned)).await?;

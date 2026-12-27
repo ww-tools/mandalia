@@ -108,7 +108,8 @@ impl Engine {
     async fn tidy_step(&self, id: i64) {
         let name = self.step_name(id);
         self.docker.remove(&name).await;
-        self.docker.drop_network(&name, &[&format!("{}-relay", self.config.name)]).await;
+        self.docker.drop_network(&name, &[&format!("{}-relay", self.config.name), &format!("{}-engine", self.config.name)]).await;
+        self.drop_beside(id).await;
         let _ = fs::remove_dir_all(self.run_dir(id)).await;
     }
 
@@ -278,6 +279,11 @@ impl Engine {
 
     /// Runs a role and reads its answer. `n` is passed to the answer's own check.
     pub(crate) async fn ask_claude<A: Answer>(&self, a: &Attempt, adopted: bool, work: &str, read_only: bool, n: usize) -> Result<Said<A>> {
+        self.ask_claude_beside(a, adopted, work, read_only, n, &[]).await
+    }
+
+    /// As `ask_claude`, with the used products running beside the step.
+    async fn ask_claude_beside<A: Answer>(&self, a: &Attempt, adopted: bool, work: &str, read_only: bool, n: usize, uses: &[String]) -> Result<Said<A>> {
         let model = a.model.context("a Claude step without a model")?;
         let name = self.step_name(a.id);
         if adopted && self.docker.exists(&name).await? {
@@ -292,7 +298,10 @@ impl Engine {
             s.mounts.push((self.volume("programs"), "/opt/claude".into(), true));
             s.mounts.push((self.volume("claude"), "/claude".into(), false));
             self.join_relay(&mut s).await?;
-            self.docker.start(&s).await?;
+            if let Some(why) = self.start_beside(a, &mut s, uses).await? {
+                return Ok(Said::Done(Done::trouble(why)));
+            }
+            self.starting_one(self.docker.start(&s)).await?;
         }
         let mut r = Reader::default();
         let ran = self.follow(a, &name, |l| r.line(l)).await?;
@@ -433,6 +442,19 @@ impl Engine {
         Ok(())
     }
 
+    /// What a build may use: what the product uses on main and in the work so far, and what the
+    /// approved plan names.
+    async fn uses_for_build(&self, p: &Product, work: &Path) -> Result<Vec<String>> {
+        let mut uses = self.uses_at(p, Some("main")).await;
+        uses.extend(manifest::load(work).await.map(|m| m.uses).unwrap_or_default());
+        let plan = self.store.plans(p.id).await?.into_iter().find(|x| x.state == PlanState::Approved);
+        uses.extend(plan.and_then(|x| x.document).map(|d| d.0.uses).unwrap_or_default());
+        uses.sort();
+        uses.dedup();
+        uses.retain(|u| *u != p.slug);
+        Ok(if p.kind == ProductKind::App { uses } else { vec![] })
+    }
+
     async fn build(&self, a: &Attempt, adopted: bool, t: &Ticket, p: &Product) -> Result<Done> {
         let repo = self.repo(&p.slug);
         let (rel, work) = self.work(p, t);
@@ -489,6 +511,7 @@ impl Engine {
                 trouble.push_str(brief::ARTIFACT);
             }
             let m = self.manifest(p, "main").await?;
+            trouble.push_str(&self.used_notes(a, &self.uses_for_build(p, &work).await?, true).await?);
             let text = fill(
                 brief::BUILD,
                 &[
@@ -504,7 +527,8 @@ impl Engine {
             );
             self.put(a, "brief.md", &text).await?;
         }
-        let said = self.ask_claude::<BuildAnswer>(a, adopted, &rel, false, 0).await?;
+        let uses = self.uses_for_build(p, &work).await?;
+        let said = self.ask_claude_beside::<BuildAnswer>(a, adopted, &rel, false, 0, &uses).await?;
         // Whatever was made is kept, also when the answer was wrong or time ran out.
         let head = self.keep_work(&work, &repo, &branch, t).await?;
         let r = match said {
@@ -630,6 +654,9 @@ impl Engine {
             Ok(m) => m,
             Err(why) => return Ok((Done::work("check", format!("{why:#}")), None)),
         };
+        if let Some(why) = self.uses_refusal(&p.slug, p.kind, &m.uses).await? {
+            return Ok((Done::work("check", why), None));
+        }
         let runs = |k: CriterionKind| criteria.iter().filter(move |c| c.kind == k).filter_map(|c| c.run.clone()).collect::<Vec<_>>();
         let plan = json!({
             "checks": m.checks.iter().map(|c| json!({ "name": c.name, "run": c.run })).collect::<Vec<_>>(),
@@ -641,7 +668,8 @@ impl Engine {
         })
         .to_string();
         let image = m.tools.image(&self.config.step_image);
-        let config: String = Sha256::digest(format!("{plan}{image}")).iter().map(|b| format!("{b:02x}")).collect();
+        let used = self.used_versions(&m.uses).await?;
+        let config: String = Sha256::digest(format!("{plan}{image}{used}")).iter().map(|b| format!("{b:02x}")).collect();
         if let Some((passed, detail)) = self.store.check_result(&tree, &config).await? {
             if passed && dir.exists() {
                 return Ok((Done::ok(), None));
@@ -670,8 +698,10 @@ impl Engine {
             s.image.clone_from(&image);
             if phase == "install" {
                 self.join_relay(&mut s).await?;
+            } else if let Some(why) = self.start_beside(a, &mut s, &m.uses).await? {
+                return Ok((Done::trouble(why), None));
             }
-            self.docker.start(&s).await?;
+            self.starting_one(self.docker.start(&s)).await?;
             let ran = self.follow(a, &name, |l| l.strip_prefix("::").map(str::to_owned)).await?;
             let detail = fs::read_to_string(self.run_dir(a.id).join("out/failure.txt")).await.unwrap_or_default();
             match ran {
@@ -727,6 +757,7 @@ impl Engine {
                 previous.push_str("\n## An earlier review did not show what it saw\nIt was not accepted. Save the pictures as you go and name each one in `seen`.\n");
             }
             previous.push_str(&Self::handed_back(&earlier, StepKind::Review));
+            previous.push_str(&self.used_notes(a, &self.uses_at(p, Some(&head)).await, true).await?);
             if let Some(list) = self.found_before(t).await? {
                 self.put(a, "found-before.md", &list).await?;
             }
@@ -748,7 +779,8 @@ impl Engine {
             // The numbers in `seen` are those of the brief, whatever is edited meanwhile.
             self.put(a, "criteria.json", &serde_json::to_string(&t.criteria.0)?).await?;
         }
-        match self.ask_claude::<ReviewAnswer>(a, adopted, &format!("trees/{tree}"), true, 0).await? {
+        let uses = self.uses_at(p, Some(&head)).await;
+        match self.ask_claude_beside::<ReviewAnswer>(a, adopted, &format!("trees/{tree}"), true, 0, &uses).await? {
             Said::Done(mut d) => {
                 if ran_out_of_time(d.end.fingerprint.as_deref()) {
                     d.outcome = late_review(&self.store.past(t).await?);
@@ -822,6 +854,12 @@ impl Engine {
         let (d, _) = self.check_commit(a, p, &head, &t.criteria).await?;
         if d.outcome != Outcome::Ok {
             return Ok(d);
+        }
+        // Another product may have landed its own "uses" since the checks looked.
+        let uses = self.uses_at(p, Some(&head)).await;
+        let _landing = if uses.is_empty() { None } else { Some(self.landing.lock().await) };
+        if let Some(why) = self.uses_refusal(&p.slug, p.kind, &uses).await? {
+            return Ok(Done::work("check", why));
         }
         let Merged::Commit(merged) = git::merge(&repo, &main, &head, &format!("{}: {}", t.key, t.title)).await? else { anyhow::bail!("a merge that should be plain was not") };
         // Fails when main moved in the last moment; the step is then tried again.

@@ -1,6 +1,7 @@
 mod access;
 mod api;
 mod cli;
+mod pass;
 mod proxy;
 mod server;
 
@@ -44,6 +45,7 @@ async fn serve() -> Result<()> {
     let engine = Engine::new(store, config);
     engine.prepare().await?;
     engine.resume_update().await;
+    tokio::spawn(pass::run(engine.clone()));
     // Before the pages are served, so that no product is asked for while it cannot be reached.
     if let Err(why) = engine.rejoin_products().await {
         eprintln!("the running products were not joined: {why:#}");

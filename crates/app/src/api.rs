@@ -169,6 +169,7 @@ async fn product(State(a): S, Path(key): Path<String>) -> Out {
         "schedules": s.schedules(Some(p.id)).await?,
         "events": s.product_events(p.id).await?,
         "address": format!("http://{}.localhost:{}", p.slug, a.engine.config.port),
+        "used_by": a.engine.users_of(&p).await?,
         "product": p,
     }))
 }
@@ -195,16 +196,18 @@ async fn edit_product(State(a): S, Path(key): Path<String>, Json(v): In) -> Out 
 }
 async fn remove_product(State(a): S, Path(key): Path<String>) -> Out {
     let p = a.engine.store.product(&key).await?;
+    let used_by = a.engine.users_of(&p).await?;
     a.engine.remove_product(&p).await?;
-    nothing()
+    out(json!({ "used_by": used_by }))
 }
 async fn start(State(a): S, Path(key): Path<String>) -> Out {
-    a.engine.start_product(&a.engine.store.product(&key).await?).await?;
+    a.engine.start_with_used(&a.engine.store.product(&key).await?).await?;
     nothing()
 }
 async fn stop(State(a): S, Path(key): Path<String>) -> Out {
-    a.engine.stop_product(&a.engine.store.product(&key).await?).await?;
-    nothing()
+    let p = a.engine.store.product(&key).await?;
+    a.engine.stop_product(&p).await?;
+    out(json!({ "used_by": a.engine.users_of(&p).await? }))
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { PlanDetail } from "../../api/shapes.ts";
 import type { Plan } from "../../api/types/Plan.ts";
+import type { ProductCard } from "../../api/types/ProductCard.ts";
 import { attempt } from "../../data/cache.ts";
 import type { Address } from "../../data/url.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -58,10 +59,18 @@ function Decide({ plan }: { plan: number }) {
   );
 }
 
+interface Props {
+  detail: PlanDetail;
+  document: Plan;
+  products: readonly ProductCard[];
+  address: Address;
+}
+
 /** The plan in plain words, with pictures of its screens. */
-export function Draft({ detail, document: p, address }: { detail: PlanDetail; document: Plan; address: Address }) {
+export function Draft({ detail, document: p, products, address }: Props) {
   const { plan, screens } = detail;
   const drawn = p.screens.filter((s) => screens.includes(s.id));
+  const used = p.uses.map((slug) => products.find((x) => x.slug === slug)?.name ?? slug);
   return (
     <div className="draft">
       <div className="draft-words">
@@ -85,6 +94,7 @@ export function Draft({ detail, document: p, address }: { detail: PlanDetail; do
           </ol>
         </section>
         <Items name="What it keeps, and where" items={[p.saves, p.internet ? "It uses the internet." : "It works without the internet."]} />
+        <Items name="Other products it uses" items={used} />
         <Items name="What was assumed" items={p.assumptions} />
       </div>
       {drawn.length > 0 && <Screens plan={plan.id} screens={drawn} address={address} />}

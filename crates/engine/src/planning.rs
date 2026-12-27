@@ -8,7 +8,7 @@ use domain::results::{Answer, PlanAnswer, ROUNDS, TicketsAnswer};
 use domain::*;
 use std::sync::Arc;
 use store::work::{End, Start};
-use store::{Attempt, PlanRow};
+use store::{Attempt, PlanRow, Product};
 use tokio::fs;
 
 const EXISTING: &str = "\nThe product already exists and is in /workspace, read-only. Look at it first. This is a change to it: plan only the change, keep its `name`, `key` and `kind`, and leave everything else as it is.\n";
@@ -52,6 +52,33 @@ impl Engine {
         self.begin(Start { product: p.product_id, plan: Some(p.id), ticket: None, kind, model: Some(model), fresh: false }).await
     }
 
+    /// The products a plan could use, and what those it does use or names offer.
+    async fn used_for_planning(&self, a: &Attempt, p: &Product, plan: &PlanRow) -> Result<String> {
+        let mut uses = self.uses_at(p, p.main_commit.as_deref()).await;
+        uses.extend(plan.document.iter().flat_map(|d| d.0.uses.clone()));
+        if a.kind == StepKind::Plan {
+            let asked = format!("{} {}", plan.request, plan.notes.join(" ")).to_lowercase();
+            let mut there = String::new();
+            for c in self.store.products().await? {
+                let o = c.product;
+                if o.id != p.id && o.kind == ProductKind::App && o.main_commit.is_some() {
+                    there.push_str(&format!("- {} (`{}`)\n", o.name, o.slug));
+                    if asked.contains(&o.slug) || asked.contains(&o.name.to_lowercase()) {
+                        uses.push(o.slug);
+                    }
+                }
+            }
+            if !there.is_empty() {
+                let head = "# The person's other products\nAn app can use one. Name it in `uses` by the short name in backticks, only when the request needs it.\n\n";
+                self.put(a, "products.md", &(head.to_owned() + &there)).await?;
+            }
+        }
+        uses.sort();
+        uses.dedup();
+        uses.retain(|u| *u != p.slug);
+        self.used_notes(a, &uses, false).await
+    }
+
     pub(crate) async fn plan_step(self: &Arc<Self>, a: &Attempt, adopted: bool) -> Result<Done> {
         let id = a.plan_id.context("no plan")?;
         let plan = self.store.plan(id).await?;
@@ -78,6 +105,7 @@ impl Engine {
             if !items.is_empty() {
                 self.put(a, "answers.md", &items.iter().map(|i| format!("Question: {}\nAnswer: {}\n\n", i.ask.text, i.answer.as_deref().unwrap_or("(none)"))).collect::<String>()).await?;
             }
+            let used = self.used_for_planning(a, &product, &plan).await?;
             let back = Self::handed_back(&self.store.attempts_of_plan(id).await?, a.kind);
             let seen = if existing { EXISTING } else { "" };
             let text = if a.kind == StepKind::Plan {
@@ -97,7 +125,7 @@ impl Engine {
                 };
                 fill(brief::TICKETS, &[("existing", seen), ("first", first), ("rules", &TicketsAnswer::rules())])
             };
-            self.put(a, "brief.md", &(text + &back)).await?;
+            self.put(a, "brief.md", &(text + &used + &back)).await?;
         }
         if a.kind == StepKind::Plan {
             let rounds = self.store.plan_items(id).await?.iter().map(|i| i.round).max().unwrap_or(0);
@@ -108,6 +136,11 @@ impl Engine {
                     self.store.plan_state(id, PlanState::Interview, None).await?;
                 }
                 Said::Answer(PlanAnswer::Plan { plan: doc }) => {
+                    if let Some(why) = self.uses_refusal(&product.slug, doc.kind, &doc.uses).await? {
+                        let mut d = Done::work("answer", format!("The answer broke these rules: {why}"));
+                        d.end.returned = !self.store.attempts_of_plan(id).await?.iter().rev().find(|x| x.id < a.id).is_some_and(|x| x.returned);
+                        return Ok(d);
+                    }
                     let mut screens = vec![];
                     for s in &doc.screens {
                         let f = self.run_dir(a.id).join("out/screens").join(format!("{}.html", s.id));

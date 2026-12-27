@@ -73,6 +73,9 @@ pub struct Plan {
     pub screens: Vec<Screen>,
     pub saves: String,
     pub internet: bool,
+    /// Short names of the other products this one uses.
+    #[serde(default)]
+    pub uses: Vec<String>,
     pub milestones: Vec<Milestone>,
     pub assumptions: Vec<String>,
 }
@@ -405,7 +408,7 @@ impl Answer for PlanAnswer {
         ask_rules(&mut o);
         let _ = writeln!(
             o,
-            "- A plan: {{ \"name\" (at most 40 characters), \"key\" (2 to 5 capital letters), \"kind\" (app, artifact or website), \"purpose\", \"audience\", \"features\" (1 to 20 strings), \"left_out\" (strings), \"screens\" (1 to 8 of {{ \"id\", \"name\", \"shows\" }}), \"saves\", \"internet\" (true or false), \"milestones\" (1 to 6 of {{ \"name\", \"try_it\" }}), \"assumptions\" (strings) }}."
+            "- A plan: {{ \"name\" (at most 40 characters), \"key\" (2 to 5 capital letters), \"kind\" (app, artifact or website), \"purpose\", \"audience\", \"features\" (1 to 20 strings), \"left_out\" (strings), \"screens\" (1 to 8 of {{ \"id\", \"name\", \"shows\" }}), \"saves\", \"internet\" (true or false), \"uses\" (short names of other products it uses, from /in/products.md; usually none), \"milestones\" (1 to 6 of {{ \"name\", \"try_it\" }}), \"assumptions\" (strings) }}."
         );
         let _ = writeln!(o, "- `purpose`, `audience`, `saves` and `try_it` at most {PLAIN} characters each and never empty. A screen `id` holds only a-z, 0-9 and -.");
         o
