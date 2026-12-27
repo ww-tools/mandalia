@@ -1,5 +1,6 @@
-// The version of a release: node release/version.mjs next | set X
-// "next" prints the version after the present one, "set X" writes X wherever the version stands.
+// The version of a release: node release/version.mjs next [repair|new] | set X
+// "next" prints the version after the present one: the middle number goes up, or with "repair" the
+// last one. The first number only changes by "set". "set X" writes X wherever the version stands.
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const at = (file) => new URL(`../${file}`, import.meta.url);
@@ -34,6 +35,7 @@ function set(version) {
 }
 
 const [command, version] = process.argv.slice(2);
-if (command === 'next') console.log(`${now[0]}.${now[1] + 1n}.0`);
+const kinds = { new: `${now[0]}.${now[1] + 1n}.0`, repair: `${now[0]}.${now[1]}.${now[2] + 1n}` };
+if (command === 'next' && Object.hasOwn(kinds, version ?? 'new')) console.log(kinds[version ?? 'new']);
 else if (command === 'set') set(version);
-else stop('Use: node release/version.mjs next | set X');
+else stop('Use: node release/version.mjs next [repair|new] | set X');

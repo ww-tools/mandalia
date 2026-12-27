@@ -111,8 +111,21 @@ mod tests {
         });
         put(&out.join("release.json"), &serde_json::to_string_pretty(&release).unwrap());
 
+        let git = |args: &[&str]| {
+            let mut c = Command::new("git");
+            c.args(["-c", "user.name=t", "-c", "user.email=t@localhost"]).args(args).current_dir(&copied);
+            let o = run(&mut c, "");
+            assert!(o.status.success(), "{}", said(&o));
+            String::from_utf8_lossy(&o.stdout).trim().to_owned()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "Version 9.8.7"]);
+        let version = git(&["rev-parse", "HEAD"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "Newer work"]);
+
         let gh = r#"case "$1 $2" in
   "auth status") ;;
+  "api repos/o/r/compare/"*) echo ahead ;;
   "repo view") echo PUBLIC ;;
   "release create")
     shift 3
@@ -120,6 +133,7 @@ mod tests {
       case $1 in
         --repo|--title) shift 2 ;;
         --latest) shift ;;
+        --target) echo "$2" > "$LOG/target"; shift 2 ;;
         --notes-file) cp "$2" "$LOG/page"; shift 2 ;;
         *) echo "${1##*/}" >> "$LOG/names"; cp "$1" "$LOG/"; shift ;;
       esac
@@ -146,6 +160,8 @@ esac"#;
         let mut wanted: Vec<(String, String)> = wanted.iter().map(|n| (format!("mandalia-9.8.7/{n}"), hex(&fs::read(out.join(n)).unwrap()))).collect();
         wanted.sort();
         assert_eq!(inside, wanted.iter().map(|(n, c)| (n.as_str(), c.as_str())).collect::<Vec<_>>());
+
+        assert_eq!(read(&log.join("target")).trim(), version);
 
         // How to install is on the page and shown before the question, not in what mandalia shows.
         let page = read(&log.join("page"));
@@ -278,6 +294,19 @@ esac"#;
         if (a[0] === "auth") {
           if (has("signed-out")) fail("You are not logged in");
           if (has("hold")) { fs.writeFileSync(dir + "/held", ""); while (has("hold")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); }
+        } else if (a[0] === "release" && a[1] === "list") {
+          console.log(has("releases.json") ? fs.readFileSync(dir + "/releases.json", "utf8") : "[]");
+        } else if (a[0] === "release" && a[1] === "create") {
+          if (has("no-publish")) fail("could not upload");
+          const all = JSON.parse(fs.readFileSync(dir + "/releases.json"));
+          all.push({ tagName: a[2], isDraft: false, publishedAt: new Date().toISOString(), target: value("--target") });
+          fs.writeFileSync(dir + "/releases.json", JSON.stringify(all)); log("publish " + a[2] + " " + value("--target"));
+        } else if (a[0] === "repo") {
+          console.log("PUBLIC");
+        } else if (a[0] === "api") {
+          const commit = /compare\/(\w+)\.\.\.main$/.exec(a[1])?.[1];
+          try { git("merge-base", "--is-ancestor", commit, "main"); } catch { fail("Not Found"); }
+          console.log("ahead");
         } else if (a[1] === "list") {
           console.log(JSON.stringify(pulls.filter((p) => p.head === value("--head"))));
         } else if (a[1] === "view") {
@@ -309,7 +338,7 @@ esac"#;
             for d in ["gh", "tickets", "tmp", "home/someone", "work/release"] {
                 fs::create_dir_all(t.join(d)).unwrap();
             }
-            for f in ["github.mjs", "repository"] {
+            for f in ["github.mjs", "common.mjs", "repository"] {
                 fs::copy(repository().join("release").join(f), t.join("work/release").join(f)).unwrap();
             }
             put(&t.join("gh.js"), GH);
@@ -698,5 +727,532 @@ esac"#;
         assert_eq!(fs::read_dir(w.t.join("tmp")).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with("mandalia-github-")).count(), 1);
         let (code, out) = w.send();
         assert_eq!(code, 0, "{out}");
+    }
+
+    // ---- release/auto.mjs ----------------------------------------------------------------------
+
+    /// mandalia inside its container: its tickets and status, from files of the test.
+    const MANDALIA: &str = r#"
+        const fs = require("fs"), a = process.argv.slice(2), t = process.env.T;
+        const read = (f, or) => (fs.existsSync(t + "/" + f) ? fs.readFileSync(t + "/" + f, "utf8") : or);
+        const tickets = JSON.parse(read("tickets.json", "[]"));
+        const value = (f) => a[a.indexOf(f) + 1];
+        if (a.slice(0, 3).join(" ") !== "exec mandalia-engine mandalia") process.exit(1);
+        const [what, verb, key] = a.slice(3);
+        if (what === "status") {
+          console.log(JSON.stringify({ version: read("installed", "0.1.0").trim(), products: [{ slug: "pdf", run_state: "running" }, { slug: "old", run_state: "stopped" }] }));
+        } else if (verb === "list") {
+          console.log(JSON.stringify(tickets.filter((k) => value("--status").split(",").includes(k.status))));
+        } else if (verb === "show") {
+          const ticket = tickets.find((k) => k.key === key);
+          console.log(JSON.stringify({ ticket, attempts: [{ id: 1, kind: "review", state: "finished", outcome: "ok" }] }));
+        } else if (verb === "add") {
+          tickets.push({ key: "MAND-" + (100 + tickets.length), title: value("--title"), body: value("--body"), type: value("--type"), priority: value("--priority"), status: "todo", waits_for: [] });
+          fs.writeFileSync(t + "/tickets.json", JSON.stringify(tickets));
+        } else process.exit(1);
+    "#;
+
+    const CHECK: &str = r#"echo check >> "$GH_DIR/log"
+echo "MANDALIA_KEY=${MANDALIA_KEY-unset}" > "$T/seen"
+if [ -e "$T/broken-check" ]; then
+  echo "error in $HOME/someone-elses/file.rs"
+  cat "$T/broken-check"
+  exit 1
+fi
+"#;
+
+    const BUILD: &str = r#"set -e
+cd "$(dirname "$0")/.."
+echo build >> "$GH_DIR/log"
+v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+out=dist/mandalia-$v
+mkdir -p "$out"
+cp -r install/. "$out/"
+cp -r plugin "$out/"
+for p in engine step db; do echo "$p" > "$out/$p.tar.gz"; done
+node -e '
+const fs = require("fs"), [out, version] = process.argv.slice(1);
+const sum = (f) => require("crypto").createHash("sha256").update(fs.readFileSync(out + "/" + f)).digest("hex");
+fs.writeFileSync(out + "/release.json", JSON.stringify({ version, gigabytes: 1, releases: "https://github.com/ww-tools/mandalia/releases/latest/download/",
+  notes: fs.readFileSync("release/notes.txt", "utf8").trim(), key: fs.readFileSync("crates/engine/release-key.pub", "utf8").trim(),
+  engine_sha256: sum("engine.tar.gz"), step_sha256: sum("step.tar.gz"), db_sha256: sum("db.tar.gz"), compose_sha256: sum("compose.yaml") }, null, 2));
+' "$out" "$v"
+"#;
+
+    const INSTALL: &str = r#"here=$(cd "$(dirname "$0")" && pwd)
+echo "install ${here##*/} YES=$YES NO_OPEN=$NO_OPEN NAME=${NAME-unset}" >> "$GH_DIR/log"
+if [ -e "$T/broken-install" ]; then cat "$T/broken-install"; exit 1; fi
+# Work that is finished while the installer runs.
+if [ -e "$T/newer" ]; then
+  rm "$T/newer"
+  cd "$T/work" && echo newer > roles-newer.md && git add roles-newer.md && git commit -q -m "MAND-9: Newer work"
+fi
+[ ! -e "$T/sign-out" ] || { rm "$T/sign-out"; touch "$GH_DIR/signed-out"; }
+[ -e "$T/stays-old" ] || { v=${here##*-}; echo "$v" > "$T/installed"; }
+"#;
+
+    /// The owner's folder with version 0.1.0 published two days ago, and everything around it.
+    struct Owner {
+        w: World,
+        port: u16,
+        key: PathBuf,
+    }
+
+    impl std::ops::Deref for Owner {
+        type Target = World;
+        fn deref(&self) -> &World {
+            &self.w
+        }
+    }
+
+    /// Answers as mandalia's door does: the running product's page opens.
+    fn door() -> u16 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().map_while(Result::ok) {
+                let mut asked = [0; 2048];
+                let n = std::io::Read::read(&mut s, &mut asked).unwrap_or(0);
+                let found = String::from_utf8_lossy(&asked[..n]).to_lowercase().contains("host: pdf.localhost:");
+                let status = if found { "200 OK" } else { "503 Service Unavailable" };
+                let _ = s.write_all(format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes());
+            }
+        });
+        port
+    }
+
+    fn ago(hours: i64) -> String {
+        (chrono::Utc::now() - chrono::Duration::hours(hours)).to_rfc3339()
+    }
+
+    impl Owner {
+        fn new(name: &str) -> Owner {
+            let w = World::new(&format!("auto-{name}"));
+            let work = w.work();
+            copy(&repository().join("release"), &work.join("release"));
+            put(&work.join("release/build.sh"), BUILD);
+            put(&work.join("release/notes.txt"), "Old notes.\n");
+            put(&work.join("check"), CHECK);
+            put(&work.join("install/install.sh"), INSTALL);
+            put(&work.join("install/compose.yaml"), "services: {}\n");
+            put(&work.join("plugin/.claude-plugin/plugin.json"), "{ \"version\": \"0.1.0\" }\n");
+            put(&work.join("Cargo.toml"), "[workspace.package]\nversion = \"0.1.0\"\n");
+            let lock: String = ["app", "domain", "engine", "store"].iter().map(|p| format!("[[package]]\nname = \"{p}\"\nversion = \"0.1.0\"\n\n")).collect();
+            put(&work.join("Cargo.lock"), &lock);
+            put(&work.join(".gitignore"), "dist/\n");
+            put(&w.t.join("mandalia.js"), MANDALIA);
+            stand_ins(&w.t.join("bin"), &[("docker", "exec node \"$T/mandalia.js\" \"$@\"")]);
+            let key = w.t.join("key.pem");
+            fs::create_dir_all(work.join("crates/engine")).unwrap();
+            let o = run(Command::new("node").args(["release/sign.mjs", "key"]).current_dir(&work).env("MANDALIA_KEY", &key), "");
+            assert!(o.status.success(), "{}", said(&o));
+            w.commit("Version 0.1.0", "start.txt", "release\n");
+            w.github(&["fetch", "-q", "../work", "+main:main"]);
+            let o = Owner { w, port: door(), key };
+            o.released(48);
+            o
+        }
+
+        /// GitHub's releases: version 0.1.0, published so many hours ago.
+        fn released(&self, hours: i64) {
+            let all = serde_json::json!([{ "tagName": "v0.1.0", "isDraft": false, "publishedAt": ago(hours) }]);
+            put(&self.t.join("gh/releases.json"), &all.to_string());
+        }
+
+        fn tickets(&self) -> Vec<serde_json::Value> {
+            serde_json::from_str(&read(&self.t.join("tickets.json"))).unwrap_or_default()
+        }
+
+        /// Puts a ticket on the list, in place of one with the same number.
+        fn set_ticket(&self, n: u32, change: serde_json::Value) {
+            let key = format!("MAND-{n}");
+            let mut ticket = serde_json::json!({ "key": key, "title": format!("Ticket {n}"), "type": "feature", "priority": "medium", "labels": [], "status": "done", "waits_for": [], "plain_summary": format!("Thing {n} is new. More about it.") });
+            ticket.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+            let mut all = self.tickets();
+            all.retain(|t| t["key"] != key.as_str());
+            all.push(ticket);
+            put(&self.t.join("tickets.json"), &serde_json::to_string(&all).unwrap());
+        }
+
+        /// A ticket that is done, with its work on main.
+        fn done(&self, n: u32, file: &str, change: serde_json::Value) {
+            self.set_ticket(n, change);
+            self.finished(&format!("MAND-{n}: Change {n}"), file, &format!("{n}\n"));
+        }
+
+        fn auto_with(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, String) {
+            let mut c = Command::new("node");
+            c.arg("release/auto.mjs").args(args).current_dir(self.work());
+            self.set(&mut c);
+            c.env("T", &self.t).env("MANDALIA_KEY", &self.key).env("MANDALIA_RELEASE_PORT", self.port.to_string()).env("MANDALIA_RELEASE_WAIT", "1500");
+            // As WSL has it.
+            c.env("NAME", "a-computer");
+            for (name, value) in env {
+                if value.is_empty() {
+                    c.env_remove(name);
+                } else {
+                    c.env(name, value);
+                }
+            }
+            let o = run(&mut c, "");
+            (o.status.code().unwrap_or(-1), said(&o))
+        }
+
+        fn auto(&self) -> (i32, String) {
+            self.auto_with(&[], &[])
+        }
+
+        /// What a dry run decides.
+        fn would(&self, words: &str) {
+            let (code, out) = self.auto_with(&["--dry-run"], &[]);
+            assert!(code == 0 && out.contains(words), "{words}: {out}");
+        }
+
+        fn log(&self) -> String {
+            read(&self.t.join("gh/log"))
+        }
+
+        fn releases(&self) -> Vec<serde_json::Value> {
+            serde_json::from_str(&read(&self.t.join("gh/releases.json"))).unwrap()
+        }
+
+        fn state(&self) -> PathBuf {
+            self.t.join("home/someone/.mandalia-release")
+        }
+
+        fn head(&self) -> String {
+            self.git(&["rev-parse", "main"])
+        }
+    }
+
+    #[test]
+    fn a_release_is_made_only_when_it_is_time() {
+        let o = Owner::new("time");
+        let own = ["tests/a.mjs", "web/tests/a.ts", "docs/a.md", "release/a.sh", "tools/a.sh", "check", "cargo.sh", "CLAUDE.md", ".gitattributes"];
+        for (n, file) in (1..).zip(own) {
+            if file == "check" {
+                o.set_ticket(n, serde_json::json!({}));
+                o.finished(&format!("MAND-{n}: Check"), file, &format!("{CHECK}# more\n"));
+            } else {
+                o.done(n, file, serde_json::json!({}));
+            }
+        }
+        // A commit without a ticket is not one.
+        o.commit("By hand", "roles/by-hand.md", "x\n");
+        o.would("No release: nothing a person would notice is new since version 0.1.0.");
+        for (n, file) in (20..).zip(["roles/a.md", "plugin/a.md", "template/CLAUDE.md", "images/a.sh", "install/a.sh", "web/src/a.ts"]) {
+            let one = Owner::new(&format!("time-{n}"));
+            one.done(n, file, serde_json::json!({}));
+            one.would("Would release version 0.2.0");
+        }
+
+        o.done(30, "roles/b.md", serde_json::json!({}));
+        for status in ["in_progress", "in_review", "todo"] {
+            o.set_ticket(31, serde_json::json!({ "status": status }));
+            o.would("No release: work is still going on (MAND-31).");
+        }
+        for status in ["backlog", "needs_you"] {
+            o.set_ticket(31, serde_json::json!({ "status": status }));
+            o.would("Would release");
+        }
+
+        o.released(19);
+        o.would("No release: the last one is less than 20 hours old.");
+        o.released(21);
+        o.would("Would release");
+        o.released(1);
+        // Urgent alone is not enough: it has to be a repair.
+        o.done(32, "roles/c.md", serde_json::json!({ "priority": "highest" }));
+        o.done(33, "roles/d.md", serde_json::json!({ "type": "bug", "priority": "high" }));
+        o.would("less than 20 hours");
+        o.done(34, "roles/e.md", serde_json::json!({ "type": "bug", "priority": "highest" }));
+        o.would("with an urgent repair");
+        o.set_ticket(34, serde_json::json!({ "labels": ["found-while-building"], "priority": "highest" }));
+        o.would("with an urgent repair");
+    }
+
+    #[test]
+    fn a_ticket_that_waits_for_a_set_aside_one_does_not_hold_up_a_release() {
+        let o = Owner::new("waits");
+        o.done(1, "roles/a.md", serde_json::json!({}));
+        for aside in ["backlog", "needs_you"] {
+            o.set_ticket(2, serde_json::json!({ "status": aside }));
+            o.set_ticket(3, serde_json::json!({ "status": "todo", "waits_for": ["MAND-2"] }));
+            o.would("Would release");
+            // Through another one.
+            o.set_ticket(4, serde_json::json!({ "status": "todo", "waits_for": ["MAND-3"] }));
+            o.would("Would release");
+        }
+        // Waiting for one that will be built holds it up, also in a circle.
+        o.set_ticket(2, serde_json::json!({ "status": "todo", "waits_for": ["MAND-4"] }));
+        o.would("work is still going on");
+
+        // A plan's tickets are inside an epic, which stays open as long as one of them does.
+        for (aside, epic) in [("backlog", "in_progress"), ("needs_you", "todo")] {
+            o.set_ticket(2, serde_json::json!({ "status": aside, "parent_id": 5 }));
+            o.set_ticket(3, serde_json::json!({ "status": "done", "parent_id": 5 }));
+            o.set_ticket(4, serde_json::json!({ "status": "done" }));
+            o.set_ticket(5, serde_json::json!({ "id": 5, "type": "epic", "status": epic }));
+            o.would("Would release");
+            // Nor does one that waits for the whole epic.
+            o.set_ticket(4, serde_json::json!({ "status": "todo", "waits_for": ["MAND-5"] }));
+            o.would("Would release");
+        }
+        // Work inside an epic still holds it up, and the line names that work, not the epic.
+        o.set_ticket(2, serde_json::json!({ "status": "todo", "parent_id": 5 }));
+        o.would("No release: work is still going on (MAND-4, MAND-2).");
+    }
+
+    #[test]
+    fn repairs_raise_the_last_number_and_new_things_the_middle_one() {
+        let o = Owner::new("number");
+        o.done(1, "roles/a.md", serde_json::json!({ "type": "bug" }));
+        o.done(2, "roles/b.md", serde_json::json!({ "labels": ["found-while-building"] }));
+        o.would("Would release version 0.1.1,");
+        // Something new that nobody gets does not count.
+        o.done(3, "docs/c.md", serde_json::json!({}));
+        o.would("Would release version 0.1.1,");
+        o.done(4, "roles/d.md", serde_json::json!({ "type": "task" }));
+        o.would("Would release version 0.2.0,");
+
+        put(&o.work().join("Cargo.toml"), "[workspace.package]\nversion = \"3.4.5\"\n");
+        let next = |kind: &[&str]| {
+            let out = run(Command::new("node").args(["release/version.mjs", "next"]).args(kind).current_dir(o.work()), "");
+            (out.status.success(), String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        };
+        assert_eq!(next(&[]), (true, "3.5.0".into()));
+        assert_eq!(next(&["new"]), (true, "3.5.0".into()));
+        assert_eq!(next(&["repair"]), (true, "3.4.6".into()));
+        assert!(!next(&["first"]).0);
+    }
+
+    #[test]
+    fn a_release_is_installed_then_sent_then_published() {
+        let o = Owner::new("order");
+        let email = format!("jane.doe{}{}.com", '@', "acme-works");
+        o.done(1, "roles/a.md", serde_json::json!({ "plain_summary": "You can now do more (MAND-1). Press the button to see it." }));
+        o.done(2, "roles/b.md", serde_json::json!({ "type": "bug", "plain_summary": format!("Mail {email} about it.") }));
+        // Sent already, so that only the look at the notes is left to find the address.
+        o.github(&["fetch", "-q", "../work", "+main:main"]);
+        o.set_ticket(9, serde_json::json!({}));
+        put(&o.t.join("newer"), "");
+        let (code, out) = o.auto();
+        assert_eq!(code, 0, "{out}");
+
+        let version = o.git(&["log", "--all", "--format=%H", "--grep", "^Version 0.2.0$"]);
+        let log = o.log();
+        let steps: Vec<&str> = log.lines().filter(|l| !l.starts_with("create mand-") && !l.starts_with("merge mand-")).collect();
+        let installed = "install mandalia-0.2.0 YES=1 NO_OPEN=1 NAME=unset";
+        assert_eq!(steps[..3], ["check", "build", installed], "{log}");
+        assert_eq!(*steps.last().unwrap(), format!("publish v0.2.0 {version}"), "{log}");
+        assert!(steps[3..steps.len() - 1].iter().any(|l| l.starts_with("merge change-")), "{log}");
+        assert_eq!(read(&o.t.join("seen")), "MANDALIA_KEY=unset\n");
+
+        // Newer work arrived and is kept; the tag is on what was built, without it.
+        assert_ne!(o.head(), version);
+        assert_eq!(read(&o.work().join("roles-newer.md")), "newer\n");
+        assert!(o.same_files(), "{out}");
+        o.git(&["merge-base", "--is-ancestor", &version, "main"]);
+        assert_eq!(o.git(&["ls-tree", "--name-only", &version, "roles-newer.md"]), "");
+        assert_eq!(o.git(&["show", &format!("{version}:release/notes.txt")]), "- You can now do more.");
+        assert_eq!(o.releases().len(), 2);
+        assert!(!o.state().join("copy").exists());
+        assert!(read(&o.state().join("log")).contains("Version 0.2.0 is released."));
+        assert!(read(&o.state().join("record.json")).contains("\"failures\": 0"));
+
+        // Nothing is new after it but the newer work, which is too soon.
+        let (code, out) = o.auto();
+        assert!(code == 0 && out.contains("less than 20 hours"), "{out}");
+    }
+
+    #[test]
+    fn a_failed_release_publishes_nothing_and_files_one_ticket() {
+        let o = Owner::new("failed");
+        o.done(1, "roles/a.md", serde_json::json!({}));
+        let token = format!("sk-{}-{}", "ant", "a1".repeat(20));
+        let key = format!("-----BEGIN {} KEY-----\nMC4CAQAwBQYDK2Vw\n-----END {0} KEY-----", "PRIVATE");
+        let home = o.t.join("home/someone").display().to_string();
+        put(&o.t.join("broken-check"), &format!("token {token}\n{key}\nat {home}/x.rs\nFAIL rust\n"));
+        let head = o.head();
+        // The finished work is on GitHub before the check, as every finished change is.
+        o.github(&["fetch", "-q", "../work", "+main:main"]);
+        let refs = o.refs();
+        let nothing = |o: &Owner| {
+            assert_eq!(o.releases().len(), 1);
+            assert_eq!(o.refs(), refs);
+            assert_eq!(o.head(), head);
+            assert_eq!(o.git(&["status", "--porcelain"]), "");
+            assert!(!o.state().join("copy").exists());
+        };
+        let (code, out) = o.auto();
+        assert!(code == 1 && out.contains("The check or build of version 0.2.0 failed. Nothing was published."), "{out}");
+        nothing(&o);
+        let filed = |o: &Owner| o.tickets().into_iter().filter(|t| t["title"] == "A release could not be made").collect::<Vec<_>>();
+        let one = filed(&o);
+        assert_eq!(one.len(), 1, "{out}");
+        assert_eq!([&one[0]["type"], &one[0]["priority"]], ["bug", "highest"]);
+        let body = one[0]["body"].as_str().unwrap();
+        assert!(body.contains("FAIL rust") && body.contains("~/x.rs"), "{body}");
+        for secret in [token.as_str(), "MC4CAQAwBQYDK2Vw", home.as_str()] {
+            assert!(!body.contains(secret) && !out.contains(secret), "{secret}: {body}\n{out}");
+        }
+
+        // The installation fails for newer work, while that ticket is still open.
+        o.set_ticket(101, serde_json::json!({ "title": "A release could not be made", "status": "backlog" }));
+        o.commit("By hand", "more.txt", "more\n");
+        fs::remove_file(o.t.join("broken-check")).unwrap();
+        put(&o.t.join("broken-install"), "Docker did not start.\n");
+        let head = o.head();
+        let (code, out) = o.auto();
+        assert!(code == 1 && out.contains("Version 0.2.0 could not be installed"), "{out}");
+        assert_eq!(filed(&o).len(), 1);
+        assert_eq!(o.head(), head);
+        assert_eq!(o.releases().len(), 1);
+
+        // Installed, but mandalia does not say the new version.
+        o.commit("By hand", "still-more.txt", "more\n");
+        fs::remove_file(o.t.join("broken-install")).unwrap();
+        put(&o.t.join("stays-old"), "");
+        let head = o.head();
+        let (code, out) = o.auto();
+        assert!(code == 1 && out.contains("did not come up"), "{out}");
+        assert_eq!((o.head(), o.releases().len()), (head, 1), "{out}");
+    }
+
+    #[test]
+    fn failed_releases_are_not_repeated_for_ever() {
+        let o = Owner::new("again");
+        o.done(1, "roles/a.md", serde_json::json!({}));
+        put(&o.t.join("broken-check"), "FAIL\n");
+        let checks = |o: &Owner| o.log().lines().filter(|l| *l == "check").count();
+        let fails = |n: usize| {
+            // The ticket about the last failure is done, without new work on main.
+            for t in o.tickets().iter().filter(|t| t["status"] == "todo") {
+                let key: u32 = t["key"].as_str().unwrap()[5..].parse().unwrap();
+                o.set_ticket(key, serde_json::json!({ "status": "done" }));
+            }
+            let (code, out) = o.auto();
+            assert_eq!(code, 1, "{out}");
+            assert_eq!(checks(&o), n, "{out}");
+            out
+        };
+        fails(1);
+        o.set_ticket(101, serde_json::json!({ "status": "done" }));
+        let (code, out) = o.auto();
+        assert!(code == 0 && out.contains("this state of main failed before"), "{out}");
+        assert_eq!(checks(&o), 1);
+        for n in [2, 3] {
+            o.commit("By hand", &format!("{n}.txt"), "x\n");
+            let out = fails(n);
+            assert_eq!(out.contains("until you run it with --again"), n == 3, "{out}");
+        }
+        o.commit("By hand", "4.txt", "x\n");
+        let out = fails(3);
+        assert!(out.contains("--again") && out.lines().count() == 1, "{out}");
+        fs::remove_file(o.t.join("broken-check")).unwrap();
+        o.set_ticket(101, serde_json::json!({ "status": "done" }));
+        for t in o.tickets() {
+            if t["status"] == "todo" {
+                let key: u32 = t["key"].as_str().unwrap()[5..].parse().unwrap();
+                o.set_ticket(key, serde_json::json!({ "status": "done" }));
+            }
+        }
+        let (code, out) = o.auto_with(&["--again"], &[]);
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(o.releases().len(), 2, "{out}");
+        assert!(read(&o.state().join("record.json")).contains("\"failures\": 0"));
+    }
+
+    #[test]
+    fn an_installed_release_is_published_by_the_next_run() {
+        for (name, broken, flag) in [("sending", "sign-out", "signed-out"), ("publishing", "gh/no-publish", "no-publish")] {
+            let o = Owner::new(name);
+            o.done(1, "roles/a.md", serde_json::json!({}));
+            put(&o.t.join(broken), "");
+            let (code, out) = o.auto();
+            assert_eq!(code, 2, "{name}: {out}");
+            assert_eq!(o.releases().len(), 1, "{name}");
+            assert_eq!(o.tickets().len(), 1, "{name}: no ticket is filed");
+            fs::remove_file(o.t.join("gh").join(flag)).unwrap();
+            // Newer work does not make it a different release.
+            o.commit("By hand", "roles/later.md", "later\n");
+            let (code, out) = o.auto();
+            assert_eq!(code, 0, "{name}: {out}");
+            let log = o.log();
+            for step in ["check", "build", "install "] {
+                assert_eq!(log.lines().filter(|l| l.starts_with(step)).count(), 1, "{name}: {log}");
+            }
+            let version = o.git(&["log", "--all", "--format=%H", "--grep", "^Version 0.2.0$"]);
+            assert!(log.contains(&format!("publish v0.2.0 {version}")), "{name}: {log}");
+            assert!(o.same_files(), "{name}");
+        }
+    }
+
+    #[test]
+    fn without_a_key_or_in_a_dry_run_nothing_is_released() {
+        let o = Owner::new("key");
+        o.done(1, "roles/a.md", serde_json::json!({}));
+        let (head, refs) = (o.head(), o.refs());
+        let (code, out) = o.auto_with(&["--dry-run"], &[]);
+        assert!(code == 0 && out.contains("Would send") && out.contains("Would release version 0.2.0") && out.contains("Thing 1 is new."), "{out}");
+        assert_eq!((o.head(), o.refs(), o.log()), (head.clone(), refs, String::new()));
+        assert!(!o.state().exists() && o.pulls().is_empty());
+        assert_eq!(o.git(&["status", "--porcelain"]), "");
+
+        let secret = read(&o.key).lines().nth(1).unwrap().to_owned();
+        let other = o.t.join("other.pem");
+        let script = "const { generateKeyPairSync: make } = require('crypto'); require('fs').writeFileSync(process.argv[1], make('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }))";
+        assert!(run(Command::new("node").args(["-e", script]).arg(&other), "").status.success());
+        let text = o.t.join("text.pem");
+        put(&text, "not a key\n");
+        let refused = |key: &str, words: &str| {
+            let (code, out) = o.auto_with(&[], &[("MANDALIA_KEY", key)]);
+            let last = out.trim().lines().last().unwrap();
+            assert!(code == 1 && last.starts_with("No release: ") && last.contains(words), "{words}: {out}");
+            assert!(!out.contains(&secret) && !out.contains("not a key\n") && (key.is_empty() || !out.contains(key)), "{out}");
+            assert!(!o.log().contains("check") && o.releases().len() == 1, "{}", o.log());
+        };
+        refused("", "MANDALIA_KEY is not set");
+        refused(&o.t.join("none.pem").display().to_string(), "no key file");
+        refused(&text.display().to_string(), "is not a key");
+        refused(&other.display().to_string(), "does not fit");
+        o.commit("No key yet", "crates/engine/release-key.pub", "");
+        refused(&o.key.display().to_string(), "is empty");
+    }
+
+    #[test]
+    fn publishing_by_hand_still_asks() {
+        let o = Owner::new("hand");
+        let shell = |args: &[&str], input: &str| {
+            let mut c = Command::new("sh");
+            c.args(args).current_dir(o.work());
+            o.set(&mut c);
+            let out = run(c.env("T", &o.t).env("MANDALIA_KEY", &o.key), input);
+            (out.status.success(), said(&out))
+        };
+        let (ok, out) = shell(&["release/update.sh"], "");
+        assert!(ok, "{out}");
+        let version = o.head();
+
+        // GitHub does not have the version's commit yet.
+        let (ok, out) = shell(&["release/publish.sh"], "y\n");
+        assert!(!ok && out.contains("GitHub does not have the commit of version 0.2.0"), "{out}");
+        assert_eq!(o.releases().len(), 1);
+        o.github(&["fetch", "-q", "../work", "+main:main"]);
+        o.commit("Newer", "newer.txt", "x\n");
+
+        for no in ["n\n", ""] {
+            let (ok, out) = shell(&["release/publish.sh"], no);
+            assert!(ok && out.contains("Make this public? (y/n)") && out.contains("Nothing was uploaded."), "{out}");
+            assert_eq!(o.releases().len(), 1);
+        }
+        let (ok, out) = shell(&["release/publish.sh"], "y\n");
+        assert!(ok && out.contains("Make this public?"), "{out}");
+        assert_eq!(o.releases()[1]["target"], version.as_str());
+
+        o.released(48);
+        let (ok, out) = shell(&["release/publish.sh", "--yes"], "");
+        assert!(ok && !out.contains("Make this public?"), "{out}");
+        assert_eq!(o.releases()[1]["target"], version.as_str());
     }
 }

@@ -1,16 +1,18 @@
 #!/bin/sh
 # Puts what is on main onto this computer: every check with the whole-system tests, a release, the installer.
 # Runs outside mandalia, because those tests start and stop Docker containers, which no ticket's work may do.
-# release/update.sh [version]: without one, the middle number goes up by one.
+# release/update.sh [version [notes]]: without a version, the middle number goes up by one. A file of
+# notes replaces release/notes.txt and is saved with the version.
 set -e
 cd "$(dirname "$0")/.."
 [ -z "$(git status --porcelain)" ] || { echo "There are unsaved changes here."; exit 1; }
 v=${1:-$(node release/version.mjs next)}
-files="Cargo.toml Cargo.lock plugin/.claude-plugin/plugin.json"
-# Until the new version is committed, any way out puts the three files back.
+files="Cargo.toml Cargo.lock plugin/.claude-plugin/plugin.json release/notes.txt"
+# Until the new version is committed, any way out puts these files back.
 trap 'git checkout -q -- $files' EXIT
 trap 'exit 1' HUP INT TERM
 node release/version.mjs set "$v"
+[ -z "$2" ] || cp "$2" release/notes.txt
 sh check || { echo "The check failed. The version is as before."; exit 1; }
 git commit -q -m "Version $v" -- $files
 made=$(git rev-parse HEAD)
