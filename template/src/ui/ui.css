@@ -1,0 +1,134 @@
+/* What the parts in this folder need beyond the base styles in ../style.css. */
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: var(--control);
+  cursor: pointer;
+}
+
+.wrong {
+  animation: shake 200ms ease;
+}
+@keyframes shake {
+  25% {
+    transform: translateX(-4px);
+  }
+  75% {
+    transform: translateX(4px);
+  }
+}
+
+.menu,
+.tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 1px solid var(--rule-2);
+  border-radius: 3px;
+  background: var(--field);
+  color: var(--ink);
+}
+.menu {
+  min-width: 180px;
+  max-height: calc(100vh - 16px);
+  padding: var(--s1) 0;
+  overflow-y: auto;
+}
+.menu button {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--s3);
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.menu button:is(:hover, :focus-visible) {
+  background: var(--tab);
+  outline: none;
+}
+.tooltip {
+  max-width: min(280px, calc(100vw - 16px));
+  padding: var(--s1) var(--s2);
+  font-size: var(--small);
+}
+
+.dialog {
+  width: min(480px, calc(100vw - 2 * var(--edge)));
+  padding: var(--s4);
+  border: 1px solid var(--rule-2);
+  border-radius: 3px;
+  background: var(--ground);
+  color: var(--ink);
+}
+.dialog::backdrop {
+  backdrop-filter: blur(3px) brightness(0.65);
+}
+
+.tabs {
+  display: flex;
+  gap: var(--s1);
+  overflow-x: auto;
+  border-bottom: var(--light-rule);
+}
+.tabs button {
+  min-height: var(--control);
+  padding: 0 var(--s3);
+  border: 0;
+  border-radius: 5px 5px 0 0;
+  background: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tabs button:hover {
+  background: var(--tab-hover);
+}
+.tabs button[aria-selected="true"] {
+  background: var(--tab);
+  font-weight: 700;
+}
+.tabs button:focus-visible {
+  outline-offset: -2px;
+}
+
+.toasts {
+  position: fixed;
+  inset: auto var(--edge) var(--s4) auto;
+  width: min(360px, calc(100vw - 2 * var(--edge)));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+}
+.toasts:popover-open {
+  display: grid;
+  gap: var(--s2);
+}
+.toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s1) var(--s1) var(--s1) var(--s3);
+  border: 1px solid var(--rule-2);
+  border-radius: 3px;
+  background: var(--aside);
+}
+
+.skeleton > div {
+  display: flex;
+  align-items: center;
+  border-bottom: var(--light-rule);
+}
+.skeleton span {
+  height: 10px;
+  background: var(--btn-2);
+}
+
+.empty {
+  justify-items: start;
+  padding-block: var(--s4);
+}
