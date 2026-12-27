@@ -1,6 +1,6 @@
 // Uses a page by itself and looks for things that must never happen. tests/explore.spec.ts runs it.
 // Only types are imported, so that it can be loaded and tried on its own.
-import type { ElementHandle, Page } from "@playwright/test";
+import type { ElementHandle, Page, Request } from "@playwright/test";
 
 export interface Walk {
   /** Where the walk starts. Its origin is the product; nothing else is visited. */
@@ -10,7 +10,10 @@ export interface Walk {
   actions?: number;
   /** After this long no further action is started. */
   within?: number;
-  /** How long the page may take to answer any one question before it counts as stopped. */
+  /**
+   * How long the page may take to answer any one question before it counts as stopped. A page that was
+   * just loaded may take as long to show something, and never less than 2 s.
+   */
   answer?: number;
 }
 
@@ -157,20 +160,20 @@ function controls(): Control[] {
 }
 
 /**
- * Scrolls to a control and gives the point where a press reaches it. Null when something lies over it
- * or a skipped part is there, "moved" when the page is not the one the control was found on.
+ * Scrolls to a control and gives the point where a press reaches it. "covered" when something lies over
+ * it, "skipped" when a skipped part is there, "moved" when the page is not the one it was found on.
  */
-function reach(at: number): { x: number; y: number } | "moved" | null {
+function reach(at: number): { x: number; y: number } | "covered" | "skipped" | "moved" {
   const e = (window as unknown as Kept).walked?.[at];
   if (!e) return "moved";
   e.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const box = e.getClientRects()[0];
-  if (!box) return null;
+  if (!box) return "covered";
   const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const hit = document.elementFromPoint(point.x, point.y);
   const labels = [...((e as HTMLInputElement).labels ?? [])];
-  if (!hit || hit.closest('[data-explore="skip"]')) return null;
-  return e.contains(hit) || labels.some((l) => l.contains(hit)) ? point : null;
+  if (hit?.closest('[data-explore="skip"]')) return "skipped";
+  return hit && (e.contains(hit) || labels.some((l) => l.contains(hit))) ? point : "covered";
 }
 
 /**
@@ -192,7 +195,16 @@ export async function explore(page: Page, walk: Walk): Promise<Walked> {
   const context = page.context();
   const next = random(seed);
   const steps: string[] = [];
-  const open = new Set<unknown>();
+  // The product's requests that are not answered yet, each with the time it was made.
+  const open = new Map<Request, number>();
+  // What was still open when a wait ran out, such as a long poll. It is not waited for again.
+  const staying = new Set<string>();
+  const address = (r: Request) => `${r.method()} ${new URL(r.url()).pathname}`;
+  /** Whether a page was loaded since the last look. */
+  let loaded = false;
+  /** A control that was there and could not be used, the last time the walk looked for one. */
+  let unused: string | undefined;
+  let deadline = 0;
   let problem: string | null = null;
   const found = (what: string) => {
     problem ??= what.slice(0, 600);
@@ -212,11 +224,13 @@ export async function explore(page: Page, walk: Walk): Promise<Walked> {
   });
   context.on("response", (r) => {
     if (r.status() >= 500 && new URL(r.url()).origin === origin) {
-      found(`an answer of ${r.status()} from ${r.request().method()} ${new URL(r.url()).pathname}`);
+      found(`an answer of ${r.status()} from ${address(r.request())}`);
     }
   });
   page.on("request", (r) => {
-    if (r.url().startsWith(origin)) open.add(r);
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) loaded = true;
+    // An event stream stays open for as long as the page does.
+    if (r.url().startsWith(origin) && r.resourceType() !== "eventsource") open.set(r, Date.now());
   });
   page.on("requestfinished", (r) => open.delete(r));
   page.on("requestfailed", (r) => open.delete(r));
@@ -254,28 +268,60 @@ export async function explore(page: Page, walk: Walk): Promise<Walked> {
   // Shorter than `answer`, so that a control that cannot be used is not taken for a page that stopped.
   const patience = { timeout: Math.min(1000, answer / 3) };
 
+  // Without waiting for every picture: look() waits for something to see.
+  const loading = { waitUntil: "domcontentloaded" } as const;
+
   async function look(): Promise<void> {
-    // Until the product's own requests are answered; one that stays open is not waited for long.
+    // Until the product's own requests are answered, but only once for one that stays open.
     const until = Date.now() + 1500;
+    const awaited = () => [...open.keys()].some((r) => !staying.has(address(r)));
     do await pause(50);
-    while (open.size > 0 && Date.now() < until);
+    while (awaited() && Date.now() < until);
+    if (awaited()) for (const r of open.keys()) staying.add(address(r));
     await ask(() => page.evaluate(() => new Promise((done) => setTimeout(done, 0))));
     if (!page.url().startsWith(`${origin}/`)) {
       steps.push("(the page left the product; opened the start again)");
-      await ask(() => page.goto(url));
+      await ask(() => page.goto(url, loading));
     }
-    // A page that is loading or fading in gets a moment.
-    const shown = Date.now() + 2000;
+    // A page that is loading or fading in gets a moment, one that was just loaded a longer one.
+    const since = Date.now();
     while (!problem && (await ask(() => page.evaluate(isEmpty)))) {
-      if (Date.now() >= shown) found("an empty page");
+      if (Date.now() - since >= (loaded ? Math.max(answer, 2000) : 2000)) found("an empty page");
+      await pause(100);
+    }
+    loaded = false;
+  }
+
+  /**
+   * The controls, once one of them can be used. They are looked for again for a while, as they may
+   * appear or be uncovered a moment later. Nothing is drawn meanwhile: how often this looks depends on
+   * time. Null when none could be used, "moved" when the page moved on.
+   */
+  async function usable(): Promise<Control[] | "moved" | null> {
+    const until = Math.min(Date.now() + 3000, deadline);
+    for (;;) {
+      const all = await ask(() => page.evaluate(controls));
+      const choices = all.filter((c) => c.how !== "choose" || c.options.some(Boolean));
+      let first: string | undefined;
+      for (const control of choices) {
+        const point = await ask(() => page.evaluate(reach, control.at));
+        if (point === "skipped") continue;
+        first ??= control.name;
+        if (point === "covered") continue;
+        unused = first;
+        return point === "moved" ? "moved" : choices;
+      }
+      unused = first;
+      if (problem || Date.now() >= until) return null;
       await pause(100);
     }
   }
 
   /** One action. False when the page has no control to use. */
   async function act(): Promise<boolean> {
-    const choices = await ask(() => page.evaluate(controls));
-    if (choices.length === 0) return false;
+    const choices = await usable();
+    if (!choices) return false;
+    if (choices === "moved") return true;
     const other = next(100);
     if (
       other < 8 &&
@@ -289,21 +335,21 @@ export async function explore(page: Page, walk: Walk): Promise<Walked> {
     }
     if (other >= 95) {
       steps.push("reload");
-      await attempt(() => page.reload());
+      await attempt(() => page.reload(loading));
       return true;
     }
     while (choices.length > 0) {
       const [control] = choices.splice(next(choices.length), 1) as [Control];
       const point = await ask(() => page.evaluate(reach, control.at));
       if (point === "moved") return true;
-      if (!point) continue;
+      if (point === "covered" || point === "skipped") continue;
       const element = async () => {
         const kept = await ask(() => page.evaluateHandle((at) => (window as unknown as Kept).walked?.[at], control.at));
         return kept.asElement() as ElementHandle<HTMLElement> | null;
       };
       if (control.how === "choose") {
-        const usable = control.options.flatMap((text, index) => (text ? [{ text, index }] : []));
-        const option = usable[next(usable.length)];
+        const offered = control.options.flatMap((text, index) => (text ? [{ text, index }] : []));
+        const option = offered[next(offered.length)];
         if (!option) continue;
         steps.push(`choose "${option.text}" in ${control.name}`);
         const list = await element();
@@ -332,21 +378,32 @@ export async function explore(page: Page, walk: Walk): Promise<Walked> {
       }
       return true;
     }
-    return false;
+    // What could be used a moment ago no longer can.
+    return true;
   }
 
   try {
-    const deadline = Date.now() + within;
-    await ask(() => page.goto(url));
+    deadline = Date.now() + within;
+    await ask(() => page.goto(url, loading));
     await look();
     for (let n = 0; n < actions && !problem && Date.now() < deadline; n++) {
       if (!(await act())) break;
       await look();
     }
-    // What the last action set going may still fail.
-    if (!problem) await pause(300);
+    // What the last actions set going may still fail: each request still open gets 1.8 s from when it
+    // was made, also one that is no longer waited for after an action.
+    const last = [...open];
+    if (!problem) {
+      do await pause(300);
+      while (!problem && last.some(([r, made]) => open.has(r) && Date.now() - made < 1800));
+    }
   } catch (e) {
     found(e instanceof Stopped ? e.message : `the page could not be used: ${String(e)}`);
+  }
+
+  // A walk that tried nothing says nothing about the controls. The remarks in brackets are no steps.
+  if (unused && steps.every((step) => step.startsWith("("))) {
+    found(`no step it could take: none was taken, although the page has controls, such as ${unused}`);
   }
 
   const list = steps.map((step, n) => `${n + 1}. ${step}`).join("\n");

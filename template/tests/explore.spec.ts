@@ -74,6 +74,8 @@ for (const seed of [1, 2, 3]) {
     const { steps, failure } = await explore(await context.newPage(), { url: product.url, seed });
     // A page stuck in a loop may not close; the browser is closed after the tests in any case.
     await Promise.race([context.close(), new Promise((done) => setTimeout(done, 2000))]);
+    // Also when the walk passes: with 0 steps nothing was tried. Remarks in brackets are no steps.
+    console.log(`Walk with seed ${seed}: ${steps.filter((step) => !step.startsWith("(")).length} steps`);
     expect(failure === null, `${failure}\n\nThe server wrote:\n${product.said()}`).toBe(true);
     expect(product.running(), `The server stopped during the walk with seed ${seed}:\n${steps.join("\n")}`).toBe(true);
   });
