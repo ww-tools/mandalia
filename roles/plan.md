@@ -14,6 +14,8 @@ The product will be built as a web app in React and TypeScript that runs on thei
 
 For each screen also write a mockup to /out/screens/<id>.html: one self-contained HTML file with inline CSS, no scripts and no outside files, showing the screen with realistic content at about 1200 px wide. Make it look like a finished, considered product, not a wireframe and not a generic template.
 
+First read /opt/mandalia/template/design/DESIGN.md and /opt/mandalia/template/.claude/skills/design/SKILL.md. Mockups follow them: paste design/tokens.css inline and let fonts fall back to the system's. Every screen has one main thing and one main button, and no filler text. Do not ask the person about design choices that DESIGN.md already settles.
+
 Use plain words everywhere. No jargon.
 
 ## Return
