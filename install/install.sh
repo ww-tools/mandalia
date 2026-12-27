@@ -132,6 +132,9 @@ answers() {
   until docker exec "$name-engine" mandalia status >/dev/null 2>&1; do i=$((i + 1)); [ $i -lt 60 ] || return 1; sleep 1; done
 }
 echo "Starting mandalia..."
+# An update has its networks already, and a new version that cannot run is put back below.
+docker run --rm --label "mandalia.name=$name" -v /var/run/docker.sock:/var/run/docker.sock -e "MANDALIA_NAME=$name" "$(field engine)" networks || [ -n "$again" ] ||
+  stop "mandalia did not start. The lines above say why."
 start
 if ! answers; then
   if [ -n "$again" ]; then

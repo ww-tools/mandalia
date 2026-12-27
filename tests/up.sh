@@ -9,7 +9,8 @@ name=$1 port=$2 scripted=$3
 root=$(cd "$(dirname "$0")/.." && (pwd -W 2>/dev/null || pwd))
 l="--label mandalia.name=$name"
 for v in pg data cache products; do docker volume create $l "$name-$v" >/dev/null; done
-docker network inspect "$name-core" >/dev/null 2>&1 || docker network create $l "$name-core" >/dev/null
+docker run --rm $l -v mandalia-build-target:/target:ro -v /var/run/docker.sock:/var/run/docker.sock -e MANDALIA_NAME="$name" \
+  --entrypoint /target/debug/mandalia mandalia/engine-base networks core
 docker rm -f "$name-engine" "$name-relay" >/dev/null 2>&1 || true
 docker inspect "$name-db" >/dev/null 2>&1 || docker run -d --name "$name-db" $l --network "$name-core" -v "$name-pg:/var/lib/postgresql" -e POSTGRES_PASSWORD=test -e POSTGRES_DB=mandalia postgres:18.7-trixie >/dev/null
 docker run -d --name "$name-relay" $l -v mandalia-build-target:/target:ro --entrypoint /target/debug/mandalia mandalia/engine-base relay >/dev/null

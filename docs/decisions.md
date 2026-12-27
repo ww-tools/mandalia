@@ -3,6 +3,7 @@
 | What | Specification | Built | Why |
 | --- | --- | --- | --- |
 | Actions on Docker and Git | an `effects` table | rows in `attempts` | A step's row is written before it runs, its container has a fixed name, and it ends once. A second table would say the same. A test kills the engine in every step. |
+| Docker networks | not said | Each has a `/27` from `10.213.0.0/16` (then `172.29.0.0/16`); a range Docker refuses is passed over. The installers make the two first ones with `mandalia networks`, and Compose only uses them. | Docker's own ranges run out at about 30 networks. A range written into `compose.yaml` could be taken on someone's computer, and changing it would make existing networks anew. |
 | Waits | a `waits` table | `tickets.hold_until`, `questions.default_at`, step limits | Every wait already has a time and a next action on the row it belongs to. |
 | Running products | an image built for each | the step image with the checked files mounted read-only | What was checked is exactly what runs, and a release takes a second. |
 | Health check before merging | in the merge step | the last check | Same moment, one place. |

@@ -40,9 +40,10 @@ services:
         bind: { create_host_path: false }
       - "/var/run/docker.sock:/var/run/docker.sock"
     networks: [core]
+# Made before this file is started, by "mandalia networks", each with a small range of its own.
 networks:
-  core: { name: "${NAME}-core", labels: { mandalia.name: "${NAME}" } }
-  out: { name: "${NAME}-out", labels: { mandalia.name: "${NAME}" } }
+  core: { name: "${NAME}-core", external: true }
+  out: { name: "${NAME}-out", external: true }
 volumes:
   pg: { name: "${NAME}-pg", labels: { mandalia.name: "${NAME}" } }
   data: { name: "${NAME}-data", labels: { mandalia.name: "${NAME}" } }

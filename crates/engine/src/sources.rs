@@ -73,7 +73,7 @@ impl Engine {
         if runs {
             self.stop_product(before).await?;
         }
-        self.forget_network(before).await;
+        self.close(before).await;
         if runs {
             self.start_product(after).await?;
         }

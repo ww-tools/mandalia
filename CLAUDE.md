@@ -28,6 +28,7 @@ No check catches these:
 
 ## Learned here
 
+- Docker's own range for a new network is so large that about 30 use up its supply. Make networks only through `Docker::network`, which gives each a `/27`; `compose.yaml` declares its two as `external` and `mandalia networks` makes them first. Compose with a fixed `subnet` would instead choose no other range when one is taken, and would make existing networks anew. Removing a container leaves its network and the range with it, and `docker network prune` passes over one the engine is still on: give up both with `Docker::close`.
 - The tests of `release/github.mjs` (`engine/src/installing.rs`) copy the files it needs one by one: a new import from `release/` has to be added there.
 - `release/github.mjs` searches this repository for keys too, so a test that needs one puts it together at run time.
 - The copies' sender runs beside the person's clicks: it must not write `github` or `github_allowed` (`store/src/github.rs`, `save_mirror`), or it undoes a switch or an answer.

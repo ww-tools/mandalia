@@ -394,8 +394,7 @@ impl Engine {
     }
 
     pub(crate) async fn remove_beside(&self, name: &str) {
-        self.docker.remove(name).await;
-        self.docker.drop_network(name, &[&format!("{}-engine", self.config.name)]).await;
+        self.docker.close(name, &format!("{}-engine", self.config.name)).await;
     }
 
     /// Counts again how many tickets there is room for, with what apps and used products hold.
