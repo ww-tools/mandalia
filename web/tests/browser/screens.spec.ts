@@ -1,4 +1,5 @@
-// Every screen, at every width, by day and by lamplight: nothing scrolls sideways, no word is\n// cut in two and every control has a name.
+// Every screen, at every width, by day and by lamplight: nothing scrolls sideways, no word is
+// cut in two and every control has a name.
 import { expect, type Page, test } from "@playwright/test";
 
 const WIDTHS = [390, 768, 1024, 1280, 1440];
