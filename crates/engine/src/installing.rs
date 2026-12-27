@@ -986,6 +986,21 @@ fi
         // Waiting for one that will be built holds it up, also in a circle.
         o.set_ticket(2, serde_json::json!({ "status": "todo", "waits_for": ["MAND-4"] }));
         o.would("work is still going on");
+
+        // A plan's tickets are inside an epic, which stays open as long as one of them does.
+        for (aside, epic) in [("backlog", "in_progress"), ("needs_you", "todo")] {
+            o.set_ticket(2, serde_json::json!({ "status": aside, "parent_id": 5 }));
+            o.set_ticket(3, serde_json::json!({ "status": "done", "parent_id": 5 }));
+            o.set_ticket(4, serde_json::json!({ "status": "done" }));
+            o.set_ticket(5, serde_json::json!({ "id": 5, "type": "epic", "status": epic }));
+            o.would("Would release");
+            // Nor does one that waits for the whole epic.
+            o.set_ticket(4, serde_json::json!({ "status": "todo", "waits_for": ["MAND-5"] }));
+            o.would("Would release");
+        }
+        // Work inside an epic still holds it up, and the line names that work, not the epic.
+        o.set_ticket(2, serde_json::json!({ "status": "todo", "parent_id": 5 }));
+        o.would("No release: work is still going on (MAND-4, MAND-2).");
     }
 
     #[test]

@@ -196,17 +196,21 @@ function news(since, base) {
   return [...keys].map((key) => ask('ticket', 'show', key).ticket);
 }
 
-/** The keys of the tickets that hold a release up: being built, or about to be. */
+/** The keys of the tickets that hold a release up: being built, or about to be. An epic is never
+ *  built itself and stays open as long as a ticket inside does, so only those inside are looked at. */
 function busy(open) {
   const byKey = new Map(open.map((t) => [t.key, t]));
-  // Whether it waits, also through others, for one that was set aside or needs the owner.
-  const stuck = (t, seen = new Set()) => (t.waits_for ?? []).some((key) => {
-    if (seen.has(key)) return false;
-    seen.add(key);
-    const other = byKey.get(key);
-    return Boolean(other) && (other.status === 'backlog' || other.status === 'needs_you' || stuck(other, seen));
-  });
-  return open.filter((t) => t.status === 'in_progress' || t.status === 'in_review' || (t.status === 'todo' && !stuck(t))).map((t) => t.key);
+  // Whether it waits, also through others, for one that was set aside or needs the owner. An epic
+  // that is waited for is not finished while such a one is inside it.
+  const stuck = (t, seen = new Set()) => (t.waits_for ?? []).some((key) => aside(byKey.get(key), seen));
+  const aside = (t, seen) => {
+    if (!t || seen.has(t.key)) return false;
+    seen.add(t.key);
+    if (t.status === 'backlog' || t.status === 'needs_you' || stuck(t, seen)) return true;
+    return t.type === 'epic' && open.some((inside) => inside.parent_id === t.id && aside(inside, seen));
+  };
+  const coming = (t) => t.status === 'in_progress' || t.status === 'in_review' || (t.status === 'todo' && !stuck(t));
+  return open.filter((t) => t.type !== 'epic' && coming(t)).map((t) => t.key);
 }
 
 const repair = (t) => t.type === 'bug' || (t.labels ?? []).includes('found-while-building');
