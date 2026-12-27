@@ -9,6 +9,7 @@ import { type Address, go } from "../../data/url.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Confirm } from "../../ui/Confirm.tsx";
 import { Form } from "../../ui/Form.tsx";
+import { Libraries, stillUsed } from "../../ui/Libraries.tsx";
 import { Link } from "../../ui/Link.tsx";
 import { QuestionView } from "../../ui/QuestionView.tsx";
 import { Radios } from "../../ui/Radios.tsx";
@@ -228,6 +229,9 @@ function OneProduct({ detail, connected, questions }: { detail: ProductDetail; c
         {asked !== undefined && <QuestionView question={asked} source={false} />}
       </Section>
       <OnGitHub product={p} connected={connected} asked={own.find((q) => q.kind === "github")} onChoose={(github) => void save({ github })} />
+      <Section name="Libraries">
+        <Libraries libraries={detail.libraries} />
+      </Section>
       <Section name="Milestones">
         <Milestones productPath={path} milestones={detail.milestones} />
       </Section>
@@ -249,6 +253,7 @@ function OneProduct({ detail, connected, questions }: { detail: ProductDetail; c
         )}
       </Section>
       <Section name="Remove it">
+        {detail.libraries.used_by.length > 0 && <p className="stuck">{stillUsed(detail.libraries.used_by.map((u) => u.name))}</p>}
         <div className="across">
           <div>
             <p>

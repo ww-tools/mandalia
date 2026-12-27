@@ -10,6 +10,7 @@ pub mod docker;
 pub mod git;
 pub mod github;
 mod installing;
+mod libraries;
 pub mod manifest;
 mod pictures;
 pub mod planning;
