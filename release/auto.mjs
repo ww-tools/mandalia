@@ -362,6 +362,19 @@ function keep(version) {
   return version;
 }
 
+/** The new version's two files, for when what is installed is no longer them: the installer puts the
+ *  old ones back itself when the new version is slow to answer. Its start file lies in the download,
+ *  and .env is the one before with what the installers take from release.json. */
+function filesOfNew(dist, release, old) {
+  const values = { ENGINE_IMAGE: release.engine, STEP_IMAGE: release.step, DB_IMAGE: release.db, RELEASES: release.releases };
+  // Byte for byte, apart from those values.
+  let env = old.toString('latin1');
+  for (const [name, value] of Object.entries(values)) {
+    if (value) env = env.replace(new RegExp(`^${name}=.*`, 'm'), () => `${name}=${value}`);
+  }
+  return [Buffer.from(env, 'latin1'), readFileSync(join(dist, FILES[1]))];
+}
+
 /** Looks again and again until there is no trouble or the time is over. The last trouble. */
 async function waitFor(time, look) {
   const end = Date.now() + time;
@@ -405,11 +418,11 @@ async function closedAfter(time, products) {
   return closed;
 }
 
-/** Starts what the files in ~/.mandalia say. The products that stay closed, or null when that
+/** Starts what the files in ~/.mandalia say, from the images that are here only. The products that stay closed, or null when that
  *  version does not answer. What Compose prints is not shown: it can hold the password. */
 async function start(version, products) {
   const env = Object.fromEntries(Object.entries(clean).filter(([name]) => !FILLED_IN.includes(name.toUpperCase())));
-  run('docker', ['compose', '-f', join(installed, FILES[1]), '--env-file', join(installed, FILES[0]), 'up', '-d'], { env, timeout: HOUR / 6 });
+  run('docker', ['compose', '-f', join(installed, FILES[1]), '--env-file', join(installed, FILES[0]), 'up', '-d', '--pull', 'never'], { env, timeout: HOUR / 6 });
   const time = Math.min(120_000, limit);
   if (await waitFor(time, () => !answers(version))) return null;
   return closedAfter(time, products);
@@ -421,7 +434,8 @@ async function goBack() {
   const [old, now] = [before ? filesIn(kept) : [null, null], filesIn(installed)];
   hide(old[0]);
   hide(now[0]);
-  const { engine } = JSON.parse(readFileSync(join(distOf(version), 'release.json'), 'utf8'));
+  const release = JSON.parse(readFileSync(join(distOf(version), 'release.json'), 'utf8'));
+  const { engine } = release;
   if (!old[0] || engineOf(old[0]) === engine) return { after: `There is no version before to go back to, so nothing was put back.` };
 
   const back = (how, closed) => ({
@@ -437,13 +451,11 @@ async function goBack() {
 
   // It does not start, for one when the new version has changed the database. A mandalia with a
   // closed product is better than none.
-  if (engineOf(now[0]) === engine) {
-    say(`Version ${before} does not start. Starting version ${version} again.`);
-    put(installed, now);
-    closed = await start(version, products);
-    if (closed) {
-      return { after: `The version before, ${before}, did not start, so the new one, ${version}, stays. ${closed.length ? `These products are closed: ${closed.join(', ')}.` : 'All products open.'}` };
-    }
+  say(`Version ${before} does not start. Starting version ${version} again.`);
+  put(installed, engineOf(now[0]) === engine ? now : filesOfNew(distOf(version), release, old[0]));
+  closed = await start(version, products);
+  if (closed) {
+    return { after: `The version before, ${before}, did not start, so the new one, ${version}, stays. ${closed.length ? `These products are closed: ${closed.join(', ')}.` : 'All products open.'}` };
   }
   const installer = process.platform === 'win32' ? 'install.ps1' : 'install.sh';
   return {

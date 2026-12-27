@@ -739,6 +739,8 @@ esac"#;
         const value = (f) => a[a.indexOf(f) + 1];
         const running = () => read("installed", "0.1.0").trim();
         if (a[0] === "compose") {
+          // An image that is not here is never fetched from somewhere else.
+          if (a[a.indexOf("--pull") + 1] !== "never") process.exit(1);
           // Starts what .env says, and prints the password, as Compose can.
           const env = fs.readFileSync(value("--env-file"), "utf8");
           fs.writeFileSync(t + "/installed", /ENGINE_IMAGE=.*:(.*)/.exec(env)[1]);
@@ -784,12 +786,13 @@ mkdir -p "$out"
 cp -r install/. "$out/"
 cp -r plugin "$out/"
 for p in engine step db; do echo "$p" > "$out/$p.tar.gz"; done
+echo "start file $v" > "$out/compose.yaml"
 node -e '
 const fs = require("fs"), [out, version] = process.argv.slice(1);
 const sum = (f) => require("crypto").createHash("sha256").update(fs.readFileSync(out + "/" + f)).digest("hex");
 fs.writeFileSync(out + "/release.json", JSON.stringify({ version, gigabytes: 1, releases: "https://github.com/ww-tools/mandalia/releases/latest/download/",
   notes: fs.readFileSync("release/notes.txt", "utf8").trim(), key: fs.readFileSync("crates/engine/release-key.pub", "utf8").trim(),
-  engine: "mandalia/engine:" + version, engine_sha256: sum("engine.tar.gz"), step_sha256: sum("step.tar.gz"), db_sha256: sum("db.tar.gz"), compose_sha256: sum("compose.yaml") }, null, 2));
+  engine: "mandalia/engine:" + version, step: "mandalia/step:" + version, db: "postgres:" + version, engine_sha256: sum("engine.tar.gz"), step_sha256: sum("step.tar.gz"), db_sha256: sum("db.tar.gz"), compose_sha256: sum("compose.yaml") }, null, 2));
 ' "$out" "$v"
 "#;
 
@@ -808,7 +811,18 @@ f="$HOME/.mandalia/.env"
 if [ -f "$f" ] && [ ! -e "$T/stays-old" ]; then
   cp "$f" "$f.before"
   sed "s/^ENGINE_IMAGE=.*/ENGINE_IMAGE=mandalia\/engine:$v/" "$f.before" > "$f"
-  echo "start file $v" > "$HOME/.mandalia/compose.yaml"
+  cp "$HOME/.mandalia/compose.yaml" "$f.compose"
+  cp "$here/compose.yaml" "$HOME/.mandalia/compose.yaml"
+fi
+# The installer gives up on a slow new version that has already changed the database, and puts the
+# files before back itself.
+if [ -e "$T/fell-back" ]; then
+  cp "$f.before" "$f"
+  cp "$f.compose" "$HOME/.mandalia/compose.yaml"
+  echo 0.1.0 > "$T/installed"
+  touch "$T/dead-0.1.0"
+  echo "mandalia did not start."
+  exit 1
 fi
 [ ! -e "$T/old-breaks" ] || touch "$T/dead-0.1.0"
 # The computer is switched off before the run can look.
@@ -1332,6 +1346,22 @@ fi
         o.has_files_of("0.2.0");
         assert_eq!(o.starts(), ["up 0.1.0", "up 0.2.0"], "{out}");
         let words = "The version before, 0.1.0, did not start, so the new one, 0.2.0, stays. These products are closed: pdf.";
+        assert!(out.contains(words) && o.filed().contains(words), "{out}{}", o.filed());
+        o.ended_badly(&out);
+
+        // The installer has put the files before back itself, so only the download still has the new
+        // ones. The new version is started all the same.
+        let o = Owner::installed("forward-fell-back");
+        let env = |v: &str, releases: &str| format!("{}STEP_IMAGE=mandalia/step:{v}\nDB_IMAGE=postgres:{v}\nRELEASES={releases}\n", Owner::env(v));
+        put(&o.mandalia().join(".env"), &env("0.1.0", "https://example.test/"));
+        put(&o.t.join("fell-back"), "");
+        let (code, out) = o.auto();
+        assert_eq!(code, 1, "{out}");
+        assert_eq!(o.starts(), ["up 0.1.0", "up 0.2.0"], "{out}");
+        let releases = "https://github.com/ww-tools/mandalia/releases/latest/download/";
+        assert_eq!(read(&o.mandalia().join(".env")), env("0.2.0", releases));
+        assert_eq!(read(&o.mandalia().join("compose.yaml")), "start file 0.2.0\n");
+        let words = "The version before, 0.1.0, did not start, so the new one, 0.2.0, stays. All products open.";
         assert!(out.contains(words) && o.filed().contains(words), "{out}{}", o.filed());
         o.ended_badly(&out);
 
