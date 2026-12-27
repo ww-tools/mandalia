@@ -1,6 +1,6 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
-// PROVES-NOTHING, SAME-MISTAKE.
+// PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE.
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -103,14 +103,21 @@ if (kind === "sort") {
   end();
 }
 if (kind === "review") {
+  // One small real picture for each criterion that is to be seen on screen.
+  const listed = brief.split("\n## It is done when\n")[1]?.split("\nThe change is /in/change.diff")[0] ?? "";
+  const forgets = has("NO-PICTURE-ONCE") && !has("Your last answer was refused");
+  const seen = forgets ? [] : [...listed.matchAll(/^(\d+)\. \[screen\]/gm)].slice(0, 10).map(([, n]) => ({ criterion: Number(n), picture: `criterion-${n}.png` }));
+  mkdirSync("/out/screens", { recursive: true });
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
+  for (const s of seen) writeFileSync(`/out/screens/${s.picture}`, png);
   if (has("SAME-MISTAKE") && !has("Problems found last time")) {
     const claim = "The words lack a full stop";
     const list = existsSync("/in/found-before.md") ? readFileSync("/in/found-before.md", "utf8") : "";
     const before = list.split("\n").find((l) => l.endsWith(`: ${claim}`));
-    give({ findings: [{ blocking: true, claim, proof: "Looked", same_as: before ? before.slice(2, before.indexOf(":")) : null }] });
+    give({ findings: [{ blocking: true, claim, proof: "Looked", same_as: before ? before.slice(2, before.indexOf(":")) : null }], seen });
     end();
   }
-  give({ findings: has("FAIL-REVIEW-ONCE") && !has("Problems found last time") ? [{ blocking: true, claim: "The words are wrong", proof: "Looked" }, { blocking: true, claim: "No proof", proof: "" }] : [] });
+  give({ findings: has("FAIL-REVIEW-ONCE") && !has("Problems found last time") ? [{ blocking: true, claim: "The words are wrong", proof: "Looked" }, { blocking: true, claim: "No proof", proof: "" }] : [], seen });
   end();
 }
 if (kind === "diagnose") {

@@ -5,6 +5,7 @@ import { extname } from "node:path";
 import type { StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
 import { ago, countProducts, days, newWorld, productDetail, publishedArtifact, publishQuestion } from "./fixtures.ts";
+import { picture } from "./pictures.ts";
 import { SCREENS, thinking } from "./plans.ts";
 
 const DIST = new URL("../../dist/", import.meta.url);
@@ -272,6 +273,9 @@ createServer((request, response) => {
       return response.on("close", () => streams.delete(response));
     }
     if (url.pathname.includes("/screens/")) return response.writeHead(200, { "Content-Type": "text/html" }).end(SCREENS[url.pathname.split("/").at(-1) ?? ""]);
+    const image = method === "GET" ? picture(url.pathname) : null;
+    if (image !== null)
+      return response.writeHead(200, { "Content-Type": "image/png", "Content-Disposition": "inline", "Content-Security-Policy": POLICY }).end(image);
     if (url.pathname.endsWith("/log"))
       return response.writeHead(200, { "Content-Type": "text/plain" }).end("Reading the ticket\nRunning the tests\n52 passed\n");
     if (method !== "GET") seen.push({ method, path: url.pathname.replace("/api/v1", ""), body });

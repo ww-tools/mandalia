@@ -31,7 +31,7 @@ pub const MAINS_FAULT: Outcome = Outcome::Stopped;
 /// The label of a ticket that repairs the product itself.
 pub const REPAIRS_MAIN: &str = "repairs-main";
 
-/// Reviews after one build that may run out of time without it counting.
+/// Reviews after one build that may end without a result without it counting.
 const LATE_REVIEWS: usize = 2;
 
 /// Whether this failure was running out of time, going by its fingerprint.
@@ -39,12 +39,35 @@ pub fn ran_out_of_time(fingerprint: Option<&str>) -> bool {
     fingerprint.is_some_and(|f| f.starts_with("time:"))
 }
 
-/// How a review that ran out of time ends. Nobody found anything, so it is read over again, until
-/// that has happened so often since the last build that it has to count, or nothing would end.
+/// Whether this review did not show what it saw, going by its fingerprint.
+pub fn showed_nothing(fingerprint: Option<&str>) -> bool {
+    fingerprint.is_some_and(|f| f.starts_with("pictures:"))
+}
+
+/// The attempts since the last build that did its work, newest first.
+fn since_built<'a>(past: impl DoubleEndedIterator<Item = &'a Past>) -> impl Iterator<Item = &'a Past> {
+    past.rev().take_while(|p| !(p.kind == StepKind::Build && p.outcome == Outcome::Ok))
+}
+
+/// How a review ends that ran out of time or showed nothing. Nobody found anything, so the work is
+/// read over again, until that has happened so often since the last build that it has to count, or
+/// nothing would end.
 pub fn late_review(past: &[Past]) -> Outcome {
-    let late = past.iter().rev().take_while(|p| !(p.kind == StepKind::Build && p.outcome == Outcome::Ok)).filter(|p| p.kind == StepKind::Review && ran_out_of_time(p.fingerprint.as_deref())).count();
+    let late = since_built(past.iter()).filter(|p| p.kind == StepKind::Review && (ran_out_of_time(p.fingerprint.as_deref()) || showed_nothing(p.fingerprint.as_deref()))).count();
     // `next` passes over a stopped attempt, so the same work is reviewed again.
     if late < LATE_REVIEWS { Outcome::Stopped } else { Outcome::Work }
+}
+
+/// How a review ends whose pictures are missing or bad, and whether its answer is handed back.
+/// That happens once after each build, and then it ends like one that ran out of time. `every`
+/// holds each finished attempt with whether its answer was handed back.
+pub fn without_pictures(every: &[(Past, bool)]) -> (Outcome, bool) {
+    let built = every.iter().rposition(|(p, _)| p.kind == StepKind::Build && p.outcome == Outcome::Ok).map_or(0, |i| i + 1);
+    if !every[built..].iter().any(|(p, returned)| *returned && showed_nothing(p.fingerprint.as_deref())) {
+        return (Outcome::Work, true);
+    }
+    let counted: Vec<Past> = every.iter().filter(|(_, returned)| !returned).map(|(p, _)| p.clone()).collect();
+    (late_review(&counted), false)
 }
 
 pub const RUNGS: usize = 6;
@@ -215,6 +238,51 @@ mod tests {
                 Next::Review => _ = run_out(&mut past),
                 // The most hopeful thing a troubleshooter can do: rewrite, which clears the history.
                 Next::Diagnose => (past, start) = (vec![], DIAGNOSE + 1),
+                Next::Merge | Next::Release | Next::Finished => panic!("no review passed"),
+            }
+        }
+        panic!("goes round for ever");
+    }
+
+    /// A review without pictures, recorded the way the engine records it.
+    fn showing_nothing(every: &mut Vec<(Past, bool)>) -> (Outcome, bool) {
+        let (outcome, returned) = without_pictures(every);
+        every.push((p(StepKind::Review, outcome, &fingerprint("pictures", "no picture")), returned));
+        (outcome, returned)
+    }
+
+    #[test]
+    fn reviews_without_pictures_or_time_end() {
+        let built = || built_and_checked().map(|p| (p, false));
+        let counted = |every: &[(Past, bool)]| every.iter().filter(|(_, returned)| !returned).map(|(p, _)| p.clone()).collect::<Vec<_>>();
+        let mut every = built().to_vec();
+        // Handed back once, then the same work is reviewed again.
+        assert_eq!(showing_nothing(&mut every), (Outcome::Work, true));
+        assert_eq!(next(&counted(&every), 0), Next::Review);
+        assert_eq!(rung(&counted(&every)), 0);
+        assert_eq!(showing_nothing(&mut every), (Outcome::Stopped, false));
+        // Running out of time is counted with it.
+        let mut past = counted(&every);
+        assert_eq!(run_out(&mut past), Outcome::Stopped);
+        every.push((past[past.len() - 1].clone(), false));
+        assert_eq!(next(&counted(&every), 0), Next::Review);
+        assert_eq!(showing_nothing(&mut every), (Outcome::Work, false));
+        assert!(matches!(next(&counted(&every), 0), Next::Build { .. }));
+        // A new build starts afresh.
+        every.extend(built());
+        assert_eq!(showing_nothing(&mut every), (Outcome::Work, true));
+        assert_eq!(showing_nothing(&mut every), (Outcome::Stopped, false));
+        assert_eq!(showing_nothing(&mut every), (Outcome::Stopped, false));
+        assert_eq!(showing_nothing(&mut every), (Outcome::Work, false));
+
+        let (mut every, mut start) = (vec![], 0);
+        for _ in 0..80 {
+            match next(&counted(&every), start) {
+                Next::GiveUp => return,
+                Next::Build { .. } => every.push((p(StepKind::Build, Outcome::Ok, ""), false)),
+                Next::Check => every.push((p(StepKind::Check, Outcome::Ok, ""), false)),
+                Next::Review => _ = showing_nothing(&mut every),
+                Next::Diagnose => (every, start) = (vec![], DIAGNOSE + 1),
                 Next::Merge | Next::Release | Next::Finished => panic!("no review passed"),
             }
         }
