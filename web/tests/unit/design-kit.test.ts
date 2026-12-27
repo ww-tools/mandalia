@@ -52,7 +52,7 @@ test("the template's variables resolve as the app's do, in every set and both li
       for (const narrow of [false, true]) {
         const dark = light === "lamplight";
         const wanted = resolve(app, { colors: colors ?? "pink-and-cream", light, dark, narrow });
-        const got = resolve(kit, { colors, dark, narrow });
+        const got = resolve(kit, { colors, light, dark, narrow });
         expect(got, `${colors ?? "default"}, ${light}, narrow: ${narrow}`).toEqual(wanted);
       }
     }
