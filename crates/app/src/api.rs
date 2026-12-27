@@ -462,6 +462,7 @@ async fn attach(State(a): S, Path(key): Path<String>, mut form: Multipart) -> Ou
             return Err(refused("too_big", "A file can be at most 20 MB.").into());
         }
         let hash: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let _files = a.engine.files.lock().await;
         tokio::fs::write(a.engine.config.data.join("attachments").join(&hash), &bytes).await?;
         a.engine.store.add_attachment(t.id, &name, &media, bytes.len() as i64, &hash).await?;
     }

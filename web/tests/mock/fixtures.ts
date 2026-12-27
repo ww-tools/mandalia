@@ -1,5 +1,6 @@
 // A busy day: three products, tickets in every state, questions, one plan being asked about and one to read.
 import type { PlanDetail, ProductDetail, State, TicketDetail } from "../../src/api/shapes.ts";
+import type { Attachment } from "../../src/api/types/Attachment.ts";
 import type { Attempt } from "../../src/api/types/Attempt.ts";
 import type { Day } from "../../src/api/types/Day.ts";
 import type { Event } from "../../src/api/types/Event.ts";
@@ -190,7 +191,9 @@ const BOOK: Given[] = [
   },
 ];
 
-const steps = (id: number): Attempt[] => {
+const REVIEW = 1084;
+
+const steps = (id: number): [Attempt, Attempt, Attempt] => {
   const base: Attempt = {
     id: id * 10,
     product_id: 1,
@@ -238,6 +241,37 @@ const steps = (id: number): Attempt[] => {
     },
   ];
 };
+
+/** A picture the second review of `reviewed` saved. */
+const seenBy = (id: number, criterion: string): Attachment => ({
+  id,
+  name: `review-${id}.png`,
+  media_type: "image/png",
+  size: 4000,
+  hash: `p${id}`,
+  created_at: ago(20),
+  added_by: "review",
+  attempt_id: REVIEW,
+  criterion,
+});
+
+/** Between the check and the build that runs now: a review that showed nothing, then one with pictures. */
+function reviewed([first, check, now]: [Attempt, Attempt, Attempt]): Attempt[] {
+  const review: Attempt = { ...first, id: REVIEW - 1, kind: "review", model: "claude-opus-5-6", outcome: "work" };
+  return [
+    first,
+    check,
+    { ...review, fingerprint: "pictures:none", started_at: ago(40), finished_at: ago(36) },
+    {
+      ...review,
+      id: REVIEW,
+      findings: [{ claim: "The number on the last page sits on top of the text.", proof: "Seen on page 3.", blocking: true, same_as: null }],
+      started_at: ago(24),
+      finished_at: ago(20),
+    },
+    now,
+  ];
+}
 
 function events(id: number): Event[] {
   const e = (n: number, minutes: number, actor: string, kind: string, payload: Record<string, unknown>): Event => ({
@@ -470,8 +504,22 @@ export function newWorld(): World {
       { id: 1, author: "person", body: "Small numbers please, they should not shout.", created_at: ago(290) },
       { id: 2, author: "mandalia", body: "Noted. They will be as large as the smallest text on the page.", created_at: ago(280) },
     ],
-    attachments: [{ id: 1, name: "example from the office.pdf", media_type: "application/pdf", size: 482_000, hash: "x", created_at: ago(300) }],
-    attempts: steps(108),
+    attachments: [
+      {
+        id: 1,
+        name: "example from the office.pdf",
+        media_type: "application/pdf",
+        size: 482_000,
+        hash: "x",
+        created_at: ago(300),
+        added_by: "person",
+        attempt_id: null,
+        criterion: null,
+      },
+      seenBy(2, "The finished file shows 1, 2, 3 at the bottom of its pages."),
+      seenBy(3, "The number does not cover anything on the page."),
+    ],
+    attempts: reviewed(steps(108)),
     events: events(108),
   });
   const world: World = {

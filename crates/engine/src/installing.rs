@@ -402,6 +402,8 @@ esac"#;
 
         /// What mandalia says of a ticket: its attempts, oldest first, as (kind, outcome).
         fn ticket(&self, key: &str, summary: &str, attempts: &[(&str, &str)]) {
+            // A review's picture, which can show the person's data.
+            let picture = serde_json::json!({ "name": "THE-PICTURE.png", "added_by": "review", "criterion": "THE-CRITERION" });
             let attempts: Vec<_> = attempts
                 .iter()
                 .enumerate()
@@ -412,7 +414,7 @@ esac"#;
                 .collect();
             let answer = serde_json::json!({
                 "ticket": { "key": key, "body": "THE-BODY", "plain_summary": summary },
-                "comments": [{ "body": "THE-COMMENT" }], "attachments": [{ "name": "THE-ATTACHMENT" }], "attempts": attempts,
+                "comments": [{ "body": "THE-COMMENT" }], "attachments": [{ "name": "THE-ATTACHMENT" }, picture], "attempts": attempts,
             });
             put(&self.t.join(format!("tickets/{key}.json")), &answer.to_string());
         }
