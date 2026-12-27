@@ -25,7 +25,7 @@ createServer((req, res) => {
     res.statusCode = 400;
     return res.end();
   }
-  if (path === "/healthz") return res.end("ok");
+  if (path === "/api/health") return res.end("ok");
   let file = join(pages, path);
   if (!file.startsWith(pages) || !statSync(file, { throwIfNoEntry: false })?.isFile()) file = join(pages, "index.html");
   res.setHeader("content-type", types[extname(file)] ?? "application/octet-stream");
