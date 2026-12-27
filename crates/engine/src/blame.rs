@@ -111,7 +111,8 @@ impl Engine {
 
     /// Some when the check the ticket failed also fails without its work. The ticket then waits.
     pub(crate) async fn blame_main(&self, a: &Attempt, t: &Ticket, p: &Product, head: &str, failed: &str, said: &str) -> Result<Option<Done>> {
-        if failed == "asked" {
+        // What a library has is the product's to clean up, also when main holds it already.
+        if failed == "asked" || failed.starts_with("drift:") {
             return Ok(None);
         }
         let repo = self.repo(&p.slug);

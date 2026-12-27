@@ -236,7 +236,7 @@ function OneProduct({ detail, connected, questions }: { detail: ProductDetail; c
       </Section>
       <OnGitHub product={p} connected={connected} asked={own.find((q) => q.kind === "github")} onChoose={(github) => void save({ github })} />
       <Section name="Libraries">
-        <Libraries libraries={detail.libraries} />
+        <Libraries name={p.name} libraries={detail.libraries} />
       </Section>
       <Section name="Milestones">
         <Milestones productPath={path} milestones={detail.milestones} />

@@ -1,5 +1,8 @@
 import type { CopyState } from "../api/types/CopyState.ts";
+import type { Leftovers } from "../api/types/Leftovers.ts";
 import type { Libraries as Uses } from "../api/types/Libraries.ts";
+import type { WatchedProduct } from "../api/types/WatchedProduct.ts";
+import { ago, useMinute } from "../words/time.ts";
 import { Link } from "./Link.tsx";
 import "./libraries.css";
 
@@ -27,16 +30,75 @@ function Row({ name, to, copy }: { name: string; to: string | null; copy: CopySt
   );
 }
 
+/** What it keeps of its own that the library has, and the ticket that removes it. */
+function Own({ library, leftovers: { count, failed, ticket } }: { library: string; leftovers: Leftovers }) {
+  const words = () => {
+    if (failed) return `Could not be looked through for parts that ${library} has`;
+    if (count === null) return `Not yet looked through for parts that ${library} has`;
+    if (count === 0) return `No parts of its own that ${library} has`;
+    return `${count} ${count === 1 ? "part" : "parts"} of its own that ${library} has`;
+  };
+  return (
+    <>
+      <span className={failed ? "stuck" : undefined}>{words()}</span>
+      {ticket !== null && (
+        <>
+          {". "}
+          <Link to={`/ticket/${ticket}`}>{ticket}</Link>
+        </>
+      )}
+    </>
+  );
+}
+
+/** Every product, on the page of a library that looks for leftovers. */
+function Products({ library, products }: { library: string; products: readonly WatchedProduct[] }) {
+  const now = useMinute();
+  const copy = ({ copy: state, since }: WatchedProduct) => {
+    if (state === null) return "Does not use it";
+    return state === "older" && since !== null ? `Has a copy from ${ago(since, now)}` : COPY[state];
+  };
+  return (
+    <ul className="ruled watched" aria-label="Products">
+      {products.map((p) => (
+        <li key={p.key}>
+          <div className="libraries-row">
+            <Link to={page(p.key)}>
+              <strong>{p.name}</strong>
+            </Link>
+            <span className={p.copy === "changed" ? "stuck" : "soft"}>{copy(p)}</span>
+          </div>
+          <p>
+            <Own library={library} leftovers={p.leftovers} />
+          </p>
+          {p.exceptions.length > 0 && (
+            <>
+              <p className="soft small">Kept on purpose:</p>
+              <ul className="small soft">
+                {[...new Set(p.exceptions)].map((e) => (
+                  <li key={e}>{e}</li>
+                ))}
+              </ul>
+            </>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** What a product builds in, and, for a library, who builds it in. */
-export function Libraries({ libraries: { shares, uses, used_by } }: { libraries: Uses }) {
+export function Libraries({ name, libraries: { shares, uses, used_by, own, products } }: { name: string; libraries: Uses }) {
   const library = shares || used_by.length > 0;
   return (
     <>
       {library && (
         <>
           <p>This is a library: other products can build its parts in.</p>
-          <h3>Used by</h3>
-          {used_by.length === 0 ? (
+          <h3>{products.length > 0 ? "Products" : "Used by"}</h3>
+          {products.length > 0 ? (
+            <Products library={name} products={products} />
+          ) : used_by.length === 0 ? (
             <p className="soft">No product yet.</p>
           ) : (
             <ul className="ruled libraries" aria-label="Used by">
@@ -57,6 +119,11 @@ export function Libraries({ libraries: { shares, uses, used_by } }: { libraries:
       ) : (
         !library && <p className="soft">It uses none. Ask for a change to add one.</p>
       )}
+      {own.map((o) => (
+        <p key={o.library}>
+          <Own library={o.library} leftovers={o.leftovers} />
+        </p>
+      ))}
     </>
   );
 }
