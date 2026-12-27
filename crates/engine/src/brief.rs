@@ -46,6 +46,14 @@ mod tests {
     }
 
     #[test]
+    fn briefs_point_to_the_design_rules() {
+        for b in [PLAN, TICKETS, BUILD, REVIEW] {
+            assert!(b.contains("DESIGN.md"));
+        }
+        assert!(REVIEW.contains("weakens design/check.mjs"));
+    }
+
+    #[test]
     fn every_brief_stays_short() {
         for (name, b) in [("plan", PLAN), ("tickets", TICKETS), ("build", BUILD), ("review", REVIEW), ("diagnose", DIAGNOSE), ("sort", SORT)] {
             assert!(b.len() <= 2600, "{name} has {} bytes", b.len());

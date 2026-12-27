@@ -1,8 +1,251 @@
-:root {
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
-}
+/* The fonts are bundled with the product. Nothing is fetched from elsewhere. */
+@import "@fontsource/averia-serif-libre/latin-400.css";
+@import "@fontsource/averia-serif-libre/latin-700.css";
+@import "@fontsource/averia-sans-libre/latin-400.css";
+@import "@fontsource/averia-sans-libre/latin-700.css";
+@import "@fontsource/courier-prime/latin-400.css";
+/* Colors and measures. See design/DESIGN.md. */
+@import "../design/tokens.css";
 
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  background: var(--ground);
+  scrollbar-color: var(--rule-2) transparent;
+}
 body {
   margin: 0;
+  color: var(--ink);
+  font-family: var(--sans);
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 700;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+h1 {
+  font-size: var(--title);
+}
+h2 {
+  font-size: var(--head);
+}
+h3 {
+  font-size: 1.0625rem;
+}
+p,
+ul,
+ol,
+dl,
+dd,
+figure,
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+ul,
+ol {
+  list-style: none;
+}
+code,
+pre {
+  font-family: var(--mono);
+  font-size: 0.9375rem;
+}
+pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+a {
+  color: inherit;
+  text-decoration-color: var(--rule-2);
+  text-underline-offset: 3px;
+}
+a:hover {
+  text-decoration-color: var(--line);
+  text-decoration-thickness: 2px;
+}
+:focus-visible {
+  outline: 2px solid var(--line);
+  outline-offset: 2px;
+}
+.soft {
+  color: var(--soft);
+}
+.small {
+  font-size: var(--small);
+}
+.needs {
+  color: var(--accent-text);
+}
+.stuck {
+  color: var(--cold);
+}
+.good {
+  color: var(--leaf-text);
+}
+.figures {
+  font-variant-numeric: tabular-nums;
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  min-height: var(--control);
+  padding: 0 var(--s3);
+  border: 0;
+  border-radius: 5px;
+  background: var(--btn-2);
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--quick);
+}
+.button:hover {
+  background: var(--tab);
+}
+.button.main {
+  background: var(--btn);
+  color: var(--on-btn);
+  font-weight: 700;
+}
+.button.main:hover {
+  background: var(--btn-hover);
+}
+.button.bare {
+  background: none;
+}
+.button.bare:hover {
+  background: var(--tab-hover);
+}
+.button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.button[aria-busy="true"] {
+  cursor: progress;
+}
+
+.field,
+.select {
+  width: 100%;
+  min-height: var(--control);
+  padding: var(--s2) 12px;
+  border: 1px solid var(--rule-2);
+  border-radius: 3px;
+  background: var(--field);
+}
+.field::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+textarea.field {
+  field-sizing: content;
+  min-height: 88px;
+  resize: vertical;
+}
+.select {
+  appearance: none;
+  padding-right: 26px; /* design: room for the arrow */
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.select-box {
+  display: block;
+  position: relative;
+  min-width: 0;
+}
+.select-box::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 5px);
+  right: 11px;
+  width: 7px;
+  height: 7px;
+  border: solid var(--soft);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.select option {
+  background: var(--field);
+  color: var(--ink);
+}
+.labeled {
+  display: grid;
+  gap: var(--s1);
+  align-content: start;
+}
+.check {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--line);
+  cursor: pointer;
+}
+
+.ruled > * {
+  border-bottom: var(--light-rule);
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  min-height: var(--control);
+  padding-bottom: var(--s2);
+  border-bottom: var(--heavy-rule);
+}
+.across {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.stack {
+  display: grid;
+  gap: var(--s3);
+  align-content: start;
+  min-width: 0;
+}
+.page {
+  padding: var(--s4) var(--edge) var(--s5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
