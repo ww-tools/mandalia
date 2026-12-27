@@ -335,11 +335,11 @@ esac"#;
     impl World {
         fn new(name: &str) -> World {
             let t = folder(&format!("github-{name}"));
-            for d in ["gh", "tickets", "tmp", "home/someone", "work/release"] {
+            for d in ["gh", "tickets", "tmp", "home/someone", "work/release", "work/images/step"] {
                 fs::create_dir_all(t.join(d)).unwrap();
             }
-            for f in ["github.mjs", "common.mjs", "repository"] {
-                fs::copy(repository().join("release").join(f), t.join("work/release").join(f)).unwrap();
+            for f in ["release/github.mjs", "release/common.mjs", "release/repository", "images/step/secrets.mjs"] {
+                fs::copy(repository().join(f), t.join("work").join(f)).unwrap();
             }
             put(&t.join("gh.js"), GH);
             let docker = r#"[ "$1 $2 $3 $4 $5 $7" = "exec mandalia-engine mandalia ticket show --json" ] && cat "$TICKETS/$6.json" || { echo "No such container" >&2; exit 1; }"#;

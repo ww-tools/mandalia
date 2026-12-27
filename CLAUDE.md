@@ -25,3 +25,9 @@ No check catches these:
 - A limit on what Claude returns belongs in `crates/domain/src/results.rs`, which also writes it into the brief.
 - Words on ordinary screens are ones a beginner knows. No commit, branch, container, token.
 - `docs/decisions.md` records where the build differs from the specification, and why.
+
+## Learned here
+
+- The tests of `release/github.mjs` (`engine/src/installing.rs`) copy the files it needs one by one: a new import from `release/` has to be added there.
+- `release/github.mjs` searches this repository for keys too, so a test that needs one puts it together at run time.
+- The copies' sender runs beside the person's clicks: it must not write `github` or `github_allowed` (`store/src/github.rs`, `save_mirror`), or it undoes a switch or an answer.
