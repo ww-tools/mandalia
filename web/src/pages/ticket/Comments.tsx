@@ -21,7 +21,7 @@ export function Comments({ ticketKey, comments, main }: { ticketKey: string; com
       <ul className="ruled">
         {comments.map((c) => (
           <li key={c.id} className="comment">
-            <p className="soft small">
+            <p className="soft small figures">
               {actorName(c.author)}, {ago(c.created_at, now)}
             </p>
             <p className="as-written">{c.body}</p>
