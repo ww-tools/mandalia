@@ -72,6 +72,10 @@ export function Card({ ticket: t, usual, address, drag, column, at, mark }: Prop
         event.dataTransfer.setData("text/plain", t.key);
         event.dataTransfer.effectAllowed = "move";
         drag.start(t);
+        // Lifted while the browser takes its picture of the card, so that what is carried looks picked up.
+        const card = event.currentTarget;
+        card.classList.add("lifted");
+        setTimeout(() => card.classList.remove("lifted"));
       }}
       onDragEnd={drag.end}
       onClick={openRow(to)}>

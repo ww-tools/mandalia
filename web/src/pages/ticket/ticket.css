@@ -91,14 +91,12 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
   gap: 0 var(--s4);
-  border-top: var(--light-rule);
 }
 .ticket-field {
   display: grid;
   grid-template-columns: 6rem minmax(0, 1fr);
   align-items: center;
   min-height: 42px;
-  border-bottom: var(--light-rule);
 }
 .ticket-fields .field.quiet {
   min-height: var(--row);
@@ -158,9 +156,6 @@
 .linked .button {
   margin-right: calc(-1 * var(--s3));
   color: var(--soft);
-}
-.empty-line {
-  padding-top: 10px;
 }
 .comment {
   padding-block: 10px;

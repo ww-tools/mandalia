@@ -5,7 +5,8 @@ import { Form } from "../../ui/Form.tsx";
 import { actorName } from "../../words/events.ts";
 import { ago, useMinute } from "../../words/time.ts";
 
-export function Comments({ ticketKey, comments }: { ticketKey: string; comments: readonly Comment[] }) {
+/** `main` when nothing else on the ticket waits to be pressed. */
+export function Comments({ ticketKey, comments, main }: { ticketKey: string; comments: readonly Comment[]; main: boolean }) {
   const [body, setBody] = useState("");
   const now = useMinute();
   const add = async (): Promise<void> => {
@@ -31,11 +32,11 @@ export function Comments({ ticketKey, comments }: { ticketKey: string; comments:
         <textarea
           className="field"
           aria-label="Write a comment"
-          placeholder="Write a comment. Claude reads it before it works on this."
+          placeholder="A comment for Claude"
           value={body}
           onChange={(event) => setBody(event.target.value)}
         />
-        <button type="submit" className="button">
+        <button type="submit" className={main ? "button main" : "button"}>
           Add comment
         </button>
       </Form>

@@ -75,7 +75,7 @@ function Track({ row, place, now }: { row: Row; place: Place; now: number }) {
         <span
           className={late ? "due late" : "due"}
           style={{ left: `${place(row.due)}%` }}
-          title={`Due ${row.ticket.due_on === null ? "" : day(row.ticket.due_on)}`}
+          data-tip={`Due ${row.ticket.due_on === null ? "" : day(row.ticket.due_on)}`}
         />
       )}
     </div>
@@ -90,17 +90,7 @@ function Name({ row, address }: { row: Row; address: Address }) {
       </Link>
     );
   const m = row.milestone;
-  return (
-    <h3 className="time-name">
-      {m === null ? "In no milestone" : m.name}
-      {m !== null && (
-        <span className="soft small figures">
-          {" "}
-          {m.done} of {m.done + m.open}
-        </span>
-      )}
-    </h3>
-  );
+  return <h3 className="time-name">{m === null ? "In no milestone" : m.name}</h3>;
 }
 
 export function Chart({ rows, now, address }: { rows: readonly Row[]; now: number; address: Address }) {

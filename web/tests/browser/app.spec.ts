@@ -195,3 +195,12 @@ test("a_newer_version_is_installed_from_the_settings", async ({ page, request })
 
   expect((await seen(request)).map((s) => `${s.method} ${s.path}`)).toEqual(["POST /update", "DELETE /update", "POST /update"]);
 });
+
+test("a product is renamed where the list of products names it", async ({ page, request }) => {
+  await page.goto("/settings/products?product=PDF");
+  await page.getByRole("button", { name: "Rename" }).click();
+  await page.getByLabel("Name of the product").fill("PDF Joiner");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByRole("button", { name: "Rename" })).toBeVisible();
+  expect(await seen(request)).toEqual([{ method: "PATCH", path: "/products/PDF", body: { name: "PDF Joiner" } }]);
+});

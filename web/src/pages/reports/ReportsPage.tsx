@@ -37,13 +37,13 @@ function Progress({ milestones, address }: { milestones: readonly MilestoneRow[]
   return (
     <section>
       <div className="head">
-        <h2>Progress by milestone</h2>
+        <h2>Milestones</h2>
       </div>
       <ul className="ruled">
         {milestones.map((m) => {
           const all = m.done + m.open;
           return (
-            <li key={m.id} className="progress-row">
+            <li key={m.id} className="progress-row row-link">
               <Link to={`/list?product=${address.query.get("product") ?? ""}&milestone=${m.id}`}>{m.name}</Link>
               <span className="progress-line" aria-hidden="true">
                 <span style={{ width: `${all === 0 ? 0 : (m.done / all) * 100}%` }} />
@@ -74,7 +74,7 @@ function Report({ state, product, address }: { state: State; product: ProductCar
           label="Milestone"
           options={milestones}
           value={milestone === 0 ? null : milestone}
-          empty="Every milestone"
+          empty="Any milestone"
           onChoose={(id) => go(withQuery(address, { milestone: id === null ? null : String(id) }))}
         />
         <SelectBox label="Period" quiet={false} value={days} onPick={(d) => go(withQuery(address, { days: d }))}>
@@ -84,8 +84,18 @@ function Report({ state, product, address }: { state: State; product: ProductCar
             </option>
           ))}
         </SelectBox>
+        <Link to={`/list?product=${product.key}`} className="button main">
+          See the tickets
+        </Link>
       </div>
-      <When of={loaded} meanwhile={<Skeleton rows={8} height={56} />}>
+      <When
+        of={loaded}
+        meanwhile={
+          <div className="charts">
+            <Skeleton rows={6} height={48} />
+            <Skeleton rows={6} height={48} />
+          </div>
+        }>
         {(list) => (
           <>
             <Summary product={product} days={list} />
@@ -107,8 +117,8 @@ export function ReportsPage({ state, address }: { state: State; address: Address
   if (product === undefined)
     return (
       <main className="page">
-        <h1>Reports</h1>
-        <p className="gone">There is something to report once a product has tickets.</p>
+        <h1 className="unseen">Reports</h1>
+        <p className="gone">Reports appear once a product has tickets.</p>
       </main>
     );
   const query = new URLSearchParams(address.query);

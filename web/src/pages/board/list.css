@@ -1,14 +1,21 @@
 .bulk {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--ground);
+  position: fixed;
+  bottom: 56px;
+  left: var(--edge);
+  z-index: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s2);
-  min-height: 52px;
-  min-width: 0;
+  max-width: calc(100vw - 2 * var(--edge));
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule-2);
+  border-radius: calc(var(--round) + var(--s2));
+  background: var(--aside);
+}
+/* Room to scroll the last rows out from under it. */
+.page:has(.bulk) {
+  padding-bottom: 180px;
 }
 .bulk .select-box {
   width: 150px;
@@ -50,9 +57,6 @@
 .tickets tr.chosen {
   background: var(--tab);
 }
-.tickets .col-title a {
-  text-decoration: none;
-}
 .tickets label {
   display: grid;
   place-items: center start;
@@ -67,46 +71,103 @@
   padding-inline: 0;
 }
 
-@media (max-width: 1100px) {
+.tickets .col-key {
+  width: 5.5rem;
+}
+.tickets .col-status {
+  width: 7rem;
+}
+.tickets .col-priority {
+  width: 8rem;
+}
+.tickets .col-who {
+  width: 5rem;
+}
+.tickets .col-type {
+  width: 6rem;
+}
+.tickets .col-size {
+  width: 4rem;
+}
+.tickets .col-due {
+  width: 5.5rem;
+}
+.tickets .col-changed {
+  width: 7.5rem;
+}
+
+/* The title takes what the other columns leave. They are sized by the text, so the room is measured in it too. */
+.ticket-list {
+  container: tickets / inline-size;
+}
+@container tickets (max-width: 68rem) {
   .tickets .col-type,
   .tickets .col-size {
     display: none;
   }
 }
-@media (max-width: 700px) {
-  .tickets thead {
-    display: none;
-  }
+/* No room for columns: the title has a line to itself and the rest follows under it. */
+@container tickets (max-width: 58rem) {
   .tickets,
+  .tickets thead,
   .tickets tbody {
     display: block;
   }
-  .tickets tbody tr {
-    display: grid;
-    grid-template-columns: 36px auto 1fr auto;
+  .tickets tr {
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    position: relative;
+    padding-left: 36px;
     border-bottom: var(--light-rule);
   }
-  .tickets td {
+  .tickets thead tr {
+    border-top: var(--heavy-rule);
+    border-bottom: 1px solid var(--rule-2);
+  }
+  .tickets :is(th, td) {
     display: block;
     width: auto;
     height: auto;
     border: 0;
   }
-  .tickets td.col-pick {
-    grid-row: 1 / 3;
+  .tickets :is(th, td).col-pick {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    display: grid;
+    align-content: center;
+    width: 36px;
+  }
+  /* Narrower headings than the columns have: they are a row of ways to sort. */
+  /* The lines are the row's here, so that they run the whole way. */
+  .tickets thead tr > th {
+    border: 0;
+  }
+  .tickets thead th:not(.col-pick) {
+    width: auto;
   }
   .tickets td.col-title {
-    grid-column: 2 / -1;
-    grid-row: 1;
-    width: auto;
+    order: -1;
+    width: 100%;
     padding-top: 10px;
   }
-  .tickets td.col-key,
-  .tickets td.col-status {
-    width: auto;
+  .tickets td:not(.col-pick, .col-title, .col-priority) {
     font-size: var(--small);
   }
+  .tickets td:empty {
+    display: none;
+  }
+  .tickets td.col-due::before {
+    content: "Due ";
+  }
+}
+@media (max-width: 700px) {
+  .tickets td:is(.col-key, .col-status, .col-priority) {
+    width: auto;
+  }
+  .tickets thead,
   .tickets td:is(.col-who, .col-due, .col-changed) {
     display: none;
   }

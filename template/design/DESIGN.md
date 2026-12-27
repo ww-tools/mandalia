@@ -8,7 +8,7 @@ Source of truth in mandalia: web/src/theme/colors.css, base.css, fonts.ts and we
 - Type: Averia Serif Libre for headings, Averia Sans Libre for text, Courier Prime only for code and identifiers. Sizes: --small, 1rem, --head, --title, and h3 1.0625rem. Weights 400 and 700.
 - Space (4 px base, Fluent and Carbon): --s1 4, --s2 8, --s3 16, --s4 24, --s5 32, and 48 and 64 between page sections. 12 px inside fields.
 - Controls 44 px high (Apple and Fluent touch target); rows 36 px; menu items 40 px.
-- Radius: 3 px for fields, menus and dialogs, 5 px for buttons. Nested corners: outer radius = inner radius + padding (`.nest`, `.nest.buttons` in style.css).
+- Radius: 3 px for fields, menus and dialogs, 5 px (--round) for buttons. Nested corners: outer radius = inner radius + padding (`.nest`, `.nest.buttons` in style.css).
 - Numbers that change keep digits of one width: tables, `time`, `output` and number fields do by themselves, anything else gets `.figures`.
 - Lines: --light-rule between rows, --heavy-rule under a page head. Separate groups with space before lines.
 - Widths to support: 390, 768, 1024, 1280, 1440. Under 700 px the page edge is 16 px (Material compact), else 28 px. No sideways scrolling.

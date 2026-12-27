@@ -1,13 +1,14 @@
 import { useState } from "react";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { Product } from "../../api/types/Product.ts";
+import type { ProductCard } from "../../api/types/ProductCard.ts";
 import type { Question } from "../../api/types/Question.ts";
 import type { Schedule } from "../../api/types/Schedule.ts";
 import { attempt, send, useQuery } from "../../data/cache.ts";
 import { type Address, go } from "../../data/url.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Confirm } from "../../ui/Confirm.tsx";
-import { EditableText } from "../../ui/EditableText.tsx";
+import { Form } from "../../ui/Form.tsx";
 import { QuestionView } from "../../ui/QuestionView.tsx";
 import { Radios } from "../../ui/Radios.tsx";
 import { Skeleton, When } from "../../ui/Waiting.tsx";
@@ -47,22 +48,40 @@ function ScheduleRow({ schedule: s }: { schedule: Schedule }) {
   );
 }
 
+/** The list of products names the chosen one; renaming puts a field in its place. */
+function Which({ state, chosen, path }: { state: State; chosen: ProductCard; path: string }) {
+  const [name, setName] = useState<string | null>(null);
+  const rename = async (): Promise<void> => {
+    const to = name?.trim() ?? "";
+    if (to === "" || to === chosen.name) return setName(null);
+    if ((await attempt(send("PATCH", `/products/${chosen.key}`, { name: to }, ["state"]))) !== null) setName(null);
+  };
+  if (name !== null)
+    return (
+      <Form className="across add-named" onSend={rename}>
+        <input className="field" autoFocus aria-label="Name of the product" value={name} onChange={(event) => setName(event.target.value)} />
+        <button type="submit" className="button">
+          Save name
+        </button>
+      </Form>
+    );
+  const query = new URLSearchParams({ product: chosen.key });
+  return (
+    <div className="across">
+      <div className="narrow grow">
+        <ProductSelect state={state} address={{ path, query }} all={false} />
+      </div>
+      <Button onPress={() => setName(chosen.name)}>Rename</Button>
+    </div>
+  );
+}
+
 function OneProduct({ detail, asked }: { detail: ProductDetail; asked: Question | undefined }) {
   const { product: p } = detail;
   const path = `/products/${p.key}`;
-  const save = (change: Partial<Pick<Product, "name" | "internet" | "publish_auto">>) => attempt(send<Product>("PATCH", path, change, ["state"]));
+  const save = (change: Partial<Pick<Product, "internet" | "publish_auto">>) => attempt(send<Product>("PATCH", path, change, ["state"]));
   return (
     <>
-      <Section name="Name">
-        <EditableText
-          single
-          className="product-title"
-          label="Name of the product"
-          value={p.name}
-          version={0}
-          onSave={async (name) => (await save({ name })) !== null}
-        />
-      </Section>
       <Section name="Internet">
         <Radios name="May it use the internet?" words={INTERNET} value={p.internet ? "yes" : "no"} onChoose={(v) => void save({ internet: v === "yes" })} />
       </Section>
@@ -88,7 +107,11 @@ function OneProduct({ detail, asked }: { detail: ProductDetail; asked: Question 
             )}
           </p>
           <span className="across">
-            <Button onPress={() => send("POST", `${path}/publish`, undefined, ["state"])}>{p.public_url === null ? "Publish it" : "Publish it again"}</Button>
+            <Button
+              kind={p.public_url === null && asked === undefined ? "main" : "second"}
+              onPress={() => send("POST", `${path}/publish`, undefined, ["state"])}>
+              {p.public_url === null ? "Publish it" : "Publish it again"}
+            </Button>
             {p.kind === "artifact" && p.public_url !== null && (
               <Button onPress={() => send("POST", `${path}/publish`, { new_page: true }, ["state"])}>Publish as a new page</Button>
             )}
@@ -107,7 +130,7 @@ function OneProduct({ detail, asked }: { detail: ProductDetail; asked: Question 
       </Section>
       <Section name="Things it does by the clock">
         {detail.schedules.length === 0 ? (
-          <p className="soft">None. Ask for a change to have it do something every day or every week.</p>
+          <p className="soft">None yet. Ask for a change to add one.</p>
         ) : (
           <ul className="ruled">
             {detail.schedules.map((s) => (
@@ -147,13 +170,10 @@ function LoadedProduct({ productKey, questions }: { productKey: string; question
 export function ProductSettings({ state, address }: { state: State; address: Address }) {
   const chosen = state.products.find((p) => p.key === address.query.get("product")) ?? state.products[0];
   if (chosen === undefined) return <p className="gone">There are no products yet.</p>;
-  const query = new URLSearchParams({ product: chosen.key });
   return (
     <>
       <Section name="Product">
-        <div className="narrow">
-          <ProductSelect state={state} address={{ path: address.path, query }} all={false} />
-        </div>
+        <Which key={chosen.key} state={state} chosen={chosen} path={address.path} />
       </Section>
       <LoadedProduct key={chosen.key} productKey={chosen.key} questions={state.questions} />
     </>
