@@ -4,6 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PRODUCT_NAME</title>
+    <script>
+      // Before anything is painted, so that it never opens by day and then turns. light.ts follows from here.
+      document.documentElement.dataset.light = matchMedia("(prefers-color-scheme: dark)").matches ? "lamplight" : "day";
+    </script>
   </head>
   <body>
     <div id="root"></div>

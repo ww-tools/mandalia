@@ -4,6 +4,7 @@
 @import "@fontsource/averia-sans-libre/latin-400.css";
 @import "@fontsource/averia-sans-libre/latin-700.css";
 @import "@fontsource/courier-prime/latin-400.css";
+@import "./fonts/even.css";
 /* Colors and measures. See design/DESIGN.md. */
 @import "../design/tokens.css";
 
@@ -94,7 +95,15 @@ a:hover {
 .good {
   color: var(--leaf-text);
 }
-.figures {
+/* Digits of one width, so that a changing number does not jiggle. Give any other changing number .figures.
+   --figures does it; font-variant-numeric is for another font that has such digits, when these are missing. */
+.figures,
+table,
+time,
+output,
+progress,
+input[type="number"] {
+  font-family: var(--figures);
   font-variant-numeric: tabular-nums;
 }
 .unseen {
@@ -239,6 +248,49 @@ textarea.field {
 }
 .page {
   padding: var(--s4) var(--edge) var(--s5);
+}
+
+/* Nested corners: outer radius = inner radius + padding. .nest holds fields, menus and cards (3 px);
+   .nest.buttons holds buttons (5 px). What is inside has that radius. */
+.nest {
+  padding: var(--s2);
+  border-radius: calc(3px + var(--s2));
+  background: var(--aside);
+}
+.nest > * {
+  border-radius: 3px;
+}
+.nest.buttons {
+  border-radius: calc(5px + var(--s2));
+}
+.nest.buttons > * {
+  border-radius: 5px;
+}
+
+/* Changes of the whole page, made by morph (ui/motion.ts). Here, so that every product has them:
+   the wipe between day and lamplight needs no shared part. */
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: 220ms;
+}
+/* The new light is drawn across the old one instead of flashing. */
+:root[data-morph="wipe"]::view-transition-old(root) {
+  animation: none;
+}
+:root[data-morph="wipe"]::view-transition-new(root) {
+  mix-blend-mode: normal;
+  animation: wipe 240ms ease;
+}
+/* The end is written out: left to the element's own clip-path, none, it cannot be reached step by step
+   from inset(), and the browser jumps to the new light instead of drawing it across. */
+@keyframes wipe {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
