@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname } from "node:path";
 import type { GitHub, StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
-import { ago, countProducts, days, newWorld, productDetail, publishedArtifact, publishQuestion } from "./fixtures.ts";
+import { ago, countProducts, days, githubQuestion, newWorld, productDetail, publishedArtifact, publishQuestion } from "./fixtures.ts";
 import { picture } from "./pictures.ts";
 import { SCREENS, thinking } from "./plans.ts";
 
@@ -199,6 +199,19 @@ function update(method: string): unknown {
   return {};
 }
 
+function keepOnGitHub(key: string, github: boolean): void {
+  world.state.products = world.state.products.map((p) => (p.key === key ? { ...p, github } : p));
+  tell("state");
+}
+
+function askAboutKey(key: string): void {
+  const p = world.state.products.find((x) => x.key === key);
+  if (p === undefined) return;
+  world.state.questions = [...world.state.questions, githubQuestion(p)];
+  countProducts(world);
+  tell("state");
+}
+
 function setGitHub(part: Partial<GitHub>): void {
   world.github = { state: "idle", link: null, code: null, account: null, places: [], place: null, message: null, ...part };
   world.state.github = { connected: world.github.state === "connected" };
@@ -241,6 +254,7 @@ function answer(method: string, url: URL, b: Body): unknown {
         state.products = state.products.map((p) => (p.key === id ? { ...p, run_state: what === "start" ? "running" : "stopped" } : p));
       if (what === "plans") return { id: 3 };
       if (what === "publish") publish(id, b.new_page === true);
+      if (method === "PATCH" && typeof b.github === "boolean") keepOnGitHub(id, b.github);
       if (what === "stop") return { used_by: productDetail(world, id)?.used_by ?? [] };
       return id === "" ? state.products[2] : state.products.find((p) => p.key === id);
     case "plans":
@@ -322,6 +336,7 @@ function test(what: string, b: Body): unknown {
     tell("state");
   }
   if (what === "github") setGitHub(b as Partial<GitHub>);
+  if (what === "github-question") askAboutKey(String(b.key));
   if (what === "artifact") publishedArtifact(world, String(b.key));
   if (what === "ticket") change(String(b.key), b.part as Partial<Ticket>);
   return what === "seen" ? seen : {};

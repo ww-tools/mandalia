@@ -1,6 +1,9 @@
 //! The person's GitHub account, through GitHub's own program `gh`. Its sign-in lies in a volume of its
 //! own, which only the helpers started here are given. mandalia never reads it, and whatever `gh`
 //! says is cleaned of anything like a token before it goes anywhere.
+mod copies;
+pub use copies::GONE;
+
 use crate::docker::Docker;
 use crate::run::{Out, tail};
 use crate::{Engine, locked};
@@ -278,11 +281,13 @@ pub struct GitHub {
     turn: tokio::sync::Mutex<()>,
     job: Mutex<Option<JoinHandle<()>>>,
     looked: Mutex<Option<Instant>>,
+    /// Held while copies are being sent.
+    sending: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Default for GitHub {
     fn default() -> Self {
-        GitHub { shown: Mutex::new(Shown::only("idle", None)), turn: tokio::sync::Mutex::default(), job: Mutex::default(), looked: Mutex::default() }
+        GitHub { shown: Mutex::new(Shown::only("idle", None)), turn: tokio::sync::Mutex::default(), job: Mutex::default(), looked: Mutex::default(), sending: Arc::default() }
     }
 }
 
