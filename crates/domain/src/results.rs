@@ -1,6 +1,6 @@
 //! What each role must return. The limits here are the only copy: `check` enforces them and
 //! `rules` writes them into the brief, so Claude is always told what its answer is held to.
-use crate::{CriterionKind, Priority, ProductKind, TicketType};
+use crate::{CriterionKind, HOSTS, Priority, ProductKind, TicketType};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 use ts_rs::TS;
@@ -325,9 +325,16 @@ fn ask_rules(out: &mut String) {
         "- A question: {{ \"text\", \"options\": [ {{ \"label\", \"effect\" }} ], \"recommended\" }}. `text` at most {PLAIN} characters, {} to {} options, `label` at most {TITLE} characters, `recommended` counts from 0.",
         OPTIONS.0, OPTIONS.1
     );
+    out.push_str("  - Each option is something mandalia can carry out after the answer, or something the person can do and hand over (add a file to the ticket, write a comment). Never offer a site, a tool or a setting that mandalia has no way to give.\n");
+    out.push_str(&sites_rule(HOSTS));
+    out.push_str("  - When outside data is needed, the options are: the person adds it to the ticket (the question says exactly which file and where it goes; while planning there is no ticket yet, so they add it once the plan is approved), realistic made-up data is used and marked as such in the product, or that part is left out.\n");
 }
 
-const DROPS: &str = "  - Add \"drops\" with its position when choosing one of the options means that this is not done at all.\n";
+fn sites_rule(names: &[&str]) -> String {
+    format!("  - A step can reach these sites and no others: {}. No answer can add one.\n", names.join(", "))
+}
+
+const DROPS: &str = "  - Add \"drops\" with its position when choosing one of the options means that this is not done at all, not when only a part is left out.\n";
 
 fn ticket_rules(out: &mut String) {
     let _ = writeln!(out, "- A ticket: {{ \"title\", \"type\", \"epic\", \"body\", \"priority\", \"estimate\", \"milestone\", \"depends_on\", \"criteria\" }}.");
@@ -555,6 +562,29 @@ mod tests {
             assert!(all[1].contains(word), "{word}");
         }
         assert!(all[0].contains("2 to 5 capital letters") && all[0].contains("a-z, 0-9"));
+    }
+
+    fn rules_of_those_who_ask() -> [String; 4] {
+        [PlanAnswer::rules(), BuildAnswer::rules(), DiagnoseAnswer::rules(), SortAnswer::rules()]
+    }
+
+    #[test]
+    fn every_role_that_asks_is_told_which_sites_can_be_reached() {
+        for r in rules_of_those_who_ask() {
+            for host in HOSTS {
+                assert!(r.contains(host), "{host}: {r}");
+            }
+            assert!(r.contains("No answer can add one"), "{r}");
+        }
+    }
+
+    #[test]
+    fn every_role_that_asks_is_told_to_offer_only_what_can_be_done() {
+        for r in rules_of_those_who_ask() {
+            for words in ["mandalia can carry out", "the person can do and hand over", "the person adds it to the ticket", "made-up data", "that part is left out"] {
+                assert!(r.contains(words), "{words}: {r}");
+            }
+        }
     }
 
     #[test]
