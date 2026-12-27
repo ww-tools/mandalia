@@ -54,6 +54,27 @@ mod tests {
     }
 
     #[test]
+    fn the_briefs_keep_the_map_true() {
+        assert!(BUILD.contains("docs/map entries for what you touch"));
+        assert!(BUILD.contains("update the map and CLAUDE.md's \"Learned here\""));
+        assert!(REVIEW.contains("try what the docs/map entries"));
+        assert!(DIAGNOSE.contains("two tries failed on the same assumption"));
+        assert!(DIAGNOSE.contains("test it before proposing"));
+    }
+
+    #[test]
+    fn a_new_product_starts_with_a_map_and_a_place_for_lessons() {
+        let map = include_str!("../../../template/docs/map/README.md");
+        for q in ["What is there?", "How does the person get to it?", "How to try it with Playwright?", "What easily goes wrong?"] {
+            assert!(map.contains(q), "{q}");
+        }
+        let notes = include_str!("../../../template/CLAUDE.md");
+        assert!(notes.contains("docs/map/README.md"));
+        assert!(notes.contains("## Learned here"));
+        assert!(notes.lines().count() <= 30);
+    }
+
+    #[test]
     fn every_brief_stays_short() {
         for (name, b) in [("plan", PLAN), ("tickets", TICKETS), ("build", BUILD), ("review", REVIEW), ("diagnose", DIAGNOSE), ("sort", SORT)] {
             assert!(b.len() <= 2600, "{name} has {} bytes", b.len());
