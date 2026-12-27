@@ -257,3 +257,27 @@ test("a ticket that can never start says so", async ({ page, request }) => {
   await request.post("/test/ticket", { data: { key: "PDF-12", part: { cannot_start: false } } });
   await expect(page.getByText(words)).toHaveCount(0);
 });
+
+test("the list says when a ticket can never start", async ({ page, request }) => {
+  const words = "This cannot start: nothing under Finished when can be tried. Add something to see on screen.";
+  const row = (key: string) => page.getByRole("row").filter({ has: page.getByRole("cell", { name: key, exact: true }) });
+  const set = (key: string, cannot_start: boolean) => request.post("/test/ticket", { data: { key, part: { cannot_start } } });
+  await page.goto("/list?product=PDF");
+  await expect(row("PDF-12")).toBeVisible();
+  await expect(page.getByText(words)).toHaveCount(0);
+
+  await set("PDF-12", true);
+  await expect(row("PDF-12").getByText(words)).toBeVisible();
+  await expect(page.getByText(words)).toHaveCount(1);
+  // Not part of the link to the ticket.
+  await expect(row("PDF-12").getByRole("link", { name: "Show how large the finished file will be", exact: true })).toBeVisible();
+
+  await set("PDF-13", true);
+  await expect(row("PDF-13").getByText(words)).toBeVisible();
+  await expect(row("PDF-13").getByText("Waits for PDF-8 and PDF-9")).toBeVisible();
+  await expect(page.getByText(words)).toHaveCount(2);
+
+  await set("PDF-12", false);
+  await set("PDF-13", false);
+  await expect(page.getByText(words)).toHaveCount(0);
+});
