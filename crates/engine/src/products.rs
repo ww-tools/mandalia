@@ -364,9 +364,16 @@ impl Engine {
         let Some(commit) = &p.released_commit else { return store::refuse("not_built", "There is nothing to open yet. The first version is still being built.") };
         self.store.run_state(p.id, RunState::Starting).await?;
         self.tell("state", Some(p.id), None);
-        let r = self.launch(p, commit).await?;
-        self.store.run_state(p.id, if r.is_none() { RunState::Running } else { RunState::Broken }).await?;
+        let r = self.launch(p, commit).await;
+        let state = match r {
+            Ok(None) => RunState::Running,
+            Ok(Some(_)) => RunState::Broken,
+            // Docker refused something, such as a network. It is not left looking as if it starts.
+            Err(_) => RunState::Stopped,
+        };
+        self.store.run_state(p.id, state).await?;
         self.tell("state", Some(p.id), None);
+        let r = r?;
         match r {
             None => Ok(()),
             Some(why) => store::refuse("did_not_start", format!("{} did not start. {}", p.name, crate::run::tail(&why, 300))),

@@ -25,3 +25,7 @@ No check catches these:
 - A limit on what Claude returns belongs in `crates/domain/src/results.rs`, which also writes it into the brief.
 - Words on ordinary screens are ones a beginner knows. No commit, branch, container, token.
 - `docs/decisions.md` records where the build differs from the specification, and why.
+
+## Learned here
+
+- Docker's own range for a new network is so large that about 30 use up its supply. Make networks only through `Docker::network`, which gives each a `/27`; `compose.yaml` declares its two as `external` and `mandalia networks` makes them first. Compose with a fixed `subnet` would instead choose no other range when one is taken, and would make existing networks anew.

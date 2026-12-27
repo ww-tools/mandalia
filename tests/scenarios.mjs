@@ -231,6 +231,20 @@ const all = {
     same((await ticket(key)).ticket.resolution, "dropped", "resolution");
     if (!sh(`docker ps -q --filter name=${name}-app-`)) throw new Error("the product was stopped too");
   },
+  async "many networks can be made, each with a small range of its own"() {
+    // More than Docker's own large ranges allow, which is about 30.
+    const parts = Array.from({ length: 220 }, (_, i) => `many-${i}`);
+    const nets = parts.map((p) => `${name}-${p}`).join(" ");
+    try {
+      sh(`docker exec ${name}-engine /target/debug/mandalia networks ${parts.join(" ")}`);
+      const ranges = sh(`docker network inspect ${nets} --format "{{(index .IPAM.Config 0).Subnet}}"`).split(/\s+/);
+      same([ranges.length, new Set(ranges).size], [220, 220], "networks and different ranges");
+      const wrong = ranges.filter((r) => !r.endsWith("/27") || /^(192\.168\.[01]|10\.0\.0)\./.test(r));
+      same(wrong, [], "ranges that are large or a home network's");
+    } finally {
+      sh(`docker network ls -q --filter label=mandalia.name=${name} --filter name=${name}-many-`).split(/\s+/).filter(Boolean).forEach((id) => sh(`docker network rm ${id}`));
+    }
+  },
   async "a product reads its sources and no others"() {
     const p = await ready();
     const host = "source.stand-in.dev";
@@ -713,6 +727,7 @@ const all = {
       // Windows does not tell capitals apart in these names.
       const ours = /^(NAME|PORT|PRODUCTS|DB_PASSWORD|ENGINE_IMAGE|STEP_IMAGE|DB_IMAGE|RELEASES|MANDALIA_FOLDER)$/i;
       for (const key of Object.keys(env_of_compose)) if (ours.test(key)) delete env_of_compose[key];
+      sh(`docker run --rm --label mandalia.name=${u} -v /var/run/docker.sock:/var/run/docker.sock -e MANDALIA_NAME=${u} ${first} networks`);
       sh(`${compose} up -d`, env_of_compose);
       fs.writeFileSync(`${dir}/releases/server.js`, 'require("http").createServer((q, a) => require("fs").readFile("/r" + q.url, (e, b) => { a.statusCode = e ? 404 : 200; a.end(b); })).listen(8000);');
       sh(`docker run -d --name ${u}-releases --label mandalia.name=${u} --network ${u}-core -v "${dir}/releases:/r:ro" mandalia/step node /r/server.js`);
