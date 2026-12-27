@@ -6,6 +6,8 @@ Changes to mandalia are tickets of the product MAND in mandalia itself; `~/manda
 
 Outside a ticket: `./check --fast` while working, `./check` before a commit to main. `tests/up.sh NAME PORT scripted` starts a separate instance with a stand-in for Claude; `tests/down.sh NAME` removes it.
 
+`node release/github.mjs` (`--dry-run` first to look) sends every finished change on main to GitHub as its own pull request and merges it: run it on the person's computer, signed in with `gh auth login`, with mandalia running. It is the owner's standing yes; nothing is asked. It stops before sending when a ticket's last review was not good or when a new commit holds a secret or personal data; a commit that holds one has to be rewritten, taking it out in a later commit is not enough. The repository's address is in `release/repository`.
+
 No check catches these:
 - Never open, copy or log what is in the `mandalia-claude` volume. Never paste or store a Claude token.
 - Never accept Anthropic's or Docker's terms, or sign in, for the person.
