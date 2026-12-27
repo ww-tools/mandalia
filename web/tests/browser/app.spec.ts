@@ -239,3 +239,21 @@ test("a product is renamed where the list of products names it", async ({ page, 
   await expect(page.getByRole("button", { name: "Rename" })).toBeVisible();
   expect(await seen(request)).toEqual([{ method: "PATCH", path: "/products/PDF", body: { name: "PDF Joiner" } }]);
 });
+
+test("a ticket that can never start says so", async ({ page, request }) => {
+  const words = "This cannot start: nothing under Finished when can be tried. Add something to see on screen.";
+  await page.goto("/board?product=PDF&ticket=PDF-12");
+  const card = page.locator('[data-key="PDF-12"]');
+  await expect(page.getByLabel("Title")).toHaveValue("Show how large the finished file will be");
+  await expect(page.getByText(words)).toHaveCount(0);
+
+  const criteria = [{ kind: "judgement", text: "It looks calm.", run: null }];
+  await request.post("/test/ticket", { data: { key: "PDF-12", part: { criteria, cannot_start: true } } });
+  await expect(card.getByText(words)).toBeVisible();
+  await expect(page.locator(".ticket").getByText(words)).toBeVisible();
+  // Only on the ticket it is true of.
+  await expect(page.getByText(words)).toHaveCount(2);
+
+  await request.post("/test/ticket", { data: { key: "PDF-12", part: { cannot_start: false } } });
+  await expect(page.getByText(words)).toHaveCount(0);
+});
