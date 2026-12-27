@@ -212,6 +212,13 @@ pub struct Attachment {
     pub size: i64,
     pub hash: String,
     pub created_at: Time,
+    /// `person`, or `review` for a picture that shows what a review saw.
+    pub added_by: String,
+    /// The review that saved the picture.
+    #[ts(type = "number | null")]
+    pub attempt_id: Option<i64>,
+    /// What the picture shows: the criterion in the words the review was given.
+    pub criterion: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, TS)]

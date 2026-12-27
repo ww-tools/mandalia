@@ -1,4 +1,6 @@
 // Pictures of every page, to be looked at. Needs `npm run build` first. Usage: node tests/shots.ts [name part]
+// The README's two pictures: after the build, `node tests/shots.ts readme`, then copy shots/readme-board.png to
+// ../docs/pictures/board.png and shots/readme-plan.png to ../docs/pictures/plan.png.
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { chromium, type Page } from "@playwright/test";
@@ -11,6 +13,8 @@ interface Shot {
   name: string;
   path: string;
   width?: number;
+  /** Pixels for each point, 1 when left out. */
+  deviceScaleFactor?: number;
   settings?: Record<string, unknown>;
   state?: Record<string, unknown>;
   act?: (page: Page) => Promise<unknown>;
@@ -41,6 +45,8 @@ const PAGES: Shot[] = [
 ];
 const SHOTS: Shot[] = [
   ...PAGES,
+  { name: "readme-board", path: "/board?product=PDF", deviceScaleFactor: 2 },
+  { name: "readme-plan", path: "/plan/2", deviceScaleFactor: 2 },
   {
     name: "home-problem",
     path: "/",
@@ -120,7 +126,10 @@ const browser = await chromium.launch();
 for (const shot of SHOTS.filter((s) => s.name.includes(only))) {
   await post("/test/reset", {});
   await post("/test/state", { ...shot.state, settings: shot.settings });
-  const page = await browser.newPage({ viewport: { width: shot.width ?? 1280, height: shot.width === 390 ? 844 : shot.width === 1920 ? 1080 : 800 } });
+  const page = await browser.newPage({
+    viewport: { width: shot.width ?? 1280, height: shot.width === 390 ? 844 : shot.width === 1920 ? 1080 : 800 },
+    deviceScaleFactor: shot.deviceScaleFactor ?? 1,
+  });
   page.on(
     "console",
     (m) => m.type() === "error" && !shot.name.includes("unreachable") && !shot.name.includes("session") && console.log(`${shot.name}: ${m.text()}`),
@@ -129,6 +138,7 @@ for (const shot of SHOTS.filter((s) => s.name.includes(only))) {
   await page.waitForTimeout(500);
   await shot.act?.(page);
   if (shot.act !== undefined) await page.waitForTimeout(400);
+  await page.evaluate(() => document.fonts.ready);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   if (wide > 0) console.log(`${shot.name} is ${wide} px too wide`);
   await page.screenshot({ path: `${OUT}${shot.name}.png`, fullPage: shot.full ?? false });
