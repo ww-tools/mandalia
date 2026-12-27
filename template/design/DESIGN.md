@@ -4,11 +4,12 @@ mandalia's own look is the design system. Numbers are borrowed from Apple HIG, M
 Source of truth in mandalia: web/src/theme/colors.css, base.css, fonts.ts and web/src/ui/. Copy their values; do not invent new ones.
 
 ## Tokens (the only values allowed)
-- Color: only the names in tokens.css (--ground, --aside, --field, --ink, --soft, --rule, --rule-2, --btn, --on-btn, --btn-hover, --btn-2, --need, --accent-text, --tab, --tab-hover, --line, --cold, --leaf-text). Default set pink-and-cream; day or lamplight follows the computer. No literal colors, gradients, glows or shadows.
+- Color: only the names in tokens.css (--ground, --aside, --field, --ink, --soft, --rule, --rule-2, --btn, --on-btn, --btn-hover, --btn-2, --need, --accent-text, --tab, --tab-hover, --line, --cold, --leaf-text). Default set pink-and-cream; day or lamplight follows the computer (`data-light` on <html>, never a `prefers-color-scheme` rule of your own). No literal colors, gradients, glows or shadows.
 - Type: Averia Serif Libre for headings, Averia Sans Libre for text, Courier Prime only for code and identifiers. Sizes: --small, 1rem, --head, --title, and h3 1.0625rem. Weights 400 and 700.
 - Space (4 px base, Fluent and Carbon): --s1 4, --s2 8, --s3 16, --s4 24, --s5 32, and 48 and 64 between page sections. 12 px inside fields.
 - Controls 44 px high (Apple and Fluent touch target); rows 36 px; menu items 40 px.
-- Radius: 3 px for fields, menus and dialogs, 5 px for buttons. Nested corners: outer radius = inner radius + padding.
+- Radius: 3 px for fields, menus and dialogs, 5 px for buttons. Nested corners: outer radius = inner radius + padding (`.nest`, `.nest.buttons` in style.css).
+- Numbers that change keep digits of one width: tables, `time`, `output` and number fields do by themselves, anything else gets `.figures`.
 - Lines: --light-rule between rows, --heavy-rule under a page head. Separate groups with space before lines.
 - Widths to support: 390, 768, 1024, 1280, 1440. Under 700 px the page edge is 16 px (Material compact), else 28 px. No sideways scrolling.
 
@@ -48,7 +49,16 @@ Use these before writing new ones. They work by pointer, touch and keyboard, and
 - **Field**: put what is wrong and how to fix it in `error`. It shakes once and reads the reason, and again on each new try: use `<form noValidate>`, or count `attempt` up.
 - **List**: rows of like things. Give `onReorder` only when the person's own order matters, and hand the new order back as `items` at once; rows can be dragged by the grip or moved under "More". `actions` are under "More" and, on touch, behind a swipe; mark deleting for good `forever`. To delete, take the item out of `items`; keep `List` in place when it is empty and pass `empty`.
 - **Tabs**: parts of one page shown one at a time; the highlight slides to the chosen one.
-- **move** and **still** (motion.ts): the only way to move something from script.
+- **Rolling**: a number that changes; the changed digits roll up when it grew, down when it shrank. `format` writes it, such as with a currency.
+- **Count**: how many there are of something, with what it counts in `label`; it pulses once when it goes up.
+- **Reveal**: the result of a check: `checking` while `result` is missing, then it appears letter by letter (within a quarter second, however long). Keep it in place from before the check, or it has nothing to reveal.
+- **Opening**: cards that each grow into their page and shrink back. The open one is in the address, and the browser's back button closes it. Only where each thing has more than a row can hold; otherwise use List.
+- **Entrance**: around the content of a first view, after loading. Its parts fade in from top to bottom once, and never again on this device; give each view its own `view` name. One per screen.
+- **Avatars**: several people as overlapping circles that fan out on hover, focus or tap and tell their names.
+- **Carousel**: a few things to leaf through, one in front and its neighbours smaller behind. It brings its own bordered surface, so put no card inside.
+- **Band**: a long list that scrolls within its own height. Its end gives a little and springs back, only where the system has no such effect.
+- **light.ts**: `followLight()` (main.tsx has it) wipes across when the computer changes between day and lamplight; `shine("day" | "lamplight")` does the same for a product's own switch.
+- **move**, **morph** and **still** (motion.ts): the only way to move something from script. `morph` moves the whole page from how it was to how it is.
 
 ## Checked automatically
 The product's checks fail when a rule is broken and name the rule. `node design/check.mjs` reads the files; `tests/design.spec.ts` opens every address in `tests/design-pages.json` at each width, by day and by lamplight. Add each new screen to that list, with whatever in the address is needed to show it.

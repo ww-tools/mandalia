@@ -94,7 +94,13 @@ a:hover {
 .good {
   color: var(--leaf-text);
 }
-.figures {
+/* Digits of one width, so that a changing number does not jiggle. Give any other changing number .figures. */
+.figures,
+table,
+time,
+output,
+progress,
+input[type="number"] {
   font-variant-numeric: tabular-nums;
 }
 .unseen {
@@ -239,6 +245,23 @@ textarea.field {
 }
 .page {
   padding: var(--s4) var(--edge) var(--s5);
+}
+
+/* Nested corners: outer radius = inner radius + padding. .nest holds fields, menus and cards (3 px);
+   .nest.buttons holds buttons (5 px). What is inside has that radius. */
+.nest {
+  padding: var(--s2);
+  border-radius: calc(3px + var(--s2));
+  background: var(--aside);
+}
+.nest > * {
+  border-radius: 3px;
+}
+.nest.buttons {
+  border-radius: calc(5px + var(--s2));
+}
+.nest.buttons > * {
+  border-radius: 5px;
 }
 
 @media (prefers-reduced-motion: reduce) {

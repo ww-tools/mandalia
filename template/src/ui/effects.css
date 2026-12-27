@@ -1,0 +1,82 @@
+/* Numbers, counts, revealed results, cards that grow, and the wipe between day and lamplight. */
+.rolling {
+  display: inline-block;
+  white-space: pre;
+}
+.roll-place {
+  display: inline-grid;
+  overflow: clip;
+  text-align: center;
+}
+.roll-place > * {
+  grid-area: 1 / 1;
+}
+/* Only seen while it rolls away. */
+.roll-old {
+  visibility: hidden;
+  user-select: none;
+}
+
+.count {
+  display: inline-block;
+  min-width: var(--s4);
+  padding: 0 var(--s2);
+  border-radius: 5px;
+  background: var(--tab);
+  text-align: center;
+}
+
+.reveal-word {
+  display: inline-block;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: var(--s3);
+}
+.cards > li {
+  display: grid;
+}
+.card {
+  display: grid;
+  gap: var(--s2);
+  align-content: start;
+  min-height: var(--control);
+  padding: var(--s3);
+  border: 1px solid var(--rule-2);
+  border-radius: 3px;
+  background: var(--field);
+  text-align: left;
+  cursor: pointer;
+}
+.card:hover {
+  background: var(--tab-hover);
+}
+.card-title {
+  font-family: var(--serif);
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+.opened h2:focus:not(:focus-visible) {
+  outline: none;
+}
+
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: 220ms;
+}
+/* The new light is drawn across the old one instead of flashing. */
+:root[data-morph="wipe"]::view-transition-old(root) {
+  animation: none;
+}
+:root[data-morph="wipe"]::view-transition-new(root) {
+  mix-blend-mode: normal;
+  animation: wipe 240ms ease;
+}
+@keyframes wipe {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+}
