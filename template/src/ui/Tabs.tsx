@@ -1,5 +1,15 @@
-import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
-import "./ui.css";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { move } from "./motion";
+import "./lists.css";
 
 interface Props<K extends string> {
   /** The name under which the open tab is kept in the address, so that reloading keeps it. */
@@ -8,6 +18,7 @@ interface Props<K extends string> {
   children: (open: K) => ReactNode;
 }
 
+/** Parts of one page, one shown at a time. The highlight slides to the chosen tab. */
 export function Tabs<K extends string>({ name, words, children }: Props<K>) {
   const id = useId();
   const keys = Object.keys(words) as K[];
@@ -15,6 +26,36 @@ export function Tabs<K extends string>({ name, words, children }: Props<K>) {
     const kept = new URLSearchParams(location.search).get(name);
     return keys.find((k) => k === kept) ?? keys[0];
   });
+  const strip = useRef<HTMLDivElement>(null);
+  const mark = useRef<HTMLSpanElement>(null);
+  const last = useRef<{ key: string; left: number; width: number }>(undefined);
+
+  // Puts the highlight under the chosen tab. It slides only when another tab was chosen.
+  const follow = useCallback((): void => {
+    const tabs = strip.current;
+    const tab = tabs?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!tabs || !tab?.offsetWidth || !mark.current) return;
+    const from = last.current;
+    const to = { key: tab.dataset.key ?? "", left: tab.offsetLeft, width: tab.offsetWidth };
+    last.current = to;
+    const frame = (at: typeof to) => ({ transform: `translateX(${at.left}px)`, width: `${at.width}px` });
+    Object.assign(mark.current.style, frame(to), { height: `${tab.offsetHeight}px` });
+    tabs.classList.add("marked");
+    if (from?.key === to.key) return;
+    // A tab out of sight is brought into the strip, without scrolling the page.
+    const over = to.left + to.width - tabs.clientWidth;
+    tabs.scrollLeft = Math.min(to.left, Math.max(tabs.scrollLeft, over));
+    if (from) void move(mark.current, [frame(from), frame(to)]);
+  }, []);
+  useLayoutEffect(follow);
+  // Widths change with the window, when the fonts arrive, and when a hidden strip is shown.
+  const all = keys.join();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: other tabs have to be watched anew
+  useEffect(() => {
+    const watch = new ResizeObserver(follow);
+    for (const tab of strip.current?.querySelectorAll("button") ?? []) watch.observe(tab);
+    return () => watch.disconnect();
+  }, [all, follow]);
   if (open === undefined) return null;
 
   const choose = (key: K): void => {
@@ -34,7 +75,8 @@ export function Tabs<K extends string>({ name, words, children }: Props<K>) {
 
   return (
     <div className="stack">
-      <div className="tabs" role="tablist" onKeyDown={walk}>
+      <div ref={strip} className="tabs" role="tablist" onKeyDown={walk}>
+        <span ref={mark} className="tab-mark" aria-hidden="true" />
         {keys.map((key) => (
           <button
             key={key}
