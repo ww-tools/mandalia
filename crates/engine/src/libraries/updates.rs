@@ -386,6 +386,12 @@ impl Engine {
             .collect())
     }
 
+    /// Whether the person refused the version `tree` of a library for a product, see `refused`.
+    pub(super) async fn version_refused(&self, product: &str, library: &str, tree: &str) -> Result<bool> {
+        let filed = self.filed(&self.store.products().await?).await?;
+        Ok(refused(filed.iter().filter(|f| f.product == product && f.library == library), tree))
+    }
+
     async fn keep_up(&self, shelf: &Shelf, products: &[ProductCard], act: &Act<'_>) -> Result<()> {
         let (ticket, u) = match *act {
             Act::Close(id, ends) => {
@@ -466,8 +472,7 @@ impl Engine {
         let runs = self.runs_with(p, library).await?;
         // Asked again where the version is taken: the library may have moved since the last look.
         let newest = shelf.newest(library).await?.unwrap_or_default();
-        let filed = self.filed(&self.store.products().await?).await?;
-        let refused = refused(filed.iter().filter(|f| f.product == p.slug && f.library == library), &newest);
+        let refused = self.version_refused(&p.slug, library, &newest).await?;
         let taken = if uses && !refused { shelf.take(library, &repo, &main, &format!("{}: {}", t.key, t.title)).await? } else { None };
         let has_copy = uses && had.is_some();
         let head = match begins(taken, has_copy, had != runs, refused) {

@@ -38,6 +38,8 @@
 
 **What easily goes wrong.**
 - A finder that ends with an error and prints nothing broke: the page says it could not be looked through, and no ticket changes.
-- A ticket mandalia closes itself loses the label. One with the label that is closed was finished, or dropped by the person, and then none is filed again. Nor after a simpler version, which no longer asks for the command to pass.
+- A ticket mandalia closes itself loses the label. One with the label that is closed was finished, or dropped by the person, and then none is filed again. Nor after Undo (`store.undone()`; the ticket itself stays Done), nor after a simpler version, which no longer asks for the command to pass.
+- The page counts what the newest finder says. A ticket for a product with its own copy asks only for what the finder in that copy says (`asks`): more would bring in a version the person refused or that does not fit. What a newer version adds is the update ticket's job.
+- In a product that uses the library, an Undo that brings an own part back fails its check, like any change.
 - Nothing is filed while a ticket labelled `moves-to-library` is open, or when main moved since the look.
 - A leftover that main has too is never blamed on main: the ticket at hand removes it.

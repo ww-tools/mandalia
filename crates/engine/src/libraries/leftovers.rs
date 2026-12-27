@@ -3,7 +3,7 @@
 //! in `vendor/<slug>`: each line it prints is one finding, `exception: ...` lines are what is kept
 //! on purpose with the reason, and it ends with an error when something is left.
 //! The checks of a step run it too (`images/step/check.mjs`).
-use super::{From, Shelf, folder_in, manifest_at, updates};
+use super::{From, Known, Shelf, folder_in, manifest_at, updates};
 use crate::git::{self, must};
 use crate::{Engine, docker::Spec};
 use anyhow::{Context, Result};
@@ -44,6 +44,8 @@ struct Seen {
     at: DateTime<Utc>,
     /// None when the finder could not be run.
     found: Option<Found>,
+    /// What a ticket may ask to remove, see `asks`. None when that finder could not be run.
+    ask: Option<Vec<String>>,
 }
 
 /// By product and library.
@@ -71,6 +73,27 @@ fn found(ok: bool, said: &str, folder: &str) -> Option<Found> {
         }
     }
     (ok || !all.left.is_empty()).then_some(all)
+}
+
+/// Whose finder says what a ticket may ask for.
+#[derive(Debug, PartialEq, Eq)]
+enum Asks {
+    Newest,
+    /// The one in the product's own copy.
+    Copy,
+    Nothing,
+}
+
+/// `copy`: the tree of the product's copy of the library, and whether that brings a finder. A
+/// product with a copy is only asked for what that version has. What a newer one adds comes with
+/// its update ticket, and not at all while the person refused it or it does not fit.
+fn asks(copy: Option<(&str, bool)>, newest: &str) -> Asks {
+    match copy {
+        Some((tree, _)) if tree == newest => Asks::Newest,
+        Some((_, true)) => Asks::Copy,
+        Some((_, false)) => Asks::Nothing,
+        None => Asks::Newest,
+    }
 }
 
 /// Without line numbers, so that an exception that only moved is not a new one.
@@ -123,6 +146,8 @@ struct Own {
     body: String,
     /// Made simpler by mandalia, whose words then stand.
     simplified: bool,
+    /// The person pressed Undo on it.
+    undone: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -135,7 +160,7 @@ enum Step {
 
 /// What to do so that leftovers have their one ticket. `moving`: a ticket that moves the product
 /// to a library is open. A ticket the person set aside is only brought up to date. One they
-/// dropped, or that finished only as a simpler version, is not filed again.
+/// dropped or undid, or that finished only as a simpler version, is not filed again.
 fn step(left: &[String], mine: &[Own], moving: bool, body: &str) -> Step {
     if let Some(open) = mine.iter().find(|t| t.status != Status::Done) {
         return match open.status {
@@ -146,7 +171,7 @@ fn step(left: &[String], mine: &[Own], moving: bool, body: &str) -> Step {
     }
     // The simpler version of a ticket no longer asks for every part to go. Filing again after it
     // would repeat for ever.
-    let refused = mine.iter().any(|t| t.resolution != Some(Resolution::Done) || t.simplified);
+    let refused = mine.iter().any(|t| t.resolution != Some(Resolution::Done) || t.simplified || t.undone);
     if left.is_empty() || moving || refused { Step::Nothing } else { Step::File }
 }
 
@@ -154,11 +179,16 @@ fn parts(n: usize) -> String {
     if n == 1 { "1 part".into() } else { format!("{n} parts") }
 }
 
-/// What the ticket says.
-fn words(library: &str, slug: &str, product: &str, left: &[String]) -> String {
+/// What the ticket says. `has_copy`: the product holds a copy of the library already.
+fn words(library: &str, slug: &str, product: &str, left: &[String], has_copy: bool) -> String {
     let list: Vec<String> = left.iter().map(|l| format!("- {l}")).collect();
+    let from = if has_copy {
+        format!("Use the ones in vendor/{slug} and remove these. Leave that copy as it is.")
+    } else {
+        format!("Use the ones of {library} and remove these: copy /in/libraries/{slug} to vendor/{slug} and name it in mandalia.json under \"libraries\".")
+    };
     format!(
-        "{product} has {} of its own that {library} has:\n\n{}\n\nUse the ones of {library} and remove these. If {product} does not use {library} yet, copy /in/libraries/{slug} to vendor/{slug} and name it in mandalia.json under \"libraries\". Where one really has to stay, excuse it the way vendor/{slug}/{FINDER} accepts, with the reason.",
+        "{product} has {} of its own that {library} has:\n\n{}\n\n{from} Where one really has to stay, excuse it the way vendor/{slug}/{FINDER} accepts, with the reason.",
         parts(left.len()),
         list.join("\n")
     )
@@ -271,7 +301,9 @@ impl Engine {
                 if due(records.get(&key), main, &finder, Utc::now()) {
                     let found = self.find_leftovers(&shelf, &p.repo, main, &library, None).await;
                     let found = found.map_err(|why| eprintln!("the leftovers of {}: {why:#}", p.slug)).ok();
-                    records.insert(key.clone(), Seen { main: main.clone(), finder: finder.clone(), at: Utc::now(), found });
+                    let ask = self.asked_for(&shelf, p, main, &library, &finder, found.as_ref()).await;
+                    let ask = ask.map_err(|why| eprintln!("the leftovers of {}: {why:#}", p.slug)).ok();
+                    records.insert(key.clone(), Seen { main: main.clone(), finder: finder.clone(), at: Utc::now(), found, ask });
                     self.store.keep(KEPT, Some(&serde_json::to_value(&records)?)).await?;
                     self.tell("state", None, None);
                 }
@@ -284,13 +316,26 @@ impl Engine {
         }
         for (product, library, key) in &watched {
             let Some(seen) = records.get(key) else { continue };
-            let Some(found) = &seen.found else { continue };
+            let Some(ask) = &seen.ask else { continue };
             // One that goes wrong holds up no other.
-            if let Err(why) = self.keep_ticket(&shelf, product, library, &seen.main, &found.left).await {
+            if let Err(why) = self.keep_ticket(&shelf, product, library, seen, ask).await {
                 eprintln!("the leftover ticket of {product}: {why:#}");
             }
         }
         Ok(())
+    }
+
+    /// The leftovers a ticket may ask to remove. `newest` is what the newest finder found.
+    async fn asked_for(&self, shelf: &Shelf, p: &Known, main: &str, library: &str, finder: &str, newest: Option<&Found>) -> Result<Vec<String>> {
+        let at = format!("vendor/{library}");
+        let uses = manifest_at(&p.repo, main).await.is_some_and(|m| m.libraries.iter().any(|l| l == library));
+        let tree = if uses { folder_in(&p.repo, main, &at).await? } else { None };
+        let brings = git::rev(&p.repo, &format!("{main}:{at}/{FINDER}")).await?.is_some();
+        Ok(match asks(tree.as_deref().map(|t| (t, brings)), finder) {
+            Asks::Newest => newest.context("the newest finder did not run")?.left.clone(),
+            Asks::Copy => self.find_leftovers(shelf, &p.repo, main, library, Some(main)).await?.left,
+            Asks::Nothing => vec![],
+        })
     }
 
     async fn leftover_tickets(&self, key: &str, library: &str) -> Result<(Vec<Ticket>, bool)> {
@@ -300,7 +345,8 @@ impl Engine {
         Ok((all.into_iter().filter(|t| t.labels.contains(&label)).collect(), moving))
     }
 
-    async fn keep_ticket(&self, shelf: &Shelf, product: &str, library: &str, looked: &str, left: &[String]) -> Result<()> {
+    async fn keep_ticket(&self, shelf: &Shelf, product: &str, library: &str, seen: &Seen, left: &[String]) -> Result<()> {
+        let looked = seen.main.as_str();
         let Some(card) = self.store.products().await?.into_iter().find(|c| c.product.slug == product) else { return Ok(()) };
         let (tickets, moving) = self.leftover_tickets(&card.product.key, library).await?;
         // Read after the tickets: one that just finished has moved main, and what was seen is old.
@@ -309,8 +355,15 @@ impl Engine {
             return Ok(());
         }
         let name = shelf.product(library).map_or(library, |l| &l.name);
-        let body = words(name, library, &p.name, left);
-        let mine: Vec<Own> = tickets.iter().map(|t| Own { ticket: t.id, status: t.status, resolution: t.resolution, body: t.body.clone(), simplified: t.simplified }).collect();
+        let has_copy = folder_in(&self.repo(product), looked, &format!("vendor/{library}")).await?.is_some();
+        // Without a copy the ticket puts the newest one in, so that one is asked about here too.
+        if !has_copy && self.version_refused(product, library, &seen.finder).await? {
+            return Ok(());
+        }
+        let body = words(name, library, &p.name, left, has_copy);
+        let undone = self.store.undone().await?;
+        let mine: Vec<Own> =
+            tickets.iter().map(|t| Own { ticket: t.id, status: t.status, resolution: t.resolution, body: t.body.clone(), simplified: t.simplified, undone: undone.contains(&t.id) }).collect();
         let id = match step(left, &mine, moving, &body) {
             Step::Nothing => return Ok(()),
             Step::Update(id) => {
@@ -407,7 +460,7 @@ mod tests {
     use super::*;
 
     fn own(ticket: i64, status: Status, resolution: Option<Resolution>, body: &str) -> Own {
-        Own { ticket, status, resolution, body: body.into(), simplified: false }
+        Own { ticket, status, resolution, body: body.into(), simplified: false, undone: false }
     }
 
     #[test]
@@ -427,16 +480,19 @@ mod tests {
         assert_eq!(step(&left, &[own(1, Status::Done, Some(Resolution::Done), "")], false, "new"), Step::File);
         let simpler = Own { simplified: true, ..own(1, Status::Done, Some(Resolution::Done), "") };
         assert_eq!(step(&left, &[simpler], false, "new"), Step::Nothing);
+        // Undone, the part is back because the person wants it: not asked again.
+        let undone = Own { undone: true, ..own(1, Status::Done, Some(Resolution::Done), "") };
+        assert_eq!(step(&left, &[undone], false, "new"), Step::Nothing);
         assert_eq!(step(&[], &[own(1, Status::Todo, None, "old")], false, "new"), Step::Close(1));
         assert_eq!(step(&[], &[], false, "new"), Step::Nothing);
         // Looked again after a day or at another version, not at every round.
         let now = Utc::now();
-        let seen = Seen { main: "a".into(), finder: "f".into(), at: now, found: None };
+        let seen = Seen { main: "a".into(), finder: "f".into(), at: now, found: None, ask: None };
         assert!(!due(Some(&seen), "a", "f", now + TimeDelta::hours(23)));
         for (main, finder, later) in [("a", "f", 24), ("b", "f", 0), ("a", "g", 0)] {
             assert!(due(Some(&seen), main, finder, now + TimeDelta::hours(later)));
         }
-        assert!(words("Petal", "petal", "Shop", &left).contains("1 part of its own that Petal has:\n\n- src/ui/Button.tsx"));
+        assert!(words("Petal", "petal", "Shop", &left, false).contains("1 part of its own that Petal has:\n\n- src/ui/Button.tsx"));
     }
 
     #[test]
@@ -444,6 +500,18 @@ mod tests {
         let left = vec!["a".to_owned()];
         assert_eq!(step(&left, &[], true, "new"), Step::Nothing);
         assert_eq!(step(&left, &[], false, "new"), Step::File);
+    }
+
+    /// A newer version, refused or not fitting, must not come in through the leftover ticket.
+    #[test]
+    fn a_product_with_a_copy_is_asked_only_for_what_its_version_has() {
+        assert_eq!(asks(None, "two"), Asks::Newest);
+        assert_eq!(asks(Some(("two", true)), "two"), Asks::Newest);
+        assert_eq!(asks(Some(("one", true)), "two"), Asks::Copy);
+        assert_eq!(asks(Some(("one", false)), "two"), Asks::Nothing);
+        let left = ["src/Dialog.tsx".to_owned()];
+        assert!(!words("Petal", "petal", "Shop", &left, true).contains("/in/libraries"));
+        assert!(words("Petal", "petal", "Shop", &left, false).contains("copy /in/libraries/petal to vendor/petal"));
     }
 
     #[test]
