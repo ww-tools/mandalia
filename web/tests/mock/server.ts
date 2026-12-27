@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname } from "node:path";
-import type { StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
+import type { GitHub, StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
 import { ago, countProducts, days, newWorld, productDetail, publishedArtifact, publishQuestion } from "./fixtures.ts";
 import { picture } from "./pictures.ts";
@@ -199,12 +199,33 @@ function update(method: string): unknown {
   return {};
 }
 
+function setGitHub(part: Partial<GitHub>): void {
+  world.github = { state: "idle", link: null, code: null, account: null, places: [], place: null, message: null, ...part };
+  world.state.github = { connected: world.github.state === "connected" };
+  tell("state");
+}
+
+/** As the engine: every change answers {} and the page asks again. */
+function github(method: string, id: string, b: Body): unknown {
+  if (method === "GET") return world.github;
+  if (id === "connect") setGitHub({ state: "waiting", link: "https://github.com/login/device", code: "ABCD-1234" });
+  else if (id === "place") setGitHub({ ...world.github, state: "connected", place: String(b.place) });
+  else if (world.github.state === "waiting") setGitHub({});
+  else
+    setGitHub({
+      message: "Disconnected. Your repositories on GitHub stay as they are. You can also remove “GitHub CLI” at https://github.com/settings/applications.",
+    });
+  return {};
+}
+
 function answer(method: string, url: URL, b: Body): unknown {
   const [, , , area = "", id = "", what = "", last = ""] = url.pathname.split("/");
   const { state } = world;
   switch (area) {
     case "state":
       return state;
+    case "github":
+      return github(method, id, b);
     case "settings":
       state.settings = { ...state.settings, ...b };
       tell("state");
@@ -300,6 +321,7 @@ function test(what: string, b: Body): unknown {
     world.state = { ...world.state, ...b, settings: { ...world.state.settings, ...(b.settings as Body | undefined) } };
     tell("state");
   }
+  if (what === "github") setGitHub(b as Partial<GitHub>);
   if (what === "artifact") publishedArtifact(world, String(b.key));
   if (what === "ticket") change(String(b.key), b.part as Partial<Ticket>);
   return what === "seen" ? seen : {};
