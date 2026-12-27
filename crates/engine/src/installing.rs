@@ -519,6 +519,14 @@ esac"#;
             ("s.txt", format!("aws_{}_access_key = {}", "secret", "aB3/".repeat(10))),
             ("s.md", format!("{p}: {v}")),
             ("Dockerfile", format!("ENV DB_{upper} {v}")),
+            ("s.txt", format!("{}c-123456789012-123456789012-1234567890123-ab12", "xox")),
+            ("s.txt", format!("{}d-AbCdEf0123456789%2FAbCdEf0123456789", "xox")),
+            ("s.rs", format!("let o = PgConnectOptions::new().username(\"app\").{p}(\"{v}\");")),
+            ("s.rs", format!("url.set_{p}(Some(\"{v}\"));")),
+            ("s.env", format!("DB_{}={v}", &upper[..4])),
+            ("s.js", format!("const db{} = '{v}';", "Pass")),
+            ("s.js", format!("const mail = {{ user: 'app', {}: '{v}' }};", &p[..4])),
+            ("s.yaml", format!("  db_{}: {v}", &p[..4])),
         ];
         let stopped = |names: &str, value: &str| {
             let (code, out) = w.send();
@@ -578,7 +586,12 @@ esac"#;
             postgres://postgres:${DB_PASSWORD}@db/mandalia\nPOSTGRES_PASSWORD: \"${DB_PASSWORD}\"\nDB_PASSWORD=$password\n";
         w.commit("Harmless", "notes.txt", lines);
         // Code that only speaks of a password.
-        w.commit("Code", "form.js", "if (typeof password === 'string') go(password=next);\nconst t = show ? 'text' : 'password';\nconst apiKey = store.getItem('key-name');\n");
+        w.commit(
+            "Code",
+            "form.js",
+            "if (typeof password === 'string') go(password=next);\nconst t = show ? 'text' : 'password';\nconst apiKey = store.getItem('key-name');\n\
+            const compass = 'north'; const bypass = 'never'; const passed = 'all of them';\nt.pass('it works');\nform.password(next);\n",
+        );
         w.commit("A script", "run.sh", "password=\"$1\"\nPASSWORD=$(cat \"$file\")\npassword_file=/run/it\ndocker login --password-stdin ghcr.io\n");
         w.commit("A test", "tests/up.sh", "docker run -e POSTGRES_PASSWORD=test db\n");
         let (code, out) = w.send();

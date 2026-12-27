@@ -166,12 +166,16 @@ const KEYS = [
   ['a GitHub token', /gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}/],
   ['an AWS key', /\b(AKIA|ASIA)[0-9A-Z]{16}\b/],
   ['a Google key', /AIza[0-9A-Za-z_-]{35}|GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{30,}/],
-  ['a Slack token', /xox[abeoprs]-[A-Za-z0-9-]{10,}|xapp-\d-[A-Za-z0-9-]{10,}|hooks\.slack\.com\/services\/T\w+\/B\w+\/\w{16,}/],
+  ['a Slack token', /xox[a-z]-[A-Za-z0-9%+/-]{10,}|xapp-\d-[A-Za-z0-9-]{10,}|hooks\.slack\.com\/services\/T\w+\/B\w+\/\w{16,}/],
 ];
-const NAME = '(?:password|passwd|secret|api[_-]?key|access[_-]?key|(?:auth|access|api|session)[_-]?token)';
+// The one list of such names; every rule below is made from it.
+const WORDS = 'password|passwd|passphrase|pwd|secret|api[_-]?key|access[_-]?key|(?:auth|access|api|session)[_-]?token';
+// "pass" only where a name ends in it (dbPass, DB_PASS, pass2), and not in words like bypass.
+const SHORT_NAME = '(?<!by|com|tres|sur|over|under)pass(?![a-z0-9_-]*[a-z])';
+const NAME = `(?:${WORDS}|${SHORT_NAME})`;
 const QUOTED = '(?:[rbfu]{1,2}#*)?(?<q>["\'`])(?<v>(?:(?!\\k<q>).){3,}?)\\k<q>';
 // What may stand around a value in quotation marks and still make it that value.
-const WRAP = '(?:process\\.env[\\w.]*\\s*(?:\\|\\||\\?\\?)\\s*)?(?:(?:String::from|SecretString::(?:from|new)|Secret::new|Zeroizing::new|Cow::from|Buffer\\.from|Some|Ok|String)\\(\\s*)*&?';
+const WRAP = '&?(?:process\\.env[\\w.]*\\s*(?:\\|\\||\\?\\?)\\s*)?(?:(?:String::from|SecretString::(?:from|new)|Secret::new|Zeroizing::new|Cow::from|Buffer\\.from|Some|Ok|String)\\(\\s*)*&?';
 const BARE = '(?<v>[^\\s"\'`,;)\\]}\\\\]+)';
 // In any file.
 const PASSWORDS = [
@@ -181,11 +185,14 @@ const PASSWORDS = [
   `${QUOTED}\\s*(?:===|!==|==|!=)\\s*[\\w.]*${NAME}`,
   // A call that sets it by name
   `\\b(?:env|set_var|set|setItem|insert|header|append)\\(\\s*["'\`][\\w-]*${NAME}[\\w-]*["'\`]\\s*,\\s*${WRAP}${QUOTED}`,
+  // A method that takes it: .password("..."), .set_password(Some("...")). Not .pass("..."), which
+  // is how tests report.
+  `(?:\\.|\\b(?:set|with)\\w*?|\\.\\w+_)(?:${WORDS})\\(\\s*${WRAP}${QUOTED}`,
   // A command's option
   `--${NAME}(?:=|\\s+(?=[^\\s"'\`]*\\d))${BARE}`,
 ].map((p) => new RegExp(p, 'gi')).concat(
   // A name in capitals and a value, as in a file of settings or a command
-  /[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|API_KEY|ACCESS_KEY|AUTH_TOKEN|ACCESS_TOKEN|SESSION_TOKEN)[A-Z0-9_]*=(?<v>[^\s"'`,;)\]}\\]+)/g,
+  new RegExp(`${NAME.toUpperCase()}[A-Z0-9_]*=${BARE}`, 'g'),
   // An address that carries a name and a password
   /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"'`]+:(?<v>[^\s/@"'`]+)@/gi,
 );
