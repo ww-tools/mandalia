@@ -12,7 +12,7 @@ function Meter({ usage, reserve }: { usage: Usage; reserve: number }) {
   return (
     <span className="meter" data-tip={shares}>
       <span className="unseen">{shares}</span>
-      <span>
+      <span className="figures">
         {percent}% of {usageName(usage.name)}
       </span>
       <span className="meter-line" aria-hidden="true">

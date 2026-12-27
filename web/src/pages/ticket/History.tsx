@@ -12,7 +12,7 @@ export function History({ events }: { events: readonly Event[] }) {
       <ol className="history small">
         {events.map((e) => (
           <li key={e.id}>
-            <span className="soft">{ago(e.at, now)}</span>
+            <span className="soft figures">{ago(e.at, now)}</span>
             <span>{sentence(e)}</span>
           </li>
         ))}

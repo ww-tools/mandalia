@@ -11,7 +11,7 @@ export function BulkBar({ chosen, onClear }: { chosen: readonly string[]; onClea
   return (
     <fieldset className="bulk" aria-label="Change the chosen tickets">
       <p>
-        <strong>{count(chosen.length, "ticket")} chosen</strong>
+        <strong className="figures">{count(chosen.length, "ticket")} chosen</strong>
       </p>
       <Select label="Set priority" words={PRIORITY} value="" empty="Set priority" onChoose={(priority) => change({ priority })} />
       <Select label="Move to" words={STATUS} value="" empty="Move to" only={["backlog", "todo", "done"]} onChoose={(move) => void bulk(chosen, { move })} />

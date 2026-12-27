@@ -63,6 +63,15 @@ body {
   line-height: 1.45;
   overflow-wrap: break-word;
   font-variant-numeric: tabular-nums;
+  /* Averia, also before a typeface is set, has no digits of one width. Set here: design-kit.test.ts compares the variables of <html>. */
+  --figures: "Even Sans", var(--sans);
+}
+[data-type]:not([data-type="averia"]) body {
+  --figures: var(--sans);
+}
+/* A number that changes. */
+.figures {
+  font-family: var(--figures);
 }
 h1,
 h2,
