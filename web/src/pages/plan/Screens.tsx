@@ -9,7 +9,7 @@ export function Screens({ plan, screens, address }: { plan: number; screens: rea
   if (shown === undefined) return null;
   return (
     <section className="screens" aria-label="Screens">
-      <nav className="across" aria-label="Screens">
+      <nav className="across tabs" aria-label="Screens">
         {screens.map((s) => (
           <Link key={s.id} to={withQuery(address, { screen: s.id })} className="tab" current={s === shown}>
             {s.name}

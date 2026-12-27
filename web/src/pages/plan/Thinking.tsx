@@ -20,7 +20,7 @@ export function Thinking({ detail, usual, words, children }: { detail: PlanDetai
           ) : (
             <Working step={STEP[running.kind]} since={running.started_at} usual={usualFor(running.kind, usual)} detail={running.progress} />
           )}
-          <p>You can leave this page. It says on Home when there is something for you to read or answer.</p>
+          <p>You can leave this page.</p>
         </div>
       </div>
       {children}

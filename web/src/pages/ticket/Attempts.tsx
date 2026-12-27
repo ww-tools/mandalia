@@ -3,7 +3,7 @@ import { text } from "../../api/client.ts";
 import type { Attempt } from "../../api/types/Attempt.ts";
 import { attempt } from "../../data/cache.ts";
 import { duration, stopwatch, useNow } from "../../words/time.ts";
-import { count, MODEL, OUTCOME, STEP, STEP_DONE } from "../../words/words.ts";
+import { MODEL, OUTCOME, STEP, STEP_DONE } from "../../words/words.ts";
 
 function RunningFor({ since }: { since: string }) {
   return <span className="figures">{stopwatch(useNow() - new Date(since).getTime())}</span>;
@@ -55,7 +55,6 @@ export function Attempts({ attempts }: { attempts: readonly Attempt[] }) {
     <details className="attempts">
       <summary>
         <h2>How it was made</h2>
-        <span className="soft">{count(attempts.length, "step")}</span>
       </summary>
       <ol className="ruled">
         {attempts.map((a) => (

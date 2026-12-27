@@ -37,7 +37,7 @@ export function BoardPage({ state, address }: { state: State; address: Address }
         <When of={loaded} meanwhile={<BoardSkeleton />}>
           {(tickets) => (
             <>
-              <nav className="column-tabs" aria-label="Columns">
+              <nav className="column-tabs tabs" aria-label="Columns">
                 {keysOf(STATUS).map((s) => (
                   <Link key={s} to={withQuery(address, { column: s })} className="tab" current={s === narrow}>
                     {STATUS[s]} {inColumn(tickets, s).length}

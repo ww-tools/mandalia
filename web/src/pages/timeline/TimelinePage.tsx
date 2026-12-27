@@ -25,7 +25,7 @@ function ProductTimeline({ product, tickets, address }: { product: ProductCard; 
           Change the milestones
         </Link>
       </div>
-      <When of={loaded} meanwhile={<Skeleton rows={8} height={36} />}>
+      <When of={loaded} meanwhile={<Skeleton rows={tickets.length + 1} height={34} />}>
         {(detail) => (
           <Chart
             rows={rowsOf(
@@ -52,7 +52,7 @@ export function TimelinePage({ state, address }: { state: State; address: Addres
         <When of={loaded} meanwhile={<Skeleton rows={14} height={36} />}>
           {(tickets) => {
             const shown = state.products.filter((p) => tickets.some((t) => t.product_id === p.id));
-            if (shown.length === 0) return <p className="gone">There are no tickets to show here yet.</p>;
+            if (shown.length === 0) return <p className="gone">No tickets to show.</p>;
             return shown.map((p) => <ProductTimeline key={p.id} product={p} tickets={tickets.filter((t) => t.product_id === p.id)} address={address} />);
           }}
         </When>

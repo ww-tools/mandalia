@@ -77,7 +77,7 @@ function Views({ address }: { address: Address }) {
           onChange={(event) => setName(event.target.value)}
         />
         <button type="submit" className="button">
-          Keep
+          Keep view
         </button>
       </form>
     );
@@ -149,7 +149,7 @@ export function Filters({ state, address, status = false }: { state: State; addr
           Show all
         </Link>
       )}
-      <Link to={withQuery(address, { ticket: "new" })} className="button main new-ticket">
+      <Link to={withQuery(address, { ticket: "new" })} className={address.query.has("ticket") ? "button new-ticket" : "button main new-ticket"}>
         New ticket
       </Link>
     </search>
