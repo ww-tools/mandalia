@@ -62,7 +62,7 @@ impl Engine {
             }
             self.put(a, "waiting.json", &serde_json::to_string_pretty(&waiting.iter().map(|t| json!({ "ticket": t.key, "title": t.title, "body": t.body })).collect::<Vec<_>>())?).await?;
             self.put(a, "tickets.md", &self.ticket_list(&p).await?).await?;
-            let text = fill(brief::SORT, &[("name", &p.name), ("slug", &p.slug), ("rules", &SortAnswer::rules())]);
+            let text = fill(brief::SORT, &[("name", &p.name), ("slug", &p.slug), ("rules", &SortAnswer::rules(&brief::names(&p.sources)))]) + &brief::data(&p.sources);
             self.put(a, "brief.md", &(text + &Self::handed_back(&earlier, StepKind::Sort))).await?;
         }
         let asked: Vec<serde_json::Value> = serde_json::from_str(&tokio::fs::read_to_string(&list).await?)?;

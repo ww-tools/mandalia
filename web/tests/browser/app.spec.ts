@@ -289,3 +289,35 @@ test("the list says when a ticket can never start", async ({ page, request }) =>
   await set("PDF-13", false);
   await expect(page.getByText(words)).toHaveCount(0);
 });
+
+test("the sources of a product are added and removed in its settings", async ({ page, request }) => {
+  await page.goto("/settings/products?product=PDF");
+  const name = page.getByLabel("Name of the site");
+  const purpose = page.getByLabel("What it is for");
+  const add = page.getByRole("button", { name: "Add site" });
+
+  await name.fill("https://open-meteo.com/");
+  await purpose.fill("It reads the weather.");
+  await add.click();
+  await expect(page.locator(".notice")).toContainText(
+    '"https://open-meteo.com/" is not a site\'s name. Write only the name, in small letters, such as example.com',
+  );
+  await expect(name).toHaveValue("https://open-meteo.com/");
+
+  await name.fill(" Open-Meteo.com ");
+  await add.click();
+  const remove = page.getByRole("button", { name: "Remove open-meteo.com" });
+  await expect(remove).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ has: remove })).toContainText("It reads the weather.");
+  await expect(name).toHaveValue("");
+  await expect(page.getByText("the finished product cannot reach these sites")).toBeVisible();
+
+  await remove.click();
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByText("the finished product cannot reach these sites")).toHaveCount(0);
+  expect((await seen(request)).map((s) => `${s.method} ${s.path}`)).toEqual([
+    "POST /products/PDF/sources",
+    "POST /products/PDF/sources",
+    "DELETE /products/PDF/sources/open-meteo.com",
+  ]);
+});

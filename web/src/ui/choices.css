@@ -32,6 +32,14 @@
   font-style: normal;
   text-align: right;
 }
+/* The site it opens, over the whole answer: written by mandalia, not by whoever asked. */
+.choice .adds {
+  grid-column: 1 / -1;
+  margin-top: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule-2);
+  overflow-wrap: anywhere;
+}
 @container (max-width: 640px) {
   .choice {
     grid-template-columns: minmax(0, 1fr) auto;

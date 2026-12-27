@@ -110,6 +110,42 @@ function listTickets(q: URLSearchParams): Ticket[] {
     .sort((a, b) => a.rank - b.rank || a.id - b.id);
 }
 
+/** As the engine: a site that is there already gets the new purpose. */
+function addSource(key: string, host: string, purpose: string): void {
+  world.state.products = world.state.products.map((p) =>
+    p.key === key ? { ...p, sources: [...p.sources.filter((x) => x.host !== host), { host, purpose }] } : p,
+  );
+}
+
+function switchInternetOn(key: string): void {
+  world.state.products = world.state.products.map((p) => (p.key === key ? { ...p, internet: true } : p));
+}
+
+/** The rule of crates/domain/src/sources.rs. */
+const SITE =
+  /^(?=.{1,253}$)(?:(?!-)[a-z0-9-]{1,63}(?<!-)\.)+(?!(?:local|localhost|localdomain|internal|intranet|lan|home|corp|private|arpa|test|invalid|example|onion|alt)$)(?=[a-z])(?!-)[a-z0-9-]{2,63}(?<!-)$/;
+
+function sourceCall(method: string, key: string, last: string, b: Body): unknown {
+  if (method === "DELETE") {
+    const gone = decodeURIComponent(last);
+    world.state.products = world.state.products.map((p) => (p.key === key ? { ...p, sources: p.sources.filter((x) => x.host !== gone) } : p));
+  } else {
+    const typed = String(b.host ?? "");
+    const host = typed.trim().toLowerCase();
+    const purpose = String(b.purpose ?? "").trim();
+    if (!SITE.test(host))
+      throw new Refused(
+        422,
+        "bad_source",
+        `"${typed.slice(0, 80)}" is not a site's name. Write only the name, in small letters, such as example.com: no https://, no slash, no port and no address in numbers.`,
+      );
+    if (purpose === "") throw new Refused(422, "bad_source", "Say in one sentence what the site is for.");
+    addSource(key, host, purpose);
+  }
+  tell("state");
+  return world.state.products.find((p) => p.key === key);
+}
+
 function planCall(id: number, what: string, b: Body): unknown {
   const p = world.plans.get(id);
   if (p === undefined) throw new Refused(404, "not_found", "That plan is gone.");
@@ -119,7 +155,12 @@ function planCall(id: number, what: string, b: Body): unknown {
     if (p.items.every((i) => i.answer !== null)) p.attempts = thinking(ago, id, p.plan.product_id);
   }
   if (what === "changes") p.plan = { ...p.plan, state: "planning", notes: [...p.plan.notes, String(b.note)] };
-  if (what === "approve") p.plan = { ...p.plan, state: "ticketing" };
+  if (what === "approve") {
+    p.plan = { ...p.plan, state: "ticketing" };
+    const key = world.state.products.find((x) => x.id === p.plan.product_id)?.key ?? "";
+    for (const site of p.plan.document?.sources ?? []) addSource(key, site.host, site.purpose);
+    if (p.plan.document?.sources.length) switchInternetOn(key);
+  }
   if (p.plan.state === "planning" || p.plan.state === "ticketing") p.attempts = thinking(ago, id, p.plan.product_id);
   world.state.products = world.state.products.map((x) => (x.plan_id === id ? { ...x, plan_state: p.plan.state } : x));
   tell("plan");
@@ -173,6 +214,7 @@ function answer(method: string, url: URL, b: Body): unknown {
       state.settings = { ...state.settings, paused: area === "pause" };
       return {};
     case "products":
+      if (what === "sources") return sourceCall(method, id, last, b);
       if (method === "GET") return productDetail(world, id) ?? new Refused(404, "not_found", "There is no such product.");
       if (what === "start" || what === "stop")
         state.products = state.products.map((p) => (p.key === id ? { ...p, run_state: what === "start" ? "running" : "stopped" } : p));
@@ -191,11 +233,19 @@ function answer(method: string, url: URL, b: Body): unknown {
       }
       if (id !== "") return ticketCall(method, id, what, b);
       return method === "GET" ? listTickets(url.searchParams) : find("PDF-12");
-    case "questions":
+    case "questions": {
+      const asked = state.questions.find((q) => q.id === Number(id));
+      const adds = asked?.ask.adds;
+      const key = state.products.find((p) => p.id === asked?.product_id)?.key;
+      if (adds !== undefined && adds.option === b.option && key !== undefined) {
+        addSource(key, adds.host, adds.purpose);
+        switchInternetOn(key);
+      }
       state.questions = state.questions.filter((q) => q.id !== Number(id));
       countProducts(world);
       tell("state");
       return {};
+    }
     case "reports":
       return days(world, state.products.find((p) => p.key === id)?.id ?? 0, Number(url.searchParams.get("days") ?? 30));
     case "views":

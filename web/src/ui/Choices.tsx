@@ -1,4 +1,5 @@
 import type { Ask } from "../api/types/Ask.ts";
+import { SiteName } from "./Sites.tsx";
 import "./choices.css";
 
 interface Props {
@@ -24,6 +25,11 @@ export function Choices({ ask, chosen = null, busy, onChoose }: Props) {
             <strong>{option.label}</strong>
             <span className="effect">{option.effect}</span>
             {i === ask.recommended && <em className="small needs">recommended</em>}
+            {ask.adds?.option === i && (
+              <span className="adds">
+                Choosing this lets the product reach the site <SiteName name={ask.adds.host} />. What it is for: {ask.adds.purpose}
+              </span>
+            )}
           </button>
         </li>
       ))}
