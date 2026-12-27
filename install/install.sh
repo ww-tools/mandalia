@@ -109,6 +109,8 @@ if [ -n "$again" ]; then
   echo "Saving a backup first..."
   docker exec "$name-engine" mandalia backup >/dev/null 2>&1 || echo "  mandalia is not running, so there is no new backup."
   cp "$envfile" "$envfile.before"
+  rm -f "$root/compose.yaml.before"
+  [ ! -f "$root/compose.yaml" ] || cp "$root/compose.yaml" "$root/compose.yaml.before"
 fi
 note "docker $name"
 (umask 077; cat > "$envfile" <<EOF
@@ -134,7 +136,9 @@ start
 if ! answers; then
   if [ -n "$again" ]; then
     echo "The new version did not start, so the one before is put back..."
-    cp "$envfile.before" "$envfile"; start
+    cp "$envfile.before" "$envfile"
+    [ ! -f "$root/compose.yaml.before" ] || cp "$root/compose.yaml.before" "$root/compose.yaml"
+    start
     if answers; then stop "mandalia runs again as it was before. Nothing was lost."; fi
   fi
   docker logs --tail 20 "$name-engine"

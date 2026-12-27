@@ -23,6 +23,13 @@ const home = join(homedir(), '.mandalia-release');
 const copy = join(home, 'copy');
 const recordFile = join(home, 'record.json');
 const logFile = join(home, 'log');
+// Where mandalia is installed, and where its two files are kept while a new version is tried. .env
+// holds the database password, so the copy is for the owner only and goes when the release ends.
+const installed = join(homedir(), '.mandalia');
+const kept = join(home, 'before');
+const FILES = ['.env', 'compose.yaml'];
+// What compose.yaml is filled in with. Compose takes the shell's before .env's (see install.sh).
+const FILLED_IN = ['NAME', 'PORT', 'PRODUCTS', 'DB_PASSWORD', 'ENGINE_IMAGE', 'STEP_IMAGE', 'DB_IMAGE', 'RELEASES', 'MANDALIA_FOLDER'];
 const port = Number(process.env.MANDALIA_RELEASE_PORT || 7700);
 const limit = Number(process.env.MANDALIA_RELEASE_WAIT || 600_000);
 const args = process.argv.slice(2);
@@ -112,6 +119,13 @@ const openTickets = () => ask('ticket', 'list', '--product', 'MAND', '--status',
 
 // ---- what must not be shown ----------------------------------------------------------------
 
+/** The database passwords that were read, to be left out of everything that is shown. */
+const passwords = new Set();
+function hide(env) {
+  const password = /^DB_PASSWORD[=](.+?)\r?$/m.exec(env ?? '')?.[1];
+  if (password) passwords.add(password);
+}
+
 /** Text of a program's output, without the user folder and without anything secret. */
 function scrub(text) {
   let t = String(text)
@@ -122,6 +136,7 @@ function scrub(text) {
   for (const folder of folders.filter((f) => f.length > 3)) {
     t = t.replace(new RegExp(`${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'gi'), '~');
   }
+  for (const password of passwords) t = t.replaceAll(password, '(left out)');
   return t.split(/\r?\n|\r/).map((line) => (secretIn(line) ? '(a line with a secret or personal data was left out)' : line)).join('\n');
 }
 
@@ -266,15 +281,17 @@ function report() {
 }
 
 /** A check, build or installation that did not work: nothing is published. */
-function failed(what, base, output) {
+function failed(what, base, output, after = '', keepBuild = false) {
   const lines = tail(output);
   record.failures += 1;
   record.tried = base;
   delete record.pending;
-  record.report = `${what}, with main at ${base.slice(0, 8)}. Nothing was published. The last lines it printed:\n\n${lines}`;
+  record.report = `${what}, with main at ${base.slice(0, 8)}. Nothing was published.${after && ` ${after}`} The last lines it printed:\n\n${lines}`;
   save();
-  rmSync(copy, { recursive: true, force: true });
+  forget();
+  if (!keepBuild) rmSync(copy, { recursive: true, force: true });
   say(lines);
+  if (after) say(after);
   report();
   const stopped = record.failures >= FAILURES ? ` That is ${FAILURES} in a row, so it stops until you run it with --again.` : '';
   throw new Stop(`${what}. Nothing was published.${stopped}`);
@@ -318,37 +335,171 @@ function build(base, decision) {
 
 const distOf = (version) => join(copy, 'dist', `mandalia-${version}`);
 
+// ---- the version before --------------------------------------------------------------------
+
+const filesIn = (folder) => FILES.map((name) => (existsSync(join(folder, name)) ? readFileSync(join(folder, name)) : null));
+const engineOf = (env) => /^ENGINE_IMAGE=(.*?)\r?$/m.exec(env ?? '')?.[1];
+const forget = () => rmSync(kept, { recursive: true, force: true });
+
+/** Each file is replaced whole, so that a run broken off leaves no half of one. */
+function put(folder, contents) {
+  contents.forEach((content, i) => {
+    if (content === null) return;
+    const file = join(folder, FILES[i]);
+    rmSync(`${file}.new`, { force: true });
+    writeFileSync(`${file}.new`, content, { mode: FILES[i] === '.env' ? 0o600 : 0o644 });
+    renameSync(`${file}.new`, file);
+  });
+}
+
+/** Copies what is installed. The version it is of, or null when nothing is installed here. */
+function keep(version) {
+  forget();
+  const files = filesIn(installed);
+  if (!files[0]) return null;
+  mkdirSync(kept, { mode: 0o700 });
+  put(kept, files);
+  return version;
+}
+
+/** The new version's two files, for when what is installed is no longer them: the installer puts the
+ *  old ones back itself when the new version is slow to answer. Its start file lies in the download,
+ *  and .env is the one before with what the installers take from release.json. */
+function filesOfNew(dist, release, old) {
+  const values = { ENGINE_IMAGE: release.engine, STEP_IMAGE: release.step, DB_IMAGE: release.db, RELEASES: release.releases };
+  // Byte for byte, apart from those values.
+  let env = old.toString('latin1');
+  for (const [name, value] of Object.entries(values)) {
+    if (value) env = env.replace(new RegExp(`^${name}=.*`, 'm'), () => `${name}=${value}`);
+  }
+  return [Buffer.from(env, 'latin1'), readFileSync(join(dist, FILES[1]))];
+}
+
+/** Looks again and again until there is no trouble or the time is over. The last trouble. */
+async function waitFor(time, look) {
+  const end = Date.now() + time;
+  for (;;) {
+    const trouble = await look();
+    if (!trouble || Date.now() >= end) return trouble;
+    await new Promise((next) => setTimeout(next, Math.min(2000, limit / 10)));
+  }
+}
+
+/** The products that stay closed. One the person stopped or removed meanwhile does not count. */
+async function closedOf(products, now) {
+  const open = await opening(products);
+  return products.filter((slug) => {
+    const state = now.products.find((p) => p.slug === slug)?.run_state;
+    return state !== undefined && state !== 'stopped' && (state !== 'running' || !open.includes(slug));
+  });
+}
+
+function answers(version) {
+  try {
+    return ask('status').version === version;
+  } catch (error) {
+    if (!(error instanceof Stop)) throw error;
+    return false;
+  }
+}
+
+/** The products closed once a version that answers has had time to open them. */
+async function closedAfter(time, products) {
+  let closed = products;
+  await waitFor(time, async () => {
+    try {
+      closed = await closedOf(products, ask('status'));
+    } catch (error) {
+      if (!(error instanceof Stop)) throw error;
+      closed = products;
+    }
+    return closed.length;
+  });
+  return closed;
+}
+
+/** Starts what the files in ~/.mandalia say, from the images that are here only. The products that stay closed, or null when that
+ *  version does not answer. What Compose prints is not shown: it can hold the password. */
+async function start(version, products) {
+  const env = Object.fromEntries(Object.entries(clean).filter(([name]) => !FILLED_IN.includes(name.toUpperCase())));
+  run('docker', ['compose', '-f', join(installed, FILES[1]), '--env-file', join(installed, FILES[0]), 'up', '-d', '--pull', 'never'], { env, timeout: HOUR / 6 });
+  const time = Math.min(120_000, limit);
+  if (await waitFor(time, () => !answers(version))) return null;
+  return closedAfter(time, products);
+}
+
+/** Puts the version before back after one that did not come up, and says what became of it. */
+async function goBack() {
+  const { version, before, products } = record.pending;
+  const [old, now] = [before ? filesIn(kept) : [null, null], filesIn(installed)];
+  hide(old[0]);
+  hide(now[0]);
+  const release = JSON.parse(readFileSync(join(distOf(version), 'release.json'), 'utf8'));
+  const { engine } = release;
+  if (!old[0] || engineOf(old[0]) === engine) return { after: `There is no version before to go back to, so nothing was put back.` };
+
+  const back = (how, closed) => ({
+    after: `The version before, ${before}, ${how}. ${closed.length ? `These products stay closed: ${closed.join(', ')}. So the new version may not be the cause.` : 'All products open again.'}`,
+  });
+  const unchanged = old.every((file, i) => (file === null ? now[i] === null : now[i]?.equals(file)));
+  if (unchanged && answers(before)) return back('still runs, so nothing had to be put back', await closedAfter(Math.min(120_000, limit), products));
+
+  say(`Putting version ${before} back.`);
+  put(installed, old);
+  let closed = await start(before, products);
+  if (closed) return back('was put back', closed);
+
+  // It does not start, for one when the new version has changed the database. A mandalia with a
+  // closed product is better than none.
+  say(`Version ${before} does not start. Starting version ${version} again.`);
+  put(installed, engineOf(now[0]) === engine ? now : filesOfNew(distOf(version), release, old[0]));
+  closed = await start(version, products);
+  if (closed) {
+    return { after: `The version before, ${before}, did not start, so the new one, ${version}, stays. ${closed.length ? `These products are closed: ${closed.join(', ')}.` : 'All products open.'}` };
+  }
+  const installer = process.platform === 'win32' ? 'install.ps1' : 'install.sh';
+  return {
+    after: `Neither version ${before} nor version ${version} starts: mandalia is not running. Run the installer of version ${version} again: ~/.mandalia-release/copy/dist/mandalia-${version}/${installer}`,
+    keepBuild: true,
+  };
+}
+
 async function install() {
   const { version, base } = record.pending;
-  const state = ask('status');
-  // Kept, so that a run broken off in the middle still knows what ran before.
-  record.pending.products ??= await opening(state.products.filter((p) => p.run_state === 'running').map((p) => p.slug));
-  save();
+  // Kept, so that a run broken off in the middle still knows what ran before. Only once: after the
+  // installer has run, what is installed may already be the new version.
+  if (record.pending.products === undefined || record.pending.before === undefined) {
+    const state = ask('status');
+    record.pending.products ??= await opening(state.products.filter((p) => p.run_state === 'running').map((p) => p.slug));
+    if (record.pending.before === undefined) record.pending.before = keep(state.version);
+    save();
+  }
   say(`Installing version ${version}.`);
   const dist = distOf(version).replaceAll('\\', '/');
   const o = process.platform === 'win32'
     ? long('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `${dist}/install.ps1`, '-Yes', '-NoOpen'], { cwd: home })
     : long('sh', [`${dist}/install.sh`], { cwd: home, env: { ...clean, YES: '1', NO_OPEN: '1' } });
-  if (!o.ok) failed(`Version ${version} could not be installed`, base, o.output);
+  const undo = async (what, output) => {
+    const { after, keepBuild } = await goBack();
+    failed(what, base, output, after, keepBuild);
+  };
+  if (!o.ok) await undo(`Version ${version} could not be installed`, o.output);
 
   const products = record.pending.products;
-  const end = Date.now() + limit;
-  let trouble;
-  for (;;) {
+  const trouble = await waitFor(limit, async () => {
     try {
       const now = ask('status');
-      const open = await opening(products);
-      const closed = products.filter((p) => !open.includes(p));
-      trouble = now.version !== version ? `mandalia says it is version ${now.version}.` : closed.length ? `These products do not open again: ${closed.join(', ')}.` : '';
+      if (now.version !== version) return `mandalia says it is version ${now.version}.`;
+      const closed = await closedOf(products, now);
+      return closed.length ? `These products do not open again: ${closed.join(', ')}.` : '';
     } catch (error) {
-      trouble = error.message;
+      return error.message;
     }
-    if (!trouble || Date.now() >= end) break;
-    await new Promise((next) => setTimeout(next, Math.min(2000, limit / 10)));
-  }
-  if (trouble) failed(`Version ${version} did not come up after it was installed`, base, `${o.output}\n${trouble}`);
+  });
+  if (trouble) await undo(`Version ${version} did not come up after it was installed`, `${o.output}\n${trouble}`);
   record.pending.installed = true;
   save();
+  forget();
 }
 
 /** Brings the version's commit into this folder's main, without losing what arrived meanwhile. */
@@ -392,6 +543,7 @@ async function resume() {
     say(`Version ${p.version}, begun earlier, is given up: ${existsSync(distOf(p.version)) ? 'a newer one is published' : 'its files are gone'}.`);
     delete record.pending;
     save();
+    forget();
     return false;
   }
   if (dry) {
@@ -426,6 +578,8 @@ async function main() {
     delete record.tried;
     save();
   }
+  // A copy that no release is waiting for, left by a run broken off as it ended.
+  if (!dry && !record.pending) forget();
   if (!dry) report();
   if (record.failures >= FAILURES) throw new Stop(`No release: ${FAILURES} in a row failed. When the cause is gone, run: node release/auto.mjs --again`);
   if (await resume()) return;
