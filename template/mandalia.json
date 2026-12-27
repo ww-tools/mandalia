@@ -7,6 +7,6 @@
     { "name": "build", "run": "vite build" },
     { "name": "browser tests", "run": "playwright test" }
   ],
-  "run": { "command": "node server.js", "health": "/healthz", "pages": "dist" },
+  "run": { "command": "node server.js", "health": "/api/health", "pages": "dist" },
   "schedules": []
 }
