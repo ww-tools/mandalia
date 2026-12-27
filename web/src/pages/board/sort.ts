@@ -13,18 +13,6 @@ export const COLUMNS = {
   changed: "Changed",
 } as const;
 
-/** The title takes what is left. */
-export const WIDTHS: Partial<Record<ColumnName, string>> = {
-  key: "5.5rem",
-  status: "7rem",
-  priority: "8rem",
-  who: "5rem",
-  type: "6rem",
-  size: "4rem",
-  due: "5.5rem",
-  changed: "7.5rem",
-};
-
 export type ColumnName = keyof typeof COLUMNS;
 
 function place<K extends string>(words: Words<K>, value: K): number {

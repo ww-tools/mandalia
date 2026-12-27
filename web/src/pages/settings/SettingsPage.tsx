@@ -48,7 +48,7 @@ export function SettingsPage({ section, state, address }: { section: string; sta
   const open = isKey(SECTIONS, section) ? section : "look";
   return (
     <main className="page settings">
-      <nav aria-label="Settings">
+      <nav className="tabs" aria-label="Settings">
         {keysOf(SECTIONS).map((key) => (
           <Link key={key} to={pageFor(address, `/settings/${key}`)} className="tab" current={key === open}>
             {SECTIONS[key]}

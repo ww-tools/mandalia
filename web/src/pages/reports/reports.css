@@ -24,6 +24,8 @@
 }
 .charts svg {
   display: block;
+  /* Before it has been measured it is as wide as its place, not wider. */
+  max-width: 100%;
   margin-top: var(--s2);
 }
 .charts text {
