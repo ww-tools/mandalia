@@ -683,6 +683,71 @@ esac"#;
     }
 
     #[test]
+    fn a_newer_copy_of_a_library_is_sent_without_a_review() {
+        let w = World::new("copy");
+        let update = |key: &str, attempts: &[(&str, &str)]| {
+            w.ticket(key, "Newest Petal: rounder corners.", attempts);
+            let at = w.t.join(format!("tickets/{key}.json"));
+            put(&at, &read(&at).replace(r#""plain_summary":"#, r#""takes":"petal","plain_summary":"#));
+        };
+        update("MAND-1", &[("check", "ok"), ("merge", "ok")]);
+        w.finished("MAND-1: Take in the newest Petal", "vendor/petal/a.ts", "two\n");
+        let (code, out) = w.send();
+        assert_eq!(code, 0, "{out}");
+        assert!(w.pulls()[0]["text"].as_str().unwrap().contains("Only the copy of a library moved"));
+
+        // Anything beside the copy was written by someone, and needs its review.
+        update("MAND-2", &[("check", "ok"), ("merge", "ok")]);
+        w.finished("MAND-2: Take in the newest Petal", "adapted.ts", "fitted\n");
+        let (code, out) = w.send();
+        assert!(code == 1 && out.contains("MAND-2 was not sent"), "{out}");
+        assert_eq!(w.pulls().len(), 1);
+    }
+
+    #[test]
+    fn only_what_came_before_its_merge_counts_for_a_copy_of_a_library() {
+        // The steps before the merge of the copy, those after it, and whether it may be sent.
+        type Steps<'a> = &'a [(&'a str, &'a str)];
+        let cases: [(&str, Steps, Steps, bool); 5] = [
+            ("control", &[("check", "work"), ("build", "ok"), ("check", "work"), ("check", "ok")], &[("release", "ok")], true),
+            // Set aside after a review, then started afresh by a newer version that fits as it is.
+            ("afresh", &[("check", "work"), ("build", "ok"), ("check", "ok"), ("review", "work"), ("check", "ok")], &[("release", "ok")], true),
+            // It landed but could not start, and what was then built on it did not pass.
+            ("later", &[("check", "ok")], &[("release", "work"), ("build", "ok"), ("check", "ok"), ("review", "work")], true),
+            ("refused", &[("check", "ok"), ("review", "work")], &[], false),
+            ("unchecked", &[("review", "work"), ("check", "ok"), ("check", "work")], &[], false),
+        ];
+        let one = |(name, before, after, sent): (&str, Steps, Steps, bool), recorded: bool| {
+            let w = World::new(&format!("counts-{name}-{recorded}"));
+            w.ticket("MAND-1", "Newest Petal.", &[before, &[("merge", "ok")], after].concat());
+            let commit = w.finished("MAND-1: Take in the newest Petal", "vendor/petal/a.ts", "two\n");
+            let at = w.t.join("tickets/MAND-1.json");
+            let mut answer: serde_json::Value = serde_json::from_str(&read(&at)).unwrap();
+            answer["ticket"]["takes"] = "petal".into();
+            if recorded {
+                answer["attempts"][before.len()]["output_commit"] = commit.into();
+            }
+            put(&at, &answer.to_string());
+            w.good("MAND-2");
+            w.finished("MAND-2: Something else", "two.txt", "two\n");
+            let (code, out) = w.send();
+            assert_eq!((code, w.pulls().len()), if sent { (0, 2) } else { (1, 0) }, "{name}: {out}");
+            assert!(!sent || w.pulls()[0]["text"].as_str().unwrap().contains("Only the copy of a library moved"), "{name}");
+            // Nothing is left to stop at the next time.
+            assert_eq!(w.send().0, code, "{name}");
+        };
+        std::thread::scope(|all| {
+            for case in cases {
+                all.spawn(move || one(case, true));
+                // Without a record of the merge there is no telling what came after it.
+                if case.0 != "later" {
+                    all.spawn(move || one(case, false));
+                }
+            }
+        });
+    }
+
+    #[test]
     fn without_a_sign_in_or_in_a_dry_run_nothing_is_sent() {
         let w = World::new("dry");
         w.finished("MAND-1: One", "one.txt", "one\n");

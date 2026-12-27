@@ -12,7 +12,11 @@ export type Ticket = { id: number, product_id: number,
 /**
  * Such as PDF-12.
  */
-key: string, number: number, type: TicketType, title: string, body: string, status: Status, resolution: Resolution | null, priority: Priority, assignee: Assignee, reporter: string, estimate: number | null, due_on: string | null, component_id: number | null, milestone_id: number | null, release_id: number | null, parent_id: number | null, rank: number, labels: Array<string>, criteria: Array<Criterion>, plain_summary: string | null, 
+key: string, number: number, type: TicketType, title: string, body: string, status: Status, resolution: Resolution | null, priority: Priority, assignee: Assignee, reporter: string, estimate: number | null, due_on: string | null, component_id: number | null, milestone_id: number | null, release_id: number | null, parent_id: number | null, rank: number, labels: Array<string>, 
+/**
+ * The library whose newest version this ticket puts into the product.
+ */
+takes: string | null, criteria: Array<Criterion>, plain_summary: string | null, 
 /**
  * Set aside: mandalia leaves it in the backlog.
  */

@@ -92,6 +92,22 @@ pub fn rung(past: &[Past]) -> usize {
 /// `past` holds the attempts since the ticket was last started, rewritten or told to keep trying.
 /// `start` is the rung it began on.
 pub fn next(past: &[Past], start: usize) -> Next {
+    decide(past, start, true)
+}
+
+/// The same for a ticket that takes in a newer library. It begins with the checks, and only when
+/// they fail does Claude write (`written`); until then there is nothing to review either. No
+/// troubleshooter rewrites it: what it asks for is fixed.
+pub fn next_update(past: &[Past], start: usize, written: bool) -> Next {
+    let last = past.iter().rev().find(|p| matches!(p.outcome, Outcome::Ok | Outcome::Work | Outcome::Conflict));
+    if last.is_none_or(|p| !written && p.outcome == Outcome::Conflict) {
+        return Next::Check;
+    }
+    let next = decide(past, start, false);
+    if next == Next::Review && !written { Next::Merge } else { next }
+}
+
+fn decide(past: &[Past], start: usize, troubleshooter: bool) -> Next {
     let settled: Vec<&Past> = past
         .iter()
         .filter(|p| match p.outcome {
@@ -102,7 +118,7 @@ pub fn next(past: &[Past], start: usize) -> Next {
     let at = start + rung(past);
     // A ticket that starts above this rung already has a troubleshooter's plan. Asking for another
     // after every failure would go round for ever.
-    let diagnose = (DIAGNOSE..RUNGS).contains(&at) && start <= DIAGNOSE && !settled.iter().any(|p| p.kind == StepKind::Diagnose);
+    let diagnose = troubleshooter && (DIAGNOSE..RUNGS).contains(&at) && start <= DIAGNOSE && !settled.iter().any(|p| p.kind == StepKind::Diagnose);
     let Some(last) = settled.last() else { return if diagnose { Next::Diagnose } else { build(at, at >= 2) } };
     // Two tickets changed the same lines. That is nobody's failure, so the rung stays.
     if last.outcome == Outcome::Conflict {

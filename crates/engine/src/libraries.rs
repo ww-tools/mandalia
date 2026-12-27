@@ -10,6 +10,9 @@ use std::time::Duration;
 use store::Attempt;
 use tokio::fs;
 
+mod updates;
+pub(crate) use updates::set_aside;
+
 /// A product on this computer, as far as libraries are concerned.
 struct Known {
     slug: String,
@@ -274,12 +277,12 @@ impl Engine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::products::{TakenIn, bring_in, bring_up_to_date};
 
     /// A folder for one test, with a template that has nothing in it yet.
-    async fn shelf(test: &str) -> (PathBuf, Shelf) {
+    pub(super) async fn shelf(test: &str) -> (PathBuf, Shelf) {
         git::prepare().await.unwrap();
         let base = std::env::temp_dir().join(format!("mandalia-library-{test}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base).await;
@@ -288,12 +291,12 @@ mod tests {
         (base, shelf)
     }
 
-    async fn write(file: &Path, text: &str) {
+    pub(super) async fn write(file: &Path, text: &str) {
         fs::create_dir_all(file.parent().unwrap()).await.unwrap();
         fs::write(file, text).await.unwrap();
     }
 
-    async fn commit(repo: &Path, files: &[(&str, &str)]) -> String {
+    pub(super) async fn commit(repo: &Path, files: &[(&str, &str)]) -> String {
         for (file, text) in files {
             write(&repo.join(file), text).await;
         }
@@ -302,12 +305,12 @@ mod tests {
         must(repo, &["rev-parse", "HEAD"]).await.unwrap()
     }
 
-    fn file(more: &str) -> String {
+    pub(super) fn file(more: &str) -> String {
         format!(r#"{{"schema":1,{more}"checks":[{{"name":"t","run":"t"}}],"run":{{"command":"c","health":"/h","pages":"dist"}}}}"#)
     }
 
     /// A released product with this in its mandalia.json and these files.
-    async fn add(base: &Path, shelf: &mut Shelf, slug: &str, more: &str, files: &[(&str, &str)]) {
+    pub(super) async fn add(base: &Path, shelf: &mut Shelf, slug: &str, more: &str, files: &[(&str, &str)]) {
         let repo = base.join(slug);
         fs::create_dir_all(&repo).await.unwrap();
         must(&repo, &["init", "-q", "-b", "main"]).await.unwrap();
@@ -320,14 +323,14 @@ mod tests {
     }
 
     /// Releases `commit` of a product, as a release does.
-    async fn release(shelf: &mut Shelf, slug: &str, commit: &str) {
+    pub(super) async fn release(shelf: &mut Shelf, slug: &str, commit: &str) {
         let p = shelf.products.iter_mut().find(|p| p.slug == slug).unwrap();
         keep_released(&p.repo, commit).await.unwrap();
         (p.released, p.main) = (Some(commit.into()), Some(commit.into()));
     }
 
     /// What the check says about a ticket that leaves `slug` with these files.
-    async fn said(shelf: &Shelf, slug: &str, more: &str, files: &[(&str, &str)]) -> Option<String> {
+    pub(super) async fn said(shelf: &Shelf, slug: &str, more: &str, files: &[(&str, &str)]) -> Option<String> {
         let repo = &shelf.product(slug).unwrap().repo;
         must(repo, &["checkout", "-q", "-B", "t/1", "main"]).await.unwrap();
         let manifest = file(more);
@@ -336,7 +339,7 @@ mod tests {
         shelf.refusal(slug, repo, &head, &manifest::read(&manifest).unwrap()).await.unwrap()
     }
 
-    const USES_PETAL: &str = r#""libraries":["petal"],"#;
+    pub(super) const USES_PETAL: &str = r#""libraries":["petal"],"#;
 
     #[tokio::test]
     async fn a_library_must_exist_share_something_and_not_go_in_a_circle() {

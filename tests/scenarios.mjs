@@ -303,6 +303,53 @@ const all = {
     await settled(await add("Goes on without it", "Plain", { product: user.key }), 150);
     same(await uses(), [[library.slug, "gone"]], "once removed");
   },
+  async "a library change reaches the products that use it"() {
+    const library = await product("Parts that change");
+    await settled(await add("Shares parts that change", "MAKES-LIBRARY", { product: library.key }), 150);
+    await until("the library to be released", async () => (await get(`/products/${library.key}`)).libraries.shares);
+    const user = await product("Takes in the changes");
+    await settled(await add("Takes the parts in", "USES-LIBRARY", { product: user.key }), 150);
+    await settled(await add("Changes what it shares", "NEW-PARTS", { product: library.key }), 150);
+    const title = (t) => t.title.startsWith("Take in the newest");
+    const update = await until("the update ticket", async () => (await get(`/tickets?product=${user.key}`)).find(title));
+    const t = await settled(update.key, 150);
+    same(kinds(t), ["check:ok", "merge:ok", "release:ok"], "steps");
+    if (!t.ticket.body.includes("Changes what it shares")) throw new Error(t.ticket.body);
+    const uses = (await get(`/products/${user.key}`)).libraries.uses.map((u) => u.copy);
+    same(uses, ["newest"], "its copy");
+    same((await get(`/tickets?product=${user.key}`)).filter(title).length, 1, "one update");
+  },
+  async "a library change whose version does not start stays open until it runs"() {
+    const library = await product("Parts that stop");
+    await settled(await add("Shares parts that stop", "MAKES-LIBRARY", { product: library.key }), 150);
+    await until("the library to be released", async () => (await get(`/products/${library.key}`)).libraries.shares);
+    const user = await product("Stops with the changes");
+    await settled(await add("Takes the parts in", "USES-LIBRARY STOPS-WITH-NEW-PARTS", { product: user.key }), 150);
+    const data = (c) => sh(`docker run --rm --user 0 --label mandalia.name=${name} -v ${name}-app-${user.slug}:/data mandalia/step sh -c "${c}"`);
+    data("touch /data/stop");
+    await settled(await add("Changes what it shares", "NEW-PARTS", { product: library.key }), 150);
+    const title = (t) => t.title.startsWith("Take in the newest");
+    const update = await until("the update ticket", async () => (await get(`/tickets?product=${user.key}`)).find(title));
+    const aside = async () => { const t = await ticket(update.key); return t.ticket.status === "backlog" && t.ticket.parked && t; };
+    const t = await until("it to be set aside", aside, 300);
+    same(kinds(t).slice(0, 3), ["check:ok", "merge:ok", "release:work"], "first steps");
+    const said = t.comments.at(-1).body;
+    if (!said.includes("is in, but the version with it does not start") || !said.includes("To do")) throw new Error(said);
+    const copies = async () => (await get(`/products/${user.key}`)).libraries.uses.map((u) => u.copy);
+    same(await copies(), ["newest"], "the copy is in");
+    same((await get("/state")).products.find((x) => x.key === user.key).run_state, "running", "the version before it runs");
+    // The regular round has looked more than once by now, and must not take it for done.
+    await new Promise((r) => setTimeout(r, 25000));
+    const still = await ticket(update.key);
+    same([still.ticket.status, still.attempts.length], ["backlog", t.attempts.length], "it stays open");
+    data("rm /data/stop");
+    await post(`/tickets/${update.key}/move`, { status: "todo" });
+    const done = await settled(update.key, 150);
+    same(kinds(done).slice(t.attempts.length), ["check:ok", "merge:ok", "release:ok"], "steps after To do");
+    same(done.ticket.resolution, "done", "how it ended");
+    same(done.attempts.at(-2).output_commit ?? null, null, "no second commit");
+    same((await get(`/tickets?product=${user.key}`)).filter(title).length, 1, "one update");
+  },
   async "a running step can still reach Claude after an update"() {
     const key = await add("Updated meanwhile", "HANG");
     const a = await until("it to run", async () => (await ticket(key)).attempts.find((a) => a.state === "running"));
