@@ -259,4 +259,403 @@ esac"#;
             assert!(!here.join("step.tar.gz.part").exists());
         }
     }
+
+    // ---- release/github.mjs ------------------------------------------------------------------
+
+    /// GitHub's program, for one repository that is a bare one on disk. It keeps its pull requests
+    /// in a file, really merges, and can end the run that called it at a chosen moment.
+    const GH: &str = r#"
+        const fs = require("fs"), { execFileSync } = require("child_process");
+        const dir = process.env.GH_DIR, a = process.argv.slice(2), has = (f) => fs.existsSync(dir + "/" + f);
+        const value = (f) => a[a.indexOf(f) + 1];
+        const git = (...l) => execFileSync("git", ["-C", process.env.MANDALIA_GITHUB_REMOTE, ...l], { encoding: "utf8" }).trim();
+        const pulls = has("pulls.json") ? JSON.parse(fs.readFileSync(dir + "/pulls.json")) : [];
+        const save = () => fs.writeFileSync(dir + "/pulls.json", JSON.stringify(pulls));
+        const log = (l) => fs.appendFileSync(dir + "/log", l + "\n");
+        // As a computer that is switched off: the run that called is gone at once.
+        const die = (at) => { if (process.env.GH_BREAK === at) { process.kill(process.ppid, "SIGKILL"); process.exit(1); } };
+        const fail = (why) => { console.error(why); process.exit(1); };
+        if (a[0] === "auth") {
+          if (has("signed-out")) fail("You are not logged in");
+          if (has("hold")) { fs.writeFileSync(dir + "/held", ""); while (has("hold")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); }
+        } else if (a[1] === "list") {
+          console.log(JSON.stringify(pulls.filter((p) => p.head === value("--head"))));
+        } else if (a[1] === "view") {
+          console.log(JSON.stringify(pulls[a[2] - 1]));
+        } else if (a[1] === "create") {
+          die("pushed");
+          const head = value("--head"), text = fs.readFileSync(0, "utf8");
+          pulls.push({ number: pulls.length + 1, state: "OPEN", head, headRefOid: git("rev-parse", "refs/heads/" + head), baseRefName: value("--base"), title: value("--title"), text });
+          save(); log("create " + head); die("opened");
+        } else if (a[1] === "merge") {
+          const p = pulls[a[2] - 1];
+          if (has("not-yet")) { fs.rmSync(dir + "/not-yet"); fail("Pull request is not mergeable yet"); }
+          if (!a.includes("--merge") || git("rev-parse", "refs/heads/" + p.head) !== value("--match-head-commit")) fail("Head branch was modified");
+          const main = git("rev-parse", "main"), tree = git("merge-tree", "--write-tree", main, p.headRefOid).split("\n")[0];
+          git("update-ref", "refs/heads/main", git("commit-tree", tree, "-p", main, "-p", p.headRefOid, "-m", "Merge pull request #" + p.number));
+          p.state = "MERGED"; save(); log("merge " + p.head); die("merged");
+        } else fail("unknown");
+    "#;
+
+    /// The owner's folder with release/, GitHub beside it, and stand-ins for gh and mandalia.
+    struct World {
+        t: PathBuf,
+        path: String,
+    }
+
+    impl World {
+        fn new(name: &str) -> World {
+            let t = folder(&format!("github-{name}"));
+            for d in ["gh", "tickets", "tmp", "home/someone", "work/release"] {
+                fs::create_dir_all(t.join(d)).unwrap();
+            }
+            for f in ["github.mjs", "repository"] {
+                fs::copy(repository().join("release").join(f), t.join("work/release").join(f)).unwrap();
+            }
+            put(&t.join("gh.js"), GH);
+            let docker = r#"[ "$1 $2 $3 $4 $5 $7" = "exec mandalia-engine mandalia ticket show --json" ] && cat "$TICKETS/$6.json" || { echo "No such container" >&2; exit 1; }"#;
+            let path = stand_ins(&t.join("bin"), &[("gh", "exec node \"$GH_DIR/../gh.js\" \"$@\""), ("docker", docker)]);
+            let w = World { t, path };
+            put(&w.work().join("mandalia.json"), r#"{ "checks": [{ "name": "all the checks", "run": "true" }] }"#);
+            w.git(&["init", "-q", "-b", "main"]);
+            w.commit("Start", "start.txt", "start\n");
+            w.git(&["clone", "-q", "--bare", ".", "../github.git"]);
+            w
+        }
+
+        fn work(&self) -> PathBuf {
+            self.t.join("work")
+        }
+
+        fn set(&self, c: &mut Command) {
+            c.env("PATH", &self.path).env("HOME", self.t.join("home/someone")).env("TMPDIR", self.t.join("tmp"));
+            c.env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null");
+            for who in ["AUTHOR", "COMMITTER"] {
+                c.env(format!("GIT_{who}_NAME"), "mandalia").env(format!("GIT_{who}_EMAIL"), "mandalia@localhost");
+            }
+            c.env("GH_DIR", self.t.join("gh")).env("TICKETS", self.t.join("tickets"));
+            c.env("MANDALIA_GITHUB_REMOTE", self.t.join("github.git")).env("MANDALIA_GITHUB_WAIT", "10").env_remove("MANDALIA_NAME");
+        }
+
+        fn git_in(&self, at: &Path, args: &[&str]) -> String {
+            let mut c = Command::new("git");
+            c.args(args).current_dir(at);
+            self.set(&mut c);
+            let o = run(&mut c, "");
+            assert!(o.status.success(), "git {args:?}: {}", said(&o));
+            String::from_utf8_lossy(&o.stdout).trim().to_owned()
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            self.git_in(&self.work(), args)
+        }
+
+        fn github(&self, args: &[&str]) -> String {
+            self.git_in(&self.t.join("github.git"), args)
+        }
+
+        fn commit(&self, title: &str, file: &str, content: &str) -> String {
+            put(&self.work().join(file), content);
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "--allow-empty", "-m", title]);
+            self.git(&["rev-parse", "HEAD"])
+        }
+
+        /// A ticket's work as mandalia puts it on main: a commit beside it, then a merge.
+        fn finished(&self, title: &str, file: &str, content: &str) -> String {
+            self.git(&["checkout", "-q", "-b", "t"]);
+            self.commit(title, file, content);
+            self.git(&["checkout", "-q", "main"]);
+            self.git(&["merge", "-q", "--no-ff", "-m", title, "t"]);
+            self.git(&["branch", "-q", "-D", "t"]);
+            self.git(&["rev-parse", "HEAD"])
+        }
+
+        /// What mandalia says of a ticket: its attempts, oldest first, as (kind, outcome).
+        fn ticket(&self, key: &str, summary: &str, attempts: &[(&str, &str)]) {
+            let attempts: Vec<_> = attempts
+                .iter()
+                .enumerate()
+                .map(|(id, (kind, outcome))| {
+                    let findings = [serde_json::json!({ "blocking": false, "claim": "A name could be clearer.", "proof": "THE-PROOF" })];
+                    serde_json::json!({ "id": id, "kind": kind, "state": "finished", "outcome": outcome, "findings": findings })
+                })
+                .collect();
+            let answer = serde_json::json!({
+                "ticket": { "key": key, "body": "THE-BODY", "plain_summary": summary },
+                "comments": [{ "body": "THE-COMMENT" }], "attachments": [{ "name": "THE-ATTACHMENT" }], "attempts": attempts,
+            });
+            put(&self.t.join(format!("tickets/{key}.json")), &answer.to_string());
+        }
+
+        fn good(&self, key: &str) {
+            self.ticket(key, "Something is different now.", &[("check", "ok"), ("review", "ok")]);
+        }
+
+        fn command(&self, args: &[&str]) -> Command {
+            let mut c = Command::new("node");
+            c.arg("release/github.mjs").args(args).current_dir(self.work());
+            self.set(&mut c);
+            c
+        }
+
+        /// The exit code, or -1 when the run was killed, and everything it said.
+        fn send_with(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, String) {
+            let o = run(self.command(args).envs(env.iter().copied()), "");
+            (o.status.code().unwrap_or(-1), said(&o))
+        }
+
+        fn send(&self) -> (i32, String) {
+            self.send_with(&[], &[])
+        }
+
+        fn pulls(&self) -> Vec<serde_json::Value> {
+            serde_json::from_str(&read(&self.t.join("gh/pulls.json"))).unwrap_or_default()
+        }
+
+        fn refs(&self) -> String {
+            self.github(&["for-each-ref", "--format=%(refname:short) %(objectname)"])
+        }
+
+        fn same_files(&self) -> bool {
+            self.github(&["rev-parse", "main^{tree}"]) == self.git(&["rev-parse", "main^{tree}"])
+        }
+
+        /// Nothing was opened, and GitHub has its main alone, where it was.
+        fn untouched(&self, refs: &str) {
+            assert_eq!(self.refs(), refs);
+            assert_eq!(self.pulls().len(), 0);
+        }
+    }
+
+    #[test]
+    fn three_changes_become_three_merged_pull_requests() {
+        let w = World::new("three");
+        w.good("MAND-3");
+        let first = w.finished("MAND-3: Say hello", "hello.txt", "hello\n");
+        let second = w.commit("Version 0.2.0", "version.txt", "0.2.0\n");
+        let third = w.finished("MAND-3: Say hello again", "hello.txt", "hello again\n");
+        put(&w.t.join("gh/not-yet"), "");
+        let before = w.git(&["rev-parse", "main"]);
+
+        let (code, out) = w.send();
+        assert_eq!(code, 0, "{out}");
+        let pulls = w.pulls();
+        let of = |f: &str| pulls.iter().map(|p| p[f].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(of("title"), ["MAND-3: Say hello", "Version 0.2.0", "MAND-3: Say hello again"]);
+        assert_eq!(of("headRefOid"), [first, second, third.clone()]);
+        // The ticket was finished twice, so the second time its name is taken.
+        assert_eq!(of("head"), ["mand-3".to_owned(), "version-0.2.0".to_owned(), format!("mand-3-{}", &third[..8])]);
+        assert_eq!(of("state"), ["MERGED"; 3]);
+        assert!(w.same_files());
+        assert_eq!(w.refs().lines().count(), 1, "{}", w.refs());
+        assert_eq!([w.git(&["rev-parse", "main"]), w.git(&["status", "--porcelain"])], [before, String::new()]);
+
+        let text = &of("text")[0];
+        for words in ["Something is different now.", "Checks passed: all the checks.", "A name could be clearer."] {
+            assert!(text.contains(words), "{text}");
+        }
+        assert!(!text.contains("THE-"), "{text}");
+        assert!(of("text")[1].contains("no ticket"));
+
+        // Nothing is left to do.
+        let (code, out) = w.send();
+        assert!(code == 0 && out.contains("GitHub has everything"), "{out}");
+        assert_eq!(w.pulls().len(), 3);
+    }
+
+    #[test]
+    fn a_broken_off_run_goes_on_where_it_stopped() {
+        for at in ["pushed", "opened", "merged"] {
+            let w = World::new(at);
+            w.good("MAND-1");
+            w.good("MAND-2");
+            w.finished("MAND-1: One", "one.txt", "one\n");
+            w.finished("MAND-2: Two", "two.txt", "two\n");
+            let (code, out) = w.send_with(&[], &[("GH_BREAK", at)]);
+            assert_eq!(code, -1, "{at}: {out}");
+            assert!(w.github(&["for-each-ref", "refs/heads/mand-1"]).contains("mand-1"), "{at}");
+
+            let (code, out) = w.send();
+            assert_eq!(code, 0, "{at}: {out}");
+            assert_eq!(read(&w.t.join("gh/log")), "create mand-1\nmerge mand-1\ncreate mand-2\nmerge mand-2\n", "{at}");
+            assert_eq!(w.refs().lines().count(), 1, "{at}: {}", w.refs());
+            assert!(w.same_files(), "{at}");
+        }
+    }
+
+    #[test]
+    fn a_secret_stops_everything_before_the_push() {
+        let w = World::new("secret");
+        w.good("MAND-1");
+        w.finished("MAND-1: One", "one.txt", "one\n");
+        let clean = w.git(&["rev-parse", "main"]);
+        let refs = w.refs();
+        // Put together here, so that this file holds none of them.
+        let key = format!("-----BEGIN {} KEY-----", "PRIVATE");
+        let home = w.t.join("home/someone").display().to_string();
+        let windows = home.replace('/', "\\").to_uppercase();
+        let email = format!("jane.doe{}{}.com", '@', "acme-works");
+        let token = format!("sk-{}-{}", "ant", "a1".repeat(20));
+        let password = format!("{}word = \"{}\"", "pass", "hunter2hunter2");
+        let setting = format!("DB_{}WORD={}", "PASS", "hunter2hunter2");
+        let stopped = |names: &str, value: &str| {
+            let (code, out) = w.send();
+            assert_eq!(code, 1, "{names}: {out}");
+            assert!(out.contains(names) && out.contains("commit ") && !out.contains(value), "{names}: {out}");
+            assert_eq!(out.trim().lines().count(), 1, "{out}");
+            w.untouched(&refs);
+            w.git(&["reset", "-q", "--hard", &clean]);
+        };
+        for value in [&key, &home, &windows, &email, &token, &password, &setting] {
+            w.commit("A note", "notes/deep.txt", &format!("first\n{value}\n"));
+            stopped("notes/deep.txt", value);
+        }
+        // Taken out again, inside a branch that was joined: it goes along all the same.
+        w.git(&["checkout", "-q", "-b", "side"]);
+        w.commit("In", "side.txt", &email);
+        w.commit("Out", "side.txt", "nothing\n");
+        w.git(&["checkout", "-q", "main"]);
+        w.git(&["merge", "-q", "--no-ff", "-m", "Join in the newest version", "side"]);
+        stopped("side.txt", &email);
+        w.commit(&format!("Thanks {email}"), "x.txt", "x\n");
+        stopped("the message", &email);
+        w.commit("A file", &format!("{email}.txt"), "x\n");
+        stopped("a file name", &email);
+        put(&w.work().join("x.txt"), "x\n");
+        w.git(&["add", "-A"]);
+        w.git(&["commit", "-q", "-m", "By hand", &format!("--author=Jane <{email}>")]);
+        stopped("the author's address", &email);
+        w.ticket("MAND-2", &format!("Write to {email}"), &[("review", "ok")]);
+        w.finished("MAND-2: Two", "two.txt", "two\n");
+        stopped("the pull request text", &email);
+    }
+
+    #[test]
+    fn harmless_addresses_and_test_passwords_are_let_through() {
+        let w = World::new("harmless");
+        // Everything the project holds today, as one change.
+        fn all(from: &Path, to: &Path) {
+            for e in fs::read_dir(from).unwrap().map(Result::unwrap) {
+                let name = e.file_name();
+                if ["target", "node_modules", "dist", ".git", "test-results"].iter().any(|n| name == *n) {
+                } else if e.file_type().unwrap().is_dir() {
+                    all(&e.path(), &to.join(name));
+                } else if e.file_type().unwrap().is_file() {
+                    fs::create_dir_all(to).unwrap();
+                    fs::copy(e.path(), to.join(name)).unwrap();
+                }
+            }
+        }
+        all(&repository(), &w.work().join("product"));
+        let lines = "claude@localhost mandalia@localhost t@t a@example.com b@mail.test c@x.invalid\n\
+            noreply@anthropic.com 1+someone@users.noreply.github.com git@github.com:o/r.git icon@2x.png\n\
+            postgres://postgres:${DB_PASSWORD}@db/mandalia\nPOSTGRES_PASSWORD: \"${DB_PASSWORD}\"\nDB_PASSWORD=$password\n";
+        w.commit("Harmless", "notes.txt", lines);
+        w.commit("A test", "tests/up.sh", "docker run -e POSTGRES_PASSWORD=test db\n");
+        let (code, out) = w.send();
+        assert_eq!(code, 0, "{out}");
+        assert!(w.same_files() && w.pulls().len() == 2, "{out}");
+    }
+
+    #[test]
+    fn a_foreign_change_on_github_stops_the_run() {
+        let w = World::new("foreign");
+        w.good("MAND-1");
+        w.finished("MAND-1: One", "one.txt", "one\n");
+        let elsewhere = w.t.join("elsewhere");
+        w.git(&["clone", "-q", "../github.git", "../elsewhere"]);
+        put(&elsewhere.join("theirs.txt"), "theirs\n");
+        w.git_in(&elsewhere, &["add", "-A"]);
+        w.git_in(&elsewhere, &["commit", "-q", "-m", "Changed on GitHub"]);
+        w.git_in(&elsewhere, &["push", "-q", "origin", "main"]);
+        let refs = w.refs();
+        let (code, out) = w.send();
+        assert!(code == 1 && out.contains("Someone changed files on GitHub"), "{out}");
+        w.untouched(&refs);
+
+        // Once it is joined in here, the older change cannot be merged alone and goes along.
+        w.git(&["fetch", "-q", "../github.git", "main"]);
+        w.git(&["merge", "-q", "--no-ff", "-m", "Join in the changes made in the folder", "FETCH_HEAD"]);
+        let (code, out) = w.send();
+        assert_eq!(code, 0, "{out}");
+        let pulls = w.pulls();
+        assert_eq!(pulls.len(), 1, "{out}");
+        assert!(pulls[0]["text"].as_str().unwrap().contains("MAND-1: One"));
+        assert!(w.same_files());
+
+        // A main that has nothing to do with this one.
+        let lone = w.github(&["commit-tree", "-m", "Another", "main^{tree}"]);
+        w.github(&["update-ref", "refs/heads/main", &lone]);
+        w.commit("More", "more.txt", "more\n");
+        let refs = w.refs();
+        let (code, out) = w.send();
+        assert!(code == 1 && out.contains("shares no history"), "{out}");
+        assert_eq!(w.refs(), refs);
+    }
+
+    #[test]
+    fn a_ticket_without_a_good_review_is_not_sent() {
+        let w = World::new("review");
+        w.ticket("MAND-1", "One.", &[("review", "work"), ("review", "ok"), ("review", "environment")]);
+        w.finished("MAND-1: One", "one.txt", "one\n");
+        w.finished("MAND-2: Two", "two.txt", "two\n");
+        for attempts in [&[("review", "ok"), ("review", "work"), ("review", "stopped")][..], &[("check", "ok"), ("review", "usage")]] {
+            w.ticket("MAND-2", "Two.", attempts);
+            let (code, out) = w.send();
+            assert!(code == 1 && out.contains("MAND-2 was not sent"), "{out}");
+            // What came before it went; it did not.
+            assert_eq!(w.pulls().len(), 1, "{out}");
+            assert_eq!(w.refs().lines().count(), 1);
+        }
+    }
+
+    #[test]
+    fn without_a_sign_in_or_in_a_dry_run_nothing_is_sent() {
+        let w = World::new("dry");
+        w.finished("MAND-1: One", "one.txt", "one\n");
+        let refs = w.refs();
+        let two = |(code, out): (i32, String), words: &str| {
+            assert!(code == 2 && out.contains(words) && out.trim().lines().count() == 1, "{code}: {out}");
+            w.untouched(&refs);
+        };
+        two(w.send(), "mandalia did not answer about MAND-1");
+        w.good("MAND-1");
+        two(w.send_with(&[], &[("MANDALIA_GITHUB_REMOTE", "/nowhere/at/all")]), "GitHub could not be reached");
+        put(&w.t.join("gh/signed-out"), "");
+        two(w.send(), "not signed in");
+        fs::remove_file(w.t.join("gh/signed-out")).unwrap();
+
+        let (code, out) = w.send_with(&["--dry-run"], &[]);
+        assert!(code == 0 && out.contains("Would send") && out.contains("mand-1") && out.contains("Something is different now."), "{out}");
+        w.untouched(&refs);
+    }
+
+    #[test]
+    fn two_runs_at_once_do_not_collide() {
+        let w = World::new("lock");
+        w.good("MAND-1");
+        w.finished("MAND-1: One", "one.txt", "one\n");
+        put(&w.t.join("gh/hold"), "");
+        let mut first = w.command(&[]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        for _ in 0..1000 {
+            if w.t.join("gh/held").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let (code, out) = w.send();
+        // Ended before anything is asserted, so that no run is left waiting.
+        fs::remove_file(w.t.join("gh/hold")).unwrap();
+        let done = first.wait().unwrap();
+        assert!(code == 1 && out.contains("Another run"), "{out}");
+        assert!(done.success() && w.pulls().len() == 1);
+
+        w.good("MAND-2");
+        w.finished("MAND-2: Two", "two.txt", "two\n");
+        assert_eq!(w.send_with(&[], &[("GH_BREAK", "pushed")]).0, -1);
+        assert_eq!(fs::read_dir(w.t.join("tmp")).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with("mandalia-github-")).count(), 1);
+        let (code, out) = w.send();
+        assert_eq!(code, 0, "{out}");
+    }
 }

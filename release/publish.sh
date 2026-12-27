@@ -1,7 +1,8 @@
 #!/bin/sh
 # Makes a finished release public on GitHub: release/publish.sh [dist/mandalia-<version>]
 # You run it yourself, signed in with GitHub's program (gh auth login). It only adds a release with
-# the finished files. It never sends code or branches, and never changes who can see the repository.
+# the finished files. It never sends code or branches (release/github.mjs does that), and never changes
+# who can see the repository.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 stop() { echo "$1" >&2; exit 1; }
@@ -41,7 +42,7 @@ If you have mandalia already, do not download this: use the button in Settings.
 
 echo "Version $v becomes public at https://github.com/$repo/releases. Anyone can download these files:"
 for f in "$@"; do printf '  %-20s %s bytes\n' "$(basename "$f")" "$(wc -c < "$f" | tr -d ' ')"; done
-echo "GitHub marks it with the tag v$v on the code that is already in the repository. No code is sent."
+echo "GitHub marks it with the tag v$v on the code that is already in the repository. This script sends no code; release/github.mjs does."
 echo "What people read about it:"
 sed 's/^/  /' "$tmp/page"
 printf 'Make this public? (y/n) '; read -r answer || answer=
