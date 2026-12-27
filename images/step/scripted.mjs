@@ -1,9 +1,9 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
 // PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, MAKES-LIBRARY, USES-LIBRARY,
-// CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY.
+// CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY, BRINGS-FINDER, KEEPS-OWN.
 import { execSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 
 /** What the relay answers, and what the stand-in source says through it. */
@@ -107,6 +107,19 @@ if (kind === "build") {
     mkdirSync("/workspace/petal", { recursive: true });
     writeFileSync("/workspace/petal/word.ts", 'export const shared = "petal";\n');
     manifest('"shares": "petal"');
+  }
+  // A finder that knows one part, and a product that keeps its own of it until asked to stop.
+  if (has("BRINGS-FINDER")) {
+    mkdirSync("/workspace/petal/design", { recursive: true });
+    const finder = 'import { existsSync } from "node:fs";\n\nif (existsSync("src/own-part.ts")) {\n  console.log("src/own-part.ts: the library has this part");\n  process.exitCode = 1;\n}\n';
+    writeFileSync("/workspace/petal/design/drift.mjs", finder);
+  }
+  if (has("KEEPS-OWN")) writeFileSync("/workspace/src/own-part.ts", "export const own = 1;\n");
+  if (has("instead of own parts")) {
+    const [library] = readdirSync("/in/libraries").filter((l) => existsSync(`/in/libraries/${l}/design/drift.mjs`));
+    cpSync(`/in/libraries/${library}`, `/workspace/vendor/${library}`, { recursive: true });
+    manifest(`"libraries": ["${library}"]`);
+    rmSync("/workspace/src/own-part.ts");
   }
   if (has("NEW-PARTS")) writeFileSync("/workspace/petal/word.ts", 'export const shared = "newer petal";\n');
   if (has("USES-LIBRARY")) {

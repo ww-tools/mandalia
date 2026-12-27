@@ -39,3 +39,4 @@ No check catches these:
 - The copies' sender only asks GitHub when main differs from what was sent, and once after a start. A restored backup looks sent; whatever clears the way for a new question has to make the product due (`github_sent` null, or out of `looked_at`).
 - The copies' sender runs beside the person's clicks: it must not write `github` or `github_allowed` (`store/src/github.rs`, `save_mirror`), or it undoes a switch or an answer.
 - `roles/build.md` and `roles/plan.md` are within a few bytes of the limit in `every_brief_stays_short`: a new line there means shortening others, and some tests look for exact words in them.
+- A library's `design/drift.mjs` is run by three things that must call it the same way: `images/step/check.mjs`, `check` and `libraries/leftovers.rs`. The form of what it prints is in `docs/map/libraries.md`.

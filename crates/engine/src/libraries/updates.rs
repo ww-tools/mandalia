@@ -202,7 +202,7 @@ fn plan<'a>(uses: &'a [Use], filed: &[Filed]) -> Vec<Act<'a>> {
 }
 impl Shelf {
     /// The tree of what a library shares now.
-    async fn newest(&self, library: &str) -> Result<Option<String>> {
+    pub(super) async fn newest(&self, library: &str) -> Result<Option<String>> {
         Ok(match self.find(library).await {
             Some(From::Product(p, released, folder)) => folder_in(&p.repo, released, &folder).await?,
             Some(From::Template(dir)) => Some(git::tree_of(&dir).await?),
@@ -318,7 +318,7 @@ impl Shelf {
 }
 
 /// The newest released commit of a library whose shared folder is the tree `had`.
-async fn version(p: &Known, released: &str, folder: &str, had: &str) -> Result<Option<String>> {
+pub(super) async fn version(p: &Known, released: &str, folder: &str, had: &str) -> Result<Option<String>> {
     for first_parent in [&["--first-parent"][..], &[]] {
         let log = must(&p.repo, &[&["log", "--format=%H"], first_parent, &[released]].concat()).await?;
         for commit in log.lines() {

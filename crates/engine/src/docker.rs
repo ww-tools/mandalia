@@ -186,6 +186,19 @@ impl Docker {
         self.must(&refs).await.map(drop)
     }
 
+    /// Runs one short program to its end, with every protection of a step. One that does not end
+    /// in time is removed.
+    pub async fn run_to_end(&self, s: &Spec, limit: Duration) -> Result<Out> {
+        let mut args = self.args(s);
+        args[1] = "--rm".into();
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = self.call(&refs, limit).await;
+        if out.is_err() {
+            self.remove(&s.name).await;
+        }
+        out
+    }
+
     /// Starts a product's app, with the graphics card when it asks for it and a trial with the card
     /// works here. It is told which it got. A card that is missing or fails never stops the start.
     pub async fn start_app(&self, s: &mut Spec, asks_for_card: bool) -> Result<()> {

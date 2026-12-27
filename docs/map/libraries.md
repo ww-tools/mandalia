@@ -27,3 +27,17 @@
 - Only a library that is a product here and shares something has a backlog. One that only came with mandalia is refused, like any other name.
 - Empty: without `product`, the work stays in the product that noticed it.
 - Error: a refused name hands the whole answer back once. A library removed between the answer and the filing leaves the work where it was noticed.
+
+## Parts a product keeps of its own
+
+**What is there.** A library that shares `design/drift.mjs` is watched. The contract with that script: it runs from the folder to look at, with the library in `vendor/<slug>` (or `../vendor/<slug>` for mandalia's web, template, crates and images); one line a finding; `exception: ...` lines are what is kept on purpose, with the reason; it ends with an error when something is left. Checks run it (`images/step/check.mjs`, and `check` for mandalia itself). `libraries/leftovers.rs` looks daily through every other product, keeps the one "Use ... instead of own parts" ticket (label `leftovers:<slug>`), and lists new exceptions for the reviewer in `/in/exceptions.md`.
+
+**How to get there.** Settings, Products, the library: every product, how old its copy is, what is left and why. A product's own page has one line.
+
+**Try it.** The mock's second product is such a library. The scenario "a library finds the parts a product keeps of its own" (needs Docker).
+
+**What easily goes wrong.**
+- A finder that ends with an error and prints nothing broke: the page says it could not be looked through, and no ticket changes.
+- A ticket mandalia closes itself loses the label. One with the label that is closed was finished, or dropped by the person, and then none is filed again. Nor after a simpler version, which no longer asks for the command to pass.
+- Nothing is filed while a ticket labelled `moves-to-library` is open, or when main moved since the look.
+- A leftover that main has too is never blamed on main: the ticket at hand removes it.

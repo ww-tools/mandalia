@@ -420,6 +420,36 @@ export function days(world: World, product_id: number, n: number): Day[] {
   return list;
 }
 
+/** The second product looks for what the others keep of their own: one has leftovers, one is clean. */
+function librariesOf(world: World, p: ProductCard): ProductDetail["libraries"] {
+  const library = world.state.products.find((x) => x.id === 2);
+  const users = world.state.products.filter((x) => x.id !== 2);
+  const leftovers = (id: number) =>
+    id === 1 ? { count: 0, failed: false, ticket: null } : { count: 3, failed: false, ticket: `${users.find((x) => x.id === id)?.key}-1` };
+  if (p.id === 2)
+    return {
+      shares: true,
+      uses: [],
+      used_by: users.map((x) => ({ key: x.key, name: x.name, copy: x.id === 1 ? "newest" : "older" })),
+      own: [],
+      products: users.map((x) => ({
+        key: x.key,
+        name: x.name,
+        copy: x.id === 1 ? "newest" : "older",
+        since: x.id === 1 ? null : daysAgo(21),
+        leftovers: leftovers(x.id),
+        exceptions: x.id === 1 ? ["src/ui/Cover.tsx: a book cover turns like a page, which no shared part does"] : [],
+      })),
+    };
+  return {
+    shares: false,
+    uses: library === undefined ? [] : [{ slug: library.slug, name: library.name, key: library.key, copy: p.id === 1 ? "newest" : "older" }],
+    used_by: [],
+    own: library === undefined ? [] : [{ library: library.name, leftovers: leftovers(p.id) }],
+    products: [],
+  };
+}
+
 export function productDetail(world: World, key: string): ProductDetail | null {
   const p = world.state.products.find((x) => x.key === key);
   if (p === undefined) return null;
@@ -455,22 +485,7 @@ export function productDetail(world: World, key: string): ProductDetail | null {
         : [],
     events: [],
     // The second product is a library that the other two build in.
-    libraries:
-      p.id === 2
-        ? {
-            shares: true,
-            uses: [],
-            used_by: world.state.products
-              .filter((x) => x.id !== 2)
-              .map((x) => ({ key: x.key, name: x.name, copy: x.id === 1 ? ("newest" as const) : ("older" as const) })),
-          }
-        : {
-            shares: false,
-            uses: world.state.products
-              .filter((x) => x.id === 2)
-              .map((x) => ({ slug: x.slug, name: x.name, key: x.key, copy: p.id === 1 ? ("newest" as const) : ("older" as const) })),
-            used_by: [],
-          },
+    libraries: librariesOf(world, p),
     address: `http://${p.slug}.localhost:7700`,
     used_by: p.id === 1 ? ["Book Club Votes"] : [],
   };

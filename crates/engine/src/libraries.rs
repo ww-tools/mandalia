@@ -10,6 +10,7 @@ use std::time::Duration;
 use store::Attempt;
 use tokio::fs;
 
+mod leftovers;
 mod updates;
 pub(crate) use updates::set_aside;
 
@@ -231,34 +232,43 @@ impl Shelf {
         Ok(page)
     }
 
-    /// Puts the released shared folder of each library, but not of `but`, into `to`.
-    async fn lay_out(&self, to: &Path, but: &str) -> Result<()> {
+    /// The short names that may be libraries: the products here and what came with mandalia.
+    async fn names(&self) -> Result<BTreeSet<String>> {
         let mut names: BTreeSet<String> = self.products.iter().map(|p| p.slug.clone()).collect();
         if let Ok(mut came) = fs::read_dir(self.template.join("vendor")).await {
             while let Some(e) = came.next_entry().await? {
                 names.extend(e.file_name().into_string().ok().filter(|n| is_slug(n)));
             }
         }
-        for name in names.iter().filter(|n| *n != but) {
-            let dest = to.join(name);
-            let one = async {
-                match self.find(name).await {
-                    None => {}
-                    Some(From::Product(p, released, folder)) => {
-                        if let Some(tree) = folder_in(&p.repo, released, &folder).await? {
-                            git::export(&p.repo, &tree, &dest).await?;
-                        }
-                    }
-                    Some(From::Template(from)) => {
-                        fs::create_dir_all(to).await?;
-                        let (from, dest) = (crate::steps::path(&from)?, crate::steps::path(&dest)?);
-                        anyhow::ensure!(crate::run::run("cp", &["-r", from, dest], Duration::from_secs(60)).await?.ok, "it could not be copied");
-                    }
+        Ok(names)
+    }
+
+    /// Puts the released shared folder of a library into the new folder `dest`, if it is one.
+    async fn put(&self, name: &str, dest: &Path) -> Result<()> {
+        match self.find(name).await {
+            None => {}
+            Some(From::Product(p, released, folder)) => {
+                if let Some(tree) = folder_in(&p.repo, released, &folder).await? {
+                    git::export(&p.repo, &tree, dest).await?;
                 }
-                anyhow::Ok(())
-            };
+            }
+            Some(From::Template(from)) => {
+                if let Some(to) = dest.parent() {
+                    fs::create_dir_all(to).await?;
+                }
+                let (from, dest) = (crate::steps::path(&from)?, crate::steps::path(dest)?);
+                anyhow::ensure!(crate::run::run("cp", &["-r", from, dest], Duration::from_secs(60)).await?.ok, "it could not be copied");
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts the released shared folder of each library, but not of `but`, into `to`.
+    async fn lay_out(&self, to: &Path, but: &str) -> Result<()> {
+        for name in self.names().await?.iter().filter(|n| *n != but) {
+            let dest = to.join(name);
             // One library that cannot be read does not stop the work on every product.
-            if let Err(why) = one.await {
+            if let Err(why) = self.put(name, &dest).await {
                 eprintln!("the library {name}: {why:#}");
                 let _ = fs::remove_dir_all(&dest).await;
             }
@@ -285,7 +295,10 @@ impl Engine {
     }
 
     pub async fn libraries_of(&self, slug: &str) -> Result<Libraries> {
-        self.shelf().await?.page(slug).await
+        let shelf = self.shelf().await?;
+        let mut page = shelf.page(slug).await?;
+        self.add_leftovers(&shelf, slug, &mut page).await?;
+        Ok(page)
     }
 
     /// The libraries of a Claude step, in its /in/libraries, which it can only read.
