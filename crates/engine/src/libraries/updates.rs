@@ -40,6 +40,7 @@ struct Filed {
     ticket: i64,
     product: String,
     library: String,
+    /// Empty once mandalia closed it itself: it then stands for no version.
     tree: String,
     stands: Stands,
 }
@@ -90,7 +91,7 @@ fn plan<'a>(uses: &'a [Use], filed: &[Filed]) -> Vec<Act<'a>> {
             },
             Some(_) => {}
             // Not again for a version that was already dealt with, also by dropping or undoing it.
-            None if wanted && mine.last().is_none_or(|f| f.tree != u.newest) => acts.push(Act::File(u)),
+            None if wanted && mine.iter().rfind(|f| !f.tree.is_empty()).is_none_or(|f| f.tree != u.newest) => acts.push(Act::File(u)),
             None => {}
         }
     }
@@ -307,6 +308,8 @@ impl Engine {
 
     async fn close_update(&self, t: &Ticket) -> Result<()> {
         self.store.comment(t.id, "mandalia", "Nothing is left to do here: the product has the newest version already, or no longer uses the library.").await?;
+        // The version it was for may come back, and is then filed again.
+        self.store.forget_update(t.id).await?;
         self.store.set_status(t.id, Status::Done, Some(Resolution::Dropped), "mandalia").await?;
         self.tell("tickets", Some(t.product_id), Some(t.id));
         Ok(())
@@ -555,6 +558,20 @@ mod tests {
         // Dropped by the person: not filed again for the same version.
         let dropped = filed(&shelf, 4, "shop", Stands::Closed).await;
         assert!(sweep(&shelf, &[dropped]).await.is_empty());
+
+        // Undone before the update started, then brought back: the ticket mandalia closed itself
+        // does not count, and the one the person dropped before it still does.
+        new_petal(&mut shelf, "petal/a.ts", "six").await;
+        let dropped = filed(&shelf, 5, "shop", Stands::Closed).await;
+        new_petal(&mut shelf, "petal/a.ts", "seven").await;
+        let waiting = filed(&shelf, 6, "shop", Stands::Waiting).await;
+        new_petal(&mut shelf, "petal/a.ts", "four").await;
+        assert_eq!(sweep(&shelf, std::slice::from_ref(&waiting)).await, ["close 6"]);
+        let withdrawn = [dropped, Filed { tree: String::new(), stands: Stands::Closed, ..waiting }];
+        new_petal(&mut shelf, "petal/a.ts", "seven").await;
+        assert_eq!(sweep(&shelf, &withdrawn).await, ["file shop"]);
+        new_petal(&mut shelf, "petal/a.ts", "six").await;
+        assert!(sweep(&shelf, &withdrawn).await.is_empty());
         fs::remove_dir_all(base).await.unwrap();
     }
 

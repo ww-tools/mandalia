@@ -604,6 +604,12 @@ impl Store {
         Ok(())
     }
 
+    /// An update ticket that mandalia closes itself stands for no version any more.
+    pub async fn forget_update(&self, id: i64) -> Result<()> {
+        sqlx::query("update tickets set takes_tree = null where id = $1").bind(id).execute(&self.pool).await?;
+        Ok(())
+    }
+
     /// Starts a ticket that was set aside all over again.
     pub async fn start_afresh(&self, id: i64) -> Result<()> {
         let t = self.ticket(id).await?;
