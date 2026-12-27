@@ -306,6 +306,13 @@ impl Docker {
         let _ = self.call(&["network", "rm", net], SHORT).await;
     }
 
+    /// Removes a container and the network of its name. A network holds its range until it is
+    /// removed, and counts as in use while the engine is on it, so neither is left behind.
+    pub async fn close(&self, name: &str, engine: &str) {
+        self.remove(name).await;
+        self.drop_network(name, &[engine]).await;
+    }
+
     /// A short job of our own as root, such as handing a folder over. Labelled, so that one left by
     /// a crash is found and removed.
     pub async fn helper(&self, network: &str, mount: &str, image: &str, command: &[&str], limit: Duration) -> Result<Out> {
@@ -476,6 +483,15 @@ mod tests {
         for f in [file, other] {
             tokio::fs::remove_dir_all(f.parent().unwrap()).await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn closing_frees_the_network_and_its_range() {
+        let (d, log) = stand_in("close", "nothing").await;
+        d.close("m-app-x", "m-engine").await;
+        let calls = tokio::fs::read_to_string(&log).await.unwrap();
+        assert_eq!(calls, "rm -f m-app-x\nnetwork disconnect -f m-app-x m-engine\nnetwork rm m-app-x\n");
+        tokio::fs::remove_dir_all(log.parent().unwrap()).await.unwrap();
     }
 
     #[test]

@@ -28,4 +28,4 @@ No check catches these:
 
 ## Learned here
 
-- Docker's own range for a new network is so large that about 30 use up its supply. Make networks only through `Docker::network`, which gives each a `/27`; `compose.yaml` declares its two as `external` and `mandalia networks` makes them first. Compose with a fixed `subnet` would instead choose no other range when one is taken, and would make existing networks anew.
+- Docker's own range for a new network is so large that about 30 use up its supply. Make networks only through `Docker::network`, which gives each a `/27`; `compose.yaml` declares its two as `external` and `mandalia networks` makes them first. Compose with a fixed `subnet` would instead choose no other range when one is taken, and would make existing networks anew. Removing a container leaves its network and the range with it, and `docker network prune` passes over one the engine is still on: give up both with `Docker::close`.

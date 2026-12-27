@@ -683,6 +683,7 @@ const all = {
     same((await post("/products/SNAS/stop")).used_by, ["Small Rift"], "who is told");
     if (!(await at(using, "/api/ask")).startsWith("503 ")) throw new Error("a stopped product still answers");
     await post("/products/SRIFT/stop");
+    same(sh(`docker network ls -q --filter name=${name}-app-${using}`), "", "a stopped product's network");
     await post("/products/SRIFT/start");
     same(await at(using, "/api/ask"), "200 ok", "started with the one it uses");
   },
