@@ -14,6 +14,8 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `GET /products/{key}` | | `{ product: Product, plans: PlanRow[], milestones: MilestoneRow[], components: Named[], releases: Named[], schedules: Schedule[], events: Event[], address }` |
 | `PATCH /products/{key}` | `{ name?, internet?, publish_auto? }` | `Product` |
 | `DELETE /products/{key}` | | `{}`. The person's folder is kept |
+| `POST /products/{key}/sources` | `{ host, purpose }` | `Product`. Adds an outside site to `sources`, or gives one that is there new words. The host is trimmed and taken in small letters; a name that is not a public site's, or an empty purpose, is refused with `bad_source`. The internet switch stays as it is |
+| `DELETE /products/{key}/sources/{host}` | | `Product`. The site is closed for running steps too |
 | `POST /products/{key}/start` `/stop` | | `{}` |
 | `POST /products/{key}/publish` | nothing, or `{ new_page? }` | `{}`. With `new_page`, for a published artifact only, it asks whether to publish it as a new page (a question of kind `publish_new`) and publishes nothing before the yes. For a product that is already published it publishes at once, and is refused with `busy` while something is being published |
 | `POST /products/{key}/plans` | `{ request }` | `{ id }` |
@@ -24,7 +26,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `GET /plans/{id}/screens/{screen}` | | HTML with a policy that blocks scripts and the network. Show in `<iframe sandbox="">` |
 | `POST /plans/{id}/answers` | `{ item, answer }` | `{}`. When every question of the round is answered, planning continues by itself |
 | `POST /plans/{id}/changes` | `{ note }` | `{}` |
-| `POST /plans/{id}/approve` | | `Product` (its key changes from the working one) |
+| `POST /plans/{id}/approve` | | `Product` (its key changes from the working one). The plan's `sources` are added to the product's, and then the internet is switched on |
 | `POST /plans/{id}/retry` `/cancel` | | `{}` |
 | `GET /tickets?product&status&type&priority&assignee&label&milestone&q` | | `Ticket[]`. `status`, `type`, `priority` take comma lists |
 | `POST /tickets` | `NewTicket` | `Ticket`. `status: "backlog"` sets it aside (`parked`); without a status mandalia sorts it and starts it itself |
@@ -38,7 +40,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `POST /tickets/{ticket}/attachments` | multipart, field `file`, 20 MB at most | `{}` |
 | `GET /attachments/{id}` | | the file. `attachments` of a ticket holds the person's files (`added_by: "person"`) and the pictures of its newest accepted review (`added_by: "review"`, with the review's `attempt_id` and the `criterion` each shows) |
 | `POST /tickets/{ticket}/undo` | | `Ticket` |
-| `POST /questions/{id}/answer` | `{ option }` (position from 0) | `{}`. A yes to publishing (`publish` or `publish_new`, option 0) is refused with `busy` while something is being published; the question stays open |
+| `POST /questions/{id}/answer` | `{ option }` (position from 0) | `{}`. A yes to publishing (`publish` or `publish_new`, option 0) is refused with `busy` while something is being published; the question stays open. A question with `ask.adds` (`{ option, host, purpose }`, from a builder) lets the product reach `host`: choosing that option adds it, switches the internet on and resumes the ticket, all at once. Show the person `host` itself, not only the option's words |
 | `GET /attempts/{id}/log` | | plain text, last 200 KB |
 | `GET /reports/{key}?milestone&days` | | `Day[]` |
 | `GET, POST /views` | `{ name, query }` | `SavedView[]` |

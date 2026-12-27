@@ -2,5 +2,10 @@
 import type { Milestone } from "./Milestone";
 import type { ProductKind } from "./ProductKind";
 import type { Screen } from "./Screen";
+import type { Source } from "./Source";
 
-export type Plan = { name: string, key: string, kind: ProductKind, purpose: string, audience: string, features: Array<string>, left_out: Array<string>, screens: Array<Screen>, saves: string, internet: boolean, milestones: Array<Milestone>, assumptions: Array<string>, };
+export type Plan = { name: string, key: string, kind: ProductKind, purpose: string, audience: string, features: Array<string>, left_out: Array<string>, screens: Array<Screen>, saves: string, internet: boolean, 
+/**
+ * Outside sites the product reads. Plans saved before there were any have none.
+ */
+sources: Array<Source>, milestones: Array<Milestone>, assumptions: Array<string>, };

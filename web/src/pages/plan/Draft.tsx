@@ -5,6 +5,7 @@ import { attempt } from "../../data/cache.ts";
 import type { Address } from "../../data/url.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Form } from "../../ui/Form.tsx";
+import { Sites } from "../../ui/Sites.tsx";
 import { approvePlan, askForChange } from "./actions.ts";
 import { Screens } from "./Screens.tsx";
 
@@ -18,6 +19,20 @@ function Items({ name, items }: { name: string; items: readonly string[] }) {
           <li key={item}>{item}</li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+function Outside({ sites, draft }: { sites: Plan["sources"]; draft: boolean }) {
+  if (sites.length === 0) return null;
+  return (
+    <section>
+      <h2>Outside sites it uses</h2>
+      <p className="outside-note">
+        It uses the internet. {draft ? "Approving lets it reach these sites" : "It may reach these sites"}, and names below them, such as www in front of a
+        name.
+      </p>
+      <Sites sites={sites} />
     </section>
   );
 }
@@ -71,6 +86,7 @@ export function Draft({ detail, document: p, address }: { detail: PlanDetail; do
           <p>For {p.audience.charAt(0).toLowerCase() + p.audience.slice(1)}</p>
           {plan.state === "draft" && <Decide plan={plan.id} />}
         </div>
+        <Outside sites={p.sources} draft={plan.state === "draft"} />
         <Items name="What it does" items={p.features} />
         <Items name="What it leaves out" items={p.left_out} />
         <section>
@@ -84,7 +100,10 @@ export function Draft({ detail, document: p, address }: { detail: PlanDetail; do
             ))}
           </ol>
         </section>
-        <Items name="What it keeps, and where" items={[p.saves, p.internet ? "It uses the internet." : "It works without the internet."]} />
+        <Items
+          name="What it keeps, and where"
+          items={[p.saves, p.internet || p.sources.length > 0 ? "It uses the internet." : "It works without the internet."]}
+        />
         <Items name="What was assumed" items={p.assumptions} />
       </div>
       {drawn.length > 0 && <Screens plan={plan.id} screens={drawn} address={address} />}

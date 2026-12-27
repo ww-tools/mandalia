@@ -518,6 +518,25 @@ impl Store {
         event(&mut c, q.product_id, q.ticket_id, actor, "question.answered", json!({ "question": q.ask.text, "answer": label })).await
     }
 
+    /// A yes that adds a source: the answer, the site and the ticket's return to work, all or none.
+    pub async fn answer_adding(&self, q: &Question, ticket: i64, option: i32, actor: &str) -> Result<()> {
+        let (Some(adds), Some(product)) = (&q.ask.adds, q.product_id) else { return refuse("bad_option", "That is not one of the answers.") };
+        let t = self.ticket(ticket).await?;
+        let mut tx = self.pool.begin().await?;
+        let done = sqlx::query("update questions set answer = $2, answered_at = now() where id = $1 and answered_at is null").bind(q.id).bind(option).execute(&mut *tx).await?;
+        if done.rows_affected() == 0 {
+            return refuse("answered", "That question was already answered.");
+        }
+        let label = q.ask.options.get(option as usize).map(|o| o.label.clone()).unwrap_or_default();
+        event(&mut tx, q.product_id, q.ticket_id, actor, "question.answered", json!({ "question": q.ask.text, "answer": label, "adds": adds.host })).await?;
+        let source = domain::sources::Source { host: adds.host.clone(), purpose: adds.purpose.clone() };
+        crate::planning::add_sources(&mut tx, product, &[source], true).await?;
+        let back: Option<Status> = sqlx::query_scalar("select resume_status from tickets where id = $1").bind(ticket).fetch_one(&mut *tx).await?;
+        set_status(&mut tx, &t, back.unwrap_or(Status::Todo), None, "mandalia").await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Puts a ticket back to work after a question. `rung` is where the ladder starts again.
     pub async fn resume(&self, id: i64, rung: i32, again: bool) -> Result<()> {
         let t = self.ticket(id).await?;
