@@ -1,6 +1,7 @@
-// The version of a release: node release/version.mjs next [repair|new] | set X
-// "next" prints the version after the present one: the middle number goes up, or with "repair" the
-// last one. The first number only changes by "set". "set X" writes X wherever the version stands.
+// The version of a release: node release/version.mjs next [repair|new] [installed] | set X
+// "next" prints the version after the present one, or after the installed one when that is given and
+// higher: the middle number goes up, or with "repair" the last one. The first number only changes by
+// "set". "set X" writes X wherever the version stands.
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const at = (file) => new URL(`../${file}`, import.meta.url);
@@ -34,8 +35,13 @@ function set(version) {
   for (const [file, text] of files) writeFileSync(at(file), text);
 }
 
-const [command, version] = process.argv.slice(2);
-const kinds = { new: `${now[0]}.${now[1] + 1n}.0`, repair: `${now[0]}.${now[1]}.${now[2] + 1n}` };
-if (command === 'next' && Object.hasOwn(kinds, version ?? 'new')) console.log(kinds[version ?? 'new']);
+function next(kind, installed) {
+  const other = installed === undefined ? now : numbers(installed) ?? stop(`The installed version, "${installed}", is not a version of three numbers, like 1.2.3.`);
+  const [first, middle, last] = higher(other, now) ? other : now;
+  console.log(kind === 'new' ? `${first}.${middle + 1n}.0` : `${first}.${middle}.${last + 1n}`);
+}
+
+const [command, version, installed] = process.argv.slice(2);
+if (command === 'next' && ['new', 'repair'].includes(version ?? 'new')) next(version ?? 'new', installed);
 else if (command === 'set') set(version);
-else stop('Use: node release/version.mjs next [repair|new] | set X');
+else stop('Use: node release/version.mjs next [repair|new] [installed] | set X');
