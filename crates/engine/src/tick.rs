@@ -53,6 +53,7 @@ impl Engine {
             self.phase("schedules", self.timers()).await;
             self.phase("tickets", self.housekeeping()).await;
             self.tend_github();
+            self.tend_copies();
             // Also after the relay or this program started anew.
             self.reach_changed().await;
         }
@@ -332,6 +333,16 @@ impl Engine {
                 if let (Some(place), Some(p)) = (place, publish) {
                     let p = if q.kind == QuestionKind::PublishNew { crate::artifact::without_old_page(&p) } else { p };
                     self.publish_in(place, &p);
+                }
+            }
+            (QuestionKind::Github, _, n) => {
+                if let Some(p) = q.product_id {
+                    if n == 1 {
+                        self.store.allow_github(p).await?;
+                    } else {
+                        self.store.switch_github(p, false, crate::github::GONE).await?;
+                    }
+                    self.tend_copies();
                 }
             }
             (QuestionKind::Usage | QuestionKind::Publish | QuestionKind::PublishNew | QuestionKind::Choice | QuestionKind::Stuck | QuestionKind::Dependency, _, _) => {}

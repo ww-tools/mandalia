@@ -493,6 +493,37 @@ const all = {
       await call("DELETE", "/github");
     }
   },
+  async "every product gets one private repository on GitHub that follows it, and a key is held back"() {
+    const p = await ready();
+    const product = async () => (await get(`/products/${p.key}`)).product;
+    const git = (repo, args) => sh(`docker run --rm --user 1000 --label mandalia.name=${name} -v ${name}-github:/gh mandalia/step git -C ${repo} ${args}`);
+    await call("DELETE", "/github");
+    await post("/github/connect");
+    await until("connected", async () => (await get("/github")).state === "connected");
+    const sent = await until("the first sending", async () => (await product()).github_sent_at && product());
+    same(sent.github_url, `https://github.com/test-person/${p.slug}`, "address");
+    const there = `/gh/github/test-person/${p.slug}.git`;
+    const ours = () => sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`);
+    same(git(there, "rev-parse main"), ours(), "what was sent");
+    await settled(await add("Goes to GitHub"));
+    await until("GitHub to follow", async () => git(there, "rev-parse main") === ours());
+    // A key that a change brings: built from two parts, so that no search finds it in this file.
+    const key = "ghp_" + "Ab1".repeat(12);
+    const folder = `/products/${p.slug}`;
+    sh(`docker exec ${name}-engine sh -c "echo ${key} > ${folder}/key.txt && git -C ${folder} add -A && git -C ${folder} -c user.name=me -c user.email=me@example.com commit -qm key"`);
+    const held = git(there, "rev-parse main");
+    await settled(await add("Takes the folder in"));
+    const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.kind === "github"), 120);
+    if (!q.ask.text.includes("key.txt") || q.ask.text.includes(key)) throw new Error(q.ask.text);
+    same(git(there, "rev-parse main"), held, "nothing was sent");
+    await post(`/questions/${q.id}/answer`, { option: 0 });
+    same((await product()).github, false, "switched off");
+    await call("PATCH", `/products/${p.key}`, { github: true });
+    const again = await until("asked again", async () => (await get("/state")).questions.find((q) => q.kind === "github"));
+    await post(`/questions/${again.id}/answer`, { option: 1 });
+    await until("it to be sent", async () => git(there, "rev-parse main") === ours());
+    await call("DELETE", "/github");
+  },
   async "a website is published only after a yes, and through the person's own sign-in"() {
     const p = await product("WEBSITE for a bakery");
     await until("a finished website", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
