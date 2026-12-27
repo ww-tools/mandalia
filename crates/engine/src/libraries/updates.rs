@@ -202,7 +202,7 @@ fn plan<'a>(uses: &'a [Use], filed: &[Filed]) -> Vec<Act<'a>> {
 }
 impl Shelf {
     /// The tree of what a library shares now.
-    async fn newest(&self, library: &str) -> Result<Option<String>> {
+    pub(super) async fn newest(&self, library: &str) -> Result<Option<String>> {
         Ok(match self.find(library).await {
             Some(From::Product(p, released, folder)) => folder_in(&p.repo, released, &folder).await?,
             Some(From::Template(dir)) => Some(git::tree_of(&dir).await?),
@@ -318,7 +318,7 @@ impl Shelf {
 }
 
 /// The newest released commit of a library whose shared folder is the tree `had`.
-async fn version(p: &Known, released: &str, folder: &str, had: &str) -> Result<Option<String>> {
+pub(super) async fn version(p: &Known, released: &str, folder: &str, had: &str) -> Result<Option<String>> {
     for first_parent in [&["--first-parent"][..], &[]] {
         let log = must(&p.repo, &[&["log", "--format=%H"], first_parent, &[released]].concat()).await?;
         for commit in log.lines() {
@@ -384,6 +384,12 @@ impl Engine {
                 Some(Filed { ticket: t.id, product, library: t.takes.clone()?, tree: t.takes_tree.clone().unwrap_or_default(), stands: stands(t, undone.contains(&t.id)) })
             })
             .collect())
+    }
+
+    /// Whether the person refused the version `tree` of a library for a product, see `refused`.
+    pub(super) async fn version_refused(&self, product: &str, library: &str, tree: &str) -> Result<bool> {
+        let filed = self.filed(&self.store.products().await?).await?;
+        Ok(refused(filed.iter().filter(|f| f.product == product && f.library == library), tree))
     }
 
     async fn keep_up(&self, shelf: &Shelf, products: &[ProductCard], act: &Act<'_>) -> Result<()> {
@@ -466,8 +472,7 @@ impl Engine {
         let runs = self.runs_with(p, library).await?;
         // Asked again where the version is taken: the library may have moved since the last look.
         let newest = shelf.newest(library).await?.unwrap_or_default();
-        let filed = self.filed(&self.store.products().await?).await?;
-        let refused = refused(filed.iter().filter(|f| f.product == p.slug && f.library == library), &newest);
+        let refused = self.version_refused(&p.slug, library, &newest).await?;
         let taken = if uses && !refused { shelf.take(library, &repo, &main, &format!("{}: {}", t.key, t.title)).await? } else { None };
         let has_copy = uses && had.is_some();
         let head = match begins(taken, has_copy, had != runs, refused) {

@@ -1,7 +1,7 @@
 // Runs a product's checks inside a step container. Lines starting with :: are shown to the person.
 // Exit codes: 0 passed, 1 the product fails, 3 the computer or the registry is at fault.
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const phase = process.argv[2];
 const plan = JSON.parse(readFileSync("/in/checks.json", "utf8"));
@@ -85,6 +85,17 @@ if (phase === "install") {
     fail("install", "The packages could not be installed:", r.out, network ? 3 : 1);
   }
   process.exit(0);
+}
+
+// What a library has, the product does not keep of its own. The library's finder says what that is,
+// from the copy in the product, whatever the product's mandalia.json lists as checks. It runs first,
+// before a check could touch the copy.
+for (const library of plan.libraries ?? []) {
+  const finder = `vendor/${library}/design/drift.mjs`;
+  if (!existsSync(`/workspace/${finder}`)) continue;
+  console.log("::Looking for parts of its own that a library has");
+  const r = await run(`'${process.execPath}' ${finder}`);
+  if (!r.ok) fail(`drift:${library}`, `The product keeps its own of what ${library} has. Use the one in vendor/${library} and remove these (${finder}):`, r.out);
 }
 
 for (const c of plan.checks) {

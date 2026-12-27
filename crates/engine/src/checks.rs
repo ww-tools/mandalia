@@ -230,4 +230,39 @@ echo "$*" >> "$CALLS""#
         check("ok    markers", &[]);
         fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn an_own_copy_of_a_shared_part_fails_the_check() {
+        let dir = folder("drift");
+        let at = dir.to_str().unwrap().replace('\\', "/");
+        // The step's script, with its folders moved into one of this test.
+        let mut script = fs::read_to_string(repository().join("images/step/check.mjs")).unwrap();
+        for from in ["/workspace", "/in/", "/out/", "/tmp/data"] {
+            for quote in ['"', '\u{60}'] {
+                script = script.replace(&format!("{quote}{from}"), &format!("{quote}{at}{from}"));
+            }
+        }
+        fs::write(dir.join("check.mjs"), script).unwrap();
+        for d in ["workspace/vendor/petal/design", "workspace/src", "in", "out"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        // Stands in for Petal's finder: the shared part is Button.
+        let finder = r#"import { existsSync } from "node:fs";
+if (existsSync("src/Button.tsx")) { console.log("src/Button.tsx: Petal has Button"); process.exitCode = 1; }"#;
+        fs::write(dir.join("workspace/vendor/petal/design/drift.mjs"), finder).unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let app = "node -e \"require('http').createServer((q, r) => r.end()).listen(process.env.PORT)\"";
+        let plan = serde_json::json!({ "libraries": ["petal"], "checks": [], "tests": [], "commands": [], "health": { "command": app, "path": "/", "port": port } });
+        fs::write(dir.join("in/checks.json"), plan.to_string()).unwrap();
+        let check = || Command::new("node").args(["check.mjs", "check"]).current_dir(&dir).output().unwrap();
+
+        let out = check();
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        fs::write(dir.join("workspace/src/Button.tsx"), "mine").unwrap();
+        assert_eq!(check().status.code(), Some(1));
+        let said = fs::read_to_string(dir.join("out/failure.txt")).unwrap();
+        assert!(said.contains("src/Button.tsx: Petal has Button"), "{said}");
+        assert!(fs::read_to_string(dir.join("out/failures.json")).unwrap().contains("drift:petal"));
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

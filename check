@@ -35,6 +35,15 @@ direction() {
     const may={domain:[],store:["domain"],engine:["store","domain"],app:["engine","store","domain"]};
     let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let bad=0;for(const p of JSON.parse(s).packages)for(const d of p.dependencies)if(d.name in may&&!may[p.name].includes(d.name)){console.log(p.name+" may not use "+d.name);bad=1}process.exit(bad)})'
 }
+# The finder of each library mandalia uses, over its own parts. None until it uses one.
+drift() {
+  bad=0
+  for f in vendor/*/design/drift.mjs; do
+    [ -e "$f" ] || continue
+    for d in web template crates images; do (cd $d && node "../$f") || { echo "in $d, by $f"; bad=1; }; done
+  done
+  return $bad
+}
 scenarios() { tests/down.sh "$1"; tests/up.sh "$1" "$2" scripted; who=$1 at=$2; shift 2; tests/run.sh "$who" "$at" "$@"; c=$?; [ $c = 0 ] && tests/down.sh "$who"; return $c; }
 
 [ -n "$sealed" ] || docker build -q -t mandalia-toolchain -f images/toolchain.Dockerfile images >/dev/null || exit 1
@@ -45,7 +54,7 @@ if packages; then
   stage web-tests web node:26-trixie-slim npm test &
 fi
 wait
-stage size size; stage direction direction; stage types types; stage markers markers
+stage size size; stage direction direction; stage types types; stage markers markers; stage drift drift
 if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage pages web npm run build
   stage browser web npx playwright test

@@ -98,6 +98,8 @@ pub struct Engine {
     pub(crate) landing: tokio::sync::Mutex<()>,
     /// Update tickets for libraries are looked after one at a time, so that none is filed twice.
     pub(crate) updating: tokio::sync::Mutex<()>,
+    /// One look for leftovers at a time.
+    pub(crate) looking: tokio::sync::Mutex<()>,
 }
 
 pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -127,6 +129,7 @@ impl Engine {
             ways: watch::Sender::default(),
             landing: tokio::sync::Mutex::default(),
             updating: tokio::sync::Mutex::default(),
+            looking: tokio::sync::Mutex::default(),
             config,
         })
     }

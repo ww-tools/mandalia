@@ -316,6 +316,21 @@ const all = {
     same((await get(`/tickets?product=${user.key}`)).filter(noticed).length, 0, "not where it was noticed");
     await settled(found.key, 150);
   },
+  async "a library finds the parts a product keeps of its own"() {
+    const library = await product("Parts that are looked for");
+    await settled(await add("Shares parts with a finder", "MAKES-LIBRARY BRINGS-FINDER", { product: library.key }), 150);
+    await until("the library to be released", async () => (await get(`/products/${library.key}`)).libraries.shares);
+    const user = await product("Keeps a part of its own");
+    await settled(await add("Makes a part of its own", "KEEPS-OWN", { product: user.key }), 150);
+    const mine = async () => (await get(`/products/${library.key}`)).libraries.products.find((p) => p.key === user.key);
+    const found = await until("the leftover to be found", async () => { const p = await mine(); return p?.leftovers.ticket && p; }, 200);
+    same(found.leftovers.count, 1, "how many");
+    same(found.copy, null, "it does not use the library");
+    await settled(found.leftovers.ticket, 150);
+    await until("nothing to be left", async () => (await mine()).leftovers.count === 0, 100);
+    const title = (t) => t.title.endsWith("instead of own parts");
+    same((await get(`/tickets?product=${user.key}`)).filter(title).length, 1, "one ticket");
+  },
   async "a library change reaches the products that use it"() {
     const library = await product("Parts that change");
     await settled(await add("Shares parts that change", "MAKES-LIBRARY", { product: library.key }), 150);

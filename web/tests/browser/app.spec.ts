@@ -336,9 +336,15 @@ test("a product shows its libraries, and a library shows who uses it", async ({ 
   await expect(used.getByRole("listitem")).toContainText("Has the newest copy");
 
   await used.getByRole("link").click();
-  const by = page.getByRole("list", { name: "Used by" });
-  await expect(by.getByRole("listitem")).toHaveCount(2);
-  await expect(by.getByRole("listitem").filter({ hasText: "PDF Binder" })).toContainText("Has the newest copy");
-  await expect(by.getByRole("listitem").filter({ hasText: "Has an older copy" })).toHaveCount(1);
+  const by = page.getByRole("list", { name: "Products" });
+  const rows = by.locator(":scope > li");
+  await expect(rows).toHaveCount(2);
+  const clean = rows.filter({ hasText: "PDF Binder" });
+  await expect(clean).toContainText("Has the newest copy");
+  await expect(clean).toContainText("No parts of its own that");
+  await expect(clean).toContainText("a book cover turns like a page");
+  const left = rows.filter({ hasText: "3 parts of its own that" });
+  await expect(left).toContainText("Has a copy from");
+  await expect(left.getByRole("link", { name: /-1$/ })).toBeVisible();
   await expect(page.getByText("They keep their copy and go on working.")).toBeVisible();
 });

@@ -80,6 +80,19 @@ fn no_fit(files: &str) -> String {
     format!("{NO_FIT} the finished work: both changed the same lines in {files}. Neither is copied to the other, and both are kept. To join them, undo your change in those lines and save that.")
 }
 
+/// The files a new product starts with, put into the folder `work`.
+pub(crate) async fn from_template(template: &Path, work: &Path, slug: &str, name: &str) -> Result<()> {
+    let from = format!("{}/.", path(template)?);
+    anyhow::ensure!(crate::run::run("cp", &["-r", &from, path(work)?], Duration::from_secs(60)).await?.ok, "the template could not be copied");
+    for f in ["index.html", "package.json", "package-lock.json", "README.md"] {
+        let at = work.join(f);
+        let text = fs::read_to_string(&at).await?;
+        let name = if f.ends_with(".json") { slug.to_owned() } else { name.replace('<', "").replace('&', "and") };
+        fs::write(&at, text.replace("PRODUCT_NAME", &name)).await?;
+    }
+    Ok(())
+}
+
 impl Engine {
     pub fn app_name(&self, p: &Product) -> String {
         format!("{}-app-{}", self.config.name, p.slug)
@@ -94,14 +107,7 @@ impl Engine {
             let work = self.config.data.join("work").join(format!("{}-start", p.slug));
             let _ = fs::remove_dir_all(&work).await;
             must(&self.config.data, &["clone", "-q", path(&repo)?, path(&work)?]).await?;
-            let from = format!("{}/.", path(&self.config.template)?);
-            anyhow::ensure!(crate::run::run("cp", &["-r", &from, path(&work)?], Duration::from_secs(60)).await?.ok, "the template could not be copied");
-            for f in ["index.html", "package.json", "package-lock.json", "README.md"] {
-                let at = work.join(f);
-                let text = fs::read_to_string(&at).await?;
-                let name = if f.ends_with(".json") { p.slug.clone() } else { p.name.replace('<', "").replace('&', "and") };
-                fs::write(&at, text.replace("PRODUCT_NAME", &name)).await?;
-            }
+            from_template(&self.config.template, &work, &p.slug, &p.name).await?;
             must(&work, &["add", "-A"]).await?;
             must(&work, &["commit", "-q", "-m", "Start"]).await?;
             must(&work, &["push", "-q", "origin", "HEAD:refs/heads/main"]).await?;

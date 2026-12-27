@@ -717,6 +717,7 @@ impl Engine {
             "tests": runs(CriterionKind::Test),
             "commands": runs(CriterionKind::Command),
             "health": { "command": m.run.command, "path": m.run.health, "port": manifest::PORT },
+            "libraries": m.libraries,
         })
         .to_string();
         let image = m.tools.image(&self.config.step_image);
@@ -810,6 +811,9 @@ impl Engine {
             }
             previous.push_str(&Self::handed_back(&earlier, StepKind::Review));
             previous.push_str(&self.used_notes(a, &self.uses_at(p, Some(&head)).await, true).await?);
+            if let Some(list) = self.new_exceptions(&p.slug, &head).await {
+                self.put(a, "exceptions.md", &list).await?;
+            }
             if let Some(list) = self.found_before(t).await? {
                 self.put(a, "found-before.md", &list).await?;
             }

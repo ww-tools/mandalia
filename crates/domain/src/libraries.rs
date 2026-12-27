@@ -36,6 +36,41 @@ pub struct LibraryUser {
     pub copy: CopyState,
 }
 
+/// What one product keeps of its own although a library has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct Leftovers {
+    /// How many. None until it has been looked through, and when it could not be.
+    pub count: Option<u32>,
+    pub failed: bool,
+    /// The key of the open ticket that removes them.
+    pub ticket: Option<String>,
+}
+
+/// One product, on the page of a library that looks for leftovers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct WatchedProduct {
+    pub key: String,
+    pub name: String,
+    /// None when it does not use the library.
+    pub copy: Option<CopyState>,
+    /// When the older copy it has was released.
+    pub since: Option<String>,
+    pub leftovers: Leftovers,
+    /// What it keeps on purpose, each with its reason.
+    pub exceptions: Vec<String>,
+}
+
+/// What a product keeps of its own that one library has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct OwnParts {
+    /// The library's name.
+    pub library: String,
+    pub leftovers: Leftovers,
+}
+
 /// What a product's page says about libraries.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
@@ -44,6 +79,9 @@ pub struct Libraries {
     pub shares: bool,
     pub uses: Vec<UsedLibrary>,
     pub used_by: Vec<LibraryUser>,
+    pub own: Vec<OwnParts>,
+    /// Every product, when this is a library that looks for leftovers.
+    pub products: Vec<WatchedProduct>,
 }
 
 /// A library is named by its product's short name, which also names the folder of the copy.
