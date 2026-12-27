@@ -46,6 +46,23 @@ const bad: [what: string, body: string][] = [
   ["the page stopped answering", button("for(;;);")],
 ];
 
+const sent = "console.error('really sent')";
+const awkward = {
+  "Enter must not send through a skipped button": `<form onsubmit="event.preventDefault(); ${sent}">
+    <label>To <input></label><button data-explore="skip">Send</button></form>`,
+  "nor through one that stands outside its form": `<form id="f" onsubmit="event.preventDefault(); ${sent}"><input></form>
+    <div data-explore="skip"><input type="image" form="f" alt="Send"></div>`,
+  "a press must not land on a skipped part": `<div onclick="void 0" style="width: 200px">
+    <button data-explore="skip" style="width: 200px" onclick="${sent}">Send</button></div>`,
+  "a field that goes away while typed into": `<label>Code <input
+    oninput="document.body.innerHTML = '<h1>Not the code</h1><button onclick=location.reload()>Again</button>'"></label>`,
+  "a field that is switched off while typed into": `<label>Code <input oninput="this.disabled = true"></label><button>Go</button>`,
+  "a page that moves on after a press": `<input><select><option>A</option></select>
+    <button onclick="setTimeout(() => location.reload(), 60)">Saved</button>`,
+  "options that are switched off as a group": `<select><optgroup label="x" disabled><option>A</option></optgroup>
+    <option>B</option></select>`,
+};
+
 test("a walk finds each thing that must never happen", async ({ browser }) => {
   await Promise.all(
     bad.map(async ([what, body]) => {
@@ -87,4 +104,13 @@ test("a walk stays in the product and leaves good pages alone", async ({ browser
   for (const used of ['link "Elsewhere"', 'link "Download"', 'button "Go"', 'button "Refused"']) expect(steps.join("\n")).toContain(used);
   expect(steps.join("\n")).not.toMatch(/Skipped|Off|left the product/);
   expect(asked).toContain("/refused");
+
+  // Good pages that change under the walk's hands, and skipped controls that could be reached another way.
+  await Promise.all(
+    Object.entries(awkward).map(async ([what, body]) => {
+      const page = await serve(body);
+      for (const seed of [1, 2, 3]) expect((await walk(browser, page.url, seed, 8)).failure, what).toBeNull();
+      page.server.close();
+    }),
+  );
 });

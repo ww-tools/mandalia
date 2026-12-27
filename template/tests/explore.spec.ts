@@ -1,6 +1,7 @@
 // The product is used by itself, looking for things that must never happen (tools/explore.ts).
 // When a walk fails, repeat its steps and turn them into an ordinary test. A control that must not be
-// used this way may carry data-explore="skip", with a comment that gives the reason.
+// used this way may carry data-explore="skip", with a comment that gives the reason. Enter is not pressed
+// in a form whose send button is skipped; a field that sends by itself on Enter needs the mark too.
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";

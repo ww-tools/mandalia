@@ -70,7 +70,7 @@ function limited<T>(work: Promise<T>, ms: number): Promise<T> {
 }
 
 /** Where controls() keeps what it found, for the next question to the page. */
-type Kept = Window & { walked: HTMLElement[] };
+type Kept = Window & { walked?: HTMLElement[] };
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const moved = (e: unknown) => /context was destroyed|navigat|Cannot find context/i.test(String(e));
@@ -151,22 +151,38 @@ function controls(): Control[] {
       name,
       how,
       box: input?.type ?? (e instanceof HTMLTextAreaElement ? "textarea" : "text"),
-      options: options.map((o) => (o.disabled ? "" : o.text.trim().slice(0, 40))),
+      options: options.map((o) => (o.matches(":disabled") ? "" : o.text.trim().slice(0, 40))),
     };
   });
 }
 
-/** Scrolls to a control and gives the point where a press reaches it, or null when something lies over it. */
-function reach(at: number): { x: number; y: number } | null {
-  const e = (window as unknown as Kept).walked[at];
-  if (!e) return null;
+/**
+ * Scrolls to a control and gives the point where a press reaches it. Null when something lies over it
+ * or a skipped part is there, "moved" when the page is not the one the control was found on.
+ */
+function reach(at: number): { x: number; y: number } | "moved" | null {
+  const e = (window as unknown as Kept).walked?.[at];
+  if (!e) return "moved";
   e.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const box = e.getClientRects()[0];
   if (!box) return null;
   const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const hit = document.elementFromPoint(point.x, point.y);
   const labels = [...((e as HTMLInputElement).labels ?? [])];
-  return hit && (e.contains(hit) || labels.some((l) => l.contains(hit))) ? point : null;
+  if (!hit || hit.closest('[data-explore="skip"]')) return null;
+  return e.contains(hit) || labels.some((l) => l.contains(hit)) ? point : null;
+}
+
+/**
+ * Whether Enter may be pressed in a field: it is still there, and the button that Enter would press
+ * for its form, the form's first one that sends, is not skipped. Runs in the page.
+ */
+function mayEnter(field: Element): boolean {
+  const form = (field as HTMLInputElement).form;
+  const sends = [...document.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button,input")].find(
+    (b) => form && b.form === form && (b.type === "submit" || b.type === "image"),
+  );
+  return field.isConnected && !sends?.closest('[data-explore="skip"]');
 }
 
 /** Walks one page of its own context from `url`. It stops at the first thing that must never happen. */
@@ -224,6 +240,20 @@ export async function explore(page: Page, walk: Walk): Promise<Walked> {
     }
   }
 
+  /**
+   * Uses a control that was found a moment ago. When it has gone or been switched off meanwhile, the
+   * action is simply over: whether the page still answers and shows something is for look() to say.
+   */
+  async function attempt(use: () => Promise<unknown>): Promise<void> {
+    try {
+      await limited(use(), answer);
+    } catch (e) {
+      if (e instanceof Stopped) throw e;
+    }
+  }
+  // Shorter than `answer`, so that a control that cannot be used is not taken for a page that stopped.
+  const patience = { timeout: Math.min(1000, answer / 3) };
+
   async function look(): Promise<void> {
     // Until the product's own requests are answered; one that stays open is not waited for long.
     const until = Date.now() + 1500;
@@ -254,30 +284,30 @@ export async function explore(page: Page, walk: Walk): Promise<Walked> {
       ))
     ) {
       steps.push("go back");
-      await ask(() => page.evaluate(() => history.back()));
+      await attempt(() => page.evaluate(() => history.back()));
       return true;
     }
     if (other >= 95) {
       steps.push("reload");
-      await ask(() => page.reload());
+      await attempt(() => page.reload());
       return true;
     }
     while (choices.length > 0) {
       const [control] = choices.splice(next(choices.length), 1) as [Control];
       const point = await ask(() => page.evaluate(reach, control.at));
+      if (point === "moved") return true;
       if (!point) continue;
-      const element = () =>
-        ask(async () => {
-          const kept = await page.evaluateHandle((at) => (window as unknown as Kept).walked[at], control.at);
-          return kept as ElementHandle<HTMLElement>;
-        });
+      const element = async () => {
+        const kept = await ask(() => page.evaluateHandle((at) => (window as unknown as Kept).walked?.[at], control.at));
+        return kept.asElement() as ElementHandle<HTMLElement> | null;
+      };
       if (control.how === "choose") {
         const usable = control.options.flatMap((text, index) => (text ? [{ text, index }] : []));
         const option = usable[next(usable.length)];
         if (!option) continue;
         steps.push(`choose "${option.text}" in ${control.name}`);
         const list = await element();
-        await ask(() => list.selectOption({ index: option.index }, { timeout: answer }));
+        if (list) await attempt(() => list.selectOption({ index: option.index }, patience));
       } else if (control.how === "type") {
         const special = SPECIAL[control.box];
         let [value, words] = TYPED[next(TYPED.length)] as [string, string];
@@ -286,10 +316,16 @@ export async function explore(page: Page, walk: Walk): Promise<Walked> {
           words = value ? `"${value}"` : "nothing";
         }
         const enter = control.box !== "textarea" && next(3) === 0;
-        steps.push(`type ${words} into ${control.name}${enter ? ", then press Enter" : ""}`);
+        steps.push(`type ${words} into ${control.name}`);
         const field = await element();
-        await ask(() => field.fill(value, { timeout: answer }));
-        if (enter) await ask(() => field.press("Enter", { timeout: answer }));
+        if (field) {
+          await attempt(async () => {
+            await field.fill(value, patience);
+            if (!enter || !(await field.evaluate(mayEnter))) return;
+            steps[steps.length - 1] += ", then press Enter";
+            await field.press("Enter", patience);
+          });
+        }
       } else {
         steps.push(`press ${control.name}`);
         await ask(() => page.mouse.click(point.x, point.y));
