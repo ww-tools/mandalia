@@ -53,6 +53,8 @@ impl Engine {
             self.phase("schedules", self.timers()).await;
             self.phase("tickets", self.housekeeping()).await;
             self.tend_github();
+            // Also after the relay or this program started anew.
+            self.reach_changed().await;
         }
         if b.hourly.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
             b.hourly = Some(Instant::now());
@@ -247,6 +249,7 @@ impl Engine {
             options: vec![choice("Build it anyway", "It no longer waits, and Claude works around the missing part."), choice("Drop it too", "This part is left out as well.")],
             recommended: 0,
             drops: None,
+            adds: None,
         };
         self.store.ask(id, QuestionKind::Dependency, &ask, "").await?;
         self.tell("state", Some(t.product_id), Some(id));
@@ -266,6 +269,7 @@ impl Engine {
             ],
             recommended: 0,
             drops: None,
+            adds: None,
         };
         self.store.usage_question(&ask, until).await?;
         self.tell("state", None, None);
@@ -276,6 +280,19 @@ impl Engine {
     pub async fn answer(self: &Arc<Self>, q: &Question, option: i32, actor: &str) -> Result<()> {
         if option < 0 || option as usize >= q.ask.options.len() {
             return store::refuse("bad_option", "That is not one of the answers.");
+        }
+        // Only the person can let a product reach one more site.
+        if let (QuestionKind::Choice, Some(t), Some(p), Some(adds)) = (q.kind, q.ticket_id, q.product_id, &q.ask.adds)
+            && actor == "person"
+            && adds.option == option as usize
+        {
+            let before = self.store.product_by_id(p).await?;
+            self.store.answer_adding(q, t, option, actor).await.inspect_err(|_| self.tell("state", q.product_id, None))?;
+            self.reach_grown(before).await;
+            self.tell("state", q.product_id, q.ticket_id);
+            self.tell("tickets", q.product_id, q.ticket_id);
+            self.nudge();
+            return Ok(());
         }
         // Read and take the place first: a yes must not be used up and then not done.
         let publish = match q.product_id {

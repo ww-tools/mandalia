@@ -266,6 +266,7 @@ fn question(p: &Product) -> Ask {
         options: vec![Choice { label: "Publish it".into(), effect: yes.into() }, Choice { label: "Not now".into(), effect: "It stays on this computer only.".into() }],
         recommended: 0,
         drops: None,
+        adds: None,
     }
 }
 

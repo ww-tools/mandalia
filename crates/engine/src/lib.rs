@@ -22,6 +22,7 @@ pub mod run;
 pub mod schedule;
 pub mod sign_in;
 mod sorting;
+mod sources;
 pub mod steps;
 pub mod tick;
 pub mod update;
@@ -70,6 +71,9 @@ pub struct Engine {
     pub github: github::GitHub,
     pub updates: update::Updates,
     pub(crate) wake: Notify,
+    /// The table the relay was last given; none when that is not known. Held while one is sent, so
+    /// that an older one never arrives after a newer one.
+    pub(crate) relay_has: tokio::sync::Mutex<Option<relay::Table>>,
     /// Attempts this process is looking after.
     pub(crate) live: Mutex<HashSet<i64>>,
     /// One turn a product, for what must not happen side by side.
@@ -101,6 +105,7 @@ impl Engine {
             github: github::GitHub::default(),
             updates: update::Updates::default(),
             wake: Notify::new(),
+            relay_has: tokio::sync::Mutex::default(),
             live: Mutex::default(),
             turns: Mutex::default(),
             room: AtomicUsize::new(2),

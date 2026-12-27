@@ -1,33 +1,88 @@
-//! The only way out for a step: `CONNECT` to an exact name on port 443, and nothing else.
+//! The only way out for a step: `CONNECT` to a name on port 443, and nothing else. Every step
+//! reaches the fixed names. One whose product has sources reaches those too, and is known by the
+//! relay's own address on which it arrives, on the network that only it shares with the relay.
 use anyhow::Result;
 use domain::HOSTS;
+use domain::sources::{check_host, covers};
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, lookup_host};
+use tokio::sync::watch;
 
 pub const PORT: u16 = 3128;
+/// Where the engine's list is taken in. On the loopback only, so that no step can say anything here.
+const CONTROL: u16 = 3129;
+
+/// The sources of each step that has some, by the relay's address on that step's network. It is
+/// held in memory only: after a restart a step reaches the fixed names until it is told again.
+pub type Table = BTreeMap<IpAddr, Vec<String>>;
 
 pub async fn serve() -> Result<()> {
     let l = TcpListener::bind(("0.0.0.0", PORT)).await?;
+    let control = TcpListener::bind(("127.0.0.1", CONTROL)).await?;
+    let (tell, table) = watch::channel(Table::new());
+    tokio::spawn(async move {
+        loop {
+            match control.accept().await {
+                Ok((c, _)) => {
+                    if let Err(e) = take(c, &tell).await {
+                        eprintln!("relay: the list was not taken: {e:#}");
+                    }
+                }
+                Err(e) => eprintln!("relay: {e}"),
+            }
+        }
+    });
     loop {
         let (c, _) = l.accept().await?;
+        let table = table.clone();
         tokio::spawn(async move {
-            if let Err(e) = one(c).await {
+            if let Err(e) = one(c, table).await {
                 eprintln!("relay: {e:#}");
             }
         });
     }
 }
 
+/// Takes a whole new table in place of the one before.
+async fn take(mut c: TcpStream, tell: &watch::Sender<Table>) -> Result<()> {
+    let mut said = vec![];
+    let mut some = (&mut c).take(1_000_000);
+    let read = some.read_to_end(&mut said);
+    tokio::time::timeout(Duration::from_secs(10), read).await??;
+    let mut table: Table = serde_json::from_slice(&said)?;
+    table.values_mut().for_each(|names| names.retain(|n| check_host(n).is_ok()));
+    tell.send_replace(table);
+    c.write_all(b"ok").await?;
+    Ok(())
+}
+
+/// Hands a table to the relay that runs here. Run inside its container by the engine.
+pub async fn give(mut table: impl tokio::io::AsyncRead + Unpin) -> Result<()> {
+    let mut c = TcpStream::connect(("127.0.0.1", CONTROL)).await?;
+    tokio::io::copy(&mut table, &mut c).await?;
+    c.shutdown().await?;
+    let mut answer = String::new();
+    c.read_to_string(&mut answer).await?;
+    anyhow::ensure!(answer == "ok", "the relay did not take the list");
+    Ok(())
+}
+
+/// Whether the step that arrives at `at` may reach `host`.
+fn may(table: &Table, at: IpAddr, host: &str) -> bool {
+    HOSTS.contains(&host) || check_host(host).is_ok() && table.get(&at).is_some_and(|own| own.iter().any(|name| covers(name, host)))
+}
+
 /// The host asked for, when it may be reached.
-fn allowed(head: &str) -> Result<&'static str, String> {
+fn allowed(table: &Table, at: IpAddr, head: &str) -> Result<String, String> {
     let mut w = head.split_whitespace();
     let (method, target) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
     if method != "CONNECT" {
         return Err(format!("refused {method}"));
     }
-    HOSTS.iter().find(|h| target.strip_prefix(**h) == Some(":443")).copied().ok_or_else(|| format!("refused {target}"))
+    target.strip_suffix(":443").filter(|host| may(table, at, host)).map(str::to_owned).ok_or_else(|| format!("refused {target}"))
 }
 
 fn public(ip: IpAddr) -> bool {
@@ -39,7 +94,8 @@ fn public(ip: IpAddr) -> bool {
     }
 }
 
-async fn one(mut c: TcpStream) -> Result<()> {
+async fn one(mut c: TcpStream, mut table: watch::Receiver<Table>) -> Result<()> {
+    let here = c.local_addr()?.ip();
     let mut head = vec![];
     let read = async {
         let mut b = [0u8; 512];
@@ -53,7 +109,8 @@ async fn one(mut c: TcpStream) -> Result<()> {
         Ok(())
     };
     tokio::time::timeout(Duration::from_secs(10), read).await??;
-    let host = match allowed(&String::from_utf8_lossy(&head)) {
+    let asked = allowed(&table.borrow(), here, &String::from_utf8_lossy(&head));
+    let host = match asked {
         Ok(h) => h,
         Err(why) => {
             eprintln!("relay: {why}");
@@ -62,10 +119,19 @@ async fn one(mut c: TcpStream) -> Result<()> {
         }
     };
     // The address that was checked is the one connected to.
-    let Some(at) = lookup_host((host, 443)).await?.find(|a| public(a.ip())) else { anyhow::bail!("{host} has no public address") };
+    let Some(at) = lookup_host((host.as_str(), 443)).await?.find(|a| public(a.ip())) else { anyhow::bail!("{host} has no public address") };
     let mut up = tokio::time::timeout(Duration::from_secs(15), TcpStream::connect(at)).await??;
     c.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await?;
-    let _ = tokio::io::copy_bidirectional(&mut c, &mut up).await;
+    // A source that is taken away is closed for what is already open, too.
+    let gone = async {
+        if table.wait_for(|t| !may(t, here, &host)).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        _ = tokio::io::copy_bidirectional(&mut c, &mut up) => {}
+        () = gone => {}
+    }
     Ok(())
 }
 
@@ -75,7 +141,8 @@ mod tests {
 
     #[test]
     fn only_the_listed_names_on_the_secure_port() {
-        assert!(allowed("CONNECT api.anthropic.com:443 HTTP/1.1").is_ok());
+        let (none, at) = (Table::new(), "172.20.0.2".parse().unwrap());
+        assert!(allowed(&none, at, "CONNECT api.anthropic.com:443 HTTP/1.1").is_ok());
         for bad in [
             "CONNECT api.anthropic.com:80 HTTP/1.1",
             "CONNECT evil-api.anthropic.com:443 HTTP/1.1",
@@ -83,8 +150,41 @@ mod tests {
             "GET http://api.anthropic.com/ HTTP/1.1",
             "CONNECT 10.0.0.1:443 HTTP/1.1",
         ] {
-            assert!(allowed(bad).is_err(), "{bad}");
+            assert!(allowed(&none, at, bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_step_reaches_only_the_sources_of_its_own_product() {
+        let [mine, other, unknown]: [IpAddr; 3] = ["172.20.0.2", "172.21.0.2", "172.22.0.2"].map(|a| a.parse().unwrap());
+        let table = Table::from([(mine, vec!["boundrift.com".to_owned()]), (other, vec!["open-meteo.com".to_owned()])]);
+        let asks = |at, target: &str| allowed(&table, at, &format!("CONNECT {target} HTTP/1.1")).is_ok();
+        assert!(asks(mine, "boundrift.com:443") && asks(mine, "www.boundrift.com:443") && asks(other, "api.open-meteo.com:443"));
+        assert!(!asks(mine, "open-meteo.com:443") && !asks(other, "boundrift.com:443") && !asks(unknown, "boundrift.com:443"));
+        for bad in ["evilboundrift.com:443", "boundrift.com:80", "boundrift.com:8443", "boundrift.com", "x.127.0.0.1:443", "a\u{40}boundrift.com:443", "evil.com/.boundrift.com:443"] {
+            assert!(!asks(mine, bad), "{bad}");
+        }
+        for at in [mine, other, unknown] {
+            assert!(asks(at, "api.anthropic.com:443") && asks(at, "registry.npmjs.org:443"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_table_takes_the_place_of_the_one_before() {
+        let l = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let (tell, table) = watch::channel(Table::from([("10.0.0.1".parse().unwrap(), vec!["old.com".to_owned()])]));
+        let to = l.local_addr().unwrap();
+        let send = tokio::spawn(async move {
+            let mut c = TcpStream::connect(to).await.unwrap();
+            c.write_all(br#"{"172.20.0.2":["boundrift.com","localhost","10.0.0.1"]}"#).await.unwrap();
+            c.shutdown().await.unwrap();
+            let mut said = String::new();
+            c.read_to_string(&mut said).await.unwrap();
+            said
+        });
+        take(l.accept().await.unwrap().0, &tell).await.unwrap();
+        assert_eq!(send.await.unwrap(), "ok");
+        assert_eq!(*table.borrow(), Table::from([("172.20.0.2".parse().unwrap(), vec!["boundrift.com".to_owned()])]));
     }
 
     #[test]

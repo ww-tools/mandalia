@@ -11,6 +11,7 @@ import { Confirm } from "../../ui/Confirm.tsx";
 import { Form } from "../../ui/Form.tsx";
 import { QuestionView } from "../../ui/QuestionView.tsx";
 import { Radios } from "../../ui/Radios.tsx";
+import { Sites } from "../../ui/Sites.tsx";
 import { Skeleton, When } from "../../ui/Waiting.tsx";
 import { ago, until, useMinute } from "../../words/time.ts";
 import { ProductSelect } from "../board/Filters.tsx";
@@ -45,6 +46,59 @@ function ScheduleRow({ schedule: s }: { schedule: Schedule }) {
         </Button>
       </span>
     </li>
+  );
+}
+
+/** The outside sites it may reach. A refusal keeps what was typed. */
+function OutsideSites({ product: p }: { product: Product }) {
+  const [host, setHost] = useState("");
+  const [purpose, setPurpose] = useState("");
+  const path = `/products/${p.key}/sources`;
+  const add = async (): Promise<void> => {
+    if ((await attempt(send("POST", path, { host, purpose }, ["state"]))) === null) return;
+    setHost("");
+    setPurpose("");
+  };
+  return (
+    <>
+      <h3>Outside sites</h3>
+      <p>The sites it needs, and what for. Building it may reach each one, and names below it, such as www in front of the name.</p>
+      {p.sources.length > 0 && !p.internet && (
+        <p className="stuck">The internet is off, so the finished product cannot reach these sites. Building it still can.</p>
+      )}
+      {p.sources.length === 0 ? (
+        <p className="soft">None yet.</p>
+      ) : (
+        <Sites
+          sites={p.sources}
+          action={(site) => (
+            <Button label={`Remove ${site.host}`} onPress={() => send("DELETE", `${path}/${encodeURIComponent(site.host)}`, undefined, ["state"])}>
+              Remove
+            </Button>
+          )}
+        />
+      )}
+      <Form className="add-site" onSend={add}>
+        <label>
+          <span className="small soft">Name of the site</span>
+          <input
+            className="field"
+            placeholder="example.com"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={host}
+            onChange={(event) => setHost(event.target.value)}
+          />
+        </label>
+        <label>
+          <span className="small soft">What it is for</span>
+          <input className="field" value={purpose} onChange={(event) => setPurpose(event.target.value)} />
+        </label>
+        <button type="submit" className="button">
+          Add site
+        </button>
+      </Form>
+    </>
   );
 }
 
@@ -84,6 +138,7 @@ function OneProduct({ detail, asked }: { detail: ProductDetail; asked: Question 
     <>
       <Section name="Internet">
         <Radios name="May it use the internet?" words={INTERNET} value={p.internet ? "yes" : "no"} onChoose={(v) => void save({ internet: v === "yes" })} />
+        <OutsideSites product={p} />
       </Section>
       <Section name="When a change is finished">
         <Radios

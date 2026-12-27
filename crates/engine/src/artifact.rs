@@ -134,6 +134,7 @@ pub(crate) fn new_page_question(name: &str, gone: bool) -> Ask {
         options: vec![Choice { label: "Publish a new page".into(), effect: yes.into() }, Choice { label: "Not now".into(), effect: "Nothing changes.".into() }],
         recommended: 0,
         drops: None,
+        adds: None,
     }
 }
 
@@ -451,6 +452,7 @@ mod tests {
             idea: String::new(),
             internet: false,
             publish_auto: false,
+            sources: Default::default(),
             public_url: Some(URL.into()),
             main_commit: None,
             released_commit: None,

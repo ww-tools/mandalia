@@ -1,8 +1,21 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
-// PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE.
+// PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE.
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+
+/** What the relay answers, and what the stand-in source says through it. */
+const reach = (host) =>
+  new Promise((done) => {
+    const proxy = new URL(process.env.HTTPS_PROXY);
+    let got = "";
+    const s = connect(Number(proxy.port), proxy.hostname, () => s.write(`CONNECT ${host}:443 HTTP/1.1\r\n\r\n`));
+    s.setTimeout(10_000, () => s.destroy());
+    s.on("data", (d) => (got += d));
+    s.on("error", () => {});
+    s.on("close", () => done(`${got.split(" ")[1] ?? "nothing"} ${got.split("\r\n\r\n")[1] ?? ""}`.trim()));
+  });
 
 const kind = process.argv[2];
 const brief = readFileSync("/in/brief.md", "utf8");
@@ -45,6 +58,11 @@ if (kind === "tickets") {
 }
 if (kind === "build") {
   const key = brief.match(/^# (\S+):/)[1];
+  if (has("NEEDS-SOURCE") && !has("Decided by the person")) {
+    const adds = { option: 0, host: "source.stand-in.dev", purpose: "The words to show." };
+    give({ outcome: "blocked", summary: "s", plain_summary: "A site is needed.", question: { ...ask, adds }, discovered: [] });
+    end();
+  }
   if (has("ASK") && !has("Decided by the person")) {
     give({ outcome: "blocked", summary: "s", plain_summary: "A choice is needed.", question: ask, discovered: [] });
     end();
@@ -83,7 +101,8 @@ if (kind === "build") {
   // An artifact is opened in a browser before it is published, and an empty page is refused.
   if (has("ARTIFACT")) writeFileSync("/workspace/src/App.tsx", "export function App() {\n  return <main>Words to see</main>;\n}\n");
   execSync("git add -A && git -c user.name=t -c user.email=t@t commit -qm work", { cwd: "/workspace" });
-  give({ outcome: "done", summary: "s", plain_summary: `New words from ${key}.`, question: null, discovered });
+  const summary = has("FETCH-SOURCE") ? `source ${await reach("source.stand-in.dev")}; other ${await reach("other.stand-in.dev")}` : "s";
+  give({ outcome: "done", summary, plain_summary: `New words from ${key}.`, question: null, discovered });
   end();
 }
 if (kind === "sort") {
