@@ -51,3 +51,12 @@
 | Finished conditions, links and rules fold away when removed; saved views and a removed product do not | A saved view is an entry of a list the browser draws, and removing a product leaves its page. |
 | The board's six columns side by side between a phone and about 1100 wide, where titles take several lines | No word is cut, and all of them are in view. In two rows, "Needs you" would start far down the page. |
 | The list without Kind and Size where there is no room for them, and without its sorting headings on a phone | As before. Both are in the open ticket, and there are filters for the kind. |
+
+## One product using another
+
+- **The engine passes requests on; no two products share a network.** Containers on one network reach each other both ways, and the network of an app with internet gives internet. Each used product has a port of its own on the engine (20000 plus its number). Who asks is told from the container's address, and what it may reach from a label it was started with, so it holds after mandalia is updated.
+- **`http://<slug>.localhost` is refused to containers.** Before, any product could open any other by sending that host name to the engine.
+- **Beside a step only the products used directly run**, with 1 processor and 1 GB (what they ask for, up to 2 and 2) and no graphics card. One that itself uses a third gets that address, which refuses.
+- **A release does not start used products; the person's Start does.** A used product the person stopped stays stopped when the using one gets a new version or is started again after a crash.
+- **What may be used is checked against every other product's main**, at each check and again when a ticket lands, so two cannot close a circle together.
+- **Not covered:** a product that may use the internet can reach whatever the computer itself offers, which with Docker Desktop includes mandalia's address. That was so before.

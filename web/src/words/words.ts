@@ -133,6 +133,11 @@ export function count(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/** Such as "Rift Study and Notes use Nashor". */
+export function whoUses(users: readonly string[], used: string): string {
+  return `${listed(users)} ${users.length === 1 ? "uses" : "use"} ${used}`;
+}
+
 export function listed(items: readonly string[]): string {
   if (items.length < 2) return items.join("");
   return `${items.slice(0, -1).join(", ")} and ${items.at(-1) ?? ""}`;

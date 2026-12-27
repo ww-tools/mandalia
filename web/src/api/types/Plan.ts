@@ -6,6 +6,10 @@ import type { Source } from "./Source";
 
 export type Plan = { name: string, key: string, kind: ProductKind, purpose: string, audience: string, features: Array<string>, left_out: Array<string>, screens: Array<Screen>, saves: string, internet: boolean, 
 /**
+ * Short names of the other products this one uses.
+ */
+uses: Array<string>, 
+/**
  * Outside sites the product reads. Plans saved before there were any have none.
  */
 sources: Array<Source>, milestones: Array<Milestone>, assumptions: Array<string>, };

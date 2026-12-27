@@ -86,6 +86,8 @@ export interface ProductDetail {
   schedules: Schedule[];
   events: Event[];
   address: string;
+  /** Names of the products that use this one. */
+  used_by: string[];
 }
 
 export interface PlanDetail {
