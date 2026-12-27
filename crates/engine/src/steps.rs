@@ -304,6 +304,7 @@ impl Engine {
             s.mounts.push((self.volume("programs"), "/opt/claude".into(), true));
             s.mounts.push((self.volume("claude"), "/claude".into(), false));
             self.join_relay(&mut s).await?;
+            self.put_libraries(a).await?;
             if let Some(why) = self.start_beside(a, &mut s, uses).await? {
                 return Ok(Said::Done(Done::trouble(why)));
             }
@@ -517,6 +518,7 @@ impl Engine {
                 trouble.push_str(brief::ARTIFACT);
             }
             trouble.push_str(&brief::sources(&p.sources));
+            trouble.push_str(brief::LIBRARIES);
             let m = self.manifest(p, "main").await?;
             trouble.push_str(&self.used_notes(a, &self.uses_for_build(p, &work).await?, true).await?);
             let text = fill(
@@ -661,6 +663,10 @@ impl Engine {
             Ok(m) => m,
             Err(why) => return Ok((Done::work("check", format!("{why:#}")), None)),
         };
+        // Before what is kept from earlier runs: the answer also depends on what each library has released.
+        if let Some(why) = self.library_refusal(&p.slug, commit, &m).await? {
+            return Ok((Done::work("check", why), None));
+        }
         if let Some(why) = self.uses_refusal(&p.slug, p.kind, &m.uses).await? {
             return Ok((Done::work("check", why), None));
         }

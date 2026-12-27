@@ -5,6 +5,7 @@ import type { Comment } from "./types/Comment.ts";
 import type { Edit } from "./types/Edit.ts";
 import type { Event } from "./types/Event.ts";
 import type { InterviewItem } from "./types/InterviewItem.ts";
+import type { Libraries } from "./types/Libraries.ts";
 import type { Link } from "./types/Link.ts";
 import type { MilestoneRow } from "./types/MilestoneRow.ts";
 import type { Named } from "./types/Named.ts";
@@ -85,6 +86,7 @@ export interface ProductDetail {
   releases: Named[];
   schedules: Schedule[];
   events: Event[];
+  libraries: Libraries;
   address: string;
   /** Names of the products that use this one. */
   used_by: string[];

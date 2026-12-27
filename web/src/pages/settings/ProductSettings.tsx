@@ -9,6 +9,7 @@ import { type Address, go } from "../../data/url.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Confirm } from "../../ui/Confirm.tsx";
 import { Form } from "../../ui/Form.tsx";
+import { Libraries, stillUsed } from "../../ui/Libraries.tsx";
 import { QuestionView } from "../../ui/QuestionView.tsx";
 import { Radios } from "../../ui/Radios.tsx";
 import { Sites } from "../../ui/Sites.tsx";
@@ -175,6 +176,9 @@ function OneProduct({ detail, asked }: { detail: ProductDetail; asked: Question 
         </div>
         {asked !== undefined && <QuestionView question={asked} source={false} />}
       </Section>
+      <Section name="Libraries">
+        <Libraries libraries={detail.libraries} />
+      </Section>
       <Section name="Milestones">
         <Milestones productPath={path} milestones={detail.milestones} />
       </Section>
@@ -196,6 +200,7 @@ function OneProduct({ detail, asked }: { detail: ProductDetail; asked: Question 
         )}
       </Section>
       <Section name="Remove it">
+        {detail.libraries.used_by.length > 0 && <p className="stuck">{stillUsed(detail.libraries.used_by.map((u) => u.name))}</p>}
         <div className="across">
           <div>
             <p>The product stops and leaves mandalia. Its folder stays on this computer.</p>

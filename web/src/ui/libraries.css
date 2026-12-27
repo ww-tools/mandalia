@@ -1,0 +1,8 @@
+.libraries li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s1) var(--s3);
+  padding-block: 10px;
+  overflow-wrap: anywhere;
+}
