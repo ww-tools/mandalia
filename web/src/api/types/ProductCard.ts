@@ -2,6 +2,7 @@
 import type { PlanState } from "./PlanState";
 import type { ProductKind } from "./ProductKind";
 import type { RunState } from "./RunState";
+import type { Source } from "./Source";
 
 /**
  * A product with the figures the portal shows.
@@ -14,4 +15,8 @@ plan_id: number | null, plan_state: PlanState | null,
 /**
  * The backlog is being sorted right now.
  */
-sorting: boolean, id: number, key: string, slug: string, name: string, kind: ProductKind, run_state: RunState, idea: string, internet: boolean, publish_auto: boolean, public_url: string | null, main_commit: string | null, released_commit: string | null, folder_note: string | null, crashes: number, created_at: string, updated_at: string, };
+sorting: boolean, id: number, key: string, slug: string, name: string, kind: ProductKind, run_state: RunState, idea: string, internet: boolean, 
+/**
+ * The outside sites the steps that build it may reach.
+ */
+sources: Array<Source>, publish_auto: boolean, public_url: string | null, main_commit: string | null, released_commit: string | null, folder_note: string | null, crashes: number, created_at: string, updated_at: string, };

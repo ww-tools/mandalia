@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use chrono::{NaiveDate, Utc};
+use domain::sources::Source;
 use domain::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -65,6 +66,8 @@ pub fn routes() -> Router<App> {
         .route("/products", post(add_product))
         .route("/products/adopt", post(adopt))
         .route("/products/{key}", get(product).patch(edit_product).delete(remove_product))
+        .route("/products/{key}/sources", post(add_source))
+        .route("/products/{key}/sources/{host}", delete(remove_source))
         .route("/products/{key}/start", post(start))
         .route("/products/{key}/stop", post(stop))
         .route("/products/{key}/publish", post(publish))
@@ -184,14 +187,33 @@ async fn edit_product(State(a): S, Path(key): Path<String>, Json(v): In) -> Out 
     let e: ProductEdit = body(v)?;
     let p = a.engine.store.product(&key).await?;
     a.engine.store.edit_product(p.id, e.name.as_deref(), e.internet, e.publish_auto).await?;
-    let new = a.engine.store.product(&key).await?;
-    if new.internet != p.internet && p.run_state == RunState::Running {
-        a.engine.stop_product(&p).await?;
-        a.engine.forget_network(&p).await;
-        a.engine.start_product(&new).await?;
-    }
+    a.engine.internet_changed(&p, &a.engine.store.product(&key).await?).await?;
     a.engine.tell("state", Some(p.id), None);
     out(a.engine.store.product(&key).await?)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewSource {
+    host: String,
+    purpose: String,
+}
+async fn sources_changed(a: &App, product: i64, key: &str) -> Out {
+    a.engine.reach_changed().await;
+    a.engine.tell("state", Some(product), None);
+    out(a.engine.store.product(key).await?)
+}
+async fn add_source(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let n: NewSource = body(v)?;
+    let p = a.engine.store.product(&key).await?;
+    // Names mean the same in capitals, and some keyboards start with one.
+    let source = Source { host: n.host.trim().to_lowercase(), purpose: n.purpose };
+    a.engine.store.add_source(p.id, &source).await?;
+    sources_changed(&a, p.id, &key).await
+}
+async fn remove_source(State(a): S, Path((key, host)): Path<(String, String)>) -> Out {
+    let p = a.engine.store.product(&key).await?;
+    a.engine.store.remove_source(p.id, &host).await?;
+    sources_changed(&a, p.id, &key).await
 }
 async fn remove_product(State(a): S, Path(key): Path<String>) -> Out {
     let p = a.engine.store.product(&key).await?;
@@ -309,7 +331,9 @@ async fn change_plan(State(a): S, Path(id): Path<i64>, Json(v): In) -> Out {
     nothing()
 }
 async fn approve_plan(State(a): S, Path(id): Path<i64>) -> Out {
+    let before = a.engine.store.product_by_id(a.engine.store.plan(id).await?.product_id).await?;
     let p = a.engine.store.approve_plan(id, PERSON).await?;
+    a.engine.reach_grown(before).await;
     plan_changed(&a, p.id, id);
     out(p)
 }

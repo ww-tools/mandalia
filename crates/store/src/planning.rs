@@ -1,7 +1,8 @@
 //! Products, plans and the interview.
 use crate::tickets::{Insert, insert};
 use crate::*;
-use domain::results::{Ask, DraftTicket, Plan};
+use domain::results::{Ask, DraftTicket, PLAIN, Plan};
+use domain::sources::{Source, check_host};
 use domain::*;
 use std::collections::HashMap;
 
@@ -196,10 +197,28 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
         }
+        add_sources(&mut tx, p.id, &doc.sources, doc.internet || !doc.sources.is_empty()).await?;
         sqlx::query("update plans set state = 'ticketing', approved_at = now() where id = $1").bind(id).execute(&mut *tx).await?;
         event(&mut tx, Some(p.id), None, actor, "plan.approved", json!({ "plan": id })).await?;
         tx.commit().await?;
         self.product_by_id(p.id).await
+    }
+
+    /// From the settings page. A site that is there already takes the new words.
+    pub async fn add_source(&self, product: i64, source: &Source) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        add_sources(&mut tx, product, std::slice::from_ref(source), false).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn remove_source(&self, product: i64, host: &str) -> Result<()> {
+        sqlx::query("update products set sources = coalesce((select jsonb_agg(s) from jsonb_array_elements(sources) s where s->>'host' <> $2), '[]'), updated_at = now() where id = $1")
+            .bind(product)
+            .bind(host)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     /// Turns the planner's list into epics, milestones and tickets, all or nothing.
@@ -304,6 +323,27 @@ impl Store {
         sqlx::query("update milestones set name = $2, starts_on = $3, due_on = $4 where id = $1").bind(id).bind(name).bind(starts).bind(due).execute(&self.pool).await?;
         Ok(())
     }
+}
+
+/// The one place sources are added. `internet` also switches the internet on; it never switches it off.
+pub(crate) async fn add_sources(c: &mut PgConnection, product: i64, new: &[Source], internet: bool) -> Result<()> {
+    let Json(mut all): Json<Vec<Source>> = sqlx::query_scalar("select sources from products where id = $1 for update").bind(product).fetch_one(&mut *c).await?;
+    for s in new {
+        if let Err(why) = check_host(&s.host) {
+            return refuse("bad_source", why);
+        }
+        let purpose = s.purpose.trim();
+        if purpose.is_empty() || purpose.chars().count() > PLAIN {
+            return refuse("bad_source", "Say in one sentence what the site is for.");
+        }
+        let s = Source { host: s.host.clone(), purpose: purpose.to_owned() };
+        match all.iter_mut().find(|x| x.host == s.host) {
+            Some(x) => *x = s,
+            None => all.push(s),
+        }
+    }
+    sqlx::query("update products set sources = $2, internet = internet or $3, updated_at = now() where id = $1").bind(product).bind(Json(all)).bind(internet).execute(c).await?;
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

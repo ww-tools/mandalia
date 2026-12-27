@@ -1,7 +1,9 @@
 //! Containers, through the docker program. Every name starts with this installation's name and
 //! every object carries its labels, so nothing else on the computer is ever touched.
-use crate::run::{Out, run};
+use crate::run::{Out, run, run_on};
 use anyhow::{Context, Result, bail};
+use std::collections::HashMap;
+use std::net::IpAddr;
 use std::time::Duration;
 
 const SHORT: Duration = Duration::from_secs(60);
@@ -64,6 +66,29 @@ impl Docker {
             bail!("docker {}: {}", args.first().unwrap_or(&""), o.stderr.trim());
         }
         Ok(o.stdout.trim().to_owned())
+    }
+
+    /// Runs a program in a running container and gives it something to read.
+    pub async fn tell(&self, container: &str, command: &[&str], input: &str) -> Result<()> {
+        let (program, before) = self.program.split_first().context("no docker program")?;
+        let all: Vec<&str> = before.iter().map(String::as_str).chain(["exec", "-i", container]).chain(command.iter().copied()).collect();
+        let o = run_on(program, &all, input, SHORT).await?;
+        if !o.ok {
+            bail!("docker exec {container}: {}", o.stderr.trim());
+        }
+        Ok(())
+    }
+
+    /// A container's own address on each of its networks.
+    pub async fn addresses(&self, container: &str) -> Result<HashMap<String, IpAddr>> {
+        #[derive(serde::Deserialize)]
+        struct On {
+            #[serde(rename = "IPAddress")]
+            address: String,
+        }
+        let said = self.must(&["container", "inspect", container, "--format", "{{json .NetworkSettings.Networks}}"]).await?;
+        let all: HashMap<String, On> = serde_json::from_str(&said).context("docker gave no addresses")?;
+        Ok(all.into_iter().filter_map(|(net, on)| Some((net, on.address.parse().ok()?))).collect())
     }
 
     pub async fn answers(&self) -> bool {

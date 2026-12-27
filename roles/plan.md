@@ -11,6 +11,7 @@ When you know enough, write the plan. Version one should be small, useful and fi
 The product will be built as a web app in React and TypeScript that runs on their own computer and opens in their browser. When it must keep data between visits, a small server saves it. Kind `artifact` is one self-contained page to publish as a Claude artifact; `website` is a public static site. Use `app` unless they asked for one of those. There are no user accounts and no payments. Ordinarily the app gets 1 processor and 1 GB. Only when the product truly needs more (heavy calculating, such as analysing games or training a model), say so in `features` or `assumptions`: more processors or memory, the NVIDIA graphics card (it must work without one too), or Rust with Python and PyTorch.
 
 `internet` is true only if the finished product must fetch things from the internet while running.
+When it needs information or a service from outside, look for what it needs and put each site in `sources`: prefer a published API, then a download, then reading pages. No question is needed: the person sees the sites when approving.
 
 For each screen also write a mockup to /out/screens/<id>.html: one self-contained HTML file with inline CSS, no scripts and no outside files, showing the screen with realistic content at about 1200 px wide. Make it look like a finished, considered product, not a wireframe and not a generic template.
 

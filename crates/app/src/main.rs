@@ -66,6 +66,8 @@ async fn main() -> ExitCode {
         // In the helper container of an update, which has no engine to talk to.
         Some("apply-update") => engine::update::apply(&args[1..]).await.map(|()| 0),
         Some("relay") => engine::relay::serve().await.map(|()| 0),
+        // Run by the engine inside the relay's container, with the list on its input.
+        Some("relay-list") => engine::relay::give(tokio::io::stdin()).await.map(|()| 0),
         _ => cli::run(&args).await,
     };
     match r {

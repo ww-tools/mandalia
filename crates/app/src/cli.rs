@@ -184,6 +184,9 @@ pub async fn run(args: &[String]) -> Result<u8> {
                 println!("{}  {} {}", q["id"], t(&q["ticket_key"]), t(&q["ask"]["text"]));
                 for (i, o) in q["ask"]["options"].as_array().into_iter().flatten().enumerate() {
                     println!("    {}. {}{}  {}", i + 1, t(&o["label"]), if q["ask"]["recommended"] == i { " (recommended)" } else { "" }, t(&o["effect"]));
+                    if q["ask"]["adds"]["option"] == i {
+                        println!("       Lets it reach the site {}", t(&q["ask"]["adds"]["host"]));
+                    }
                 }
             }
         }
