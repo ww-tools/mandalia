@@ -9,11 +9,27 @@ const SHORT: Duration = Duration::from_secs(60);
 #[derive(Clone, Debug)]
 pub struct Docker {
     pub name: String,
+    /// The docker program and what goes before every call of it. Tests put a stand-in here.
+    pub program: Vec<String>,
 }
 
 pub struct Seen {
     pub name: String,
     pub running: bool,
+    /// Processors and gigabytes it was given above the ordinary; nothing for one with the ordinary.
+    pub holds: (u64, u64),
+}
+
+/// `--gpus` alone may hand over only the card's tools, not what computes on it.
+const GPU: [&str; 4] = ["--gpus", "all", "-e", "NVIDIA_DRIVER_CAPABILITIES=compute,utility"];
+/// Tells an app whether it got the card.
+const CARD: &str = "GRAPHICS_CARD";
+
+fn seen(line: &str) -> Option<Seen> {
+    let mut w = line.split('\t');
+    let (name, state) = (w.next()?, w.next()?);
+    let mut number = || w.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    Some(Seen { name: name.into(), running: state == "running", holds: (number(), number()) })
 }
 
 /// One container to start.
@@ -27,15 +43,19 @@ pub struct Spec {
     /// (what, where, read only). `what` is `volume` or `volume:folder/inside`.
     pub mounts: Vec<(String, String, bool)>,
     pub env: Vec<(String, String)>,
-    pub cpus: &'static str,
-    pub memory: &'static str,
+    pub cpus: u32,
+    pub memory_gb: u32,
+    /// The NVIDIA card. Only a product's own app is ever given it.
+    pub graphics_card: bool,
     pub workdir: String,
     pub command: Vec<String>,
 }
 
 impl Docker {
     pub async fn call(&self, args: &[&str], limit: Duration) -> Result<Out> {
-        run("docker", args, limit).await
+        let (program, before) = self.program.split_first().context("no docker program")?;
+        let all: Vec<&str> = before.iter().map(String::as_str).chain(args.iter().copied()).collect();
+        run(program, &all, limit).await
     }
 
     async fn must(&self, args: &[&str]) -> Result<String> {
@@ -58,6 +78,7 @@ impl Docker {
     }
 
     pub fn args(&self, s: &Spec) -> Vec<String> {
+        let (cpus, memory) = (s.cpus.to_string(), format!("{}g", s.memory_gb));
         let mut a: Vec<String> = [
             "run",
             "-d",
@@ -73,9 +94,9 @@ impl Docker {
             "--pids-limit",
             "1024",
             "--cpus",
-            s.cpus,
+            &cpus,
             "--memory",
-            s.memory,
+            &memory,
             "--log-opt",
             "max-size=50m",
         ]
@@ -102,6 +123,9 @@ impl Docker {
         if !s.workdir.is_empty() {
             a.extend(["-w".into(), s.workdir.clone()]);
         }
+        if s.graphics_card {
+            a.extend(GPU.map(String::from));
+        }
         a.push(s.image.clone());
         a.extend(s.command.iter().cloned());
         a
@@ -113,11 +137,44 @@ impl Docker {
         self.must(&refs).await.map(drop)
     }
 
+    /// Starts a product's app, with the graphics card when it asks for it and a trial with the card
+    /// works here. It is told which it got. A card that is missing or fails never stops the start.
+    pub async fn start_app(&self, s: &mut Spec, asks_for_card: bool) -> Result<()> {
+        s.graphics_card = asks_for_card && self.card_works(&s.image).await;
+        if s.graphics_card {
+            s.env.push((CARD.into(), "1".into()));
+            if self.start(s).await.is_ok() {
+                return Ok(());
+            }
+            // The card worked a moment ago and does not now.
+            self.remove(&s.name).await;
+            s.graphics_card = false;
+            s.env.retain(|(k, _)| k != CARD);
+        }
+        if asks_for_card {
+            s.env.push((CARD.into(), "0".into()));
+        }
+        self.start(s).await
+    }
+
+    /// A trial start: true when a container gets the card and finds an NVIDIA card in it.
+    async fn card_works(&self, image: &str) -> bool {
+        let name = format!("mandalia.name={}", self.name);
+        let mut a = vec!["run", "--rm", "--label", &name, "--label", "mandalia.kind=helper", "--network", "none", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"];
+        a.extend(GPU);
+        a.extend([image, "nvidia-smi", "-L"]);
+        self.call(&a, SHORT).await.is_ok_and(|o| o.ok)
+    }
+
+    pub async fn has_image(&self, image: &str) -> Result<bool> {
+        Ok(self.call(&["image", "inspect", image, "--format", "x"], SHORT).await?.ok)
+    }
+
     /// Containers of this installation of one kind.
     pub async fn list(&self, kind: &str) -> Result<Vec<Seen>> {
         let (a, b) = (format!("label=mandalia.name={}", self.name), format!("label=mandalia.kind={kind}"));
-        let out = self.must(&["ps", "-a", "--filter", &a, "--filter", &b, "--format", "{{.Names}}\t{{.State}}"]).await?;
-        Ok(out.lines().filter_map(|l| l.split_once('\t')).map(|(n, s)| Seen { name: n.into(), running: s == "running" }).collect())
+        let out = self.must(&["ps", "-a", "--filter", &a, "--filter", &b, "--format", "{{.Names}}\t{{.State}}\t{{.Label \"mandalia.cpus\"}}\t{{.Label \"mandalia.memory\"}}"]).await?;
+        Ok(out.lines().filter_map(seen).collect())
     }
 
     pub async fn exists(&self, container: &str) -> Result<bool> {
@@ -200,5 +257,86 @@ impl Docker {
 
     pub async fn drop_volume(&self, name: &str) {
         let _ = self.call(&["volume", "rm", name], SHORT).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn docker(program: &[&str]) -> Docker {
+        Docker { name: "m".into(), program: program.iter().map(|s| (*s).into()).collect() }
+    }
+
+    fn spec() -> Spec {
+        Spec { name: "m-app-x".into(), kind: "app", image: "step".into(), cpus: 1, memory_gb: 1, ..Spec::default() }
+    }
+
+    fn after<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
+        args.windows(2).filter(|w| w[0] == flag).map(|w| w[1].as_str()).collect()
+    }
+
+    #[test]
+    fn the_arguments_carry_what_was_asked_and_keep_every_protection() {
+        let d = docker(&["docker"]);
+        let plain = d.args(&spec());
+        assert_eq!((after(&plain, "--cpus"), after(&plain, "--memory"), after(&plain, "--gpus")), (vec!["1"], vec!["1g"], vec![]));
+        assert!(!plain.iter().any(|a| a.contains("NVIDIA")));
+        let more = d.args(&Spec { cpus: 6, memory_gb: 12, graphics_card: true, ..spec() });
+        assert_eq!((after(&more, "--cpus"), after(&more, "--memory"), after(&more, "--gpus")), (vec!["6"], vec!["12g"], vec!["all"]));
+        for a in [&plain, &more] {
+            assert_eq!((after(a, "--user"), after(a, "--cap-drop"), after(a, "--security-opt")), (vec!["1000:1000"], vec!["ALL"], vec!["no-new-privileges"]));
+        }
+        // What comes after the image is the product's command, so the card's arguments stand before it.
+        assert_eq!(more.last().map(String::as_str), Some("step"));
+    }
+
+    /// A stand-in for docker: it notes every call, and `fails` says which of them do not work.
+    async fn stand_in(test: &str, fails: &str) -> (Docker, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("mandalia-card-{test}-{}", std::process::id()));
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        let (script, log) = (dir.join("docker.sh"), dir.join("calls"));
+        let _ = tokio::fs::remove_file(&log).await;
+        let text = format!("echo \"$*\" >> '{}'\ncase \"$*\" in {fails}) exit 1 ;; esac\n", log.display());
+        tokio::fs::write(&script, text).await.unwrap();
+        (docker(&["sh", script.to_str().unwrap()]), log)
+    }
+
+    async fn started(test: &str, fails: &str, asks: bool) -> (Spec, Vec<String>) {
+        let (d, log) = stand_in(test, fails).await;
+        let mut s = spec();
+        d.start_app(&mut s, asks).await.unwrap();
+        let calls = tokio::fs::read_to_string(&log).await.unwrap().lines().map(str::to_owned).collect();
+        tokio::fs::remove_dir_all(log.parent().unwrap()).await.unwrap();
+        (s, calls)
+    }
+
+    fn told(s: &Spec) -> Vec<&str> {
+        s.env.iter().filter(|(k, _)| k == CARD).map(|(_, v)| v.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn without_a_working_card_the_app_starts_without_it() {
+        let (s, calls) = started("works", "nothing", true).await;
+        assert_eq!((s.graphics_card, told(&s), calls.len()), (true, vec!["1"], 2));
+        assert!(calls[0].starts_with("run --rm") && calls[0].contains("--gpus all") && calls[1].contains("--gpus all"));
+        // The trial fails, as it does with no NVIDIA card.
+        let (s, calls) = started("none", "*nvidia-smi*", true).await;
+        assert_eq!((s.graphics_card, told(&s), calls.len()), (false, vec!["0"], 2));
+        assert!(!calls[1].contains("--gpus"));
+        // The trial works and the start with the card does not.
+        let (s, calls) = started("gone", "'run -d'*--gpus*", true).await;
+        assert_eq!((s.graphics_card, told(&s)), (false, vec!["0"]));
+        assert!(!calls.last().unwrap().contains("--gpus"));
+        // Not asked for: no trial and nothing said.
+        let (s, calls) = started("unasked", "nothing", false).await;
+        assert_eq!((s.graphics_card, told(&s), calls.len()), (false, vec![], 1));
+    }
+
+    #[test]
+    fn what_a_container_holds_is_read_from_its_labels() {
+        let held = |l| seen(l).map(|s| (s.running, s.holds));
+        assert_eq!(held("a\trunning\t6\t12"), Some((true, (6, 12))));
+        assert_eq!(held("a\texited\t\t"), Some((false, (0, 0))));
     }
 }
