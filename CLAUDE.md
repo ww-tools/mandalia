@@ -8,6 +8,14 @@ Outside a ticket: `./check --fast` while working, `./check` before a commit to m
 
 `node release/github.mjs` (`--dry-run` first to look) sends every finished change on main to GitHub as its own pull request and merges it: run it on the person's computer, signed in with `gh auth login`, with mandalia running. It is the owner's standing yes; nothing is asked. It stops before sending when a ticket's last review was not good or when a new commit holds a secret or personal data; a commit that holds one has to be rewritten, taking it out in a later commit is not enough. The repository's address is in `release/repository`.
 
+`release/auto.mjs` releases by itself, with the owner's standing yes to publishing: when something a person gets is new, no MAND ticket is being built or about to be and the last release is 20 hours old (an urgent repair does not wait), it runs `release/update.sh` in a copy of main, installs, sends the code and publishes. It runs on the person's computer, outside mandalia, signed in with `gh auth login`, with mandalia running, and on Windows from Git's `sh`:
+
+    MANDALIA_KEY=/path/to/key.pem node release/auto.mjs
+
+- `--dry-run` added says what it would do and why, and changes nothing.
+- After three failed releases in a row it stops. When the cause is gone, start it once with `--again`.
+- Its log (the last 30 runs), record and lock are in `~/.mandalia-release/`; the log is the file `log`.
+
 No check catches these:
 - Never open, copy or log what is in the `mandalia-claude` volume. Never paste or store a Claude token.
 - Never accept Anthropic's or Docker's terms, or sign in, for the person.
