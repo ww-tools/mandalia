@@ -330,7 +330,7 @@ impl Engine {
             },
         };
         Ok(match ended {
-            Ending::Finished => self.read_answer(a, n).await?,
+            Ending::Finished => self.read_answer(a, work, n).await?,
             Ending::Usage(until) => {
                 self.store.save_usage("limit", 1.0, Some(until.unwrap_or_else(|| Utc::now() + Span::minutes(30)))).await?;
                 Said::Done(Done { outcome: Outcome::Usage, end: End { detail: Some("The Claude usage limit was reached.".into()), ..End::default() }, pictures: None })
@@ -346,11 +346,13 @@ impl Engine {
     }
 
     /// An answer that breaks a rule is handed back once, with every reason.
-    async fn read_answer<A: Answer>(&self, a: &Attempt, n: usize) -> Result<Said<A>> {
+    async fn read_answer<A: Answer>(&self, a: &Attempt, work: &str, n: usize) -> Result<Said<A>> {
+        // Only a builder notices work, and it may have added a library in this very step.
+        let libraries = if a.kind == StepKind::Build { self.library_backlogs(&self.store.product_by_id(a.product_id).await?, &self.config.data.join(work)).await? } else { vec![] };
         let path = self.run_dir(a.id).join("out/result.json");
         let big = fs::metadata(&path).await.map(|m| m.len() > 5_000_000).unwrap_or(false);
         let why = match fs::read_to_string(&path).await {
-            Ok(text) if !big => match results::read::<A>(&text, n) {
+            Ok(text) if !big => match results::read::<A>(&text, n, &libraries) {
                 Ok(x) => return Ok(Said::Answer(x)),
                 Err(why) => why,
             },
@@ -525,6 +527,7 @@ impl Engine {
                 trouble.push_str(&self.library_change(a, p, library, &work).await?);
             }
             let m = self.manifest(p, "main").await?;
+            let filing = results::filing_rule(&self.library_backlogs(p, &work).await?);
             trouble.push_str(&self.used_notes(a, &self.uses_for_build(p, &work).await?, true).await?);
             let text = fill(
                 brief::BUILD,
@@ -536,7 +539,7 @@ impl Engine {
                     ("body", &t.body),
                     ("criteria", &brief::criteria(&t.criteria)),
                     ("trouble", &trouble),
-                    ("rules", &BuildAnswer::rules(&brief::names(&p.sources))),
+                    ("rules", &(BuildAnswer::rules(&brief::names(&p.sources)) + &filing)),
                 ],
             );
             self.put(a, "brief.md", &text).await?;
@@ -550,7 +553,16 @@ impl Engine {
             Said::Done(d) => return Ok(d),
         };
         for d in &r.discovered {
-            self.store.add_found(t, &d.title, &d.body).await?;
+            // A library removed since the answer was read leaves it with the product that asked.
+            let library = match &d.product {
+                Some(slug) => self.store.product_by_slug(slug).await?,
+                None => None,
+            };
+            let into = library.map_or(p.id, |l| l.id);
+            self.store.add_found(t, into, &d.title, &d.body).await?;
+            if into != p.id {
+                self.tell("tickets", Some(into), None);
+            }
         }
         let end = End { output_commit: Some(head.clone()), detail: Some(r.summary.clone()), ..End::default() };
         match (r.outcome, r.question) {

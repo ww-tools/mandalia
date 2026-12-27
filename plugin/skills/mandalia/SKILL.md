@@ -12,6 +12,6 @@ Everything goes through the command `mandalia`. Run `mandalia help` for all of i
 - Questions waiting for them: `mandalia questions`. Show the choices and let the person decide; then `mandalia answer <id> <number>`. Never answer for them.
 - A change to mandalia itself is a ticket too, when `mandalia product list` shows it as a product.
 
-Products share mandalia's design, so a change to how one looks goes through a ticket like any other.
+Products share mandalia's design, so a change to how one looks goes through a ticket like any other. Some products build in a library, a product whose parts others use. "Change the buttons everywhere" is a ticket for the library (`--product` its key), not one for each product: they take the new version by themselves.
 
 Do not edit files in a product's folder yourself. mandalia builds, checks and reviews each ticket. If the command says that mandalia is not running, ask the person to open it from its shortcut.

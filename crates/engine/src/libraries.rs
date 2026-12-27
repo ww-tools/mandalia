@@ -111,6 +111,18 @@ impl Shelf {
         (is_slug(slug) && came.is_dir()).then_some(From::Template(came))
     }
 
+    /// The libraries among `named` that `slug` can note work for: each is a product here that
+    /// shares something. One that only came with mandalia has no backlog.
+    async fn with_backlog(&self, slug: &str, named: Vec<String>) -> Vec<String> {
+        let mut found = BTreeSet::new();
+        for library in named {
+            if library != slug && matches!(self.find(&library).await, Some(From::Product(..))) {
+                found.insert(library);
+            }
+        }
+        found.into_iter().collect()
+    }
+
     async fn compare(&self, from: Option<&From<'_>>, copy: Option<&str>) -> Result<CopyState> {
         let Some(from) = from else { return Ok(CopyState::Gone) };
         let Some(copy) = copy else { return Ok(CopyState::Changed) };
@@ -261,6 +273,13 @@ impl Engine {
         Ok(Shelf { products: self.store.products().await?.into_iter().map(|c| known(c.product)).collect(), template: self.config.template.clone() })
     }
 
+    /// The libraries with a backlog here that a ticket's work uses, on main or in `work`.
+    pub(crate) async fn library_backlogs(&self, p: &store::Product, work: &Path) -> Result<Vec<String>> {
+        let mut named = manifest_at(&self.repo(&p.slug), "main").await.map(|m| m.libraries).unwrap_or_default();
+        named.extend(manifest::load(work).await.map(|m| m.libraries).unwrap_or_default());
+        Ok(self.shelf().await?.with_backlog(&p.slug, named).await)
+    }
+
     pub(crate) async fn library_refusal(&self, slug: &str, commit: &str, m: &manifest::Manifest) -> Result<Option<String>> {
         self.shelf().await?.refusal(slug, &self.repo(slug), commit, m).await
     }
@@ -280,6 +299,7 @@ impl Engine {
 pub(super) mod tests {
     use super::*;
     use crate::products::{FROM_FOLDER, TakenIn, bring_in, bring_up_to_date};
+    use domain::results::{self, BuildAnswer};
 
     /// A folder for one test, with a template that has nothing in it yet.
     pub(super) async fn shelf(test: &str) -> (PathBuf, Shelf) {
@@ -340,6 +360,27 @@ pub(super) mod tests {
     }
 
     pub(super) const USES_PETAL: &str = r#""libraries":["petal"],"#;
+
+    #[tokio::test]
+    async fn work_noticed_for_a_library_is_filed_there() {
+        let (base, mut shelf) = shelf("noticed").await;
+        add(&base, &mut shelf, "petal", r#""shares":"petal","#, &[("petal/a.ts", "a")]).await;
+        add(&base, &mut shelf, "plain", "", &[]).await;
+        write(&shelf.template.join("vendor/kit/k.ts"), "came").await;
+        let named = ["petal", "plain", "kit", "shop", "petal", "nothing"].map(str::to_owned).to_vec();
+        let libraries = shelf.with_backlog("shop", named).await;
+        assert_eq!(libraries, ["petal"]);
+        let answer = |more: &str| format!(r#"{{"outcome":"done","summary":"s","plain_summary":"p","discovered":[{{"title":"t","body":"b"{more}}}]}}"#);
+        let noticed = |more: &str| results::read::<BuildAnswer>(&answer(more), 0, &libraries).map(|a| a.discovered[0].product.clone());
+        assert_eq!(noticed(r#","product":"petal""#), Ok(Some("petal".into())));
+        assert_eq!(noticed(""), Ok(None));
+        for other in ["plain", "kit", "shop", ""] {
+            let why = noticed(&format!(r#","product":"{other}""#)).unwrap_err();
+            assert!(why[0].contains("not a library"), "{why:?}");
+        }
+        assert!(results::filing_rule(&libraries).contains(": petal,"));
+        let _ = fs::remove_dir_all(base).await;
+    }
 
     #[tokio::test]
     async fn a_library_must_exist_share_something_and_not_go_in_a_circle() {

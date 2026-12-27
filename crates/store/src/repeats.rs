@@ -24,7 +24,7 @@ impl Store {
     /// Files the check for one kind, unless it ever was. The ticket and the note of it are saved together.
     pub async fn file_repeat(&self, from: &Ticket, first: &str, title: &str, body: &str) -> Result<Option<i64>> {
         let mut tx = self.pool.begin().await?;
-        let id = insert_found(&mut tx, from, title, body).await?;
+        let id = insert_found(&mut tx, from, from.product_id, title, body).await?;
         let new =
             sqlx::query("insert into repeated_findings (product_id, first, ticket_id) values ($1,$2,$3) on conflict do nothing").bind(from.product_id).bind(first).bind(id).execute(&mut *tx).await?;
         if new.rows_affected() == 0 {

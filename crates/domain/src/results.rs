@@ -153,6 +153,9 @@ pub enum BuildOutcome {
 pub struct Discovered {
     pub title: String,
     pub body: String,
+    /// A library the product uses, when the work belongs there.
+    #[serde(default)]
+    pub product: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -352,15 +355,28 @@ impl Problems {
 /// outside: the number of milestones in the plan, or the round of questions.
 pub trait Answer: for<'a> Deserialize<'a> {
     fn check(&self, n: usize) -> Result<(), Vec<String>>;
+    /// What is filed in another product than the answering one has to name one of `libraries`.
+    fn elsewhere(&self, _libraries: &[String]) -> Vec<String> {
+        vec![]
+    }
     /// `sources` are the names of the product's own sources.
     fn rules(sources: &[&str]) -> String;
 }
 
 /// Parses and checks one answer. Every reason is given at once.
-pub fn read<A: Answer>(json: &str, n: usize) -> Result<A, Vec<String>> {
+pub fn read<A: Answer>(json: &str, n: usize, libraries: &[String]) -> Result<A, Vec<String>> {
     let a: A = serde_json::from_str(json).map_err(|e| vec![format!("result.json does not have the right shape: {e}")])?;
-    a.check(n)?;
-    Ok(a)
+    let mut why = a.check(n).err().unwrap_or_default();
+    why.extend(a.elsewhere(libraries));
+    if why.is_empty() { Ok(a) } else { Err(why) }
+}
+
+/// For a builder: which products a discovered entry may be filed in.
+pub fn filing_rule(libraries: &[String]) -> String {
+    let now = if libraries.is_empty() { "none yet".into() } else { libraries.join(", ") };
+    format!(
+        "- A discovered entry may have \"product\": the slug of a library this product uses. It is then filed in that library's backlog. Any other product is refused: leave \"product\" out. A library counts when it is a product on this computer: {now}, and any such one you add in this ticket.\n"
+    )
 }
 
 fn ask_rules(out: &mut String, sources: &[&str], builder: bool) {
@@ -502,8 +518,13 @@ impl Answer for BuildAnswer {
         }
         p.done()
     }
+    fn elsewhere(&self, libraries: &[String]) -> Vec<String> {
+        let other = self.discovered.iter().filter_map(|d| d.product.as_ref()).filter(|p| !libraries.contains(p));
+        other.map(|p| format!("discovered product \"{}\" is not a library this product uses that has a backlog here. Leave \"product\" out.", p.chars().take(80).collect::<String>())).collect()
+    }
     fn rules(sources: &[&str]) -> String {
-        let mut o = String::from("{ \"outcome\": \"done\" | \"blocked\" | \"failed\", \"summary\", \"plain_summary\", \"question\", \"discovered\": [ { \"title\", \"body\" } ] }\n");
+        let mut o =
+            String::from("{ \"outcome\": \"done\" | \"blocked\" | \"failed\", \"summary\", \"plain_summary\", \"question\", \"discovered\": [ { \"title\", \"body\", \"product\" (optional) } ] }\n");
         let _ = writeln!(o, "- `plain_summary`: what is different now and how to see it, for someone who does not read code. At most {PLAIN} characters.");
         let _ = writeln!(o, "- `summary` at most {BODY} characters. `question` is null unless the outcome is blocked. A discovered `title` is at most {TITLE} characters.");
         ask_rules(&mut o, sources, true);
@@ -656,13 +677,13 @@ mod tests {
         let q = |host: &str, option: usize| {
             format!(r#"{{"text":"a","options":[{{"label":"x","effect":""}},{{"label":"y","effect":""}}],"recommended":0,"drops":1,"adds":{{"option":{option},"host":"{host}","purpose":"Prices."}}}}"#)
         };
-        let build = |q: String| read::<BuildAnswer>(&format!(r#"{{"outcome":"blocked","summary":"s","plain_summary":"p","question":{q}}}"#), 0).map(drop);
+        let build = |q: String| read::<BuildAnswer>(&format!(r#"{{"outcome":"blocked","summary":"s","plain_summary":"p","question":{q}}}"#), 0, &[]).map(drop);
         assert!(build(q("boundrift.com", 0)).is_ok());
         for bad in [q("127.0.0.1", 0), q("boundrift.com", 1), q("boundrift.com", 2)] {
             assert!(build(bad).is_err());
         }
         let asked = format!(r#"{{"outcome":"questions","questions":[{}]}}"#, q("boundrift.com", 0));
-        assert!(read::<PlanAnswer>(&asked, 0).is_err());
+        assert!(read::<PlanAnswer>(&asked, 0, &[]).is_err());
     }
 
     #[test]
@@ -677,14 +698,14 @@ mod tests {
     #[test]
     fn a_bad_answer_is_told_every_reason_at_once() {
         let json = r#"{"tickets":[{"title":"","type":"epic","epic":"A","body":"b","priority":"high","estimate":4,"milestone":3,"depends_on":[0],"criteria":[]}]}"#;
-        let Err(why) = read::<TicketsAnswer>(json, 1) else { panic!("accepted") };
+        let Err(why) = read::<TicketsAnswer>(json, 1, &[]) else { panic!("accepted") };
         assert!(why.len() >= 6, "{why:?}");
     }
 
     #[test]
     fn a_fifth_round_of_questions_is_refused() {
         let q = r#"{"outcome":"questions","questions":[{"text":"a","options":[{"label":"x","effect":""},{"label":"y","effect":""}],"recommended":1}]}"#;
-        assert!(read::<PlanAnswer>(q, 3).is_ok());
-        assert!(read::<PlanAnswer>(q, 4).is_err());
+        assert!(read::<PlanAnswer>(q, 3, &[]).is_ok());
+        assert!(read::<PlanAnswer>(q, 4, &[]).is_err());
     }
 }
