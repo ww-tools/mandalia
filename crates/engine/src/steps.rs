@@ -4,10 +4,10 @@ use crate::claude::{self, Ending, Reader};
 use crate::docker::Spec;
 use crate::git::{self, Merged, must};
 use crate::run::tail;
-use crate::{Engine, before, blame, locked, manifest};
+use crate::{Engine, before, blame, locked, manifest, pictures};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration as Span, Utc};
-use domain::ladder::{REPAIRS_MAIN, fingerprint, late_review, ran_out_of_time};
+use domain::ladder::{Past, REPAIRS_MAIN, fingerprint, late_review, ran_out_of_time, showed_nothing, without_pictures};
 use domain::repeats;
 use domain::results::{self, Answer, BuildAnswer, BuildOutcome, DiagnoseAnswer, Finding, ReviewAnswer};
 use domain::*;
@@ -36,18 +36,20 @@ pub(crate) enum Ran {
 pub(crate) struct Done {
     pub outcome: Outcome,
     pub end: End,
+    /// What an accepted review showed, to be kept once its result is.
+    pub pictures: Option<Vec<pictures::Shot>>,
 }
 
 impl Done {
     pub(crate) fn ok() -> Done {
-        Done { outcome: Outcome::Ok, end: End::default() }
+        Done { outcome: Outcome::Ok, end: End::default(), pictures: None }
     }
     pub(crate) fn trouble(why: impl Into<String>) -> Done {
-        Done { outcome: Outcome::Environment, end: End { detail: Some(why.into()), ..End::default() } }
+        Done { outcome: Outcome::Environment, end: End { detail: Some(why.into()), ..End::default() }, pictures: None }
     }
     pub(crate) fn work(step: &str, why: impl Into<String>) -> Done {
         let why = why.into();
-        Done { outcome: Outcome::Work, end: End { fingerprint: Some(fingerprint(step, tail(&why, 1500))), detail: Some(why), ..End::default() } }
+        Done { outcome: Outcome::Work, end: End { fingerprint: Some(fingerprint(step, tail(&why, 1500))), detail: Some(why), ..End::default() }, pictures: None }
     }
 }
 
@@ -119,6 +121,12 @@ impl Engine {
             if let Err(why) = self.file_repeats(a, found).await {
                 eprintln!("attempt {}: a check for a mistake that came back was not filed: {why:#}", a.id);
             }
+        }
+        // Now, before the step is tidied away.
+        if let Some(shots) = &d.pictures
+            && let Err(why) = self.keep_pictures(a, shots).await
+        {
+            eprintln!("attempt {}: the review's pictures were not kept: {why:#}", a.id);
         }
         let detail = d.end.detail.unwrap_or_default();
         match d.outcome {
@@ -309,12 +317,12 @@ impl Engine {
             Ending::Finished => self.read_answer(a, n).await?,
             Ending::Usage(until) => {
                 self.store.save_usage("limit", 1.0, Some(until.unwrap_or_else(|| Utc::now() + Span::minutes(30)))).await?;
-                Said::Done(Done { outcome: Outcome::Usage, end: End { detail: Some("The Claude usage limit was reached.".into()), ..End::default() } })
+                Said::Done(Done { outcome: Outcome::Usage, end: End { detail: Some("The Claude usage limit was reached.".into()), ..End::default() }, pictures: None })
             }
-            Ending::SignIn => Said::Done(Done { outcome: Outcome::SignIn, end: End::default() }),
+            Ending::SignIn => Said::Done(Done { outcome: Outcome::SignIn, end: End::default(), pictures: None }),
             Ending::NoModel => {
                 self.no_model(model).await?;
-                Said::Done(Done { outcome: Outcome::Stopped, end: End { detail: Some(format!("{} is not part of this Claude plan.", model.plain_name())), ..End::default() } })
+                Said::Done(Done { outcome: Outcome::Stopped, end: End { detail: Some(format!("{} is not part of this Claude plan.", model.plain_name())), ..End::default() }, pictures: None })
             }
             Ending::Trouble(why) => Said::Done(Done::trouble(why)),
             Ending::GaveUp(why) => Said::Done(Done::work("claude", why)),
@@ -337,7 +345,7 @@ impl Engine {
             (_, Some(p)) => self.store.attempts_of_plan(p).await?,
             _ => self.store.sorts(a.product_id).await?,
         };
-        let second = earlier.iter().rev().find(|x| x.id < a.id).is_some_and(|x| x.returned && x.kind == a.kind);
+        let second = earlier.iter().rev().find(|x| x.id < a.id).is_some_and(|x| x.returned && x.kind == a.kind && !showed_nothing(x.fingerprint.as_deref()));
         let mut d = Done::work("answer", format!("The answer broke these rules: {}", why.join(" ")));
         d.end.returned = !second;
         Ok(Said::Done(d))
@@ -415,7 +423,8 @@ impl Engine {
         if !said.is_empty() {
             self.put(a, "person.md", &said.join("\n\n")).await?;
         }
-        for f in self.store.attachments(t.id).await? {
+        // A review's pictures are not from the person.
+        for f in self.store.attachments(t.id).await?.into_iter().filter(|f| f.added_by == "person") {
             let name: String = f.name.chars().map(|c| if c.is_alphanumeric() || ".-_ ".contains(c) { c } else { '_' }).collect();
             let to = self.run_dir(a.id).join("in/files");
             fs::create_dir_all(&to).await?;
@@ -451,7 +460,7 @@ impl Engine {
                     must(&repo, &["fetch", "-q", path(&work)?, &format!("+HEAD:refs/heads/{branch}")]).await?;
                     self.store.branch(t.id, &head).await?;
                     self.store.plain_summary(t.id, "The earlier change was taken back.").await?;
-                    return Ok(Done { outcome: Outcome::Ok, end: End { output_commit: Some(head), detail: Some(TAKEN_BACK.into()), ..End::default() } });
+                    return Ok(Done { outcome: Outcome::Ok, end: End { output_commit: Some(head), detail: Some(TAKEN_BACK.into()), ..End::default() }, pictures: None });
                 }
                 must(&work, &["revert", "--abort"]).await?;
             }
@@ -509,12 +518,12 @@ impl Engine {
         match (r.outcome, r.question) {
             (BuildOutcome::Blocked, Some(q)) => {
                 self.store.ask(t.id, QuestionKind::Choice, &q, &r.plain_summary).await?;
-                Ok(Done { outcome: Outcome::Question, end })
+                Ok(Done { outcome: Outcome::Question, end, pictures: None })
             }
             (BuildOutcome::Failed, _) | (BuildOutcome::Blocked, None) => Ok(Done::work("build", r.summary)),
             (BuildOutcome::Done, _) => {
                 self.store.plain_summary(t.id, &r.plain_summary).await?;
-                Ok(Done { outcome: Outcome::Ok, end })
+                Ok(Done { outcome: Outcome::Ok, end, pictures: None })
             }
         }
     }
@@ -535,9 +544,9 @@ impl Engine {
     fn trouble(&self, a: &Attempt, t: &Ticket, earlier: &[Attempt]) -> String {
         let since: Vec<&Attempt> = earlier.iter().filter(|x| x.id > t.tried_since && x.id < a.id && x.outcome == Some(Outcome::Work) && !x.returned).collect();
         let Some(last) = since.last() else { return String::new() };
-        if last.kind == StepKind::Review && ran_out_of_time(last.fingerprint.as_deref()) {
+        if last.kind == StepKind::Review && (ran_out_of_time(last.fingerprint.as_deref()) || showed_nothing(last.fingerprint.as_deref())) {
             return format!(
-                "\n## The last try did not pass\nIt failed at: {}. No reviewer found a fault: reading it over ran out of time three times. The earlier work is still in /workspace. Look for what makes the product slow or hard to start and try, and fix that. If there is nothing of the kind, leave the work as it is.\n",
+                "\n## The last try did not pass\nIt failed at: {}. No reviewer found a fault: three times, reading it over ran out of time or did not show its screens in pictures. The earlier work is still in /workspace. Look for what makes the product slow or hard to start, open and try, and fix that. If there is nothing of the kind, the work is good: leave it as it is.\n",
                 last.kind
             );
         }
@@ -714,6 +723,9 @@ impl Engine {
             if earlier.iter().any(|x| x.kind == StepKind::Review && x.id > written.max(t.tried_since) && ran_out_of_time(x.fingerprint.as_deref())) {
                 previous.push_str("\n## The last review ran out of time\nIt was not finished. Check the criteria first and take no long side trips.\n");
             }
+            if earlier.iter().any(|x| x.kind == StepKind::Review && x.id > written.max(t.tried_since) && !x.returned && showed_nothing(x.fingerprint.as_deref())) {
+                previous.push_str("\n## An earlier review did not show what it saw\nIt was not accepted. Save the pictures as you go and name each one in `seen`.\n");
+            }
             previous.push_str(&Self::handed_back(&earlier, StepKind::Review));
             if let Some(list) = self.found_before(t).await? {
                 self.put(a, "found-before.md", &list).await?;
@@ -733,13 +745,15 @@ impl Engine {
                 ],
             );
             self.put(a, "brief.md", &text).await?;
+            // The numbers in `seen` are those of the brief, whatever is edited meanwhile.
+            self.put(a, "criteria.json", &serde_json::to_string(&t.criteria.0)?).await?;
         }
         match self.ask_claude::<ReviewAnswer>(a, adopted, &format!("trees/{tree}"), true, 0).await? {
             Said::Done(mut d) => {
                 if ran_out_of_time(d.end.fingerprint.as_deref()) {
                     d.outcome = late_review(&self.store.past(t).await?);
                     let then = if d.outcome == Outcome::Work {
-                        "but reading it over has now run out of time three times, so this counts as a try that did not pass."
+                        "but reading it over has now ended without a result three times, so this counts as a try that did not pass."
                     } else {
                         "so it is being read over again."
                     };
@@ -755,10 +769,36 @@ impl Engine {
                 repeats::only_listed(&mut findings, &listed);
                 let bad: Vec<&str> = findings.iter().filter(|f| f.blocking).map(|f| f.claim.as_str()).collect();
                 let mut d = if bad.is_empty() { Done::ok() } else { Done::work("review", bad.join("\n")) };
-                d.end.findings = Some(findings);
-                Ok(d)
+                let given = fs::read_to_string(self.run_dir(a.id).join("in/criteria.json")).await.ok().and_then(|c| serde_json::from_str(&c).ok());
+                let criteria: Vec<results::Criterion> = given.unwrap_or_else(|| t.criteria.0.clone());
+                let looked = pictures::look(&self.run_dir(a.id).join("out/screens"), &r.seen, &criteria);
+                match pictures::judge(&findings, &criteria, looked) {
+                    Ok(shots) => {
+                        d.end.findings = Some(findings);
+                        d.pictures = Some(shots);
+                        Ok(d)
+                    }
+                    Err(why) => self.unshown(t, &why).await,
+                }
             }
         }
+    }
+
+    /// A review that would pass without showing enough. That is its fault, never the build's.
+    async fn unshown(&self, t: &Ticket, why: &[String]) -> Result<Done> {
+        let finished = self.store.attempts_of(t.id).await?.into_iter().filter(|x| x.id > t.tried_since);
+        let every: Vec<(Past, bool)> = finished.filter_map(|x| Some((Past { kind: x.kind, outcome: x.outcome?, fingerprint: x.fingerprint }, x.returned))).collect();
+        let (outcome, returned) = without_pictures(&every);
+        let then = match (returned, outcome) {
+            (true, _) => "/out/screens is emptied between attempts, so save every picture again.",
+            (false, Outcome::Work) => "Nothing was found wrong with the work, but reading it over has now ended without a result three times, so this counts as a try that did not pass.",
+            (false, _) => "Nothing was found wrong with the work, so it is being read over again.",
+        };
+        let mut d = Done::work("pictures", format!("The review did not show what it saw. {} {then}", why.join(" ")));
+        d.end.fingerprint = Some(fingerprint("pictures", "not shown"));
+        d.outcome = outcome;
+        d.end.returned = returned;
+        Ok(d)
     }
 
     async fn merge(&self, a: &Attempt, t: &Ticket, p: &Product) -> Result<Done> {
@@ -853,7 +893,7 @@ impl Engine {
 
 /// Two sides changed the same lines.
 fn clash(files: String) -> Done {
-    Done { outcome: Outcome::Conflict, end: End { detail: Some(files), ..End::default() } }
+    Done { outcome: Outcome::Conflict, end: End { detail: Some(files), ..End::default() }, pictures: None }
 }
 
 pub(crate) fn path(p: &Path) -> Result<&str> {
