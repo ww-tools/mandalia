@@ -106,4 +106,67 @@ echo "$*" >> "$CALLS""#
         assert_eq!(at("npm test"), None);
         fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn leftover_conflict_markers_fail_the_check() {
+        let dir = folder("markers");
+        for file in ["check", "cargo.sh"] {
+            fs::copy(repository().join(file), dir.join(file)).unwrap();
+        }
+        for program in ["docker", "cargo", "npm", "npx"] {
+            stand_in(&dir, program, "exit 0");
+        }
+        let git = |args: &[&str]| {
+            let made = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).current_dir(&dir).output().unwrap();
+            assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        };
+        let commit = || {
+            git(&["add", "-A"]);
+            git(&["commit", "-qm", "work"]);
+        };
+        let write = |file: &str, text: &str| fs::write(dir.join(file), text).unwrap();
+        // The other stages fail in this bare folder, so only what is said about this one counts.
+        // In all three forms of the check.
+        let check = |result: &str, named: &[&str]| {
+            for args in [&["check", "--fast"][..], &["check", "--sealed"], &["check"]] {
+                let out = sh(&dir, &dir, args);
+                let said = String::from_utf8_lossy(&out.stdout);
+                for part in [result].iter().chain(named) {
+                    assert!(said.contains(part), "{args:?} does not say {part}: {said}");
+                }
+            }
+        };
+
+        // Not a repository: the search cannot look, which is not a pass.
+        check("FAIL  markers", &[]);
+
+        let [ours, base, middle, theirs] = ["<", "|", "=", ">"].map(|c| c.repeat(7));
+        // Lines that only look alike, a picture and an ignored folder.
+        git(&["init", "-q"]);
+        write(".gitignore", "node_modules\n");
+        write("alike.md", &format!("{middle}=\n{middle} title\n {ours}\n{ours}<\n{theirs}text\n"));
+        write("picture.png", &format!("\0\n{middle}\n"));
+        fs::create_dir(dir.join("node_modules")).unwrap();
+        write("node_modules/theirs.md", &format!("{middle}\n"));
+        commit();
+        check("ok    markers", &[]);
+
+        write("merged.md", &format!("{ours} HEAD\none\n{base}\r\n{middle}\ntwo\n{theirs} other\r\n"));
+        let lines = ["merged.md:1:", "merged.md:3:", "merged.md:4:", "merged.md:6:"];
+        check("FAIL  markers", &lines);
+        commit();
+        check("FAIL  markers", &lines);
+
+        // Each marker is enough by itself, with either line ending and at the end of a file.
+        for marker in [&ours, &base, &middle, &theirs] {
+            for end in ["", "\n", "\r\n"] {
+                write("merged.md", &format!("text\n{marker}{end}"));
+                check("FAIL  markers", &["merged.md:2:"]);
+            }
+        }
+
+        fs::remove_file(dir.join("merged.md")).unwrap();
+        check("ok    markers", &[]);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
