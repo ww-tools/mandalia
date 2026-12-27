@@ -172,8 +172,9 @@ impl Engine {
                 (self.volume("cache"), "/cache".into(), false),
             ],
             env: [("HOME", "/tmp"), ("CI", "1"), ("npm_config_cache", "/cache/npm"), ("npm_config_update_notifier", "false")].map(|(a, b)| (a.into(), b.into())).to_vec(),
-            cpus: "2",
-            memory: "4g",
+            cpus: 2,
+            memory_gb: 4,
+            graphics_card: false,
             workdir: "/workspace".into(),
             command,
         }
@@ -185,7 +186,10 @@ impl Engine {
         if p.main_commit.is_none() {
             return Ok(self.config.step_image.clone());
         }
-        Ok(self.manifest(&p, "main").await?.tools.image(&self.config.step_image))
+        let tools = self.manifest(&p, "main").await?.tools;
+        let image = tools.image(&self.config.step_image);
+        anyhow::ensure!(tools == manifest::Tools::Web || self.docker.has_image(&image).await?, tools.missing());
+        Ok(image)
     }
 
     /// Puts a step on a network of its own with only the relay on it.
@@ -637,6 +641,10 @@ impl Engine {
                 let (failed, detail) = blame::kept_apart(&detail);
                 return Ok((Done::work("check", detail), failed.map(str::to_owned)));
             }
+        }
+        if m.tools != manifest::Tools::Web && !self.docker.has_image(&image).await? {
+            // The computer's lack, not a fault of the work.
+            return Ok((Done::trouble(m.tools.missing()), None));
         }
         let _ = fs::remove_dir_all(&dir).await;
         must(&self.config.data, &["clone", "-q", "--no-hardlinks", "--no-checkout", path(&repo)?, path(&dir)?]).await?;

@@ -11,6 +11,8 @@ You have {{minutes}} minutes. Look at the main things first: each criterion, the
 
 Find out whether the change does what was asked. Start the product (`cd /workspace && PORT=3000 DATA_DIR=/tmp/data {{run}}`), use it with Playwright the way the person would, and look at screenshots. Try the obvious ways it could go wrong.
 
+When /workspace/design is there, read design/DESIGN.md and .claude/skills/design/SKILL.md, and check the screens against DESIGN.md at 1440, 1024 and 390 wide, by day and by lamplight. Blocking too: a broken rule the person would see, or a change that weakens design/check.mjs, design/tokens.css, tests/design.spec.ts, tests/design-rules.ts or tests/design-pages.json to get through.
+
 Report a finding as blocking only when a criterion is not met, something that worked is broken, data can be lost, or a screen is plainly wrong for the person. Everything else is a note. Do not report style, naming or anything the automatic checks cover. If it is good, return no findings.
 
 /in/found-before.md, when it is there, lists problems found in other tickets. Name the one a finding repeats in `same_as`.

@@ -83,7 +83,7 @@
   bottom: 0;
   left: 100%;
   display: flex;
-  gap: 1px;
+  gap: 1px; /* design: a hairline that keeps the swiped buttons apart */
   /* It slides in over the far end of the row, so that the row's name stays in sight. */
   background: var(--ground);
   transition: transform 160ms ease;

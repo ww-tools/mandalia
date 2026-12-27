@@ -49,3 +49,16 @@ Use these before writing new ones. They work by pointer, touch and keyboard, and
 - **List**: rows of like things. Give `onReorder` only when the person's own order matters, and hand the new order back as `items` at once; rows can be dragged by the grip or moved under "More". `actions` are under "More" and, on touch, behind a swipe; mark deleting for good `forever`. To delete, take the item out of `items`; keep `List` in place when it is empty and pass `empty`.
 - **Tabs**: parts of one page shown one at a time; the highlight slides to the chosen one.
 - **move** and **still** (motion.ts): the only way to move something from script.
+
+## Checked automatically
+The product's checks fail when a rule is broken and name the rule. `node design/check.mjs` reads the files; `tests/design.spec.ts` opens every address in `tests/design-pages.json` at each width, by day and by lamplight. Add each new screen to that list, with whatever in the address is needed to show it.
+
+Beside the names in tokens.css, only these values may be written for margin, padding, gap, radius, font size and font. The check reads this list.
+- space: `0` `auto` `12px` `48px` `64px`
+- radius: `0` `3px` `5px` `50%`
+- font-size: `1rem` `1.0625rem` `0.9375rem` `inherit`
+- font-family: `inherit`
+
+0.9375rem is for code, 50% for a circle. A left border may only be --light-rule, --heavy-rule, --rule or --rule-2.
+
+An exception in a file needs a comment on that line that starts with `design:` and says why, such as `padding-right: 26px; /* design: room for the arrow */`. The browser checks have no exceptions. A link inside a sentence may be lower than 36 px.
