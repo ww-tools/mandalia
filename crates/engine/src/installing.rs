@@ -1381,6 +1381,78 @@ fi
         assert!(o.filed().contains("mandalia is not running"), "{}", o.filed());
     }
 
+    impl Owner {
+        /// Version 0.2.0 stayed installed after a failed release, with main still at 0.1.0, and
+        /// newer work of this type is there to release.
+        fn stayed(name: &str, kind: &str) -> Owner {
+            let o = Owner::installed(name);
+            put(&o.t.join("closed-0.2.0"), "");
+            put(&o.t.join("old-breaks"), "");
+            let (code, out) = o.auto();
+            assert_eq!(code, 1, "{out}");
+            o.has_files_of("0.2.0");
+            // The ticket about it would count as work going on.
+            let mut tickets = o.tickets();
+            tickets.retain(|t| t["title"] != "A release could not be made");
+            put(&o.t.join("tickets.json"), &serde_json::to_string(&tickets).unwrap());
+            o.set_ticket(1, serde_json::json!({ "type": kind }));
+            o.done(2, "roles/b.md", serde_json::json!({ "type": kind }));
+            // Only products that open before an installation are looked at after it.
+            fs::remove_file(o.t.join("closed-0.2.0")).unwrap();
+            o
+        }
+    }
+
+    #[test]
+    fn a_release_after_one_that_stayed_can_be_put_back() {
+        let o = Owner::stayed("after-stayed", "feature");
+        put(&o.t.join("closed-0.3.0"), "");
+        let (code, out) = o.auto();
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains("Installing version 0.3.0."), "{out}");
+        o.has_files_of("0.2.0");
+        assert_eq!(o.starts(), ["up 0.1.0", "up 0.2.0", "up 0.2.0"], "{out}");
+        let words = "The version before, 0.2.0, was put back. All products open again.";
+        assert!(out.contains(words) && o.filed().contains(words), "{out}{}", o.filed());
+        o.ended_badly(&out);
+    }
+
+    #[test]
+    fn a_repair_after_one_that_stayed_is_not_a_lower_version() {
+        let o = Owner::stayed("repair-stayed", "bug");
+        o.would("Would release version 0.2.1,");
+        let (code, out) = o.auto();
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("Installing version 0.2.1."), "{out}");
+        o.has_files_of("0.2.1");
+        assert!(o.releases().iter().any(|r| r["tagName"] == "v0.2.1"), "{:?}", o.releases());
+    }
+
+    #[test]
+    fn the_next_number_is_counted_from_the_higher_version() {
+        let o = Owner::new("higher");
+        let next = |main: &str, args: &[&str]| {
+            put(&o.work().join("Cargo.toml"), &format!("[workspace.package]\nversion = \"{main}\"\n"));
+            let out = run(Command::new("node").args(["release/version.mjs", "next"]).args(args).current_dir(o.work()), "");
+            (out.status.success(), said(&out).trim().to_owned())
+        };
+        for (main, installed, new, repair) in [
+            ("0.1.0", "0.2.0", "0.3.0", "0.2.1"),
+            ("0.1.0", "0.1.0", "0.2.0", "0.1.1"),
+            ("0.3.0", "0.2.0", "0.4.0", "0.3.1"),
+            // As numbers, not as text.
+            ("3.4.5", "3.10.0", "3.11.0", "3.10.1"),
+            ("3.10.0", "3.4.5", "3.11.0", "3.10.1"),
+        ] {
+            assert_eq!(next(main, &["new", installed]), (true, new.into()), "{main} {installed}");
+            assert_eq!(next(main, &["repair", installed]), (true, repair.into()), "{main} {installed}");
+        }
+        for installed in ["", "0.2", "v0.2.0", "0.2.0-rc1", "0.02.0", "0.2.0.1"] {
+            let (ok, out) = next("0.1.0", &["new", installed]);
+            assert!(!ok && out.contains("is not a version of three numbers") && out.lines().count() == 1, "{installed}: {out}");
+        }
+    }
+
     #[test]
     fn a_broken_off_installation_still_puts_the_right_version_back() {
         let o = Owner::installed("broken-off");
