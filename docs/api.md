@@ -12,7 +12,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `POST /products` | `{ idea }` | `Product` |
 | `POST /products/adopt` | `{ folder, key, name }` | `Product`. Takes in a Git project that lies in the products folder and has a `mandalia.json` |
 | `GET /products/{key}` | | `{ product: Product, plans: PlanRow[], milestones: MilestoneRow[], components: Named[], releases: Named[], schedules: Schedule[], events: Event[], libraries: Libraries, address, used_by: string[] }`. `libraries` says whether it shares a folder, which libraries its `mandalia.json` names and who uses it, each with how the copy compares (`CopyState`). A ticket that puts a library's newest version into a product names it in `takes`. `used_by` names the products that ask this one for answers while they run (`uses`) |
-| `PATCH /products/{key}` | `{ name?, internet?, publish_auto? }` | `Product` |
+| `PATCH /products/{key}` | `{ name?, internet?, publish_auto?, github? }` | `Product`. `github` switches the private copy on GitHub on or off; either way an open question about it is over. A `Product` has `github` (on or off), `github_url` (null until there is a repository), `github_sent_at` and `github_note` (what stopped it, in plain words). Switching off deletes nothing on GitHub |
 | `DELETE /products/{key}` | | `{ used_by }`. The person's folder is kept |
 | `POST /products/{key}/sources` | `{ host, purpose }` | `Product`. Adds an outside site to `sources`, or gives one that is there new words. The host is trimmed and taken in small letters; a name that is not a public site's, or an empty purpose, is refused with `bad_source`. The internet switch stays as it is |
 | `DELETE /products/{key}/sources/{host}` | | `Product`. The site is closed for running steps too |
@@ -41,7 +41,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `POST /tickets/{ticket}/attachments` | multipart, field `file`, 20 MB at most | `{}` |
 | `GET /attachments/{id}` | | the file. `attachments` of a ticket holds the person's files (`added_by: "person"`) and the pictures of its newest accepted review (`added_by: "review"`, with the review's `attempt_id` and the `criterion` each shows) |
 | `POST /tickets/{ticket}/undo` | | `Ticket` |
-| `POST /questions/{id}/answer` | `{ option }` (position from 0) | `{}`. A yes to publishing (`publish` or `publish_new`, option 0) is refused with `busy` while something is being published; the question stays open. A question with `ask.adds` (`{ option, host, purpose }`, from a builder) lets the product reach `host`: choosing that option adds it, switches the internet on and resumes the ticket, all at once. Show the person `host` itself, not only the option's words |
+| `POST /questions/{id}/answer` | `{ option }` (position from 0) | `{}`. A question of kind `github` is about something that looks like a key in a product's files: 0 switches its copy off, 1 sends it and remembers these findings. A yes to publishing (`publish` or `publish_new`, option 0) is refused with `busy` while something is being published; the question stays open. A question with `ask.adds` (`{ option, host, purpose }`, from a builder) lets the product reach `host`: choosing that option adds it, switches the internet on and resumes the ticket, all at once. Show the person `host` itself, not only the option's words |
 | `GET /attempts/{id}/log` | | plain text, last 200 KB |
 | `GET /reports/{key}?milestone&days` | | `Day[]` |
 | `GET, POST /views` | `{ name, query }` | `SavedView[]` |

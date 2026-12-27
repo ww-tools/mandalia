@@ -168,6 +168,12 @@ Note "docker $Name"
   "ENGINE_IMAGE=$($release.engine)", "STEP_IMAGE=$($release.step)", "DB_IMAGE=$($release.db)", "RELEASES=$releases"))
 Copy-Item (Join-Path $here 'compose.yaml') $compose -Force
 Copy-Item (Join-Path $here 'uninstall.ps1') $root -Force
+$before = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+$said = docker run --rm --label "mandalia.name=$Name" -v /var/run/docker.sock:/var/run/docker.sock -e "MANDALIA_NAME=$Name" $release.engine networks 2>&1 | Out-String
+$made = $LASTEXITCODE -eq 0
+$ErrorActionPreference = $before
+# An update has its networks already, and a new version that cannot run is put back below.
+if (-not $made -and -not $again) { Stop-Here "mandalia did not start. $said" }
 
 # Compose takes a variable of the environment before the one in .env, so it gets none of ours.
 function Start-All {

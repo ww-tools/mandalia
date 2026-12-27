@@ -332,7 +332,7 @@ impl Engine {
             return Ok(None);
         }
         let said = self.docker.logs(&name, 60).await;
-        self.docker.remove(&name).await;
+        self.close(p).await;
         Ok(Some(if said.trim().is_empty() { "It did not answer within 30 seconds.".into() } else { said }))
     }
 
@@ -365,9 +365,19 @@ impl Engine {
         let Some(commit) = &p.released_commit else { return store::refuse("not_built", "There is nothing to open yet. The first version is still being built.") };
         self.store.run_state(p.id, RunState::Starting).await?;
         self.tell("state", Some(p.id), None);
-        let r = self.launch(p, commit).await?;
-        self.store.run_state(p.id, if r.is_none() { RunState::Running } else { RunState::Broken }).await?;
+        let r = self.launch(p, commit).await;
+        let state = match r {
+            Ok(None) => RunState::Running,
+            Ok(Some(_)) => RunState::Broken,
+            // Docker refused something, such as a network. It is not left looking as if it starts.
+            Err(_) => RunState::Stopped,
+        };
+        if state != RunState::Running {
+            self.close(p).await;
+        }
+        self.store.run_state(p.id, state).await?;
         self.tell("state", Some(p.id), None);
+        let r = r?;
         match r {
             None => Ok(()),
             Some(why) => store::refuse("did_not_start", format!("{} did not start. {}", p.name, crate::run::tail(&why, 300))),
@@ -376,9 +386,14 @@ impl Engine {
 
     pub async fn stop_product(&self, p: &Product) -> Result<()> {
         self.store.run_state(p.id, RunState::Stopped).await?;
-        self.docker.remove(&self.app_name(p)).await;
+        self.close(p).await;
         self.tell("state", Some(p.id), None);
         Ok(())
+    }
+
+    /// Removes a product's app and its network. The next start makes both anew.
+    pub(crate) async fn close(&self, p: &Product) {
+        self.docker.close(&self.app_name(p), &format!("{}-engine", self.config.name)).await;
     }
 
     /// Removes everything of ours. The person's folder stays.
@@ -391,9 +406,7 @@ impl Engine {
             self.docker.remove(&self.step_name(a.id)).await;
         }
         self.store.remove_product(p.id).await?;
-        let name = self.app_name(p);
-        self.docker.remove(&name).await;
-        self.docker.drop_network(&name, &[&format!("{}-engine", self.config.name)]).await;
+        self.close(p).await;
         // The repository and saved data are kept beside the backups, in case this was a mistake.
         let kept = self.config.data.join("backups").join("removed");
         fs::create_dir_all(&kept).await?;
@@ -448,7 +461,7 @@ impl Engine {
             let said = self.docker.logs(&self.app_name(p), 60).await;
             if self.store.crash(p.id).await? > 3 {
                 self.store.run_state(p.id, RunState::Broken).await?;
-                self.docker.remove(&self.app_name(p)).await;
+                self.close(p).await;
                 self.store
                     .add_ticket(
                         &store::tickets::NewTicket {

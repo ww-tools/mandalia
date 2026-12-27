@@ -74,11 +74,12 @@ impl Store {
             return refuse("taken", "There is already a product with this key or folder.");
         }
         let mut tx = self.pool.begin().await?;
-        let id: i64 = sqlx::query_scalar("insert into products (key, slug, name, idea, main_commit) values ($1,$2,$3,'',$4) returning id")
+        let id: i64 = sqlx::query_scalar("insert into products (key, slug, name, idea, main_commit, github) values ($1,$2,$3,'',$4,$5) returning id")
             .bind(key)
             .bind(folder)
             .bind(name)
             .bind(commit)
+            .bind(crate::github::ADOPTED_ON_GITHUB)
             .fetch_one(&mut *tx)
             .await?;
         event(&mut tx, Some(id), None, "person", "product.adopted", json!({})).await?;

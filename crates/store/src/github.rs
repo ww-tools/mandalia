@@ -1,0 +1,128 @@
+//! What a product's row keeps of its copy on GitHub.
+use crate::*;
+use domain::results::Ask;
+use domain::*;
+
+/// A product brought in with adopt may already have a repository of its own, so it starts switched off.
+pub const ADOPTED_ON_GITHUB: bool = false;
+
+/// What is only needed while sending.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Sending {
+    /// The repository about to be made, so that one made just before a crash is known again.
+    pub making: Option<String>,
+    pub failing_since: Option<Time>,
+    pub fails: u32,
+    /// No new try before this.
+    pub next: Option<Time>,
+    /// What the open question is about, as fingerprints and never the values.
+    pub found: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, sqlx::FromRow)]
+pub struct Mirror {
+    #[sqlx(rename = "github")]
+    pub on: bool,
+    #[sqlx(rename = "github_id")]
+    pub id: Option<i64>,
+    /// `owner/name`.
+    #[sqlx(rename = "github_name")]
+    pub name: Option<String>,
+    /// The last commit GitHub was given.
+    #[sqlx(rename = "github_sent")]
+    pub sent: Option<String>,
+    #[sqlx(rename = "github_sent_at")]
+    pub sent_at: Option<Time>,
+    #[sqlx(rename = "github_note")]
+    pub note: Option<String>,
+    #[sqlx(rename = "github_state")]
+    pub state: Json<Sending>,
+    #[sqlx(rename = "github_allowed")]
+    pub allowed: Json<Vec<String>>,
+}
+
+impl Store {
+    pub async fn mirror(&self, product: i64) -> Result<Mirror> {
+        Ok(sqlx::query_as("select * from products where id = $1").bind(product).fetch_one(&self.pool).await?)
+    }
+
+    /// Keeps what sending found out. The switch and what the person allowed are not written here.
+    pub async fn save_mirror(&self, product: i64, m: &Mirror) -> Result<()> {
+        sqlx::query("update products set github_id = $2, github_name = $3, github_sent = $4, github_sent_at = $5, github_note = $6, github_state = $7 where id = $1")
+            .bind(product)
+            .bind(m.id)
+            .bind(&m.name)
+            .bind(&m.sent)
+            .bind(m.sent_at)
+            .bind(&m.note)
+            .bind(&m.state)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// The products whose copy may need sending: switched on, with a first version, and with no
+    /// question about them open.
+    pub async fn mirrored(&self) -> Result<Vec<Product>> {
+        Ok(sqlx::query_as(
+            "select * from products p where removed_at is null and github and main_commit is not null
+             and not exists (select 1 from questions q where q.product_id = p.id and q.kind = 'github' and q.answered_at is null) order by id",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// The person's switch. Either way an open question about it is over, and the next try is at once.
+    /// With `forget`, switching on starts a new repository.
+    pub async fn switch_github(&self, product: i64, on: bool, forget: &str) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "update products set github_id = case when not github and $2 and github_note = $3 then null else github_id end,
+               github_name = case when not github and $2 and github_note = $3 then null else github_name end,
+               github_sent = case when not github and $2 and github_note = $3 then null else github_sent end,
+               github = $2, github_note = case when $2 then null else github_note end, github_state = github_state - 'next' - 'fails' - 'failing_since' - 'found', updated_at = now() where id = $1 and github <> $2",
+        )
+        .bind(product)
+        .bind(on)
+        .bind(forget)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("update questions set answer = 0, answered_at = now() where product_id = $1 and kind = 'github' and answered_at is null").bind(product).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// "It is not a real key": what was asked about is remembered, and sending goes on.
+    pub async fn allow_github(&self, product: i64) -> Result<()> {
+        sqlx::query(
+            "update products set github_allowed = github_allowed || coalesce(github_state->'found', '[]'), github_note = null,
+               github_state = github_state - 'found' - 'next' where id = $1",
+        )
+        .bind(product)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// One open question about a product's copy at a time. Nobody answers it but the person.
+    pub async fn github_question(&self, product: i64, ask: &Ask) -> Result<()> {
+        sqlx::query(
+            "insert into questions (product_id, kind, ask) select $1, $2, $3
+             where not exists (select 1 from questions where product_id = $1 and kind = $2 and answered_at is null)",
+        )
+        .bind(product)
+        .bind(QuestionKind::Github)
+        .bind(Json(ask))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// What the newest approved plan says the product is for.
+    pub async fn purpose(&self, product: i64) -> Result<String> {
+        let found: Option<Option<String>> =
+            sqlx::query_scalar("select document->>'purpose' from plans where product_id = $1 and approved_at is not null order by id desc limit 1").bind(product).fetch_optional(&self.pool).await?;
+        Ok(found.flatten().unwrap_or_default())
+    }
+}

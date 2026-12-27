@@ -9,7 +9,7 @@ use sqlx::FromRow;
 use sqlx::types::Json;
 use ts_rs::TS;
 
-type Time = DateTime<Utc>;
+pub type Time = DateTime<Utc>;
 
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
@@ -31,6 +31,12 @@ pub struct Product {
     pub main_commit: Option<String>,
     pub released_commit: Option<String>,
     pub folder_note: Option<String>,
+    /// Whether a private copy is kept on GitHub.
+    pub github: bool,
+    pub github_url: Option<String>,
+    pub github_sent_at: Option<Time>,
+    /// What stopped the copy from being kept up to date.
+    pub github_note: Option<String>,
     pub crashes: i32,
     pub created_at: Time,
     pub updated_at: Time,

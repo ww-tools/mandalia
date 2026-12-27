@@ -231,6 +231,20 @@ const all = {
     same((await ticket(key)).ticket.resolution, "dropped", "resolution");
     if (!sh(`docker ps -q --filter name=${name}-app-`)) throw new Error("the product was stopped too");
   },
+  async "many networks can be made, each with a small range of its own"() {
+    // More than Docker's own large ranges allow, which is about 30.
+    const parts = Array.from({ length: 220 }, (_, i) => `many-${i}`);
+    const nets = parts.map((p) => `${name}-${p}`).join(" ");
+    try {
+      sh(`docker exec ${name}-engine /target/debug/mandalia networks ${parts.join(" ")}`);
+      const ranges = sh(`docker network inspect ${nets} --format "{{(index .IPAM.Config 0).Subnet}}"`).split(/\s+/);
+      same([ranges.length, new Set(ranges).size], [220, 220], "networks and different ranges");
+      const wrong = ranges.filter((r) => !r.endsWith("/27") || /^(192\.168\.[01]|10\.0\.0)\./.test(r));
+      same(wrong, [], "ranges that are large or a home network's");
+    } finally {
+      sh(`docker network ls -q --filter label=mandalia.name=${name} --filter name=${name}-many-`).split(/\s+/).filter(Boolean).forEach((id) => sh(`docker network rm ${id}`));
+    }
+  },
   async "a product reads its sources and no others"() {
     const p = await ready();
     const host = "source.stand-in.dev";
@@ -540,6 +554,37 @@ const all = {
       await call("DELETE", "/github");
     }
   },
+  async "every product gets one private repository on GitHub that follows it, and a key is held back"() {
+    const p = await ready();
+    const product = async () => (await get(`/products/${p.key}`)).product;
+    const git = (repo, args) => sh(`docker run --rm --user 1000 --label mandalia.name=${name} -v ${name}-github:/gh mandalia/step git -C ${repo} ${args}`);
+    await call("DELETE", "/github");
+    await post("/github/connect");
+    await until("connected", async () => (await get("/github")).state === "connected");
+    const sent = await until("the first sending", async () => (await product()).github_sent_at && product());
+    same(sent.github_url, `https://github.com/test-person/${p.slug}`, "address");
+    const there = `/gh/github/test-person/${p.slug}.git`;
+    const ours = () => sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`);
+    same(git(there, "rev-parse main"), ours(), "what was sent");
+    await settled(await add("Goes to GitHub"));
+    await until("GitHub to follow", async () => git(there, "rev-parse main") === ours());
+    // A key that a change brings: built from two parts, so that no search finds it in this file.
+    const key = "ghp_" + "Ab1".repeat(12);
+    const folder = `/products/${p.slug}`;
+    sh(`docker exec ${name}-engine sh -c "echo ${key} > ${folder}/key.txt && git -C ${folder} add -A && git -C ${folder} -c user.name=me -c user.email=me@example.com commit -qm key"`);
+    const held = git(there, "rev-parse main");
+    await settled(await add("Takes the folder in"));
+    const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.kind === "github"), 120);
+    if (!q.ask.text.includes("key.txt") || q.ask.text.includes(key)) throw new Error(q.ask.text);
+    same(git(there, "rev-parse main"), held, "nothing was sent");
+    await post(`/questions/${q.id}/answer`, { option: 0 });
+    same((await product()).github, false, "switched off");
+    await call("PATCH", `/products/${p.key}`, { github: true });
+    const again = await until("asked again", async () => (await get("/state")).questions.find((q) => q.kind === "github"));
+    await post(`/questions/${again.id}/answer`, { option: 1 });
+    await until("it to be sent", async () => git(there, "rev-parse main") === ours());
+    await call("DELETE", "/github");
+  },
   async "a website is published only after a yes, and through the person's own sign-in"() {
     const p = await product("WEBSITE for a bakery");
     await until("a finished website", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);
@@ -716,6 +761,7 @@ const all = {
     same((await post("/products/SNAS/stop")).used_by, ["Small Rift"], "who is told");
     if (!(await at(using, "/api/ask")).startsWith("503 ")) throw new Error("a stopped product still answers");
     await post("/products/SRIFT/stop");
+    same(sh(`docker network ls -q --filter name=${name}-app-${using}`), "", "a stopped product's network");
     await post("/products/SRIFT/start");
     same(await at(using, "/api/ask"), "200 ok", "started with the one it uses");
   },
@@ -760,6 +806,7 @@ const all = {
       // Windows does not tell capitals apart in these names.
       const ours = /^(NAME|PORT|PRODUCTS|DB_PASSWORD|ENGINE_IMAGE|STEP_IMAGE|DB_IMAGE|RELEASES|MANDALIA_FOLDER)$/i;
       for (const key of Object.keys(env_of_compose)) if (ours.test(key)) delete env_of_compose[key];
+      sh(`docker run --rm --label mandalia.name=${u} -v /var/run/docker.sock:/var/run/docker.sock -e MANDALIA_NAME=${u} ${first} networks`);
       sh(`${compose} up -d`, env_of_compose);
       fs.writeFileSync(`${dir}/releases/server.js`, 'require("http").createServer((q, a) => require("fs").readFile("/r" + q.url, (e, b) => { a.statusCode = e ? 404 : 200; a.end(b); })).listen(8000);');
       sh(`docker run -d --name ${u}-releases --label mandalia.name=${u} --network ${u}-core -v "${dir}/releases:/r:ro" mandalia/step node /r/server.js`);

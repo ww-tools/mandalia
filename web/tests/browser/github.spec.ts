@@ -9,8 +9,9 @@ test.beforeEach(async ({ request }) => {
   await request.post("/test/reset", { data: {} });
 });
 
-test("connecting shows GitHub's page and the code, which can be copied", async ({ page, context }) => {
+test("connecting shows GitHub's page and the code, which can be copied", async ({ page, context, request }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await github(request, { state: "idle" });
   await page.goto("/settings/github");
   await expect(page.getByText("nothing is public")).toBeVisible();
   await page.getByRole("button", { name: "Connect GitHub" }).click();

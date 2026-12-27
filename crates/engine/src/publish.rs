@@ -231,11 +231,6 @@ impl Engine {
         Ok(())
     }
 
-    /// After a change of what a product may reach, its network is made anew.
-    pub async fn forget_network(&self, p: &Product) {
-        self.docker.drop_network(&self.app_name(p), &[&format!("{}-engine", self.config.name)]).await;
-    }
-
     /// Stops a plan. A product that never got further than its first plan goes away with it.
     pub async fn cancel_plan(&self, plan: &PlanRow) -> Result<()> {
         for a in self.store.running().await?.into_iter().filter(|a| a.plan_id == Some(plan.id)) {

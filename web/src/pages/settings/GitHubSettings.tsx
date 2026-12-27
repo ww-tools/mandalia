@@ -11,6 +11,8 @@ import { Section } from "./Section.tsx";
 /** The one address in the engine's messages that the person may want to open. */
 const APPS = "https://github.com/settings/applications";
 
+const REPOSITORY = "A repository is a place on GitHub that holds one product’s files and their history.";
+
 const connect = (): Promise<unknown> => send("POST", "/github/connect", undefined, ["state"]);
 const disconnect = (): Promise<unknown> => send("DELETE", "/github", undefined, ["state"]);
 const choose = (place: string): Promise<unknown> => send("POST", "/github/place", { place }, ["state"]);
@@ -84,6 +86,7 @@ function ChoosePlace({ github }: { github: GitHub }) {
   return (
     <Section name="One question">
       <p>You are signed in as {github.account}. Where should new repositories go?</p>
+      <p className="soft">{REPOSITORY}</p>
       <Places places={github.places} value={place} onChoose={setPicked} />
       <p>
         <Button kind="main" onPress={() => choose(place)}>
@@ -104,6 +107,7 @@ function Connected({ github }: { github: GitHub }) {
       <Section name="Account">
         <p className="good">Connected to GitHub as {github.account}.</p>
         {github.message !== null && <Message text={github.message} className="stuck" />}
+        <p className="soft">{REPOSITORY}</p>
         <p>
           <Button onPress={disconnect}>Disconnect</Button>
         </p>
@@ -125,6 +129,7 @@ function Shown({ github }: { github: GitHub }) {
         <Section name="Your account">
           {github.message !== null && <Message text={github.message} />}
           <p>Every product gets its own private repository on GitHub, kept up to date by itself; nothing is public.</p>
+          <p>{REPOSITORY}</p>
           <p>GitHub will ask for access to all your repositories; mandalia only touches the ones it made itself.</p>
           <p>
             <Button kind="main" onPress={connect}>

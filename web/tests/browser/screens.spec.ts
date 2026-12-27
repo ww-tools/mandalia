@@ -13,6 +13,8 @@ interface Screen {
   /** Pressed first, for what only shows then. */
   press?: string;
   check?: string;
+  /** No GitHub account is connected. */
+  unconnected?: boolean;
 }
 
 const SCREENS: Screen[] = [
@@ -35,7 +37,7 @@ const SCREENS: Screen[] = [
   { path: "/settings/look" },
   { path: "/settings/claude" },
   { path: "/settings/github" },
-  { path: "/settings/github", press: "Connect GitHub" },
+  { path: "/settings/github", press: "Connect GitHub", unconnected: true },
   { path: "/settings/products?product=PDF" },
   { path: "/settings/products?product=BOOK", press: "Rename" },
   { path: "/settings/rules", press: "Add a rule" },
@@ -103,6 +105,7 @@ function cut(page: Page): Promise<string[]> {
 async function open(page: Page, s: Screen, light: string): Promise<void> {
   await page.request.post("/test/reset", { data: {} });
   await page.request.post("/test/state", { data: { settings: { light, ...s.settings } } });
+  if (s.unconnected === true) await page.request.post("/test/github", { data: { state: "idle" } });
   await page.goto(s.path);
   await expect(page.locator("main")).toBeVisible();
   await expect(page.locator(".skeleton")).toHaveCount(0);

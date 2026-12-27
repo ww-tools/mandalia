@@ -26,6 +26,10 @@ function product(p: Partial<ProductCard> & Pick<ProductCard, "id" | "key" | "slu
     sources: [],
     publish_auto: false,
     public_url: null,
+    github: true,
+    github_url: null,
+    github_sent_at: null,
+    github_note: null,
     main_commit: "a1",
     released_commit: "a1",
     folder_note: null,
@@ -505,6 +509,24 @@ export function publishQuestion(p: ProductCard, newPage: boolean): Question {
   };
 }
 
+/** As the engine asks when something that looks like a key would be sent. */
+export function githubQuestion(p: ProductCard): Question {
+  return {
+    ...publishQuestion(p, false),
+    id: 950 + p.id,
+    kind: "github",
+    ask: {
+      text: `${p.name}: there is a private key in src/config.js, so nothing was sent to GitHub.`,
+      options: [
+        { label: "Keep it on this computer", effect: "Nothing of this product is sent to GitHub." },
+        { label: "It is not a real key, send it", effect: "It is sent. This yes counts for this product and these findings only." },
+      ],
+      recommended: 0,
+    },
+    why: "",
+  };
+}
+
 export function newWorld(): World {
   const tickets = [...PDF.map((t) => ticket(1, "PDF", t)), ...BOOK.map((t) => ticket(2, "BOOK", t))];
   const milestone = (id: number, name: string, from: number, to: number): MilestoneRow => ({
@@ -547,7 +569,7 @@ export function newWorld(): World {
     events: events(108),
   });
   const world: World = {
-    github: { state: "idle", link: null, code: null, account: null, places: [], place: null, message: null },
+    github: { state: "connected", link: null, code: null, account: "wren", places: ["wren"], place: "wren", message: null },
     state: {
       version: "1.0.0",
       settings: {
@@ -565,7 +587,15 @@ export function newWorld(): World {
         use_reserve_until: null,
       },
       products: [
-        product({ id: 1, key: "PDF", slug: "pdf-binder", name: "PDF Binder", idea: "Put several PDF files together into one" }),
+        product({
+          id: 1,
+          key: "PDF",
+          slug: "pdf-binder",
+          name: "PDF Binder",
+          idea: "Put several PDF files together into one",
+          github_url: "https://github.com/wren/pdf-binder",
+          github_sent_at: ago(38),
+        }),
         product({
           id: 2,
           key: "BOOK",
@@ -573,6 +603,9 @@ export function newWorld(): World {
           name: "Book Club Votes",
           idea: "My book club votes on the next book",
           run_state: "stopped",
+          github_url: "https://github.com/wren/book-club-votes",
+          github_sent_at: daysAgo(2),
+          github_note: "Something was changed on GitHub, so mandalia stopped updating it there.",
           sources: [{ host: "openlibrary.org", purpose: "It finds the author and the cover of a book from its title." }],
           updated_at: ago(200),
           plan_id: 2,
@@ -585,6 +618,7 @@ export function newWorld(): World {
           name: "Keep track of my plants",
           idea: "Keep track of my plants and tell me which ones need water today",
           run_state: "new",
+          github: false,
           main_commit: null,
           released_commit: null,
           created_at: ago(12),
@@ -600,7 +634,7 @@ export function newWorld(): World {
         { name: "seven_day", used: 0.71, resets_at: new Date(Date.now() + 3 * DAY).toISOString(), read_at: ago(1) },
       ],
       claude: { signed_in: true, checked: true, ends_at: new Date(Date.now() + 200 * DAY).toISOString() },
-      github: { connected: false },
+      github: { connected: true },
       publishing: null,
       updating: null,
       paused_until: null,

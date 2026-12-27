@@ -3,10 +3,30 @@
 use crate::run::{Out, run, run_on};
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::net::IpAddr;
 use std::time::Duration;
 
 const SHORT: Duration = Duration::from_secs(60);
+
+/// Where the networks' ranges are cut from: far from what homes and Docker itself commonly use.
+/// The second is for a computer where something else holds the first.
+const POOLS: [&str; 2] = ["10.213", "172.29"];
+/// Ranges of 32 addresses in a pool; 29 are for containers, far more than one network ever holds.
+const SLOTS: u64 = 2048;
+/// Ranges tried in each pool before giving up. With several hundred networks most are still free.
+const TRIES: u64 = 64;
+const NO_RANGE: &str = "Docker has no free network address left for mandalia. Stop a product you do not need, or remove Docker networks that you no longer use, then try again.";
+
+/// The ranges to try for a network, in turn. Where it starts comes from the name, so that networks
+/// made at the same moment, also by several mandalias, seldom ask for the same one.
+fn ranges(net: &str) -> impl Iterator<Item = String> {
+    let mut h = std::hash::DefaultHasher::new();
+    net.hash(&mut h);
+    let start = h.finish() % SLOTS;
+    // An odd step comes to no range twice.
+    POOLS.iter().flat_map(move |pool| (0..TRIES).map(move |i| (start + i * 97) % SLOTS).map(move |slot| format!("{pool}.{}.{}/27", slot / 8, slot % 8 * 32)))
+}
 
 #[derive(Clone, Debug)]
 pub struct Docker {
@@ -237,18 +257,34 @@ impl Docker {
     /// A network with no way out. `members` are attached to it, each under a name.
     pub async fn network(&self, net: &str, internal: bool, members: &[(&str, &str)]) -> Result<()> {
         if !self.call(&["network", "inspect", net, "--format", "x"], SHORT).await?.ok {
-            let label = format!("mandalia.name={}", self.name);
-            let mut a = vec!["network", "create", "--label", &label];
-            if internal {
-                a.push("--internal");
-            }
-            a.push(net);
-            self.must(&a).await?;
+            self.create_network(net, internal).await?;
         }
         for (container, alias) in members {
             anyhow::ensure!(self.join(net, container, alias).await?, "the network {net} is gone");
         }
         Ok(())
+    }
+
+    /// Makes a network with a small range of its own. Docker's own choice of range is so large that
+    /// about 30 networks use up all it has. A range that is taken is refused, and the next is tried.
+    async fn create_network(&self, net: &str, internal: bool) -> Result<()> {
+        let label = format!("mandalia.name={}", self.name);
+        for range in ranges(net) {
+            let mut a = vec!["network", "create", "--label", &label, "--subnet", &range];
+            if internal {
+                a.push("--internal");
+            }
+            a.push(net);
+            let o = self.call(&a, SHORT).await?;
+            if o.ok {
+                return Ok(());
+            }
+            // "Pool overlaps with other one", or "networks have overlapping IPv4".
+            if !o.stderr.contains("overlap") {
+                bail!("docker network create: {}", o.stderr.trim());
+            }
+        }
+        store::refuse("no_network", NO_RANGE)
     }
 
     /// Attaches a container to a network that is there. False when the network is gone.
@@ -268,6 +304,13 @@ impl Docker {
             let _ = self.call(&["network", "disconnect", "-f", net, m], SHORT).await;
         }
         let _ = self.call(&["network", "rm", net], SHORT).await;
+    }
+
+    /// Removes a container and the network of its name. A network holds its range until it is
+    /// removed, and counts as in use while the engine is on it, so neither is left behind.
+    pub async fn close(&self, name: &str, engine: &str) {
+        self.remove(name).await;
+        self.drop_network(name, &[engine]).await;
     }
 
     /// A short job of our own as root, such as handing a folder over. Labelled, so that one left by
@@ -371,6 +414,84 @@ mod tests {
         // Not asked for: no trial and nothing said.
         let (s, calls) = started("unasked", "nothing", false).await;
         assert_eq!((s.graphics_card, told(&s), calls.len()), (false, vec![], 1));
+    }
+
+    #[test]
+    fn ranges_are_small_distinct_and_never_a_home_network() {
+        let all: Vec<String> = ranges("m-app-x").collect();
+        assert_eq!(all.len(), 128);
+        assert_eq!(all.iter().collect::<std::collections::HashSet<_>>().len(), all.len());
+        for name in (0..500).map(|i| format!("m-step-{i}")) {
+            for range in ranges(&name) {
+                let (address, size) = range.split_once('/').unwrap();
+                let at: std::net::Ipv4Addr = address.parse().unwrap();
+                // Each begins on a border of its size, so two different ones share no address.
+                assert!(at.is_private() && size == "27" && at.octets()[3].is_multiple_of(32), "{range}");
+                assert!(!["192.168.0.", "192.168.1.", "10.0.0."].iter().any(|home| address.starts_with(home)), "{range}");
+            }
+        }
+    }
+
+    /// A stand-in that refuses a range it has given out or finds in the file `taken`, as Docker does.
+    async fn networks(test: &str, taken: &[String], refusal: &str) -> (Docker, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("mandalia-net-{test}-{}", std::process::id()));
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        let (script, file) = (dir.join("docker.sh"), dir.join("taken"));
+        tokio::fs::write(&file, taken.iter().map(|r| format!("{r}\n")).collect::<String>()).await.unwrap();
+        let text = format!(
+            "[ \"$2\" = create ] || exit 1\nwhile [ \"$1\" != --subnet ]; do shift; done\nif grep -qx \"$2\" '{f}'; then echo '{refusal}' >&2; exit 1; fi\necho \"$2\" >> '{f}'\n",
+            f = file.display()
+        );
+        tokio::fs::write(&script, text).await.unwrap();
+        (docker(&["sh", script.to_str().unwrap()]), file)
+    }
+
+    async fn given(file: &std::path::Path) -> Vec<String> {
+        tokio::fs::read_to_string(file).await.unwrap().lines().map(str::to_owned).collect()
+    }
+
+    const OVERLAP: &str = "Error response from daemon: invalid pool request: Pool overlaps with other one on this address space";
+
+    #[tokio::test]
+    async fn a_range_that_is_taken_is_skipped_for_the_next() {
+        let first: Vec<String> = ranges("m-app-x").take(3).collect();
+        let (d, file) = networks("next", &first[..2], OVERLAP).await;
+        d.network("m-app-x", true, &[]).await.unwrap();
+        assert_eq!(given(&file).await, first);
+        tokio::fs::remove_dir_all(file.parent().unwrap()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn several_hundred_networks_fit() {
+        let (d, file) = networks("many", &[], OVERLAP).await;
+        for i in 0..400 {
+            d.network(&format!("m-step-{i}"), true, &[]).await.unwrap();
+        }
+        let all = given(&file).await;
+        assert_eq!((all.len(), all.iter().collect::<std::collections::HashSet<_>>().len()), (400, 400));
+        tokio::fs::remove_dir_all(file.parent().unwrap()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn when_no_network_can_be_made_it_says_why() {
+        let all: Vec<String> = ranges("m-app-x").collect();
+        let (d, file) = networks("full", &all, OVERLAP).await;
+        assert_eq!(d.network("m-app-x", true, &[]).await.unwrap_err().to_string(), NO_RANGE);
+        // Any other refusal is passed on at once.
+        let (d, other) = networks("other", &all, "permission denied").await;
+        assert!(d.network("m-app-x", true, &[]).await.unwrap_err().to_string().ends_with("permission denied"));
+        for f in [file, other] {
+            tokio::fs::remove_dir_all(f.parent().unwrap()).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn closing_frees_the_network_and_its_range() {
+        let (d, log) = stand_in("close", "nothing").await;
+        d.close("m-app-x", "m-engine").await;
+        let calls = tokio::fs::read_to_string(&log).await.unwrap();
+        assert_eq!(calls, "rm -f m-app-x\nnetwork disconnect -f m-app-x m-engine\nnetwork rm m-app-x\n");
+        tokio::fs::remove_dir_all(log.parent().unwrap()).await.unwrap();
     }
 
     #[test]

@@ -7,4 +7,12 @@ export type Product = { id: number, key: string, slug: string, name: string, kin
 /**
  * The outside sites the steps that build it may reach.
  */
-sources: Array<Source>, publish_auto: boolean, public_url: string | null, main_commit: string | null, released_commit: string | null, folder_note: string | null, crashes: number, created_at: string, updated_at: string, };
+sources: Array<Source>, publish_auto: boolean, public_url: string | null, main_commit: string | null, released_commit: string | null, folder_note: string | null, 
+/**
+ * Whether a private copy is kept on GitHub.
+ */
+github: boolean, github_url: string | null, github_sent_at: string | null, 
+/**
+ * What stopped the copy from being kept up to date.
+ */
+github_note: string | null, crashes: number, created_at: string, updated_at: string, };
