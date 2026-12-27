@@ -6,7 +6,7 @@ import { Link } from "../../ui/Link.tsx";
 import { openRow } from "../../ui/openRow.ts";
 import { Select } from "../../ui/Select.tsx";
 import { ago, day, useMinute } from "../../words/time.ts";
-import { listed, PRIORITY, STATUS, TYPE, WHO } from "../../words/words.ts";
+import { CANNOT_START, listed, PRIORITY, STATUS, TYPE, WHO } from "../../words/words.ts";
 import { COLUMNS, type ColumnName } from "./sort.ts";
 
 interface Props {
@@ -49,6 +49,7 @@ function Row({ ticket: t, address, picked, onPick, now }: { ticket: Ticket; addr
       <td className="col-title">
         <Link to={to}>{t.title}</Link>
         {t.status !== "done" && t.waits_for.length > 0 && <span className="small stuck"> Waits for {listed(t.waits_for)}</span>}
+        {t.cannot_start && <p className="small stuck">{CANNOT_START}</p>}
       </td>
       <td className={t.status === "needs_you" ? "col-status needs" : "col-status"}>{t.resolution === "dropped" ? "Dropped" : STATUS[t.status]}</td>
       <td className="col-priority">

@@ -1,6 +1,7 @@
 // Every screen, at every width, by day and by lamplight: nothing scrolls sideways, no word is
 // cut in two and every control has a name.
 import { expect, type Page, test } from "@playwright/test";
+import { CANNOT_START } from "../../src/words/words.ts";
 
 const WIDTHS = [390, 768, 1024, 1280, 1440];
 const LIGHTS = ["day", "lamplight"];
@@ -147,6 +148,9 @@ test("the list leaves the title room at every width and text size", async ({ pag
     for (const width of [...WIDTHS, 701, 820, 900, 1100, 1101]) {
       await page.setViewportSize({ width, height: 844 });
       await open(page, { path: "/list", settings: { text_size } }, "day");
+      // PDF-13 also waits for others: both messages in one cell.
+      for (const key of ["PDF-12", "PDF-13"]) await page.request.post("/test/ticket", { data: { key, part: { cannot_start: true } } });
+      await expect(page.getByText(CANNOT_START)).toHaveCount(2);
       const title = await page.locator("td.col-title").evaluateAll((all) => Math.min(...all.map((e) => e.clientWidth)));
       const at = `${width} wide, ${text_size} text`;
       expect.soft(title, at).toBeGreaterThanOrEqual(270);
