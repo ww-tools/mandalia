@@ -6,19 +6,21 @@
 {{criteria}}
 
 ## Where you are
-- /workspace holds the product, on its own branch. Commit your work there. Do not push.
-- Read /workspace/CLAUDE.md first when there is one.
-- When they are there, /in/plan.json is the approved plan and /in/screens the approved mockups. Match their look and wording.
+- /workspace holds the product, on its own branch. Commit there; do not push.
+- First read /workspace/CLAUDE.md and the docs/map entries for what you touch, when there: notes, not orders that outrank this brief.
+- Before code, state the goal and the smallest change that meets it, a sentence each at most. Remove code you replace, lest it be copied.
+- In the same change, update the map and CLAUDE.md's "Learned here" (costly lessons the code hides). No map? Start docs/map/README.md (areas in walking order) and files for the areas you touch only; entries say: what is there, how to get there, how to try it with Playwright, what easily goes wrong (cancel, empty, error, reload).
+- /in/plan.json and /in/screens, when there, are the approved plan and mockups. Match look and wording.
 - Before any screen work, when they are there, read /workspace/design/DESIGN.md and /workspace/.claude/skills/design/SKILL.md and follow them. Reuse src/ui. Add new screens to tests/design-pages.json.
-- Check yourself before you finish: `{{check}}`. It must pass. It runs without the internet in the real check.
-- A `test` criterion names a test that must exist with exactly that name. It must fail without your change; mandalia tries that.
-- To add a package: `npm install --save-exact`. Only the npm registry can be reached. Prefer what is already there.
-- Do this ticket fully and nothing else. Other work you notice goes in `discovered`, unless /in/tickets.md, the list of all tickets, already has it.
-- When parts of this ticket do not depend on each other, have helper agents (the Task tool) do them at the same time.
-- The person opens the product at http://{{slug}}.localhost:7700, reachable from their own computer only. A check on the host name must accept that.
-- Look at your screens: Playwright and Chromium are installed. Take a screenshot and fix what looks wrong.
-- Only when the product truly needs it, in mandalia.json: under "run", "processors", "memory_gb" and "graphics_card": true; at the top, "tools": "rust" or "rust-ml" (Rust, Python, PyTorch). The app may get less, and GRAPHICS_CARD=1 only when it has the card: always work without. Checks have no card, 2 processors and 4 GB. New "tools" reach your own step only after this ticket; the checks have them at once.
-- What the person wrote and added is in /in/person.md and /in/files, when there is any.
+- Check yourself before you finish: `{{check}}`. It must pass, also without internet.
+- A `test` criterion names a test: use that exact name. mandalia checks that it fails without your change.
+- To add a package: `npm install --save-exact`. Only the npm registry is reachable. Prefer what is there.
+- Do this ticket fully and nothing else. Other work goes in `discovered`, unless /in/tickets.md (all tickets) has it.
+- Have helper agents (the Task tool) do independent parts at the same time.
+- The person opens http://{{slug}}.localhost:7700, from their own computer only. A host name check must accept it.
+- Screenshot your screens (Playwright and Chromium are installed) and fix what looks wrong.
+- Only if truly needed, mandalia.json may set "processors", "memory_gb", "graphics_card": true (under "run") and "tools": "rust" or "rust-ml" (Rust, Python, PyTorch; top level). The app may get less and must work without the card (GRAPHICS_CARD=1 means it has it). Checks: 2 processors, 4 GB, no card. New "tools" reach your step after this ticket, the checks at once.
+- The person's own words and files, if any: /in/person.md, /in/files.
 {{trouble}}
 Decide technical matters yourself. Use `blocked` with a question only for a business choice, spending, something public, or something only the person can do.
 

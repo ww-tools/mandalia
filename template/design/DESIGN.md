@@ -33,6 +33,23 @@ Source of truth in mandalia: web/src/theme/colors.css, base.css, fonts.ts and we
 ## Details, when the product has the thing
 1 Submenu stays open while the pointer travels to it (safe triangle). 2 Deleting something that cannot be restored: hold the button to delete (keyboard: hold Enter or Space), no popup. 3 Nested corners: outer = inner + padding. 4 Changing numbers: tabular figures. 5 Menus grow from the button that opened them. 6 A count that went up pulses once. 7 An opened card grows into the page. 8 Swapped icons cross-fade with a blur. 9 Scrolling past the end of a list gives a little and springs back, where the system does not already. 10 Dialog: the rest of the page dims and blurs. 11 Switching day and lamplight wipes across instead of flashing. 12 A changed number rolls up or down so the direction is seen. 13 A result that was being checked appears letter by letter. 14 A dragged item lifts and the others make room. 15 Overlapping avatars fan out on hover. 16 Several messages stack and expand on hover. 17 Touch lists: swipe a row for its actions, which also exist without swiping. 18 On success the check mark draws itself. 19 Carousel side items sit smaller behind the middle one. 20 A deleted row collapses so the list does not jump. 21 The tab highlight slides to the chosen tab. 22 A first view fades in top to bottom in a quick stagger, once. 23 A like or tick shows at once and is saved after; undo it with a message if saving fails. 24 A wrong entry shakes once and says why. 25 After the first tooltip, the next ones show at once.
 
+## Shared parts (src/ui/)
+Use these before writing new ones. They work by pointer, touch and keyboard, and move nothing under prefers-reduced-motion.
+
+- **Menu**: a few things to do, under one button; it grows from that button. An item with its own `items` opens a submenu (keep to one level where possible). An item marked `forever` has to be held.
+- **place** (place.ts): use it for anything else that pops up from a control, so that it grows from that control.
+- **Tooltip**: a few extra words about a control, never anything needed to finish the task. Touch: long press.
+- **Dialog**: a question or a short form over the dimmed, blurred page. Never for confirming a delete.
+- **IconSwap**: one control that changes between two states, such as play and pause. It names the control, so give the control no label of its own.
+- **Confirm** (and **Hold** beneath it): deleting what cannot be restored. Held for one second by mouse, finger, Enter or Space; no popup. What can be restored gets a plain button.
+- **Toast**: `toast(text)` for news, `toast(text, "problem")` for what went wrong. Messages pile up and spread out on pointing, focus or tap. A problem stays until closed. A message cannot be pressed while a dialog is open, so say what is wrong with a dialog's form inside it.
+- **Check**: a tick box; the mark draws itself when the person ticks it.
+- **useSaved**: a like or tick that shows at once, is saved after, and is undone with a message if saving fails. Give the part that uses it a `key` per record. A button that stays on takes `pressed`.
+- **Field**: put what is wrong and how to fix it in `error`. It shakes once and reads the reason, and again on each new try: use `<form noValidate>`, or count `attempt` up.
+- **List**: rows of like things. Give `onReorder` only when the person's own order matters, and hand the new order back as `items` at once; rows can be dragged by the grip or moved under "More". `actions` are under "More" and, on touch, behind a swipe; mark deleting for good `forever`. To delete, take the item out of `items`; keep `List` in place when it is empty and pass `empty`.
+- **Tabs**: parts of one page shown one at a time; the highlight slides to the chosen one.
+- **move** and **still** (motion.ts): the only way to move something from script.
+
 ## Checked automatically
 The product's checks fail when a rule is broken and name the rule. `node design/check.mjs` reads the files; `tests/design.spec.ts` opens every address in `tests/design-pages.json` at each width, by day and by lamplight. Add each new screen to that list, with whatever in the address is needed to show it.
 

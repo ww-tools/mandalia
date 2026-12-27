@@ -1,5 +1,6 @@
-import { type ReactNode, useRef, useState } from "react";
-import { toast } from "./Toast";
+import type { ReactNode } from "react";
+import { useRun } from "./useRun";
+import "./feedback.css";
 
 interface Props {
   kind?: "main" | "second" | "bare";
@@ -7,36 +8,22 @@ interface Props {
   onPress: () => unknown;
   label?: string;
   disabled?: boolean;
+  /** For a button that stays pressed, such as a like. See useSaved. */
+  pressed?: boolean;
   children: ReactNode;
 }
 
-export function Button({ kind = "second", onPress, label, disabled, children }: Props) {
-  const running = useRef(false);
-  const [busy, setBusy] = useState(false);
-  const press = async (): Promise<void> => {
-    if (running.current) return;
-    running.current = true;
-    try {
-      const work = onPress();
-      if (work instanceof Promise) {
-        setBusy(true);
-        await work;
-      }
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "That did not work. Please try again.", "problem");
-    } finally {
-      running.current = false;
-      setBusy(false);
-    }
-  };
+export function Button({ kind = "second", onPress, label, disabled, pressed, children }: Props) {
+  const [busy, run] = useRun();
   return (
     <button
       type="button"
       className={`button ${kind}`}
       aria-label={label}
       aria-busy={busy}
+      aria-pressed={pressed}
       disabled={disabled}
-      onClick={() => void press()}
+      onClick={() => void run(onPress)}
     >
       {children}
     </button>
