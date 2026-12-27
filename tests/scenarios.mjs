@@ -352,6 +352,27 @@ const all = {
     const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at), 80);
     same(ran.last_ok, true, ran.last_output);
   },
+  async "a product that asks for more is given it, and starts with or without a graphics card"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0, 60);
+    await until("a clean folder", async () => sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
+    const before = sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`);
+    const m = JSON.parse(before);
+    Object.assign(m.run, { processors: 2, memory_gb: 2, graphics_card: true });
+    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
+    sh(`${g} commit -qam more`);
+    await settled(await add("After asking for more", "Plain"));
+    const app = await until("the app with more", async () => {
+      const c = JSON.parse(sh(`docker inspect ${name}-app-${p.slug}`))[0];
+      return c.State.Running && c.HostConfig.NanoCpus === 2e9 && c;
+    });
+    same(app.HostConfig.Memory, 2 * 2 ** 30, "memory");
+    // Which of the two depends on the computer the test runs on.
+    const card = app.Config.Env.find((e) => e.startsWith("GRAPHICS_CARD="));
+    if (!["GRAPHICS_CARD=0", "GRAPHICS_CARD=1"].includes(card)) throw new Error(`the app was not told: ${card}`);
+    same([app.Config.User, app.HostConfig.CapDrop, app.HostConfig.SecurityOpt], ["1000:1000", ["ALL"], ["no-new-privileges"]], "protections");
+  },
   async "a website is published only after a yes, and through the person's own sign-in"() {
     const p = await product("WEBSITE for a bakery");
     await until("a finished website", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);

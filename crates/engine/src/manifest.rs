@@ -1,6 +1,7 @@
 //! `mandalia.json`: how a product is checked and run.
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 use std::path::Path;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -34,16 +35,33 @@ pub enum Tools {
     #[default]
     Web,
     Rust,
+    /// Rust, and Python with PyTorch.
+    #[serde(rename = "rust-ml")]
+    RustMl,
 }
 
 impl Tools {
-    /// The image for these tools, beside the ordinary one: mandalia/step:1 and mandalia/step-rust:1.
+    /// The image for these tools, beside the ordinary one: mandalia/step:1, step-rust:1, step-rust-ml:1.
     pub fn image(self, step: &str) -> String {
-        match (self, step.split_once(':')) {
-            (Tools::Web, _) => step.to_owned(),
-            (Tools::Rust, Some((name, version))) => format!("{name}-rust:{version}"),
-            (Tools::Rust, None) => format!("{step}-rust"),
+        let more = match self {
+            Tools::Web => return step.to_owned(),
+            Tools::Rust => "rust",
+            Tools::RustMl => "rust-ml",
+        };
+        match step.split_once(':') {
+            Some((name, version)) => format!("{name}-{more}:{version}"),
+            None => format!("{step}-{more}"),
         }
+    }
+
+    /// What to say when the image for these tools is not on this computer.
+    pub fn missing(self) -> String {
+        let what = match self {
+            Tools::Web => "mandalia's own tools, which are",
+            Tools::Rust => "Rust, which is",
+            Tools::RustMl => "Rust, Python and PyTorch, which are",
+        };
+        format!("This product needs {what} not on this computer. That is not part of the download: it is made when mandalia is built from its code on this computer.")
     }
 }
 
@@ -61,6 +79,35 @@ pub struct Run {
     pub health: String,
     /// The folder with the finished pages, for publishing.
     pub pages: String,
+    /// More than the ordinary 1 processor. All three may be left out.
+    #[serde(default, deserialize_with = "processors")]
+    pub processors: Option<u32>,
+    /// Gigabytes of memory, more than the ordinary 1.
+    #[serde(default, deserialize_with = "memory_gb")]
+    pub memory_gb: Option<u32>,
+    #[serde(default, deserialize_with = "graphics_card")]
+    pub graphics_card: Option<bool>,
+}
+
+fn whole<'de, D: Deserializer<'de>>(d: D, name: &str) -> Result<Option<u32>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    match v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| (1..=1024).contains(n)) {
+        Some(n) => Ok(Some(n)),
+        None => Err(D::Error::custom(format!("\"{name}\" under \"run\" must be a whole number from 1 to 1024, not {v}"))),
+    }
+}
+
+fn processors<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    whole(d, "processors")
+}
+
+fn memory_gb<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    whole(d, "memory_gb")
+}
+
+fn graphics_card<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    v.as_bool().map(Some).ok_or_else(|| D::Error::custom(format!("\"graphics_card\" under \"run\" must be true or false, not {v}")))
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -118,5 +165,30 @@ mod tests {
         let template = read(include_str!("../../../template/mandalia.json")).unwrap();
         assert_eq!((template.tools, template.build.as_str()), (Tools::Web, "npm run build"));
         assert_eq!(read(include_str!("../../../mandalia.json")).unwrap().tools.image("mandalia/step:1"), "mandalia/step-rust:1");
+    }
+
+    fn with(tools: &str, run: &str) -> Result<Manifest> {
+        read(&format!(r#"{{"schema":1,{tools}"checks":[{{"name":"t","run":"t"}}],"run":{{"command":"c","health":"/h","pages":"dist"{run}}}}}"#))
+    }
+
+    #[test]
+    fn a_file_from_before_reads_as_it_did() {
+        let m = with("", "").unwrap();
+        assert_eq!((m.tools, m.run.processors, m.run.memory_gb, m.run.graphics_card), (Tools::Web, None, None, None));
+    }
+
+    #[test]
+    fn a_product_can_ask_for_more_and_nonsense_is_refused_by_name() {
+        let m = with(r#""tools":"rust-ml","#, r#","processors":4,"memory_gb":8,"graphics_card":true"#).unwrap();
+        assert_eq!((m.tools, m.run.processors, m.run.memory_gb, m.run.graphics_card), (Tools::RustMl, Some(4), Some(8), Some(true)));
+        assert_eq!(m.tools.image("mandalia/step:1"), "mandalia/step-rust-ml:1");
+        for (key, value) in
+            [("processors", "0"), ("processors", "1.5"), ("memory_gb", "-4"), ("memory_gb", r#""8g""#), ("memory_gb", "5000"), ("graphics_card", r#""yes""#), ("graphics_card", "null"), ("disk", "3")]
+        {
+            let why = format!("{:#}", with("", &format!(r#","{key}":{value}"#)).unwrap_err());
+            assert!(why.contains(key), "{why}");
+        }
+        let why = format!("{:#}", with(r#""tools":"cobol","#, "").unwrap_err());
+        assert!(why.contains("cobol") && why.contains("rust-ml"), "{why}");
     }
 }
