@@ -499,6 +499,27 @@ esac"#;
         let token = format!("sk-{}-{}", "ant", "a1".repeat(20));
         let password = format!("{}word = \"{}\"", "pass", "hunter2hunter2");
         let setting = format!("DB_{}WORD={}", "PASS", "hunter2hunter2");
+        // Other forms a password or a token takes, each in the kind of file it would be in.
+        let (p, v) = (format!("{}word", "pass"), format!("{}2{}2", "hunter", "hunter"));
+        let upper = p.to_uppercase();
+        let forms = [
+            ("s.txt", format!("{}-1-A0123456789-1234567890123-abcdef0123456789", "xapp")),
+            ("s.sh", format!("{p}={v}")),
+            ("s.sh", format!("tool --{p}={v}")),
+            ("s.sh", format!("tool --{p} {v}")),
+            ("s.rs", format!("let {p} = String::from(\"{v}\");")),
+            ("s.rs", format!("const {upper}: &'static str = \"{v}\";")),
+            ("s.rs", format!("Command::new(\"db\").env(\"DB_{upper}\", \"{v}\");")),
+            ("s.rs", format!("let url = \"host=db {p}={v}\";")),
+            ("s.js", format!("if ({p} === '{v}') go();")),
+            ("s.js", format!("if ('{v}' === {p}) go();")),
+            ("s.js", format!("const {p} = process.env.X || '{v}';")),
+            ("s.js", format!("const db{upper} = \"$ecret-{v}\";")),
+            ("s.js", format!("const db{upper} = \"$ecret{v}\";")),
+            ("s.txt", format!("aws_{}_access_key = {}", "secret", "aB3/".repeat(10))),
+            ("s.md", format!("{p}: {v}")),
+            ("Dockerfile", format!("ENV DB_{upper} {v}")),
+        ];
         let stopped = |names: &str, value: &str| {
             let (code, out) = w.send();
             assert_eq!(code, 1, "{names}: {out}");
@@ -510,6 +531,10 @@ esac"#;
         for value in [&key, &home, &windows, &email, &token, &password, &setting] {
             w.commit("A note", "notes/deep.txt", &format!("first\n{value}\n"));
             stopped("notes/deep.txt", value);
+        }
+        for (file, line) in &forms {
+            w.commit("A note", file, &format!("{line}\n"));
+            stopped(file, line);
         }
         // Taken out again, inside a branch that was joined: it goes along all the same.
         w.git(&["checkout", "-q", "-b", "side"]);
@@ -552,10 +577,13 @@ esac"#;
             noreply@anthropic.com 1+someone@users.noreply.github.com git@github.com:o/r.git icon@2x.png\n\
             postgres://postgres:${DB_PASSWORD}@db/mandalia\nPOSTGRES_PASSWORD: \"${DB_PASSWORD}\"\nDB_PASSWORD=$password\n";
         w.commit("Harmless", "notes.txt", lines);
+        // Code that only speaks of a password.
+        w.commit("Code", "form.js", "if (typeof password === 'string') go(password=next);\nconst t = show ? 'text' : 'password';\nconst apiKey = store.getItem('key-name');\n");
+        w.commit("A script", "run.sh", "password=\"$1\"\nPASSWORD=$(cat \"$file\")\npassword_file=/run/it\ndocker login --password-stdin ghcr.io\n");
         w.commit("A test", "tests/up.sh", "docker run -e POSTGRES_PASSWORD=test db\n");
         let (code, out) = w.send();
         assert_eq!(code, 0, "{out}");
-        assert!(w.same_files() && w.pulls().len() == 2, "{out}");
+        assert!(w.same_files() && w.pulls().len() == 4, "{out}");
     }
 
     #[test]
