@@ -39,8 +39,8 @@ export function BoardPage({ state, address }: { state: State; address: Address }
             <>
               <nav className="column-tabs tabs" aria-label="Columns">
                 {keysOf(STATUS).map((s) => (
-                  <Link key={s} to={withQuery(address, { column: s })} className="tab" current={s === narrow}>
-                    {STATUS[s]} <span className="figures">{inColumn(tickets, s).length}</span>
+                  <Link key={s} to={withQuery(address, { column: s })} className="tab figures" current={s === narrow}>
+                    {STATUS[s]} {inColumn(tickets, s).length}
                   </Link>
                 ))}
               </nav>

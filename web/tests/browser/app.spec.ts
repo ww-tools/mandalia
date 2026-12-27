@@ -257,3 +257,11 @@ test("a ticket that can never start says so", async ({ page, request }) => {
   await request.post("/test/ticket", { data: { key: "PDF-12", part: { cannot_start: false } } });
   await expect(page.getByText(words)).toHaveCount(0);
 });
+
+test("the column tabs of a narrow screen keep the space before their number", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/board?product=PDF");
+  const tabs = page.locator(".column-tabs .tab");
+  await expect(tabs.first()).toBeVisible();
+  for (const text of await tabs.allInnerTexts()) expect(text).toMatch(/^\D+ \d+$/);
+});
