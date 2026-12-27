@@ -8,7 +8,8 @@ import { clockTime } from "../words/time.ts";
 export function Banner({ state }: { state: State | null }) {
   const link = useStore(connection);
   const lost = link.kind === "lost";
-  const signedOut = state?.claude.checked === true && !state.claude.signed_in;
+  // The page that signs in says it itself.
+  const signedOut = state?.claude.checked === true && !state.claude.signed_in && location.pathname !== "/settings/claude";
   if (!lost && !signedOut && (state === null || state.problems.length === 0)) return null;
   return (
     <section className="banner" role="alert" aria-label="Problems">

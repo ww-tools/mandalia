@@ -82,7 +82,7 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         {layout === "panel" && fields}
         <Criteria ticket={t} edits={edits} />
         <Children tickets={detail.children} />
-        <Comments ticketKey={t.key} comments={detail.comments} />
+        <Comments ticketKey={t.key} comments={detail.comments} main={detail.question === null && edits.conflict.kind === "none"} />
       </div>
       <div className="ticket-side">
         {layout === "page" && fields}

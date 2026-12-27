@@ -16,6 +16,8 @@ import { SetupPage } from "../pages/setup/SetupPage.tsx";
 import { TicketPage } from "../pages/ticket/TicketPage.tsx";
 import { TimelinePage } from "../pages/timeline/TimelinePage.tsx";
 import { knownHere, useLook } from "../theme/look.ts";
+import { Link } from "../ui/Link.tsx";
+import { Tips } from "../ui/Tips.tsx";
 import { Skeleton } from "../ui/Waiting.tsx";
 import { Banner } from "./Banner.tsx";
 import { NoticeLine } from "./NoticeLine.tsx";
@@ -48,6 +50,11 @@ function Page({ state, address }: { state: State; address: Address }) {
       return (
         <main className="page">
           <h1>There is no page here.</h1>
+          <p className="gone">
+            <Link to="/" className="button main">
+              Go to Home
+            </Link>
+          </p>
         </main>
       );
   }
@@ -91,6 +98,7 @@ export function App() {
       <Page state={state} address={address} />
       <NoticeLine />
       <StatusLine state={state} />
+      <Tips />
     </div>
   );
 }

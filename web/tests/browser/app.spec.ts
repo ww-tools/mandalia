@@ -230,3 +230,12 @@ test("a review shows its pictures with what they prove", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
 });
+
+test("a product is renamed where the list of products names it", async ({ page, request }) => {
+  await page.goto("/settings/products?product=PDF");
+  await page.getByRole("button", { name: "Rename" }).click();
+  await page.getByLabel("Name of the product").fill("PDF Joiner");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByRole("button", { name: "Rename" })).toBeVisible();
+  expect(await seen(request)).toEqual([{ method: "PATCH", path: "/products/PDF", body: { name: "PDF Joiner" } }]);
+});

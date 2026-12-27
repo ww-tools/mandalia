@@ -4,17 +4,12 @@ import { Button } from "../../ui/Button.tsx";
 import { Select } from "../../ui/Select.tsx";
 import { count, PRIORITY, STATUS, WHO } from "../../words/words.ts";
 
-/** Changes every chosen ticket at once. It keeps its place when nothing is chosen, so the table does not jump. */
-export function BulkBar({ total, chosen, onClear }: { total: number; chosen: readonly string[]; onClear: () => void }) {
-  if (chosen.length === 0)
-    return (
-      <div className="bulk">
-        <p className="soft">{count(total, "ticket")}</p>
-      </div>
-    );
+/** Changes every chosen ticket at once. It lies over the foot of the page, so the table does not jump. */
+export function BulkBar({ chosen, onClear }: { chosen: readonly string[]; onClear: () => void }) {
+  if (chosen.length === 0) return null;
   const change = (edit: Change): void => void bulk(chosen, { edit });
   return (
-    <fieldset className="bulk on" aria-label="Change the chosen tickets">
+    <fieldset className="bulk" aria-label="Change the chosen tickets">
       <p>
         <strong>{count(chosen.length, "ticket")} chosen</strong>
       </p>

@@ -27,7 +27,7 @@ function List({ tickets, address }: { tickets: readonly Ticket[]; address: Addre
   };
   return (
     <>
-      <BulkBar total={rows.length} chosen={chosen} onClear={() => setPicked(new Set())} />
+      <BulkBar chosen={chosen} onClear={() => setPicked(new Set())} />
       <TicketTable tickets={rows} address={address} picked={new Set(chosen)} onPick={pick} />
     </>
   );

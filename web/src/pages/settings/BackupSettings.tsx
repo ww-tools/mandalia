@@ -52,6 +52,8 @@ export function BackupSettings() {
   const backups = useQuery<Backup[]>("/backups");
   const [update, setUpdate] = useState<Update | null>(null);
   const look = async (): Promise<void> => setUpdate(await attempt(call<Update>("GET", "/update")));
+  // Installing a newer version, when one is offered, comes before another backup.
+  const offered = update !== null && update.trouble === null && update.latest !== null && newer(update.latest, update.current);
   const back = async (): Promise<void> => {
     const made = await send<{ file: string }>("POST", "/backup", undefined, []);
     refreshAll();
@@ -70,7 +72,9 @@ export function BackupSettings() {
       </Section>
       <Section name="Backups">
         <p>
-          <Button onPress={back}>Make a backup now</Button>
+          <Button kind={offered ? "second" : "main"} onPress={back}>
+            Make a backup now
+          </Button>
         </p>
         <When of={backups} meanwhile={<Skeleton rows={4} />}>
           {(list) => (

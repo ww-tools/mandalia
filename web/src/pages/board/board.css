@@ -28,13 +28,8 @@
   margin-right: calc(-1 * var(--s2));
 }
 .column h2 {
-  display: flex;
-  justify-content: space-between;
   padding: 10px var(--s2);
   font-size: 1.0625rem;
-}
-.column h2 .figures {
-  font-weight: 400;
 }
 .column.accepts {
   background: var(--tab-hover);
@@ -42,7 +37,6 @@
 .column.over {
   background: var(--tab);
 }
-.nothing,
 .more {
   padding: 10px var(--s2);
 }
@@ -75,8 +69,10 @@
   border-top: 3px solid var(--line);
   padding-top: 8px;
 }
-.card-title {
-  text-decoration: none;
+.card.lifted {
+  background: var(--field);
+  outline: 1.5px solid var(--line);
+  rotate: 1.5deg;
 }
 .card .menu-button {
   position: absolute;
@@ -130,6 +126,11 @@
   }
   .column.front {
     display: block;
+  }
+  /* The tab above names the column already. */
+  .column h2 {
+    position: absolute;
+    clip-path: inset(50%);
   }
 }
 

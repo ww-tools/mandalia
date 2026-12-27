@@ -4,7 +4,7 @@ import type { Attachment } from "../../api/types/Attachment.ts";
 import type { Attempt } from "../../api/types/Attempt.ts";
 import { attempt } from "../../data/cache.ts";
 import { duration, stopwatch, useNow } from "../../words/time.ts";
-import { count, MODEL, OUTCOME, STEP, STEP_DONE } from "../../words/words.ts";
+import { MODEL, OUTCOME, STEP, STEP_DONE } from "../../words/words.ts";
 import { Pictures } from "./Pictures.tsx";
 
 function RunningFor({ since }: { since: string }) {
@@ -60,7 +60,6 @@ export function Attempts({ attempts, files }: { attempts: readonly Attempt[]; fi
     <details className="attempts">
       <summary>
         <h2>How it was made</h2>
-        <span className="soft">{count(attempts.length, "step")}</span>
       </summary>
       <ol className="ruled">
         {attempts.map((a) => (
