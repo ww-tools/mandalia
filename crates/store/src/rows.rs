@@ -1,6 +1,7 @@
 //! Rows as the rest of the program and the browser see them.
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::results::{Ask, Criterion, Finding, Plan};
+use domain::sources::Source;
 use domain::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +23,9 @@ pub struct Product {
     pub run_state: RunState,
     pub idea: String,
     pub internet: bool,
+    /// The outside sites the steps that build it may reach.
+    #[ts(as = "Vec<Source>")]
+    pub sources: Json<Vec<Source>>,
     pub publish_auto: bool,
     pub public_url: Option<String>,
     pub main_commit: Option<String>,

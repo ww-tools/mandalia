@@ -231,6 +231,48 @@ const all = {
     same((await ticket(key)).ticket.resolution, "dropped", "resolution");
     if (!sh(`docker ps -q --filter name=${name}-app-`)) throw new Error("the product was stopped too");
   },
+  async "a product reads its sources and no others"() {
+    const p = await ready();
+    const host = "source.stand-in.dev";
+    const net = `${name}-stand-in`;
+    const label = `--label mandalia.name=${name}`;
+    // A stand-in on addresses that count as public: the relay refuses private ones. It answers on port
+    // 443 in plain words, as the relay only passes on what goes through. `other` is there too, and is
+    // refused only because no list names it.
+    sh(`docker network create ${label} --internal --subnet 203.0.113.0/24 ${net}`);
+    const serve = "require('net').createServer(c=>c.end('hello from the source')).listen(443)";
+    sh(`docker run -d ${label} --name ${name}-source --user 0 --network ${net} --network-alias ${host} --network-alias other.stand-in.dev mandalia/step node -e "${serve}"`);
+    // Started anew, the relay holds no list: the engine has to hand it over again.
+    sh(`docker network connect ${net} ${name}-relay && docker restart -t 1 ${name}-relay`);
+    const read = async (title) => (await settled(await add(title, "FETCH-SOURCE"))).attempts.find((a) => a.kind === "build").detail;
+    try {
+      const bad = await call("POST", `/products/${p.key}/sources`, { host: "localhost", purpose: "No" }).catch((e) => e);
+      same(bad.status, 422, "a bad name");
+      await call("POST", `/products/${p.key}/sources`, { host, purpose: "The words to show." });
+      same(await read("Reads a source"), "source 200 hello from the source; other 403", "what a step reached");
+      await call("DELETE", `/products/${p.key}/sources/${host}`);
+      same(await read("Reads no source"), "source 403; other 403", "once removed");
+
+      const key = await add("Asks for a source", "NEEDS-SOURCE");
+      const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.ticket_key === key));
+      same(q.ask.adds.host, host, "what a yes adds");
+      await post(`/questions/${q.id}/answer`, { option: 0 });
+      await settled(key);
+      const { product: now } = await get(`/products/${p.key}`);
+      same([now.sources.map((s) => s.host), now.internet], [[host], true], "after the yes");
+
+      // A running product reads pages that need scripts with the image's own browser. Not tried yet.
+      await until("the product to run", async () => (await get(`/products/${p.key}`)).product.run_state === "running", 200);
+      const page = "const {chromium}=require('/opt/mandalia/node_modules/playwright-core');(async()=>{const b=await chromium.launch();const p=await b.newPage();await p.setContent('<script>document.write(6*7)</script>');console.log(await p.innerText('body'));await b.close()})()";
+      same(sh(`docker exec ${name}-app-${p.slug} node -e "${page}"`), "42", "a page read by the running product");
+    } finally {
+      await call("DELETE", `/products/${p.key}/sources/${host}`);
+      await call("PATCH", `/products/${p.key}`, { internet: false });
+      sh(`docker network disconnect -f ${net} ${name}-relay`);
+      sh(`docker rm -f ${name}-source`);
+      sh(`docker network rm ${net}`);
+    }
+  },
   async "a running step can still reach Claude after an update"() {
     const key = await add("Updated meanwhile", "HANG");
     const a = await until("it to run", async () => (await ticket(key)).attempts.find((a) => a.state === "running"));

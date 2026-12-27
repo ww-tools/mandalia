@@ -67,7 +67,11 @@ const DOCUMENT: Plan = {
     { id: "past", name: "Earlier meetings", shows: "The books that were read, with their dates." },
   ],
   saves: "The meetings and the answers, in the same place as the votes on this computer.",
-  internet: false,
+  internet: true,
+  sources: [
+    { host: "openlibrary.org", purpose: "It finds the author and the cover of a book from its title." },
+    { host: "date.nager.at", purpose: "It knows the holidays, so no meeting is set on one." },
+  ],
   uses: ["pdf-binder"],
   milestones: [
     { name: "One meeting", try_it: "Set a date and see the days count down on the vote page." },

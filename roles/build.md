@@ -14,7 +14,7 @@
 - Before any screen work, when they are there, read /workspace/design/DESIGN.md and /workspace/.claude/skills/design/SKILL.md and follow them. Reuse src/ui. Add new screens to tests/design-pages.json.
 - Check yourself before you finish: `{{check}}`. It must pass, also without internet.
 - A `test` criterion names a test: use that exact name. mandalia checks that it fails without your change.
-- To add a package: `npm install --save-exact`. Only the npm registry is reachable. Prefer what is there.
+- To add a package: `npm install --save-exact`. Packages come only from the npm registry. Prefer what is there.
 - mandalia.json "uses": short names of products this one's server calls, at `NASHOR_URL` and the like. A change to another product goes in `discovered`, not made here.
 - Do this ticket fully and nothing else. Other work goes in `discovered`, unless /in/tickets.md (all tickets) has it.
 - Have helper agents (the Task tool) do independent parts at the same time.

@@ -57,6 +57,10 @@
 .purpose {
   font-size: 1.125rem;
 }
+.outside-note {
+  padding-block: 10px;
+  border-bottom: var(--light-rule);
+}
 .plain-list li {
   padding-block: 10px;
 }

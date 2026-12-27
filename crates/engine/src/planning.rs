@@ -111,7 +111,8 @@ impl Engine {
             let text = if a.kind == StepKind::Plan {
                 let asked = items.iter().map(|i| i.round).max().unwrap_or(0).to_string();
                 let interview = if existing || !items.is_empty() { MAY_ASK } else { ASK_FIRST };
-                fill(brief::PLAN, &[("existing", seen), ("interview", interview), ("rounds", &ROUNDS.to_string()), ("asked", &asked), ("rules", &PlanAnswer::rules())])
+                fill(brief::PLAN, &[("existing", seen), ("interview", interview), ("rounds", &ROUNDS.to_string()), ("asked", &asked), ("rules", &PlanAnswer::rules(&brief::names(&product.sources)))])
+                    + &brief::data(&product.sources)
             } else {
                 for s in self.store.screen_ids(id).await? {
                     if let Some(html) = self.store.screen(id, &s).await? {
@@ -123,7 +124,7 @@ impl Engine {
                 } else {
                     "- /opt/mandalia/template is the empty product they start from. The first ticket is a walking version: the product opens with one real screen from the plan, and it lays out the folders, shared types and places where the other features plug in. Every other ticket waits for it, directly or through another."
                 };
-                fill(brief::TICKETS, &[("existing", seen), ("first", first), ("rules", &TicketsAnswer::rules())])
+                fill(brief::TICKETS, &[("existing", seen), ("first", first), ("rules", &TicketsAnswer::rules(&[]))])
             };
             self.put(a, "brief.md", &(text + &used + &back)).await?;
         }

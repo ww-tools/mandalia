@@ -108,6 +108,8 @@ impl Engine {
     async fn tidy_step(&self, id: i64) {
         let name = self.step_name(id);
         self.docker.remove(&name).await;
+        // Its sources go before its network does: Docker hands the address out again.
+        self.reach_changed().await;
         self.docker.drop_network(&name, &[&format!("{}-relay", self.config.name), &format!("{}-engine", self.config.name)]).await;
         self.drop_beside(id).await;
         let _ = fs::remove_dir_all(self.run_dir(id)).await;
@@ -210,9 +212,12 @@ impl Engine {
         for k in ["HTTPS_PROXY", "https_proxy", "npm_config_https_proxy", "npm_config_proxy"] {
             s.env.push((k.into(), at.clone()));
         }
+        // Node's own fetch and http use the proxy only when told to.
+        s.env.push(("NODE_USE_ENV_PROXY".into(), "1".into()));
         // Pages opened inside the step must not go through the relay.
-        s.env.push(("NO_PROXY".into(), "localhost,127.0.0.1".into()));
-        Ok(())
+        s.env.push(("NO_PROXY".into(), "localhost,127.0.0.1,::1,[::1]".into()));
+        // Before the step starts, so that it can reach its sources from its first moment.
+        self.sync_relay().await
     }
 
     /// Follows a container to its end. Every line goes to the log and to `line`.
@@ -289,6 +294,7 @@ impl Engine {
         if adopted && self.docker.exists(&name).await? {
             // An update replaces the relay, and the new one is not yet on this step's network.
             self.docker.network(&name, true, &[(&format!("{}-relay", self.config.name), "relay")]).await?;
+            self.sync_relay().await?;
         } else {
             self.docker.remove(&name).await;
             let command = if self.config.scripted { vec!["node".into(), "/opt/mandalia/scripted.mjs".into(), a.kind.to_string()] } else { claude::command(model, claude::effort(a.kind)) };
@@ -510,6 +516,7 @@ impl Engine {
             if p.kind == ProductKind::Artifact {
                 trouble.push_str(brief::ARTIFACT);
             }
+            trouble.push_str(&brief::sources(&p.sources));
             let m = self.manifest(p, "main").await?;
             trouble.push_str(&self.used_notes(a, &self.uses_for_build(p, &work).await?, true).await?);
             let text = fill(
@@ -522,7 +529,7 @@ impl Engine {
                     ("body", &t.body),
                     ("criteria", &brief::criteria(&t.criteria)),
                     ("trouble", &trouble),
-                    ("rules", &BuildAnswer::rules()),
+                    ("rules", &BuildAnswer::rules(&brief::names(&p.sources))),
                 ],
             );
             self.put(a, "brief.md", &text).await?;
@@ -772,10 +779,10 @@ impl Engine {
                     ("body", &t.body),
                     ("criteria", &brief::criteria(&t.criteria)),
                     ("previous", &previous),
-                    ("rules", &ReviewAnswer::rules()),
+                    ("rules", &ReviewAnswer::rules(&[])),
                 ],
             );
-            self.put(a, "brief.md", &text).await?;
+            self.put(a, "brief.md", &(text + &brief::data(&p.sources))).await?;
             // The numbers in `seen` are those of the brief, whatever is edited meanwhile.
             self.put(a, "criteria.json", &serde_json::to_string(&t.criteria.0)?).await?;
         }
@@ -883,9 +890,16 @@ impl Engine {
             history.push_str(&Self::handed_back(&earlier, StepKind::Diagnose));
             let text = fill(
                 brief::DIAGNOSE,
-                &[("key", &t.key), ("title", &t.title), ("body", &t.body), ("criteria", &brief::criteria(&t.criteria)), ("history", &history), ("rules", &DiagnoseAnswer::rules())],
+                &[
+                    ("key", &t.key),
+                    ("title", &t.title),
+                    ("body", &t.body),
+                    ("criteria", &brief::criteria(&t.criteria)),
+                    ("history", &history),
+                    ("rules", &DiagnoseAnswer::rules(&brief::names(&p.sources))),
+                ],
             );
-            self.put(a, "brief.md", &text).await?;
+            self.put(a, "brief.md", &(text + &brief::data(&p.sources))).await?;
         }
         let r = match self.ask_claude::<DiagnoseAnswer>(a, adopted, &rel, true, 0).await? {
             Said::Done(d) => return Ok(d),
