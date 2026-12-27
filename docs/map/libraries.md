@@ -1,14 +1,16 @@
 # Libraries
 
-**What is there.** A product shares one folder (`"shares"`), others hold a copy in `vendor/<slug>` (`"libraries"`). A version is the folder's Git tree. `crates/engine/src/libraries.rs` says which copies are released ones; `libraries/updates.rs` puts newer ones into the products through a ticket with `takes` ("Take in the newest ..."), filed after a release and every ten seconds.
+**What is there.** A product shares one folder (`"shares"`), others hold a copy in `vendor/<slug>` (`"libraries"`). A version is the folder's Git tree. `crates/engine/src/libraries.rs` says which copies are released ones; `libraries/updates.rs` puts newer ones into the products through a ticket with `takes` ("Take in the newest ..."), filed after a release and every ten seconds. The look (`plan`) goes by two facts for each product and library: the copy in the version that runs (`Use::runs`, from `released_commit`) beside main's, and whether the person refused the version (`Stands::Refused`).
 
 **How to get there.** Settings, Products, a product: its libraries and how old each copy is. The update ticket is on the using product's board.
 
-**Try it.** `node tests/scenarios.mjs` with "a library" against a scripted instance (needs Docker). Without it, the tests in `libraries/updates.rs` drive the sweep on real repositories.
+**Try it.** `node tests/scenarios.mjs` with "a library" against a scripted instance (needs Docker). Without it, the tests in `libraries/updates.rs` drive the look on real repositories. "a library change whose version does not start" is the scenario for a release that fails after the merge.
 
 **What easily goes wrong.**
-- Cancel: an update ticket the person drops or undoes is not filed again until the library has a newer version. One mandalia closes itself (nothing was left to do, say the version was undone before it landed) forgets its version (`takes_tree` empty), so that version coming back is filed again.
+- Cancel: an update ticket the person drops or undoes is not filed again until the library has another version. Nothing else blocks filing: not a ticket that landed the version once, not one mandalia closed itself (dropped with `takes_tree` cleared), so a version that is undone and comes back is filed again.
+- Merged is not running: when the release after the merge does not start, main has the new copy and the product does not. The ticket stays open (in Backlog with "The newest ... is in, but the version with it does not start"), and the look must not close it for main's sake. Moved to To do it checks main itself, merges nothing and releases. It is closed as Done by the look once the released version holds its merge.
 - Empty: a library with no tickets of its own, or one that came with mandalia, has no titles to list.
 - Error: a product that does not fit sets its ticket aside and stays on its copy. It must not get a simpler version or a troubleshooter.
-- Reload and restart: the sweep works from the stored tickets (`takes`, `takes_tree`) alone.
-- A library removed from the computer: waiting update tickets are closed, copies stay.
+- Reload and restart: the look works from the stored tickets (`takes`, `takes_tree`, resolution, `reverts`) and the two commits of the product (`main_commit`, `released_commit`) alone.
+- A library removed from the computer: waiting update tickets are closed, copies stay. One whose copy is on main and does not run yet stays, and is never renewed without a newest version.
+- The table of all cases is the test `the_sweep_goes_by_what_runs_and_what_was_refused`; add a row when a case is added.

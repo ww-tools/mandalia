@@ -612,7 +612,7 @@ impl Engine {
             },
             _ => None,
         };
-        let mut head = taken.or_else(|| t.branch_commit.clone()).context("nothing was built")?;
+        let mut head = taken.clone().or_else(|| t.branch_commit.clone()).context("nothing was built")?;
         // It waited for the product to be repaired, and still holds the broken version.
         if blame::was_excused(&earlier, a.id) {
             let _turn = self.turn(p.id).await;
@@ -633,7 +633,9 @@ impl Engine {
         let repairs = t.labels.iter().any(|l| l == REPAIRS_MAIN);
         let same = must(&repo, &["rev-parse", &format!("{head}^{{tree}}")]).await? == must(&repo, &["rev-parse", &format!("{main}^{{tree}}")]).await?;
         // A repair that holds nothing of its own has nothing to say about a main that moved on.
-        if t.reverts.is_none() && (same || (repairs && git::is_ancestor(&repo, &head, &main).await?)) {
+        // An update whose copy is on main already checks main itself: what is left is to start it.
+        let landed = taken.is_some() && head == main;
+        if t.reverts.is_none() && !landed && (same || (repairs && git::is_ancestor(&repo, &head, &main).await?)) {
             if repairs && let Some(d) = self.repaired_already(a, t, p, &main).await? {
                 return Ok(d);
             }
@@ -868,6 +870,11 @@ impl Engine {
         self.take_in(p).await?;
         let head = t.branch_commit.clone().context("nothing was built")?;
         let main = must(&repo, &["rev-parse", "main"]).await?;
+        if t.takes.is_some() && head == main {
+            // Its copy is on main already, and only the release is left. Merging main into itself
+            // would add an empty commit, which nothing that sends commits on can account for.
+            return Ok(Done::ok());
+        }
         if !git::is_ancestor(&repo, &main, &head).await? {
             // Another ticket, or the person, changed the product meanwhile. That is joined in, then checked again.
             return match self.join_main(t, p, &head, &main).await? {

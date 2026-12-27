@@ -604,7 +604,12 @@ impl Store {
         Ok(())
     }
 
-    /// An update ticket that mandalia closes itself stands for no version any more.
+    /// The tickets that another ticket takes back, or is about to: one that was not dropped.
+    pub async fn undone(&self) -> Result<Vec<i64>> {
+        Ok(sqlx::query_scalar("select reverts from tickets where reverts is not null and resolution is distinct from 'dropped'").fetch_all(&self.pool).await?)
+    }
+
+    /// An update ticket that mandalia drops itself stands for no version any more.
     pub async fn forget_update(&self, id: i64) -> Result<()> {
         sqlx::query("update tickets set takes_tree = null where id = $1").bind(id).execute(&self.pool).await?;
         Ok(())

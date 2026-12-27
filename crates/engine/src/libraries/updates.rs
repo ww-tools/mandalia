@@ -17,9 +17,25 @@ struct Use {
     product: String,
     library: String,
     state: CopyState,
-    /// The tree of its copy, and of what the library shares now.
+    /// The tree of its copy on main, and of what the library shares now. No newest: it is gone.
     had: String,
     newest: String,
+    /// The tree of the copy in the version that runs. Empty when there is none.
+    runs: String,
+}
+
+impl Use {
+    /// Main holds another copy than the product runs with: merged, and not released yet or the
+    /// version with it did not start.
+    fn landed(&self) -> bool {
+        self.had != self.runs
+    }
+}
+
+/// The copy to tell the news from: the one that runs, so that a ticket started again after its
+/// copy reached main still says what is new.
+fn since<'a>(runs: &'a str, had: &'a str) -> &'a str {
+    if runs.is_empty() { had } else { runs }
 }
 
 /// Where an update ticket stands.
@@ -32,7 +48,10 @@ enum Stands {
     SetAside,
     /// The person put it in Backlog.
     Held,
-    Closed,
+    /// Closed because the person did not want its version: dropped by them, or undone.
+    Refused,
+    /// Closed any other way: it landed, or mandalia found nothing left to do.
+    Finished,
 }
 
 /// An update ticket that there is, as far as the next one is concerned.
@@ -40,7 +59,6 @@ struct Filed {
     ticket: i64,
     product: String,
     library: String,
-    /// Empty once mandalia closed it itself: it then stands for no version.
     tree: String,
     stands: Stands,
 }
@@ -52,52 +70,107 @@ enum Act<'a> {
     Renew(i64, &'a Use),
     /// Set aside, and now there is a newer version to try.
     Afresh(i64, &'a Use),
-    /// Nothing is left for it to do.
-    Close(i64),
+    /// Nothing is left for it to do. With whether the product now runs with the newest copy.
+    Close(i64, bool),
 }
 
-fn stands(t: &Ticket) -> Stands {
+/// `undone`: a ticket that takes this one back is there, and was not dropped.
+fn stands(t: &Ticket, undone: bool) -> Stands {
     match t.status {
         Status::Todo => Stands::Waiting,
         Status::InProgress | Status::InReview | Status::NeedsYou => Stands::UnderWay,
         Status::Backlog if t.parked && t.simplified => Stands::SetAside,
         Status::Backlog => Stands::Held,
-        Status::Done => Stands::Closed,
+        Status::Done => closed(t.resolution, t.takes_tree.is_some(), undone),
+    }
+}
+
+/// Only the person refuses a version. mandalia clears the version of a ticket it drops itself.
+fn closed(resolution: Option<Resolution>, names_version: bool, undone: bool) -> Stands {
+    if undone || (resolution == Some(Resolution::Dropped) && names_version) { Stands::Refused } else { Stands::Finished }
+}
+
+/// What an update ticket starts its checks on.
+#[derive(Debug, PartialEq, Eq)]
+enum Begins {
+    /// Main with the newest copy put in.
+    Copy(String),
+    /// Main itself: the copy is in already, and the product does not run with it yet.
+    Main,
+    /// Nothing is left to do.
+    Close,
+}
+
+/// `taken` is the commit with the newest copy, if main does not hold it; `has_copy`: the product
+/// names the library and holds a copy of it.
+fn begins(taken: Option<String>, has_copy: bool, landed: bool) -> Begins {
+    match taken {
+        Some(head) if has_copy => Begins::Copy(head),
+        None if has_copy && landed => Begins::Main,
+        _ => Begins::Close,
+    }
+}
+
+/// How a ticket that mandalia closes ends. `ran`: its own merge is in the version that runs.
+fn ending(ran: bool, name: &str) -> (Resolution, String) {
+    if ran {
+        (Resolution::Done, format!("The product now runs with the newest {name}."))
+    } else {
+        (Resolution::Dropped, "Nothing is left to do here: the product has the newest version already, or no longer uses the library.".into())
+    }
+}
+
+/// What the person is told when every try failed. `landed`: the copy is in, and it is the
+/// version with it that does not start.
+pub(crate) fn set_aside(name: &str, landed: bool, last: &str) -> String {
+    if landed {
+        format!("The newest {name} is in, but the version with it does not start. The version before it goes on running.{last}\n\nA newer {name} tries again, and so does moving this to To do.")
+    } else {
+        format!(
+            "The newest {name} does not fit here yet, so this is set aside. The product stays on the copy it has and goes on working. A newer {name} starts this again, and so does moving it to To do.{last}"
+        )
     }
 }
 
 /// What to do so that each older copy has its one update ticket. `filed` is oldest first.
+/// Two facts decide, never one nearby sign: what the product runs with (`Use::landed`), and what
+/// the person refused (`Stands::Refused`).
 fn plan<'a>(uses: &'a [Use], filed: &[Filed]) -> Vec<Act<'a>> {
     let mut acts = vec![];
     let of = |u: &Use, f: &Filed| f.product == u.product && f.library == u.library;
+    let closed = |f: &Filed| matches!(f.stands, Stands::Refused | Stands::Finished);
     // A product that is gone, or no longer names the library.
-    acts.extend(filed.iter().filter(|f| !matches!(f.stands, Stands::Closed | Stands::UnderWay) && !uses.iter().any(|u| of(u, f))).map(|f| Act::Close(f.ticket)));
+    acts.extend(filed.iter().filter(|f| !closed(f) && f.stands != Stands::UnderWay && !uses.iter().any(|u| of(u, f))).map(|f| Act::Close(f.ticket, false)));
     for u in uses {
         let mine: Vec<&Filed> = filed.iter().filter(|f| of(u, f)).collect();
-        let open: Vec<&Filed> = mine.iter().copied().filter(|f| f.stands != Stands::Closed).collect();
-        let wanted = u.state == CopyState::Older;
+        let open: Vec<&Filed> = mine.iter().copied().filter(|f| !closed(f)).collect();
+        // A library that is gone has no newest version to ask for.
+        let wanted = u.state == CopyState::Older && !u.newest.is_empty();
         // A copy that was changed is for the checks to report, not to be written over.
         if u.state == CopyState::Changed {
             continue;
         }
-        let kept = open.iter().rev().find(|f| f.stands == Stands::UnderWay).or(open.last()).filter(|f| wanted || f.stands == Stands::UnderWay).map(|f| f.ticket);
-        acts.extend(open.iter().filter(|f| Some(f.ticket) != kept && f.stands != Stands::UnderWay).map(|f| Act::Close(f.ticket)));
+        // Main having the copy is not the product having it: until the version with it runs, the
+        // ticket stays, set aside or not.
+        let stays = wanted || u.landed();
+        let kept = open.iter().rev().find(|f| f.stands == Stands::UnderWay).or(open.last()).filter(|f| stays || f.stands == Stands::UnderWay).map(|f| f.ticket);
+        acts.extend(open.iter().filter(|f| Some(f.ticket) != kept && f.stands != Stands::UnderWay).map(|f| Act::Close(f.ticket, u.state == CopyState::Newest && !u.landed())));
         match open.iter().find(|f| Some(f.ticket) == kept) {
-            Some(f) if f.tree != u.newest => match f.stands {
+            Some(f) if wanted && f.tree != u.newest => match f.stands {
                 Stands::Waiting | Stands::Held => acts.push(Act::Renew(f.ticket, u)),
                 Stands::SetAside => acts.push(Act::Afresh(f.ticket, u)),
                 // It takes the newest when it starts; what comes after that gets the next ticket.
-                Stands::UnderWay | Stands::Closed => {}
+                Stands::UnderWay | Stands::Refused | Stands::Finished => {}
             },
             Some(_) => {}
-            // Not again for a version that was already dealt with, also by dropping or undoing it.
-            None if wanted && mine.iter().rfind(|f| !f.tree.is_empty()).is_none_or(|f| f.tree != u.newest) => acts.push(Act::File(u)),
+            // Not again for the version the person refused last. A finished ticket says nothing:
+            // the library may have gone back since, and come to this version again.
+            None if wanted && !mine.iter().rfind(|f| closed(f) && !f.tree.is_empty()).is_some_and(|f| f.stands == Stands::Refused && f.tree == u.newest) => acts.push(Act::File(u)),
             None => {}
         }
     }
     acts
 }
-
 impl Shelf {
     /// The tree of what a library shares now.
     async fn newest(&self, library: &str) -> Result<Option<String>> {
@@ -115,10 +188,15 @@ impl Shelf {
             let Some(m) = manifest_at(&p.repo, main).await else { continue };
             for library in &m.libraries {
                 let one = async {
-                    let had = folder_in(&p.repo, main, &format!("vendor/{library}")).await?;
+                    let at = format!("vendor/{library}");
+                    let had = folder_in(&p.repo, main, &at).await?;
+                    let runs = match &p.released {
+                        Some(released) => folder_in(&p.repo, released, &at).await?,
+                        None => None,
+                    };
                     let newest = self.newest(library).await?;
                     let state = self.compare(self.find(library).await.as_ref(), had.as_deref()).await?;
-                    anyhow::Ok(Use { product: p.slug.clone(), library: library.clone(), state, had: had.unwrap_or_default(), newest: newest.unwrap_or_default() })
+                    anyhow::Ok(Use { product: p.slug.clone(), library: library.clone(), state, had: had.unwrap_or_default(), newest: newest.unwrap_or_default(), runs: runs.unwrap_or_default() })
                 };
                 // One that cannot be read holds up no other.
                 match one.await {
@@ -255,12 +333,13 @@ impl Engine {
         let _one = self.updating.lock().await;
         let shelf = self.shelf().await?;
         let tickets = self.store.updates().await?;
+        let undone = self.store.undone().await?;
         let products = self.store.products().await?;
         let filed: Vec<Filed> = tickets
             .iter()
             .filter_map(|t| {
                 let product = products.iter().find(|c| c.product.id == t.product_id)?.product.slug.clone();
-                Some(Filed { ticket: t.id, product, library: t.takes.clone()?, tree: t.takes_tree.clone().unwrap_or_default(), stands: stands(t) })
+                Some(Filed { ticket: t.id, product, library: t.takes.clone()?, tree: t.takes_tree.clone().unwrap_or_default(), stands: stands(t, undone.contains(&t.id)) })
             })
             .collect();
         let uses = shelf.uses().await;
@@ -275,9 +354,9 @@ impl Engine {
 
     async fn keep_up(&self, shelf: &Shelf, products: &[ProductCard], act: &Act<'_>) -> Result<()> {
         let (ticket, u) = match *act {
-            Act::Close(id) => {
+            Act::Close(id, runs) => {
                 let t = self.store.ticket(id).await?;
-                self.close_update(&t).await?;
+                self.close_update(&t, runs).await?;
                 return Ok(());
             }
             Act::File(u) => (None, u),
@@ -286,7 +365,7 @@ impl Engine {
         let Some(product) = products.iter().map(|c| &c.product).find(|p| p.slug == u.product) else { return Ok(()) };
         let library = shelf.product(&u.library);
         let name = library.map_or(u.library.as_str(), |l| &l.name);
-        let titles = self.library_news(shelf, &u.library, &u.had).await?;
+        let titles = self.library_news(shelf, &u.library, since(&u.runs, &u.had)).await?;
         let body = words(name, &product.name, library.is_some(), &titles);
         let title = format!("Take in the newest {name}");
         let works = format!("{} works with the newest {name} as it did before.", product.name);
@@ -306,17 +385,42 @@ impl Engine {
         Ok(())
     }
 
-    async fn close_update(&self, t: &Ticket) -> Result<()> {
-        self.store.comment(t.id, "mandalia", "Nothing is left to do here: the product has the newest version already, or no longer uses the library.").await?;
-        // The version it was for may come back, and is then filed again.
-        self.store.forget_update(t.id).await?;
-        self.store.set_status(t.id, Status::Done, Some(Resolution::Dropped), "mandalia").await?;
+    /// The tree of the copy of `library` in the version of `p` that runs.
+    async fn runs_with(&self, p: &Product, library: &str) -> Result<Option<String>> {
+        match &self.store.product_by_id(p.id).await?.released_commit {
+            Some(released) => folder_in(&self.repo(&p.slug), released, &format!("vendor/{library}")).await,
+            None => Ok(None),
+        }
+    }
+
+    /// Whether the copy this ticket takes in is on main while the product runs with another.
+    pub(crate) async fn update_landed(&self, t: &Ticket, p: &Product, library: &str) -> Result<bool> {
+        let had = folder_in(&self.repo(&p.slug), "main", &format!("vendor/{library}")).await?;
+        Ok(had.is_some() && had == t.takes_tree && had != self.runs_with(p, library).await?)
+    }
+
+    /// `runs`: the product now runs with the newest copy.
+    async fn close_update(&self, t: &Ticket, runs: bool) -> Result<()> {
+        let p = self.store.product_by_id(t.product_id).await?;
+        let ran = match (&t.merged_commit, &p.released_commit) {
+            (Some(merged), Some(released)) if runs => git::is_ancestor(&self.repo(&p.slug), merged, released).await?,
+            _ => false,
+        };
+        let name = self.library_name(t.takes.as_deref().unwrap_or_default()).await?;
+        let (resolution, said) = ending(ran, &name);
+        self.store.comment(t.id, "mandalia", &said).await?;
+        if resolution == Resolution::Dropped {
+            // Not refused by the person: the version it was for may come back, and is then filed again.
+            self.store.forget_update(t.id).await?;
+        }
+        self.store.set_status(t.id, Status::Done, Some(resolution), "mandalia").await?;
         self.tell("tickets", Some(t.product_id), Some(t.id));
         Ok(())
     }
 
-    /// The branch of an update ticket: main with the newest copy. None when there is nothing to
-    /// take, and the ticket is then closed.
+    /// The branch of an update ticket: main with the newest copy, or main itself when the copy is
+    /// in and the product does not run with it yet. None when nothing is left to do, and the
+    /// ticket is then closed.
     pub(crate) async fn take_library(&self, t: &Ticket, p: &Product, library: &str) -> Result<Option<String>> {
         let _turn = self.turn(p.id).await;
         self.take_in(p).await?;
@@ -326,18 +430,26 @@ impl Engine {
         let uses = manifest_at(&repo, &main).await.is_some_and(|m| m.libraries.iter().any(|l| l == library));
         let at = format!("vendor/{library}");
         let had = folder_in(&repo, &main, &at).await?;
-        let head = if uses { shelf.take(library, &repo, &main, &format!("{}: {}", t.key, t.title)).await? } else { None };
-        let (Some(head), Some(had)) = (head, had) else {
-            self.close_update(t).await?;
-            return Ok(None);
+        let runs = self.runs_with(p, library).await?;
+        let taken = if uses { shelf.take(library, &repo, &main, &format!("{}: {}", t.key, t.title)).await? } else { None };
+        let has_copy = uses && had.is_some();
+        let head = match begins(taken, has_copy, had != runs) {
+            Begins::Copy(head) => head,
+            Begins::Main => main,
+            Begins::Close => {
+                // Main holds the newest copy and so does what runs, unless the library is gone.
+                self.close_update(t, has_copy && shelf.find(library).await.is_some()).await?;
+                return Ok(None);
+            }
         };
+        let had = had.context("the copy is not there")?;
         must(&repo, &["update-ref", &format!("refs/heads/t/{}", t.key), &head]).await?;
         // A working copy of an earlier try holds the old branch.
         let _ = fs::remove_dir_all(self.config.data.join("work").join(&p.slug).join(&t.key)).await;
         self.store.branch(t.id, &head).await?;
         let name = shelf.product(library).map_or(library, |l| &l.name);
         let newest = folder_in(&repo, &head, &at).await?.context("the copy is not there")?;
-        let titles = self.library_news(&shelf, library, &had).await?;
+        let titles = self.library_news(&shelf, library, since(runs.as_deref().unwrap_or_default(), &had)).await?;
         let body = words(name, &p.name, shelf.product(library).is_some(), &titles);
         if t.takes_tree.as_ref() != Some(&newest) {
             self.store.renew_update(t.id, &Update { library, tree: &newest, title: &t.title, body: &body, works: "" }).await?;
@@ -348,7 +460,6 @@ impl Engine {
         self.store.plain_summary(t.id, &summary).await?;
         Ok(Some(head))
     }
-
     /// Why an update ticket may not stand: it went back to an older copy to pass the checks.
     pub(crate) async fn old_copy_back(&self, t: &Ticket, p: &Product, head: &str) -> Result<Option<String>> {
         let (Some(library), Some(tree)) = (&t.takes, &self.store.ticket(t.id).await?.takes_tree) else { return Ok(None) };
@@ -363,7 +474,11 @@ impl Engine {
     pub(crate) async fn library_change(&self, a: &Attempt, p: &Product, library: &str, work: &Path) -> Result<String> {
         let repo = self.repo(&p.slug);
         let at = format!("vendor/{library}");
-        let had = folder_in(&repo, "main", &at).await?;
+        // From the copy that runs: main may hold the new one already, and would show nothing.
+        let had = match self.runs_with(p, library).await? {
+            Some(runs) => Some(runs),
+            None => folder_in(&repo, "main", &at).await?,
+        };
         let new = folder_in(work, "HEAD", &at).await?;
         if let (Some(had), Some(new)) = (had, new) {
             let diff = must(work, &["diff", &had, &new]).await?;
@@ -414,7 +529,7 @@ mod tests {
                 Act::File(u) => format!("file {}", u.product),
                 Act::Renew(t, _) => format!("renew {t}"),
                 Act::Afresh(t, _) => format!("afresh {t}"),
-                Act::Close(t) => format!("close {t}"),
+                Act::Close(t, _) => format!("close {t}"),
             })
             .collect();
         said.sort();
@@ -431,6 +546,14 @@ mod tests {
         let head = shelf.take("petal", &at, "main", "Take in the newest Petal").await.unwrap().unwrap();
         must(&at, &["reset", "-q", "--hard", &head]).await.unwrap();
         release(shelf, product, &head).await;
+    }
+
+    /// The same, but the version with it is not released: it has not started yet, or did not.
+    async fn merge_only(shelf: &mut Shelf, product: &str) {
+        let at = repo(shelf, product);
+        let head = shelf.take("petal", &at, "main", "Take in the newest Petal").await.unwrap().unwrap();
+        must(&at, &["reset", "-q", "--hard", &head]).await.unwrap();
+        shelf.products.iter_mut().find(|p| p.slug == product).unwrap().main = Some(head);
     }
 
     async fn copy(shelf: &Shelf, product: &str, commit: &str) -> String {
@@ -517,13 +640,13 @@ mod tests {
         // The other one gets it, while this one stays on its copy, which still passes.
         let set_aside = filed(&shelf, 1, "shop", Stands::SetAside).await;
         land(&mut shelf, "blog").await;
-        let landed = filed(&shelf, 2, "blog", Stands::Closed).await;
+        let landed = filed(&shelf, 2, "blog", Stands::Finished).await;
         assert!(sweep(&shelf, &[set_aside, landed]).await.is_empty());
         assert_eq!(copy(&shelf, "shop", "main").await, "one");
         assert_eq!(refusal(&shelf, "shop", "main").await, None);
 
         // A newer version starts it afresh.
-        let filed = [filed(&shelf, 1, "shop", Stands::SetAside).await, filed(&shelf, 2, "blog", Stands::Closed).await];
+        let filed = [filed(&shelf, 1, "shop", Stands::SetAside).await, filed(&shelf, 2, "blog", Stands::Finished).await];
         new_petal(&mut shelf, "petal/a.ts", "three").await;
         assert_eq!(sweep(&shelf, &filed).await, ["afresh 1", "file blog"]);
         fs::remove_dir_all(base).await.unwrap();
@@ -548,7 +671,7 @@ mod tests {
         // It takes the newest at the moment it starts, not the one it was filed for.
         land(&mut shelf, "shop").await;
         assert_eq!(copy(&shelf, "shop", "main").await, "four");
-        let closed = filed(&shelf, 1, "shop", Stands::Closed).await;
+        let closed = filed(&shelf, 1, "shop", Stands::Finished).await;
         assert!(sweep(&shelf, std::slice::from_ref(&closed)).await.is_empty());
         // One that waits while the product got the version some other way has nothing left to do.
         let left = filed(&shelf, 3, "shop", Stands::Waiting).await;
@@ -556,23 +679,209 @@ mod tests {
         new_petal(&mut shelf, "petal/a.ts", "five").await;
         assert_eq!(sweep(&shelf, &[closed]).await, ["file shop"]);
         // Dropped by the person: not filed again for the same version.
-        let dropped = filed(&shelf, 4, "shop", Stands::Closed).await;
+        let dropped = filed(&shelf, 4, "shop", Stands::Refused).await;
         assert!(sweep(&shelf, &[dropped]).await.is_empty());
 
         // Undone before the update started, then brought back: the ticket mandalia closed itself
         // does not count, and the one the person dropped before it still does.
         new_petal(&mut shelf, "petal/a.ts", "six").await;
-        let dropped = filed(&shelf, 5, "shop", Stands::Closed).await;
+        let dropped = filed(&shelf, 5, "shop", Stands::Refused).await;
         new_petal(&mut shelf, "petal/a.ts", "seven").await;
         let waiting = filed(&shelf, 6, "shop", Stands::Waiting).await;
         new_petal(&mut shelf, "petal/a.ts", "four").await;
         assert_eq!(sweep(&shelf, std::slice::from_ref(&waiting)).await, ["close 6"]);
-        let withdrawn = [dropped, Filed { tree: String::new(), stands: Stands::Closed, ..waiting }];
+        let withdrawn = [dropped, Filed { tree: String::new(), stands: Stands::Finished, ..waiting }];
         new_petal(&mut shelf, "petal/a.ts", "seven").await;
         assert_eq!(sweep(&shelf, &withdrawn).await, ["file shop"]);
         new_petal(&mut shelf, "petal/a.ts", "six").await;
         assert!(sweep(&shelf, &withdrawn).await.is_empty());
         fs::remove_dir_all(base).await.unwrap();
+    }
+
+    /// Main having the copy is not the product having it: between the merge and a release that
+    /// starts, the ticket is the only thing that still knows.
+    #[tokio::test]
+    async fn an_update_is_done_only_once_it_runs() {
+        let (base, mut shelf) = petal("runs", &["shop"]).await;
+        let first = shelf.product("petal").unwrap().released.clone().unwrap();
+        let second = new_petal(&mut shelf, "petal/a.ts", "two").await;
+        merge_only(&mut shelf, "shop").await;
+        let u = shelf.uses().await.remove(0);
+        assert_eq!((u.state, u.landed()), (CopyState::Newest, true));
+        assert_eq!((copy(&shelf, "shop", "main").await, copy(&shelf, "shop", shelf.product("shop").unwrap().released.as_ref().unwrap()).await), ("two".into(), "one".into()));
+
+        // It stays open, set aside with its reason or not.
+        for stands in [Stands::SetAside, Stands::Held, Stands::Waiting, Stands::UnderWay] {
+            assert!(sweep(&shelf, &[filed(&shelf, 1, "shop", stands).await]).await.is_empty(), "{stands:?}");
+        }
+        let said = set_aside("Petal", true, "\n\nThe last problem was:\nIt fell over.");
+        for words in ["The newest Petal is in, but the version with it does not start.", "The version before it goes on running.", "It fell over.", "A newer Petal tries again", "To do"] {
+            assert!(said.contains(words), "{said}");
+        }
+        assert!(set_aside("Petal", false, "").contains("stays on the copy it has"));
+
+        // Started again there is nothing to take, and it goes on from main itself instead of closing.
+        assert_eq!(shelf.take("petal", &repo(&shelf, "shop"), "main", "Take in the newest Petal").await.unwrap(), None);
+        assert_eq!(begins(None, true, u.landed()), Begins::Main);
+        assert_eq!(begins(None, true, false), Begins::Close);
+        assert_eq!(begins(None, false, true), Begins::Close);
+        assert_eq!(begins(Some("c".into()), true, true), Begins::Copy("c".into()));
+        assert_eq!(begins(Some("c".into()), false, false), Begins::Close);
+
+        // What is new is told from the copy that runs, so the list is not lost with the restart.
+        let tickets = [("Petal starts".to_owned(), first), ("Rounder corners".to_owned(), second)];
+        assert_eq!(shelf.news("petal", since(&u.runs, &u.had), &tickets).await.unwrap(), ["Rounder corners"]);
+        assert!(shelf.news("petal", &u.had, &tickets).await.unwrap().is_empty());
+        assert_eq!(since("", "had"), "had");
+
+        // The library is removed: nothing is asked of it, and the ticket still stays.
+        let aside = filed(&shelf, 1, "shop", Stands::SetAside).await;
+        let at = shelf.products.iter().position(|p| p.slug == "petal").unwrap();
+        let library = shelf.products.remove(at);
+        assert!(sweep(&shelf, std::slice::from_ref(&aside)).await.is_empty());
+        shelf.products.push(library);
+
+        // A newer version starts it afresh all the same.
+        new_petal(&mut shelf, "petal/a.ts", "three").await;
+        assert_eq!(sweep(&shelf, std::slice::from_ref(&aside)).await, ["afresh 1"]);
+
+        // Only once the product runs with the newest copy is it closed, and as done.
+        land(&mut shelf, "shop").await;
+        assert_eq!(sweep(&shelf, &[filed(&shelf, 1, "shop", Stands::SetAside).await]).await, ["close 1"]);
+        assert_eq!(ending(true, "Petal"), (Resolution::Done, "The product now runs with the newest Petal.".to_owned()));
+        assert_eq!(ending(false, "Petal").0, Resolution::Dropped);
+        fs::remove_dir_all(base).await.unwrap();
+    }
+
+    /// A closed ticket that names a version does not mean the version was dealt with for good.
+    #[tokio::test]
+    async fn only_the_person_can_refuse_a_version() {
+        let (base, mut shelf) = petal("refuse", &["shop"]).await;
+        new_petal(&mut shelf, "petal/a.ts", "two").await;
+        land(&mut shelf, "shop").await;
+        let landed = filed(&shelf, 1, "shop", Stands::Finished).await;
+        // The library undoes it. The product gets the old copy back through other work, and the
+        // ticket for that is closed by mandalia, which forgets its version.
+        new_petal(&mut shelf, "petal/a.ts", "one").await;
+        assert_eq!(sweep(&shelf, std::slice::from_ref(&landed)).await, ["file shop"]);
+        let back = filed(&shelf, 2, "shop", Stands::Waiting).await;
+        land(&mut shelf, "shop").await;
+        assert_eq!(copy(&shelf, "shop", "main").await, "one");
+        let both = [landed, back];
+        assert_eq!(sweep(&shelf, &both).await, ["close 2"]);
+        let [landed, back] = both;
+        let forgotten = Filed { tree: String::new(), stands: Stands::Finished, ..back };
+
+        // It comes back: the ticket that once landed it names it, and says nothing about now.
+        new_petal(&mut shelf, "petal/a.ts", "two").await;
+        let before = [landed, forgotten];
+        assert_eq!(sweep(&shelf, &before).await, ["file shop"]);
+        // Had the person dropped or undone that update, it would not be filed again,
+        let [landed, forgotten] = before;
+        let refused = [Filed { stands: Stands::Refused, ..landed }, forgotten];
+        assert!(sweep(&shelf, &refused).await.is_empty());
+        // but a version they did not refuse is.
+        new_petal(&mut shelf, "petal/a.ts", "three").await;
+        assert_eq!(sweep(&shelf, &refused).await, ["file shop"]);
+
+        // Refused: dropped while it still names its version, or taken back by a ticket that stands.
+        let (dropped, done) = (Some(Resolution::Dropped), Some(Resolution::Done));
+        assert_eq!(closed(dropped, true, false), Stands::Refused);
+        assert_eq!(closed(done, true, true), Stands::Refused);
+        assert_eq!(closed(dropped, false, false), Stands::Finished, "mandalia closed it itself");
+        assert_eq!(closed(done, true, false), Stands::Finished);
+        fs::remove_dir_all(base).await.unwrap();
+    }
+
+    /// Every case of the sweep for one product and library. The ticket names the newest version
+    /// (`stale`: an older one); with the library gone there is no newest.
+    #[test]
+    fn the_sweep_goes_by_what_runs_and_what_was_refused() {
+        use CopyState::{Gone, Newest, Older};
+        use Stands::{Finished, Held, Refused, SetAside, UnderWay, Waiting};
+        // Where the ticket stands, main's copy, whether the running copy differs from it, and the act.
+        let table = [
+            (Waiting, Older, false, ""),
+            (Waiting, Older, true, ""),
+            (Waiting, Newest, false, "close"),
+            (Waiting, Newest, true, ""),
+            (Waiting, Gone, false, "close"),
+            (Waiting, Gone, true, ""),
+            (Held, Older, false, ""),
+            (Held, Older, true, ""),
+            (Held, Newest, false, "close"),
+            (Held, Newest, true, ""),
+            (Held, Gone, false, "close"),
+            (Held, Gone, true, ""),
+            (UnderWay, Older, false, ""),
+            (UnderWay, Older, true, ""),
+            (UnderWay, Newest, false, ""),
+            (UnderWay, Newest, true, ""),
+            (UnderWay, Gone, false, ""),
+            (UnderWay, Gone, true, ""),
+            (SetAside, Older, false, ""),
+            (SetAside, Older, true, ""),
+            (SetAside, Newest, false, "close"),
+            (SetAside, Newest, true, ""),
+            (SetAside, Gone, false, "close"),
+            (SetAside, Gone, true, ""),
+            (Refused, Older, false, ""),
+            (Refused, Older, true, ""),
+            (Refused, Newest, false, ""),
+            (Refused, Newest, true, ""),
+            (Refused, Gone, false, ""),
+            (Refused, Gone, true, ""),
+            (Finished, Older, false, "file"),
+            (Finished, Older, true, "file"),
+            (Finished, Newest, false, ""),
+            (Finished, Newest, true, ""),
+            (Finished, Gone, false, ""),
+            (Finished, Gone, true, ""),
+        ];
+        // The same with a ticket for an older version, where that changes the act.
+        let stale = [
+            (Waiting, Older, false, "renew"),
+            (Waiting, Older, true, "renew"),
+            (Held, Older, false, "renew"),
+            (Held, Older, true, "renew"),
+            (SetAside, Older, false, "afresh"),
+            (SetAside, Older, true, "afresh"),
+            (UnderWay, Older, true, ""),
+            (Refused, Older, false, "file"),
+            (Refused, Older, true, "file"),
+            (Waiting, Newest, true, ""),
+            (SetAside, Newest, true, ""),
+            (Waiting, Gone, true, ""),
+            (SetAside, Gone, true, ""),
+            (SetAside, Gone, false, "close"),
+        ];
+        for (tree, rows) in [("new", &table[..]), ("old", &stale[..])] {
+            for &(stands, state, landed, act) in rows {
+                let had = if state == Newest { "new" } else { "had" };
+                let newest = if state == Gone { "" } else { "new" };
+                let u = Use { product: "shop".into(), library: "petal".into(), state, had: had.into(), newest: newest.into(), runs: if landed { "ran".into() } else { had.into() } };
+                let f = Filed { ticket: 1, product: "shop".into(), library: "petal".into(), tree: tree.into(), stands };
+                let uses = [u];
+                let said: Vec<&str> = plan(&uses, &[f])
+                    .iter()
+                    .map(|a| match a {
+                        Act::File(_) => "file",
+                        Act::Renew(..) => "renew",
+                        Act::Afresh(..) => "afresh",
+                        Act::Close(..) => "close",
+                    })
+                    .collect();
+                assert_eq!(said.join(" "), act, "{stands:?}, main's copy {state:?}, landed {landed}, the ticket for {tree}");
+            }
+        }
+        // No ticket at all: filed only for an older copy. A product that no longer names the
+        // library: its waiting ticket goes, one under way does not.
+        let used = |state| Use { product: "shop".into(), library: "petal".into(), state, had: "had".into(), newest: "new".into(), runs: "had".into() };
+        assert!(matches!(plan(&[used(Older)], &[])[..], [Act::File(_)]));
+        assert!(plan(&[used(Newest)], &[]).is_empty() && plan(&[used(CopyState::Changed)], &[]).is_empty());
+        let left = |stands| Filed { ticket: 1, product: "shop".into(), library: "petal".into(), tree: "new".into(), stands };
+        assert!(matches!(plan(&[], &[left(SetAside)])[..], [Act::Close(1, false)]));
+        assert!(plan(&[], &[left(UnderWay)]).is_empty() && plan(&[], &[left(Finished)]).is_empty());
     }
 
     /// Undoing in the library is a new version like any other, and where two sides of a join hold

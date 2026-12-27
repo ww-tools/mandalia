@@ -246,9 +246,8 @@ impl Engine {
             // A smaller version of it would cost the product something it has now.
             let name = self.library_name(library).await?;
             give.at_once = true;
-            give.aside = format!(
-                "The newest {name} does not fit here yet, so this is set aside. The product stays on the copy it has and goes on working. A newer {name} starts this again, and so does moving it to To do.{last}"
-            );
+            let p = self.store.product_by_id(t.product_id).await?;
+            give.aside = crate::libraries::set_aside(&name, self.update_landed(&t, &p, library).await?, &last);
         }
         self.store.give_up(id, &give).await?;
         self.tell("state", Some(t.product_id), Some(id));

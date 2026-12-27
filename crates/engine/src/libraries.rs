@@ -11,6 +11,7 @@ use store::Attempt;
 use tokio::fs;
 
 mod updates;
+pub(crate) use updates::set_aside;
 
 /// A product on this computer, as far as libraries are concerned.
 struct Known {
