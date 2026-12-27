@@ -10,6 +10,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Confirm } from "../../ui/Confirm.tsx";
 import { Form } from "../../ui/Form.tsx";
 import { Libraries, stillUsed } from "../../ui/Libraries.tsx";
+import { Link } from "../../ui/Link.tsx";
 import { QuestionView } from "../../ui/QuestionView.tsx";
 import { Radios } from "../../ui/Radios.tsx";
 import { Sites } from "../../ui/Sites.tsx";
@@ -22,6 +23,7 @@ import { Section } from "./Section.tsx";
 
 const INTERNET = { no: "It cannot reach the internet", yes: "It may use the internet" } as const;
 const PUBLISH = { ask: "Ask me before publishing it", auto: "Publish it by itself" } as const;
+const KEEP = { on: "Keep a private copy on GitHub", off: "Only on this computer" } as const;
 
 function ScheduleRow({ schedule: s }: { schedule: Schedule }) {
   const now = useMinute();
@@ -104,6 +106,54 @@ function OutsideSites({ product: p }: { product: Product }) {
   );
 }
 
+/** Its copy on GitHub: where it is, how fresh it is and what stopped it. */
+function OnGitHub({
+  product: p,
+  connected,
+  asked,
+  onChoose,
+}: {
+  product: Product;
+  connected: boolean;
+  asked: Question | undefined;
+  onChoose: (keep: boolean) => void;
+}) {
+  const now = useMinute();
+  return (
+    <Section name="On GitHub">
+      <p className="soft">A repository is a place on GitHub that holds one product’s files and their history.</p>
+      {p.github_url !== null && (
+        <p className="address">
+          Its repository:{" "}
+          <a href={p.github_url} target="_blank" rel="noreferrer">
+            {p.github_url.replace(/^https:\/\//, "")}
+          </a>
+        </p>
+      )}
+      {p.github_sent_at !== null ? (
+        <p className="figures">Last updated {ago(p.github_sent_at, now)}.</p>
+      ) : (
+        p.github && <p>It has not been updated on GitHub yet.</p>
+      )}
+      {p.github && p.github_note !== null && <p className="stuck">{p.github_note}</p>}
+      <Radios name="Keep a copy on GitHub?" words={KEEP} value={p.github ? "on" : "off"} onChoose={(v) => onChoose(v === "on")} />
+      {p.github && !connected && (
+        <p className="stuck">
+          GitHub is not connected, so nothing is sent there. <Link to="/settings/github">Connect GitHub</Link>
+        </p>
+      )}
+      {p.github_url !== null && (
+        <p className="soft small">
+          {p.github
+            ? "Choosing “Only on this computer” stops the updates and deletes nothing on GitHub."
+            : "What is on GitHub stays there; nothing was deleted."}
+        </p>
+      )}
+      {asked !== undefined && <QuestionView question={asked} source={false} />}
+    </Section>
+  );
+}
+
 /** The list of products names the chosen one; renaming puts a field in its place. */
 function Which({ state, chosen, path }: { state: State; chosen: ProductCard; path: string }) {
   const [name, setName] = useState<string | null>(null);
@@ -132,10 +182,12 @@ function Which({ state, chosen, path }: { state: State; chosen: ProductCard; pat
   );
 }
 
-function OneProduct({ detail, asked }: { detail: ProductDetail; asked: Question | undefined }) {
+function OneProduct({ detail, connected, questions }: { detail: ProductDetail; connected: boolean; questions: State["questions"] }) {
   const { product: p } = detail;
+  const own = questions.filter((q) => q.product_id === p.id);
+  const asked = own.find((q) => q.kind === "publish" || q.kind === "publish_new");
   const path = `/products/${p.key}`;
-  const save = (change: Partial<Pick<Product, "internet" | "publish_auto">>) => attempt(send<Product>("PATCH", path, change, ["state"]));
+  const save = (change: Partial<Pick<Product, "internet" | "publish_auto" | "github">>) => attempt(send<Product>("PATCH", path, change, ["state"]));
   return (
     <>
       <Section name="Internet">
@@ -176,6 +228,7 @@ function OneProduct({ detail, asked }: { detail: ProductDetail; asked: Question 
         </div>
         {asked !== undefined && <QuestionView question={asked} source={false} />}
       </Section>
+      <OnGitHub product={p} connected={connected} asked={own.find((q) => q.kind === "github")} onChoose={(github) => void save({ github })} />
       <Section name="Libraries">
         <Libraries libraries={detail.libraries} />
       </Section>
@@ -203,7 +256,10 @@ function OneProduct({ detail, asked }: { detail: ProductDetail; asked: Question 
         {detail.libraries.used_by.length > 0 && <p className="stuck">{stillUsed(detail.libraries.used_by.map((u) => u.name))}</p>}
         <div className="across">
           <div>
-            <p>The product stops and leaves mandalia. Its folder stays on this computer.</p>
+            <p>
+              The product stops and leaves mandalia. Its folder stays on this computer.
+              {p.github_url !== null && " Its copy on GitHub stays too."}
+            </p>
             {detail.used_by.length > 0 && <p className="stuck">{whoUses(detail.used_by, p.name)} and will not reach it any more.</p>}
           </div>
           <Confirm
@@ -220,13 +276,11 @@ function OneProduct({ detail, asked }: { detail: ProductDetail; asked: Question 
   );
 }
 
-function LoadedProduct({ productKey, questions }: { productKey: string; questions: State["questions"] }) {
+function LoadedProduct({ productKey, state }: { productKey: string; state: State }) {
   const loaded = useQuery<ProductDetail>(`/products/${productKey}`);
   return (
     <When of={loaded} meanwhile={<Skeleton rows={8} height={64} />}>
-      {(detail) => (
-        <OneProduct detail={detail} asked={questions.find((q) => q.product_id === detail.product.id && (q.kind === "publish" || q.kind === "publish_new"))} />
-      )}
+      {(detail) => <OneProduct detail={detail} connected={state.github.connected} questions={state.questions} />}
     </When>
   );
 }
@@ -239,7 +293,7 @@ export function ProductSettings({ state, address }: { state: State; address: Add
       <Section name="Product">
         <Which key={chosen.key} state={state} chosen={chosen} path={address.path} />
       </Section>
-      <LoadedProduct key={chosen.key} productKey={chosen.key} questions={state.questions} />
+      <LoadedProduct key={chosen.key} productKey={chosen.key} state={state} />
     </>
   );
 }

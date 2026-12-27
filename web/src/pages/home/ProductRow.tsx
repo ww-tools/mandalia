@@ -109,7 +109,16 @@ export function ProductRow({ product: p, work, usual }: { product: ProductCard; 
           ))}
           {p.folder_note !== null && <p className="stuck">{p.folder_note}</p>}
         </div>
-        <p className="soft product-when figures">Changed {ago(p.updated_at, now)}</p>
+        <div className="soft product-when figures">
+          <p>Changed {ago(p.updated_at, now)}</p>
+          {p.github_url !== null && (
+            <p>
+              <a href={p.github_url} target="_blank" rel="noreferrer" aria-label={`${p.name} on GitHub`}>
+                GitHub
+              </a>
+            </p>
+          )}
+        </div>
         <Actions product={p} onAsk={() => setAsking(true)} />
       </div>
       {asking && <ChangeForm product={p} onClose={() => setAsking(false)} />}
