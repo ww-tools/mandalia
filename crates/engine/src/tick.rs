@@ -29,6 +29,8 @@ impl Engine {
         // Tickets that waited since before every one had something to try.
         self.store.complete_waiting().await?;
         self.look_at_sign_in().await?;
+        self.restore_github().await?;
+        self.tend_github();
         let mut b = Beat { slow: Instant::now(), hourly: None, event: self.store.last_event().await?, idle: 0 };
         for a in self.store.running().await? {
             self.look_after(a, true);
@@ -50,6 +52,7 @@ impl Engine {
             self.phase("products", self.watch_products()).await;
             self.phase("schedules", self.timers()).await;
             self.phase("tickets", self.housekeeping()).await;
+            self.tend_github();
         }
         if b.hourly.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
             b.hourly = Some(Instant::now());

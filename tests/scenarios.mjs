@@ -396,6 +396,45 @@ const all = {
     if (!["GRAPHICS_CARD=0", "GRAPHICS_CARD=1"].includes(card)) throw new Error(`the app was not told: ${card}`);
     same([app.Config.User, app.HostConfig.CapDrop, app.HostConfig.SecurityOpt], ["1000:1000", ["ALL"], ["no-new-privileges"]], "protections");
   },
+  async "a GitHub account is connected, asked where to put things only with organizations, and disconnected"() {
+    const hook = (c) => {
+      sh(`docker volume create --label mandalia.name=${name} ${name}-github`);
+      sh(`docker run --rm --user 0 --label mandalia.name=${name} -v ${name}-github:/gh mandalia/step sh -c "${c}"`);
+    };
+    const now = () => get("/github");
+    const inState = (state) => until(state, async () => (await now()).state === state && now());
+    await call("DELETE", "/github");
+    hook("rm -f /gh/orgs; touch /gh/hold");
+    try {
+      await post("/github/connect");
+      const asked = await inState("waiting");
+      same([asked.link, asked.code], ["https://github.com/login/device", "ABCD-1234"], "sign-in");
+    } finally {
+      hook("rm -f /gh/hold");
+    }
+    const alone = await inState("connected");
+    same([alone.account, alone.places, alone.place], ["test-person", ["test-person"], "test-person"], "without an organization");
+    same((await get("/state")).github.connected, true, "state");
+    await call("DELETE", "/github");
+    same([(await now()).state, (await get("/state")).github.connected], ["idle", false], "disconnected");
+    hook("echo test-club > /gh/orgs");
+    await post("/github/connect");
+    const choose = await inState("choose_place");
+    same([choose.places, (await get("/state")).github.connected], [["test-person", "test-club"], false], "with an organization");
+    await post("/github/place", { place: "test-club" });
+    same((await now()).place, "test-club", "chosen");
+    sh(`docker restart ${name}-engine`);
+    await until("it to be there after a restart", async () => (await now()).state === "connected" && (await now()).place === "test-club");
+    hook("touch /gh/rejected");
+    try {
+      sh(`docker restart ${name}-engine`);
+      const out = await inState("failed");
+      if (!out.message.includes("signed you out")) throw new Error(out.message);
+    } finally {
+      hook("rm -f /gh/rejected /gh/orgs");
+      await call("DELETE", "/github");
+    }
+  },
   async "a website is published only after a yes, and through the person's own sign-in"() {
     const p = await product("WEBSITE for a bakery");
     await until("a finished website", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);

@@ -1,5 +1,5 @@
 // A busy day: three products, tickets in every state, questions, one plan being asked about and one to read.
-import type { PlanDetail, ProductDetail, State, TicketDetail } from "../../src/api/shapes.ts";
+import type { GitHub, PlanDetail, ProductDetail, State, TicketDetail } from "../../src/api/shapes.ts";
 import type { Attachment } from "../../src/api/types/Attachment.ts";
 import type { Attempt } from "../../src/api/types/Attempt.ts";
 import type { Day } from "../../src/api/types/Day.ts";
@@ -366,6 +366,7 @@ const QUESTIONS: Question[] = [
 ];
 
 export interface World {
+  github: GitHub;
   state: State;
   tickets: Ticket[];
   details: Map<string, Pick<TicketDetail, "links" | "comments" | "attachments" | "attempts" | "events">>;
@@ -524,6 +525,7 @@ export function newWorld(): World {
     events: events(108),
   });
   const world: World = {
+    github: { state: "idle", link: null, code: null, account: null, places: [], place: null, message: null },
     state: {
       version: "1.0.0",
       settings: {
@@ -575,6 +577,7 @@ export function newWorld(): World {
         { name: "seven_day", used: 0.71, resets_at: new Date(Date.now() + 3 * DAY).toISOString(), read_at: ago(1) },
       ],
       claude: { signed_in: true, checked: true, ends_at: new Date(Date.now() + 200 * DAY).toISOString() },
+      github: { connected: false },
       publishing: null,
       updating: null,
       paused_until: null,

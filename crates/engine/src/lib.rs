@@ -8,6 +8,7 @@ mod checks;
 pub mod claude;
 pub mod docker;
 pub mod git;
+pub mod github;
 mod installing;
 pub mod manifest;
 mod pictures;
@@ -66,6 +67,7 @@ pub struct Engine {
     pub notes: broadcast::Sender<Note>,
     pub sign_in: sign_in::SignIn,
     pub publisher: publish::Publisher,
+    pub github: github::GitHub,
     pub updates: update::Updates,
     pub(crate) wake: Notify,
     /// Attempts this process is looking after.
@@ -96,6 +98,7 @@ impl Engine {
             notes: broadcast::channel(256).0,
             sign_in: sign_in::SignIn::default(),
             publisher: publish::Publisher::default(),
+            github: github::GitHub::default(),
             updates: update::Updates::default(),
             wake: Notify::new(),
             live: Mutex::default(),
