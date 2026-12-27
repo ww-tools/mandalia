@@ -10,6 +10,8 @@ export function fileSize(bytes: number): string {
 
 export function Files({ ticketKey, files }: { ticketKey: string; files: readonly Attachment[] }) {
   const input = useRef<HTMLInputElement>(null);
+  // The pictures a review saved are shown with the review, under "How it was made".
+  const own = files.filter((f) => f.added_by === "person");
   const add = async (file: File | undefined): Promise<void> => {
     if (file === undefined) return;
     const body = new FormData();
@@ -27,7 +29,7 @@ export function Files({ ticketKey, files }: { ticketKey: string; files: readonly
         <input ref={input} type="file" hidden aria-label="Add a file" onChange={(event) => void add(event.target.files?.[0])} />
       </div>
       <ul className="ruled">
-        {files.map((f) => (
+        {own.map((f) => (
           <li key={f.id} className="linked row-link">
             <a href={`${API}/attachments/${f.id}`} target="_blank" rel="noreferrer">
               {f.name}

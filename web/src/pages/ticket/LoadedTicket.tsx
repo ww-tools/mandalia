@@ -89,7 +89,7 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         {layout === "page" && fields}
         <Links ticketKey={t.key} links={detail.links} />
         <Files ticketKey={t.key} files={detail.attachments} />
-        <Attempts attempts={detail.attempts} />
+        <Attempts attempts={detail.attempts} files={detail.attachments} />
         <History events={detail.events} />
       </div>
     </div>

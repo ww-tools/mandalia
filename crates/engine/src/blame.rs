@@ -99,7 +99,7 @@ fn criterion(m: &Manifest, name: &str) -> Criterion {
 }
 
 fn done(outcome: Outcome, detail: String) -> Done {
-    Done { outcome, end: End { detail: Some(detail), ..End::default() } }
+    Done { outcome, end: End { detail: Some(detail), ..End::default() }, pictures: None }
 }
 
 impl Engine {
