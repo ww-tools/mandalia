@@ -6,6 +6,9 @@
 .question-text {
   gap: var(--s2);
 }
+.question-text p {
+  overflow-wrap: anywhere;
+}
 .question h3 {
   font-size: 1.25rem;
 }

@@ -527,6 +527,25 @@ export function githubQuestion(p: ProductCard): Question {
   };
 }
 
+/** As the engine asks when someone changed something on GitHub. */
+export function changesQuestion(p: ProductCard): Question {
+  return {
+    ...githubQuestion(p),
+    ask: {
+      text: "Bring the changes from GitHub into the product?",
+      options: [
+        {
+          label: "Bring them in",
+          effect: "They are joined with the finished work and checked before the product runs with them. Say yes only if you know where they come from.",
+        },
+        { label: "Not now", effect: "The product stays as it is, and nothing new is sent to GitHub." },
+      ],
+      recommended: 1,
+    },
+    why: "5 changes were made there, by Ann Example and sam-the-builder, in src/pages/Home.tsx, src/words/a-rather-long-name-for-a-file-that-goes-on.ts, README.md and 2 more files.",
+  };
+}
+
 export function newWorld(): World {
   const tickets = [...PDF.map((t) => ticket(1, "PDF", t)), ...BOOK.map((t) => ticket(2, "BOOK", t))];
   const milestone = (id: number, name: string, from: number, to: number): MilestoneRow => ({

@@ -30,6 +30,9 @@ pub enum Next {
 pub const MAINS_FAULT: Outcome = Outcome::Stopped;
 /// The label of a ticket that repairs the product itself.
 pub const REPAIRS_MAIN: &str = "repairs-main";
+/// The label of the ticket that checks and starts what was brought in from GitHub. Like an update,
+/// it begins with the checks (`next_update`).
+pub const FROM_GITHUB: &str = "from-github";
 
 /// Reviews after one build that may end without a result without it counting.
 const LATE_REVIEWS: usize = 2;

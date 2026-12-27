@@ -65,6 +65,12 @@
 - **What may be used is checked against every other product's main**, at each check and again when a ticket lands, so two cannot close a circle together.
 - **Not covered:** a product that may use the internet can reach whatever the computer itself offers, which with Docker Desktop includes mandalia's address. That was so before.
 
+## Changes made on GitHub
+
+- **They come in only after a yes, unlike changes in the folder.** Someone else with access may have made them. The yes is for the commit the question was about.
+- **A ticket checks and starts them.** It begins at the checks, like a library update, so no Claude step runs unless they fail. A failure that is main's own gets the usual repair ticket. They join main before the checks, as folder changes do, so main and GitHub hold them while the version before goes on running.
+- **GitHub is looked at once after each start**, also with nothing to send, so that a restored backup is noticed. Otherwise a change there is noticed at the next sending.
+
 ## A library change reaches its products as a checked copy
 
 - **Each product keeps its own copy and takes a new one through its checks, not one live file for all.** One mistake in a library would otherwise break every product at once, and unchecked. A product that does not fit stays on the copy it has and goes on working.

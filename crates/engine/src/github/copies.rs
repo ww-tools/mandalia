@@ -1,18 +1,24 @@
 //! Each product's private copy on GitHub: made once, then kept at the product's main. Never forced,
 //! never into a repository mandalia did not make, and never with something that looks like a key.
+//! What someone changed there comes into the product only after the person's yes.
 use super::{Gh, Record};
+use crate::products::{TakenIn, bring_in};
 use crate::run::Out;
-use crate::{Engine, git};
+use crate::steps::{own, path};
+use crate::{Engine, git, locked};
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{TimeDelta, Utc};
-use domain::results::{Ask, Choice};
+use domain::ladder::FROM_GITHUB;
+use domain::results::{Ask, Choice, Criterion};
+use domain::{CriterionKind, Priority, Status, TicketType};
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use store::Product;
 use store::github::Mirror;
 use store::rows::Time;
+use store::tickets::NewTicket;
 
 /// What stopped a copy. The settings show these, so they are in plain words.
 pub const GONE: &str = "mandalia cannot find the repository on GitHub any more. If you deleted it, choose “Only on this computer” and then keep a copy again to get a new one.";
@@ -25,6 +31,11 @@ const ARCHIVED: &str = "The repository is archived on GitHub, so nothing can be 
 const ACTIONS: &str = "GitHub did not let mandalia switch off Actions for the repository, so nothing was sent. Allow that on GitHub.";
 const TOO_BIG: &str = "GitHub takes no file over 100 MB, and one of this product's files is larger.";
 const REFUSED_KEY: &str = "GitHub found a key in the files and refused them.";
+
+const NOT_FETCHED: &str = "mandalia could not get the changes from GitHub. It asks again shortly.";
+/// The product's home row shows a note that starts so.
+const NO_FIT: &str = "The changes on GitHub do not fit";
+const BRING: &str = "Bring the changes from GitHub into the product?";
 
 /// Something only the person can put right, so it is said at once.
 #[derive(Debug)]
@@ -64,6 +75,9 @@ pub(crate) trait Hub {
     /// What is in the history up to `main` that `since` lacks; `all` also looks for passwords and addresses.
     async fn scan(&self, main: &str, since: Option<&str>, all: bool) -> Result<Vec<Found>>;
     fn url(&self, full_name: &str) -> String;
+    /// GitHub's main as the main of a repository of its own, so that nothing of the product's is
+    /// written to from outside.
+    async fn fetched(&self, url: &str) -> Result<PathBuf>;
     /// Writes the product's row.
     async fn keep(&self, m: &Mirror) -> Result<()>;
 }
@@ -79,14 +93,15 @@ pub(crate) struct About<'a> {
 #[derive(Debug)]
 pub(crate) enum Sent {
     Done,
-    Diverged,
+    /// GitHub has commits that the product lacks. Its main.
+    Diverged(String),
     /// Nothing was sent. The flag says that the repository is public.
     Held(Vec<Found>, bool),
 }
 
-/// Whether there is something to send and no reason to wait.
-fn due(m: &Mirror, main: &str, now: Time) -> bool {
-    m.on && m.sent.as_deref() != Some(main) && m.state.next.is_none_or(|next| next <= now)
+/// Whether there is something to send, or to `look` at, and no reason to wait.
+fn due(m: &Mirror, main: &str, look: bool, now: Time) -> bool {
+    m.on && (look || m.sent.as_deref() != Some(main)) && m.state.next.is_none_or(|next| next <= now)
 }
 
 /// None when GitHub has no such repository, or does not show it.
@@ -114,6 +129,31 @@ async fn their_main(hub: &impl Hub, url: &str) -> Result<Option<String>> {
         bail!("GitHub could not be read: {}", super::said(&o.stderr));
     }
     Ok(o.stdout.lines().filter_map(|l| l.split_once('\t')).find(|(_, name)| *name == "refs/heads/main").map(|(id, _)| id.to_owned()))
+}
+
+/// GitHub's main, which from now on can be read in the product's repository. No branch moves.
+async fn theirs_in(hub: &impl Hub, repo: &Path, url: &str) -> Result<String> {
+    let dir = hub.fetched(url).await?;
+    let main = git::must(&dir, &["rev-parse", "main"]).await?;
+    git::must(repo, &["fetch", "-q", path(&dir)?, &main]).await?;
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    Ok(main)
+}
+
+/// Carries out a yes: `theirs`, and nothing newer, becomes part of main.
+pub(crate) async fn agreed(hub: &impl Hub, repo: &Path, m: &mut Mirror, theirs: &str, now: Time) -> Result<TakenIn> {
+    let dir = hub.fetched(&hub.url(m.name.as_deref().context("no repository")?)).await?;
+    (m.note, m.state.0.next, m.state.0.theirs) = (None, None, None);
+    // Not there when the history on GitHub was rewritten meanwhile. The next look asks anew.
+    let there = git::git(&dir, &["update-ref", "refs/heads/main", theirs]).await?.ok;
+    let taken = if there { bring_in(repo, &dir, "Join in the changes from GitHub").await? } else { TakenIn::Nothing };
+    if let TakenIn::DoesNotFit(files) = &taken {
+        let main = git::must(repo, &["rev-parse", "main"]).await?;
+        (m.note, m.state.0.declined) = (Some(no_fit(files)), Some(format!("{theirs} {main}")));
+        m.state.0.next = Some(now + TimeDelta::hours(1));
+    }
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    Ok(taken)
 }
 
 /// Makes the product's repository, under its slug or the first of slug-2, slug-3 … that is free.
@@ -168,10 +208,10 @@ async fn send(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mut Mirror, ma
         m.name = Some(there.full_name);
     }
     if theirs.as_deref() != Some(main) {
-        if let Some(theirs) = &theirs
+        if let (Some(theirs), Some(full)) = (&theirs, &m.name)
             && !git::is_ancestor(repo, theirs, main).await?
         {
-            return Ok(Sent::Diverged);
+            return Ok(Sent::Diverged(theirs_in(hub, repo, &hub.url(full)).await?));
         }
         // Public, everything is looked at again: what was fine in private may not be now.
         let since = theirs.as_deref().filter(|_| !public);
@@ -197,31 +237,47 @@ async fn send(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mut Mirror, ma
             return match () {
                 () if said.contains("GH001") => Err(Needs(TOO_BIG).into()),
                 () if said.contains("GH013") => Err(Needs(REFUSED_KEY).into()),
-                () if said.contains("(fetch first)") || said.contains("(non-fast-forward)") => Ok(Sent::Diverged),
+                () if said.contains("(fetch first)") || said.contains("(non-fast-forward)") => Ok(Sent::Diverged(theirs_in(hub, repo, &hub.url(&full)).await?)),
                 () => Err(anyhow!("GitHub did not take it: {}", super::said(&said))),
             };
         }
     }
-    (m.sent, m.sent_at, m.note) = (Some(main.to_owned()), Some(now), None);
+    // A look that found nothing to do is no update.
+    if m.sent.as_deref() != Some(main) || theirs.as_deref() != Some(main) {
+        m.sent_at = Some(now);
+    }
+    (m.sent, m.note) = (Some(main.to_owned()), None);
     m.state.0 = store::github::Sending::default();
     hub.keep(m).await?;
     Ok(Sent::Done)
 }
 
-/// One try, if one is due, with what came of it written down. Returns what has to be asked about.
-pub(crate) async fn tried(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mut Mirror, main: &str, now: Time) -> Result<Option<Ask>> {
-    if !due(m, main, now) {
+/// One try, if one is due, with what came of it written down. Returns what has to be asked about,
+/// and why. `look` asks GitHub also when everything was sent.
+pub(crate) async fn tried(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mut Mirror, main: &str, look: bool, now: Time) -> Result<Option<(Ask, String)>> {
+    if !due(m, main, look, now) {
         return Ok(None);
     }
     let mut ask = None;
     match send(hub, repo, about, m, main, now).await {
         Ok(Sent::Done) => return Ok(None),
         Ok(Sent::Held(found, public)) => {
-            ask = Some(question(about.slug, &found, public));
+            ask = Some((question(about.slug, &found, public), String::new()));
+            (m.state.0.theirs, m.state.0.declined) = (None, None);
             m.state.0.found = found.into_iter().map(|f| f.id).collect();
             m.note = Some(HELD.into());
         }
-        Ok(Sent::Diverged) => (m.note, m.state.0.next) = (Some(DIVERGED.into()), Some(now + TimeDelta::hours(1))),
+        Ok(Sent::Diverged(theirs)) => {
+            m.state.0.next = Some(now + TimeDelta::hours(1));
+            // Said no to, or tried and found not to fit this main: nothing new to ask.
+            if m.state.declined == Some(format!("{theirs} {main}")) {
+            } else if m.state.declined.as_ref() == Some(&theirs) {
+                m.note = Some(DIVERGED.into());
+            } else {
+                ask = Some(changes_question(repo, main, &theirs).await?);
+                (m.note, m.state.0.theirs) = (Some(DIVERGED.into()), Some(theirs));
+            }
+        }
         Err(why) => {
             eprintln!("github: {}: {}", about.slug, super::clean(&format!("{why:#}")));
             let since = *m.state.0.failing_since.get_or_insert(now);
@@ -238,6 +294,59 @@ pub(crate) async fn tried(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mu
     }
     hub.keep(m).await?;
     Ok(ask)
+}
+
+/// Text from GitHub, which anyone with access there chose: one line of it, cut short.
+fn shown(text: &str, most: usize) -> String {
+    let hidden = |c: char| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let mut all = text.chars().filter(|c| !hidden(*c));
+    let mut cut: String = all.by_ref().take(most).collect();
+    if all.next().is_some() {
+        cut.push('…');
+    }
+    cut
+}
+
+/// "a", "a and b", or the first three and how many more there are.
+fn listed(all: &[&str], most: usize, more: &str) -> String {
+    let mut named: Vec<String> = all.iter().take(3).map(|x| shown(x, most)).collect();
+    if all.len() > 3 {
+        named.push(format!("{} {more}", all.len() - 3));
+    }
+    let last = named.pop().unwrap_or_default();
+    if named.is_empty() { last } else { format!("{} and {last}", named.join(", ")) }
+}
+
+/// Asks whether to bring in what GitHub's main has and ours lacks, saying how much, by whom and where.
+async fn changes_question(repo: &Path, main: &str, theirs: &str) -> Result<(Ask, String)> {
+    let new = format!("{main}..{theirs}");
+    let count = git::must(repo, &["rev-list", "--count", &new]).await?;
+    let authors = git::must(repo, &["log", "--format=%an", &new]).await?;
+    let mut by: Vec<&str> = vec![];
+    for name in authors.lines() {
+        if !by.contains(&name) {
+            by.push(name);
+        }
+    }
+    let since = git::git(repo, &["diff", "--name-only", "--no-renames", "-z", &format!("{main}...{theirs}")]).await?;
+    // Without a shared history every file of theirs is a change.
+    let files = if since.ok { since.stdout } else { git::must(repo, &["ls-tree", "-r", "--name-only", "-z", theirs]).await? };
+    let files: Vec<&str> = files.split('\0').filter(|f| !f.is_empty()).collect();
+    let made = if count == "1" { "1 change was".to_owned() } else { format!("{count} changes were") };
+    let at = if files.is_empty() { "no file".to_owned() } else { listed(&files, 60, "more files") };
+    let why = format!("{made} made there, by {}, in {at}.", listed(&by, 40, "others"));
+    let choice = |label: &str, effect: &str| Choice { label: label.into(), effect: effect.into() };
+    let ask = Ask {
+        text: BRING.into(),
+        options: vec![
+            choice("Bring them in", "They are joined with the finished work and checked before the product runs with them. Say yes only if you know where they come from."),
+            choice("Not now", "The product stays as it is, and nothing new is sent to GitHub."),
+        ],
+        recommended: 1,
+        drops: None,
+        adds: None,
+    };
+    Ok((ask, why))
 }
 
 /// Names the files and the kinds, never a value.
@@ -301,6 +410,23 @@ impl Helpers {
 }
 
 impl Hub for Helpers {
+    async fn fetched(&self, url: &str) -> Result<PathBuf> {
+        let at = format!("github/{}", self.product.slug);
+        let dir = self.engine.config.data.join(&at);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        tokio::fs::create_dir_all(&dir).await?;
+        own(&dir).await?;
+        let mut args = self.git_args(&["clone", "-q", "--bare", "--single-branch", "-b", "main", url, "/their"]);
+        let mount = format!("type=volume,src={},dst=/their,volume-subpath={at}", self.engine.volume("data"));
+        let image = args.iter().position(|a| *a == "-w").context("no working folder")?;
+        args.splice(image..image, ["--mount".to_owned(), mount]);
+        let o = self.run(args).await?;
+        if !o.ok {
+            bail!("GitHub could not be read: {}", super::said(&o.stderr));
+        }
+        Ok(dir)
+    }
+
     async fn api(&self, args: &[&str]) -> Result<Out> {
         let all: Vec<&str> = std::iter::once("api").chain(args.iter().copied()).collect();
         self.gh.call(&all).await
@@ -352,21 +478,122 @@ impl Engine {
             let repo = self.repo(&product.slug);
             let Some(main) = git::rev(&repo, "main").await? else { continue };
             let mut m = self.store.mirror(product.id).await?;
-            if !due(&m, &main, Utc::now()) {
+            // Once after a start, also with nothing to send: after a restored backup GitHub has more.
+            let look = !locked(&self.github.looked_at).contains(&product.id);
+            if !due(&m, &main, look, Utc::now()) {
                 continue;
             }
             let purpose = self.store.purpose(product.id).await?;
             let about = About { slug: &product.slug, account: &account, place: &place, purpose: &purpose };
             let hub = Helpers { engine: self.clone(), gh: self.gh(), product: product.clone() };
-            if let Some(mut ask) = tried(&hub, &repo, &about, &mut m, &main, Utc::now()).await? {
+            if let Some((mut ask, why)) = tried(&hub, &repo, &about, &mut m, &main, look, Utc::now()).await? {
                 // The person knows the product by its name.
                 ask.text = ask.text.replacen(&product.slug, &product.name, 1);
-                self.store.github_question(product.id, &ask).await?;
+                self.store.github_question(product.id, &ask, &why).await?;
                 self.tell("state", Some(product.id), None);
+            }
+            if m.state.fails == 0 {
+                locked(&self.github.looked_at).insert(product.id);
             }
         }
         Ok(())
     }
+
+    /// Refuses a yes that could not be carried out, so that the question stays open.
+    pub(crate) async fn may_answer_github(&self, product: i64, option: i32) -> Result<()> {
+        if option == 0 && self.store.mirror(product).await?.state.theirs.is_some() && !self.github.connected() {
+            return store::refuse("not_connected", "GitHub is not connected. Connect it in Settings, GitHub, then answer again.");
+        }
+        Ok(())
+    }
+
+    /// The person's answer about one product's copy: about changes on GitHub, or else about a key.
+    pub(crate) async fn answer_github(self: &Arc<Self>, product: i64, option: i32) -> Result<()> {
+        let mut m = self.store.mirror(product).await?;
+        let Some(theirs) = m.state.0.theirs.take() else {
+            if option == 1 {
+                self.store.allow_github(product).await?;
+            } else {
+                self.store.switch_github(product, false, GONE).await?;
+            }
+            self.tend_copies();
+            return Ok(());
+        };
+        if option != 0 {
+            m.state.0.declined = Some(theirs);
+            return self.store.save_mirror(product, &m).await;
+        }
+        let e = self.clone();
+        tokio::spawn(async move {
+            let p = e.store.product_by_id(product).await;
+            match p {
+                Ok(p) => e.phase(&format!("the changes of {} from GitHub", p.name), e.bring_from_github(&p, &theirs)).await,
+                Err(why) => eprintln!("github: {why:#}"),
+            }
+            e.tend_copies();
+            e.nudge();
+        });
+        Ok(())
+    }
+
+    async fn bring_from_github(self: &Arc<Self>, p: &Product, theirs: &str) -> Result<()> {
+        // Not beside the sender, which writes the same row and starts the same helpers.
+        let _one = self.github.sending.clone().lock_owned().await;
+        let mut m = self.store.mirror(p.id).await?;
+        let done = self.join_github(p, &mut m, theirs).await;
+        if done.is_err() {
+            (m.note, m.state.0.theirs) = (Some(NOT_FETCHED.into()), None);
+            m.state.0.next = Some(Utc::now() + TimeDelta::minutes(1));
+            locked(&self.github.looked_at).remove(&p.id);
+        }
+        self.store.save_mirror(p.id, &m).await?;
+        self.tell("state", Some(p.id), None);
+        done
+    }
+
+    async fn join_github(self: &Arc<Self>, p: &Product, m: &mut Mirror, theirs: &str) -> Result<()> {
+        let hub = Helpers { engine: self.clone(), gh: self.gh(), product: p.clone() };
+        let _turn = self.turn(p.id).await;
+        // What waits in the folder comes first, as before every other change to main.
+        self.take_in(p).await?;
+        if let TakenIn::Took(commit) | TakenIn::Joined(commit) = agreed(&hub, &self.repo(&p.slug), m, theirs, Utc::now()).await? {
+            self.changed_by_hand(p, &commit).await?;
+            self.check_github_changes(p).await?;
+            self.hand_over(p).await?;
+        }
+        Ok(())
+    }
+
+    /// The new main goes through the checks, and from there to a release, as a ticket.
+    async fn check_github_changes(&self, p: &Product) -> Result<()> {
+        let ticket = NewTicket {
+            product: p.key.clone(),
+            title: "Check the changes from GitHub".into(),
+            body: Some("You brought changes from GitHub into the product. It is checked with them, and until that passes the version before goes on running. Keep what was changed there.".into()),
+            kind: Some(TicketType::Task),
+            priority: Some(Priority::Highest),
+            assignee: None,
+            status: Some(Status::Todo),
+            estimate: Some(1),
+            milestone_id: None,
+            parent: None,
+            labels: Some(vec![FROM_GITHUB.into()]),
+            criteria: Some(vec![Criterion { kind: CriterionKind::Screen, text: "The product installs and starts with the changes from GitHub.".into(), run: None }]),
+            depends_on: None,
+        };
+        let id = self.store.add_ticket(&ticket, "mandalia").await?;
+        self.tell("tickets", Some(p.id), Some(id));
+        Ok(())
+    }
+}
+
+fn no_fit(files: &str) -> String {
+    if files.is_empty() {
+        return format!("{NO_FIT} the finished work, so neither is copied to the other. Both are kept.");
+    }
+    let files: Vec<&str> = files.split(", ").collect();
+    let files = listed(&files, 60, "more files");
+    format!("{NO_FIT} the finished work: both changed the same lines in {files}. Neither is copied to the other, and both are kept. To join them, undo the change to those lines on GitHub.")
 }
 
 #[cfg(test)]
