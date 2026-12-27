@@ -9,6 +9,6 @@ export default defineConfig({
   webServer: {
     command: "node server.js",
     env: { PORT: "4173", DATA_DIR: "/tmp/test-data" },
-    url: "http://127.0.0.1:4173/healthz",
+    url: "http://127.0.0.1:4173/api/health",
   },
 });
