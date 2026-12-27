@@ -34,7 +34,7 @@
 ## mandalia's own screens: what the design rules would change and was left
 | Outside sites (sources) | a finished product may use the internet; the steps that build it reach a fixed list | each product also has sources, a list of names that cover the names below them. Plan, build, diagnose, review and sort steps reach them; check and merge steps reach none of them, and fetching packages keeps the fixed list. Only an approved plan, the person's yes to a builder's question, or the settings page adds one | Asked for by the owner on 27 December 2026. |
 | How the relay knows the step | | by its own address on the step's network, where only it and the step are. The engine gives it the whole table with `docker exec -i` whenever it changes and every few seconds while steps run; the relay keeps it in memory and takes it in on its loopback only | Nothing a step says is believed, an ended step leaves nothing behind, and no network, database or volume is shared. |
-| Chromium in a running product, reading pages that need scripts | | the build brief says how (`playwright-core`, the version of the image's browser); not yet tried. The scenario "a product reads its sources and no others" tries it, and the stand-in source, and has not been run yet either | A sealed step has no Docker. |
+| Chromium in a running product, reading pages that need scripts | | the build brief says how (`playwright-core`, the version of the image's browser); not yet tried. The scenario "a product reads its sources and no others" tries it, and the stand-in source, and has not been run yet either, so handing the list to a relay in its own container is untried too | A sealed step has no Docker. |
 
 | Left as it is | Why |
 | --- | --- |
