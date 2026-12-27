@@ -197,7 +197,7 @@
     margin-inline: -6px;
   }
   .top-bar .tab {
-    padding: 0 6px;
+    padding: 0 min(6px, 1vw);
     font-size: var(--small);
   }
   .status-line {

@@ -1,4 +1,4 @@
-// Every screen, at every width, by day and by lamplight: nothing scrolls sideways and every control has a name.
+// Every screen, at every width, by day and by lamplight: nothing scrolls sideways, no word is\n// cut in two and every control has a name.
 import { expect, type Page, test } from "@playwright/test";
 
 const WIDTHS = [390, 768, 1024, 1280, 1440];
@@ -76,6 +76,26 @@ function unnamed(page: Page): Promise<string[]> {
   });
 }
 
+/** Words that wrap in the middle, because what holds them is squeezed. */
+function cut(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found: string[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      if (node.parentElement?.closest(".unseen, select") !== null) continue;
+      for (const word of node.data.matchAll(/[\p{L}\p{N}]+/gu)) {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+        if (lines.size > 1) found.push(word[0]);
+      }
+    }
+    return found;
+  });
+}
+
 async function open(page: Page, s: Screen, light: string): Promise<void> {
   await page.request.post("/test/reset", { data: {} });
   await page.request.post("/test/state", { data: { settings: { light, ...s.settings } } });
@@ -91,16 +111,23 @@ test("the checks of the screens see what is wrong", async ({ page }) => {
   await open(page, { path: "/" }, "day");
   expect(await sideways(page)).toEqual([]);
   expect(await unnamed(page)).toEqual([]);
+  expect(await cut(page)).toEqual([]);
   await page.evaluate(() => {
-    document.querySelector("main")?.insertAdjacentHTML("beforeend", '<div style="width:3000px">wide</div><input placeholder="x"><button><svg></svg></button>');
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div style="width:3000px">wide</div><input placeholder="x"><button><svg></svg></button><p style="width:2ch">narrow</p>',
+      );
   });
   expect(await sideways(page)).toHaveLength(1);
   expect(await unnamed(page)).toHaveLength(2);
+  expect(await cut(page)).toEqual(["narrow"]);
 });
 
 for (const width of WIDTHS)
   for (const light of LIGHTS)
-    test(`no screen scrolls sideways or has an unnamed control, ${width} wide by ${light}`, async ({ page }) => {
+    test(`no screen scrolls sideways, cuts a word or has an unnamed control, ${width} wide by ${light}`, async ({ page }) => {
       test.setTimeout(120_000);
       await page.setViewportSize({ width, height: 844 });
       for (const screen of SCREENS) {
@@ -108,5 +135,21 @@ for (const width of WIDTHS)
         const at = `${screen.path} ${screen.press ?? screen.check ?? ""}`;
         expect.soft(await sideways(page), at).toEqual([]);
         expect.soft(await unnamed(page), at).toEqual([]);
+        expect.soft(await cut(page), at).toEqual([]);
       }
     });
+
+// The columns grow with the text, so the widest text is where the title is squeezed first.
+test("the list leaves the title room at every width and text size", async ({ page }) => {
+  test.setTimeout(120_000);
+  for (const text_size of ["small", "regular", "large", "largest"])
+    for (const width of [...WIDTHS, 701, 820, 900, 1100, 1101]) {
+      await page.setViewportSize({ width, height: 844 });
+      await open(page, { path: "/list", settings: { text_size } }, "day");
+      const title = await page.locator("td.col-title").evaluateAll((all) => Math.min(...all.map((e) => e.clientWidth)));
+      const at = `${width} wide, ${text_size} text`;
+      expect.soft(title, at).toBeGreaterThanOrEqual(270);
+      expect.soft(await sideways(page), at).toEqual([]);
+      expect.soft(await cut(page), at).toEqual([]);
+    }
+});

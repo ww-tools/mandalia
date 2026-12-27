@@ -38,3 +38,5 @@
 | Nothing is dimmed behind the open ticket | It is a panel beside the board, which stays in use; mandalia has no dialog that blocks the page. |
 | The sliding highlight where a browser cannot place one thing by another (CSS anchors) | The current tab is filled as before, without movement. |
 | Finished conditions, links and rules fold away when removed; saved views and a removed product do not | A saved view is an entry of a list the browser draws, and removing a product leaves its page. |
+| The board's six columns side by side between a phone and about 1100 wide, where titles take several lines | No word is cut, and all of them are in view. In two rows, "Needs you" would start far down the page. |
+| The list without Kind and Size where there is no room for them, and without its sorting headings on a phone | As before. Both are in the open ticket, and there are filters for the kind. |

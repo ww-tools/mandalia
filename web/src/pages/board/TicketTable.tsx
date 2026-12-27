@@ -7,7 +7,7 @@ import { openRow } from "../../ui/openRow.ts";
 import { Select } from "../../ui/Select.tsx";
 import { ago, day, useMinute } from "../../words/time.ts";
 import { listed, PRIORITY, STATUS, TYPE, WHO } from "../../words/words.ts";
-import { COLUMNS, type ColumnName, WIDTHS } from "./sort.ts";
+import { COLUMNS, type ColumnName } from "./sort.ts";
 
 interface Props {
   tickets: readonly Ticket[];
@@ -21,7 +21,7 @@ function Heading({ name, address }: { name: ColumnName; address: Address }) {
   const way = now === name ? "ascending" : now === `-${name}` ? "descending" : "none";
   const next = way === "none" ? name : way === "ascending" ? `-${name}` : null;
   return (
-    <th scope="col" aria-sort={way} className={`col-${name}`} style={{ width: WIDTHS[name] }}>
+    <th scope="col" aria-sort={way} className={`col-${name}`}>
       <Link to={withQuery(address, { sort: next })}>
         {COLUMNS[name]}
         {way !== "none" && <span aria-hidden="true">{way === "ascending" ? " ↓" : " ↑"}</span>}
@@ -74,35 +74,37 @@ export function TicketTable({ tickets, address, picked, onPick }: Props) {
   if (tickets.length === 0) return <p className="gone">No ticket matches these filters.</p>;
   const all = tickets.every((t) => picked.has(t.key));
   return (
-    <table className="tickets">
-      <thead>
-        <tr>
-          <th scope="col" className="col-pick">
-            <label>
-              <input
-                type="checkbox"
-                className="check"
-                aria-label="Choose every ticket shown"
-                checked={all}
-                onChange={(event) =>
-                  onPick(
-                    tickets.map((t) => t.key),
-                    event.target.checked,
-                  )
-                }
-              />
-            </label>
-          </th>
-          {(Object.keys(COLUMNS) as ColumnName[]).map((name) => (
-            <Heading key={name} name={name} address={address} />
+    <div className="ticket-list">
+      <table className="tickets">
+        <thead>
+          <tr>
+            <th scope="col" className="col-pick">
+              <label>
+                <input
+                  type="checkbox"
+                  className="check"
+                  aria-label="Choose every ticket shown"
+                  checked={all}
+                  onChange={(event) =>
+                    onPick(
+                      tickets.map((t) => t.key),
+                      event.target.checked,
+                    )
+                  }
+                />
+              </label>
+            </th>
+            {(Object.keys(COLUMNS) as ColumnName[]).map((name) => (
+              <Heading key={name} name={name} address={address} />
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {tickets.map((t) => (
+            <Row key={t.id} ticket={t} address={address} picked={picked.has(t.key)} onPick={onPick} now={now} />
           ))}
-        </tr>
-      </thead>
-      <tbody>
-        {tickets.map((t) => (
-          <Row key={t.id} ticket={t} address={address} picked={picked.has(t.key)} onPick={onPick} now={now} />
-        ))}
-      </tbody>
-    </table>
+        </tbody>
+      </table>
+    </div>
   );
 }
