@@ -509,7 +509,7 @@ impl Engine {
             if let Some(files) =
                 earlier.iter().rev().find(|x| x.id < a.id && x.state == AttemptState::Finished && !x.returned).filter(|x| x.outcome == Some(Outcome::Conflict)).and_then(|x| x.detail.as_deref())
             {
-                trouble.push_str(&format!("\n## Your work is done, but another ticket changed the same places first\nThe places: {files}. Run `git merge origin/main`, keep what both sides meant, check, and commit. Change nothing else.\n"));
+                trouble.push_str(&format!("\n## Your work is done, but another ticket changed the same places first\nThe places: {files}. Run `git merge origin/main`, keep what both sides meant, check, and commit. Under vendor/, take the newer released copy whole. Change nothing else.\n"));
             }
             if t.reverts.is_some() {
                 trouble.push_str("\nThis ticket takes back an earlier change that later work built on. Remove that change and keep the later work.\n");
@@ -519,6 +519,9 @@ impl Engine {
             }
             trouble.push_str(&brief::sources(&p.sources));
             trouble.push_str(brief::LIBRARIES);
+            if let Some(library) = &t.takes {
+                trouble.push_str(&self.library_change(a, p, library, &work).await?);
+            }
             let m = self.manifest(p, "main").await?;
             trouble.push_str(&self.used_notes(a, &self.uses_for_build(p, &work).await?, true).await?);
             let text = fill(
@@ -600,9 +603,17 @@ impl Engine {
     /// Tree, checks and their fingerprint for a commit. The same content is never checked twice.
     async fn check(&self, a: &Attempt, t: &Ticket, p: &Product) -> Result<Done> {
         let repo = self.repo(&p.slug);
-        let mut head = t.branch_commit.clone().context("nothing was built")?;
-        // It waited for the product to be repaired, and still holds the broken version.
         let earlier = self.store.attempts_of(t.id).await?;
+        let taken = match &t.takes {
+            // Until Claude has written something, it is main with the newest copy, made anew each time.
+            Some(library) if !written(&earlier, t) => match self.take_library(t, p, library).await? {
+                Some(head) => Some(head),
+                None => return Ok(Done { outcome: Outcome::Stopped, end: End::default(), pictures: None }),
+            },
+            _ => None,
+        };
+        let mut head = taken.clone().or_else(|| t.branch_commit.clone()).context("nothing was built")?;
+        // It waited for the product to be repaired, and still holds the broken version.
         if blame::was_excused(&earlier, a.id) {
             let _turn = self.turn(p.id).await;
             self.take_in(p).await?;
@@ -615,11 +626,16 @@ impl Engine {
             }
         }
         self.store.input_commit(a.id, &head).await?;
+        if let Some(why) = self.old_copy_back(t, p, &head).await? {
+            return Ok(Done::work("check", why));
+        }
         let main = must(&repo, &["rev-parse", "main"]).await?;
         let repairs = t.labels.iter().any(|l| l == REPAIRS_MAIN);
         let same = must(&repo, &["rev-parse", &format!("{head}^{{tree}}")]).await? == must(&repo, &["rev-parse", &format!("{main}^{{tree}}")]).await?;
         // A repair that holds nothing of its own has nothing to say about a main that moved on.
-        if t.reverts.is_none() && (same || (repairs && git::is_ancestor(&repo, &head, &main).await?)) {
+        // An update whose copy is on main already checks main itself: what is left is to start it.
+        let landed = taken.is_some() && head == main;
+        if t.reverts.is_none() && !landed && (same || (repairs && git::is_ancestor(&repo, &head, &main).await?)) {
             if repairs && let Some(d) = self.repaired_already(a, t, p, &main).await? {
                 return Ok(d);
             }
@@ -641,7 +657,8 @@ impl Engine {
     async fn join_main(&self, t: &Ticket, p: &Product, head: &str, main: &str) -> Result<Merged> {
         let repo = self.repo(&p.slug);
         let (_, work) = self.work(p, t);
-        let merged = git::merge(&repo, head, main, "Join in the newest version").await?;
+        let newer = self.newer_copies(&repo, head, main).await?;
+        let merged = git::merge(&repo, head, main, "Join in the newest version", &newer).await?;
         if let Merged::Commit(joined) = &merged {
             must(&repo, &["update-ref", &format!("refs/heads/t/{}", t.key), joined]).await?;
             if work.exists() {
@@ -853,6 +870,11 @@ impl Engine {
         self.take_in(p).await?;
         let head = t.branch_commit.clone().context("nothing was built")?;
         let main = must(&repo, &["rev-parse", "main"]).await?;
+        if t.takes.is_some() && head == main {
+            // Its copy is on main already, and only the release is left. Merging main into itself
+            // would add an empty commit, which nothing that sends commits on can account for.
+            return Ok(Done::ok());
+        }
         if !git::is_ancestor(&repo, &main, &head).await? {
             // Another ticket, or the person, changed the product meanwhile. That is joined in, then checked again.
             return match self.join_main(t, p, &head, &main).await? {
@@ -874,7 +896,7 @@ impl Engine {
         if let Some(why) = self.uses_refusal(&p.slug, p.kind, &uses).await? {
             return Ok(Done::work("check", why));
         }
-        let Merged::Commit(merged) = git::merge(&repo, &main, &head, &format!("{}: {}", t.key, t.title)).await? else { anyhow::bail!("a merge that should be plain was not") };
+        let Merged::Commit(merged) = git::merge(&repo, &main, &head, &format!("{}: {}", t.key, t.title), &[]).await? else { anyhow::bail!("a merge that should be plain was not") };
         // Fails when main moved in the last moment; the step is then tried again.
         must(&repo, &["update-ref", "refs/heads/main", &merged, &main]).await?;
         self.store.merged(t.id, p.id, &merged).await?;
@@ -947,6 +969,11 @@ impl Engine {
         }
         Ok(m)
     }
+}
+
+/// Whether Claude wrote something for this ticket since it was last started.
+pub(crate) fn written(attempts: &[Attempt], t: &Ticket) -> bool {
+    attempts.iter().any(|x| x.id > t.tried_since && x.kind == StepKind::Build && x.model.is_some())
 }
 
 /// Two sides changed the same lines.

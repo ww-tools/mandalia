@@ -1,6 +1,6 @@
 //! The loop. Every phase stands alone: one that fails is recorded and the others still run.
 use crate::publish::{Place, Publisher};
-use crate::steps::held;
+use crate::steps::{held, written};
 use crate::{Engine, locked};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -50,6 +50,8 @@ impl Engine {
         if b.slow.elapsed() > Duration::from_secs(10) {
             b.slow = Instant::now();
             self.phase("products", self.watch_products()).await;
+            // Also for a release that was missed, and for what an update of mandalia brought.
+            self.phase("libraries", self.update_libraries()).await;
             self.phase("schedules", self.timers()).await;
             self.phase("tickets", self.housekeeping()).await;
             self.tend_github();
@@ -143,11 +145,12 @@ impl Engine {
         let ready = choose(&all, &edges, room.saturating_sub(begun));
         let some_ready = begun == 0 && !ready.is_empty();
         for id in ready {
-            if !may(claude) {
-                break;
+            // Taking in a newer library begins with the checks, which need no Claude.
+            if !may(claude) && self.store.ticket(id).await?.takes.is_none() {
+                continue;
             }
             self.store.set_status(id, Status::InProgress, None, "mandalia").await?;
-            if self.step(id, true, &mut claude).await? {
+            if self.step(id, may(claude), &mut claude).await? {
                 started += 1;
             }
         }
@@ -180,7 +183,10 @@ impl Engine {
     async fn step(self: &Arc<Self>, id: i64, may: bool, claude: &mut usize) -> Result<bool> {
         let t = self.store.ticket(id).await?;
         let past = self.store.past(&t).await?;
-        let next = ladder::next(&past, t.start_rung as usize);
+        let next = match t.takes {
+            Some(_) => ladder::next_update(&past, t.start_rung as usize, written(&self.store.attempts_of(id).await?, &t)),
+            None => ladder::next(&past, t.start_rung as usize),
+        };
         let (kind, model, fresh) = match next {
             Next::Build { model, fresh } => (StepKind::Build, Some(model), fresh),
             Next::Review => (StepKind::Review, Some(Model::Opus), false),
@@ -224,7 +230,8 @@ impl Engine {
         let last = self.store.attempts_of(id).await?.into_iter().rev().find(|a| a.outcome == Some(Outcome::Work)).and_then(|a| a.detail);
         let last = last.map(|l| format!("\n\nThe last problem was:\n{}", crate::run::tail(&l, 400))).unwrap_or_default();
         let waited_for = if t.labels.iter().any(|l| l == ladder::REPAIRS_MAIN) { " Other work waits for this repair and goes on once it is done." } else { "" };
-        let give = GiveUp {
+        let mut give = GiveUp {
+            at_once: false,
             body: format!(
                 "{}\n\nThis is now a simpler version: several full tries failed. Build the smallest version that is still useful, and leave the hard part out. Say in `plain_summary` what was left out.",
                 t.body
@@ -236,6 +243,13 @@ impl Engine {
                 t.title
             ),
         };
+        if let Some(library) = &t.takes {
+            // A smaller version of it would cost the product something it has now.
+            let name = self.library_name(library).await?;
+            give.at_once = true;
+            let p = self.store.product_by_id(t.product_id).await?;
+            give.aside = crate::libraries::set_aside(&name, self.update_landed(&t, &p, library).await?, &last);
+        }
         self.store.give_up(id, &give).await?;
         self.tell("state", Some(t.product_id), Some(id));
         self.tell("tickets", Some(t.product_id), Some(id));
