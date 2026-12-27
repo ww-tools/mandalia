@@ -60,15 +60,17 @@ fn take(screens: &Path, p: &Picture, criteria: &[Criterion]) -> Result<Shot, Str
 /// Reads what `seen` names out of `screens`.
 pub(crate) fn look(screens: &Path, seen: &[Picture], criteria: &[Criterion]) -> Looked {
     let (mut shots, mut bad): Looked = (vec![], vec![]);
-    if seen.len() > PICTURES {
-        bad.push(format!("{} pictures; give at most {PICTURES}.", seen.len()));
+    // Every screen criterion owes a picture, so there is always room for one each.
+    let most = PICTURES.max(criteria.iter().filter(|c| c.kind == CriterionKind::Screen).count());
+    if seen.len() > most {
+        bad.push(format!("{} pictures; give at most {most}.", seen.len()));
     }
     // A link in its place would lead anywhere.
     if !seen.is_empty() && !fs::symlink_metadata(screens).is_ok_and(|m| m.is_dir()) {
         bad.push("/out/screens is not a real folder.".into());
         return (shots, bad);
     }
-    for p in seen.iter().take(PICTURES) {
+    for p in seen.iter().take(most) {
         match take(screens, p, criteria) {
             Ok(s) if shots.iter().any(|x| x.criterion == s.criterion && x.name == s.name) => {}
             Ok(s) => shots.push(s),
@@ -161,6 +163,12 @@ mod tests {
         assert!(judged(&[finding(true)], &all, &[]).unwrap().is_empty());
         assert_eq!(judged(&[finding(true)], &all, &[of(1, "a.png"), of(9, "a.png")]).unwrap().len(), 1);
         assert!(judged(&[], &criteria(&[CriterionKind::Test, CriterionKind::Judgement]), &[]).unwrap().is_empty());
+        // More screen criteria than the usual limit: there is room for one picture each.
+        let eleven = criteria(&[CriterionKind::Screen; 11]);
+        let each: Vec<Picture> = (1..=11).map(|i| of(i, "a.png")).collect();
+        assert_eq!(judged(&[], &eleven, &each).unwrap().len(), 11);
+        let more = [each, vec![of(1, "a.png")]].concat();
+        assert_eq!(judged(&[], &eleven, &more).unwrap_err(), ["12 pictures; give at most 11."]);
         fs::remove_dir_all(d).unwrap();
     }
 

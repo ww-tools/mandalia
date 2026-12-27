@@ -16,7 +16,8 @@ pub const POINTS: [i32; 5] = [1, 2, 3, 5, 8];
 /// The most entries sorted in one go.
 pub const SORT: usize = 40;
 pub const ROUNDS: i64 = 4;
-/// The most pictures one review shows, and the largest of them.
+/// The most pictures one review shows (more only to have one for each screen criterion), and the
+/// largest of them.
 pub const PICTURES: usize = 10;
 pub const PICTURE_BYTES: u64 = 2_000_000;
 
@@ -453,7 +454,7 @@ impl Answer for ReviewAnswer {
     }
     fn rules() -> String {
         format!(
-            "{{ \"findings\": [ {{ \"blocking\": true | false, \"claim\", \"proof\", \"same_as\" }} ], \"seen\": [ {{ \"criterion\", \"picture\" }} ] }}. No findings means it passes.\n- `claim` at most {BODY} characters.\n- `proof` is a command you ran with its output, or a file and line with the criterion it breaks. A blocking finding with an empty `proof` is treated as a note.\n- `same_as` is an id from /in/found-before.md, as a string, when both are the same kind of mistake AND one automatic check (a test, a lint rule, a small script) could have caught both. Otherwise null.\n- `seen` shows that you opened the product. `criterion` is the number of a criterion above, `picture` the name alone of a file you saved directly in /out/screens: a real PNG or JPEG, not a link, at most {} MB each and {PICTURES} in all.\n- With no blocking finding, every criterion of kind `screen` needs at least one picture.\n",
+            "{{ \"findings\": [ {{ \"blocking\": true | false, \"claim\", \"proof\", \"same_as\" }} ], \"seen\": [ {{ \"criterion\", \"picture\" }} ] }}. No findings means it passes.\n- `claim` at most {BODY} characters.\n- `proof` is a command you ran with its output, or a file and line with the criterion it breaks. A blocking finding with an empty `proof` is treated as a note.\n- `same_as` is an id from /in/found-before.md, as a string, when both are the same kind of mistake AND one automatic check (a test, a lint rule, a small script) could have caught both. Otherwise null.\n- `seen` shows that you opened the product. `criterion` is the number of a criterion above, `picture` the name alone of a file you saved directly in /out/screens: a real PNG or JPEG, not a link, at most {} MB each and {PICTURES} in all, or as many as there are criteria of kind `screen` when that is more.\n- With no blocking finding, every criterion of kind `screen` needs at least one picture.\n",
             PICTURE_BYTES / 1_000_000
         )
     }

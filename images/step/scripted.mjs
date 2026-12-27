@@ -106,7 +106,7 @@ if (kind === "review") {
   // One small real picture for each criterion that is to be seen on screen.
   const listed = brief.split("\n## It is done when\n")[1]?.split("\nThe change is /in/change.diff")[0] ?? "";
   const forgets = has("NO-PICTURE-ONCE") && !has("Your last answer was refused");
-  const seen = forgets ? [] : [...listed.matchAll(/^(\d+)\. \[screen\]/gm)].slice(0, 10).map(([, n]) => ({ criterion: Number(n), picture: `criterion-${n}.png` }));
+  const seen = forgets ? [] : [...listed.matchAll(/^(\d+)\. \[screen\]/gm)].map(([, n]) => ({ criterion: Number(n), picture: `criterion-${n}.png` }));
   mkdirSync("/out/screens", { recursive: true });
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
   for (const s of seen) writeFileSync(`/out/screens/${s.picture}`, png);
