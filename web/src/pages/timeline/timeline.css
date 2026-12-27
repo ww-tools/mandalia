@@ -67,7 +67,6 @@
 .time-name {
   overflow: hidden;
   padding-right: var(--s3);
-  text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

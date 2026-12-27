@@ -35,7 +35,7 @@ function Actions({ product: p, onAsk }: { product: ProductCard; onAsk: () => voi
   return (
     <div className="product-actions">
       {p.run_state === "running" && (
-        <a className="button main" href={addressOf(p.slug)} target="_blank" rel="noreferrer">
+        <a className="button" href={addressOf(p.slug)} target="_blank" rel="noreferrer">
           Open
         </a>
       )}
@@ -68,8 +68,8 @@ function ChangeForm({ product, onClose }: { product: ProductCard; onClose: () =>
         value={request}
         onChange={(event) => setRequest(event.target.value)}
       />
-      <button type="submit" className="button main">
-        Ask for it
+      <button type="submit" className="button">
+        Ask for this change
       </button>
       <Button kind="bare" onPress={onClose}>
         Close

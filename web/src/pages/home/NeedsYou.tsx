@@ -9,7 +9,7 @@ export function NeedsYou({ questions }: { questions: readonly Question[] }) {
   return (
     <section className="need-box on-need" aria-labelledby="needs-you">
       <h2 id="needs-you" className="needs">
-        {questions.length === 1 ? "One thing needs you" : `${questions.length} things need you`}
+        {questions.length === 1 ? "One question for you" : `${questions.length} questions for you`}
       </h2>
       <ul className="needs-list">
         {questions.map((q) => (

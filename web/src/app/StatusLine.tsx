@@ -8,8 +8,10 @@ import { usageName } from "../words/words.ts";
 function Meter({ usage, reserve }: { usage: Usage; reserve: number }) {
   const percent = Math.round(usage.used * 100);
   const resets = usage.resets_at === null ? "" : `. Starts again ${until(usage.resets_at)}`;
+  const shares = `${100 - reserve}% is for mandalia, ${reserve}% is kept for you${resets}`;
   return (
-    <span className="meter" title={`${100 - reserve}% is for mandalia, ${reserve}% is kept for you${resets}`}>
+    <span className="meter" data-tip={shares}>
+      <span className="unseen">{shares}</span>
       <span>
         {percent}% of {usageName(usage.name)}
       </span>
@@ -21,17 +23,19 @@ function Meter({ usage, reserve }: { usage: Usage; reserve: number }) {
   );
 }
 
-function pauseWords(state: State): string {
+/** Nothing while work goes on as it should. */
+function pauseWords(state: State): string | null {
   if (state.settings.paused) return "All work is paused.";
   if (state.paused_until !== null) return `Work rests until ${until(state.paused_until)}, to keep some Claude use for you.`;
-  return "Work goes on by itself.";
+  return null;
 }
 
 export function StatusLine({ state }: { state: State }) {
   const paused = state.settings.paused;
+  const words = pauseWords(state);
   return (
     <footer className="status-line small">
-      <p className={paused || state.paused_until !== null ? "stuck" : ""}>{pauseWords(state)}</p>
+      {words !== null && <p className="stuck">{words}</p>}
       <Button kind="bare" onPress={() => send("POST", paused ? "/resume" : "/pause", undefined, ["state"])}>
         {paused ? "Go on with the work" : "Pause all work"}
       </Button>

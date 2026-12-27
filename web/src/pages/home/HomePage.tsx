@@ -17,7 +17,7 @@ export function HomePage({ state }: { state: State }) {
           <h2>Your products</h2>
         </div>
         {state.products.length === 0 ? (
-          <p className="gone">Nothing here yet. Say above what you want to make, in your own words, and mandalia asks about the rest.</p>
+          <p className="gone">Nothing here yet.</p>
         ) : (
           <ul className="ruled">
             {state.products.map((p) => (

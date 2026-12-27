@@ -35,7 +35,7 @@ function ChangePlan({ plan, onClose }: { plan: number; onClose: () => void }) {
       <textarea id="note" className="field" autoFocus value={note} onChange={(event) => setNote(event.target.value)} />
       <div className="across">
         <button type="submit" className="button main">
-          Send it back with this
+          Send the change
         </button>
         <Button kind="bare" onPress={onClose}>
           Close

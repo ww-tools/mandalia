@@ -71,7 +71,7 @@ function Row({ ticket: t, address, picked, onPick, now }: { ticket: Ticket; addr
 
 export function TicketTable({ tickets, address, picked, onPick }: Props) {
   const now = useMinute();
-  if (tickets.length === 0) return <p className="gone">No ticket is like that. Show all, or change what is asked for above.</p>;
+  if (tickets.length === 0) return <p className="gone">No ticket matches these filters.</p>;
   const all = tickets.every((t) => picked.has(t.key));
   return (
     <table className="tickets">

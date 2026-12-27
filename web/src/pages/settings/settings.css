@@ -27,15 +27,11 @@
 .setting > .stack {
   align-content: center;
 }
-.setting .across {
-  justify-content: space-between;
-}
 .narrow {
   max-width: 420px;
 }
-.product-title {
-  font-family: var(--serif);
-  font-size: 1.375rem;
+.grow {
+  flex: 1 1 200px;
 }
 .schedule {
   display: grid;
@@ -81,9 +77,6 @@
 .rule-line > :is(.select-box, .field) {
   flex: 1 1 160px;
   width: auto;
-}
-.setting .rule-form .across {
-  justify-content: flex-start;
 }
 .code-row .field {
   flex: 1 1 240px;

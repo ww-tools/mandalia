@@ -11,15 +11,6 @@ const FITS: Record<Status, number> = { backlog: 10, todo: 10, in_progress: 10, i
 
 const SORTS = "mandalia sorts these and starts what it can.";
 
-const NOTHING: Record<Status, string> = {
-  backlog: "Nothing waits to be sorted or is set aside.",
-  todo: "Nothing is waiting to be built.",
-  in_progress: "Nothing is being built.",
-  in_review: "Nothing is being checked.",
-  needs_you: "Nothing needs you.",
-  done: "Nothing is finished yet.",
-};
-
 interface Props {
   status: Status;
   tickets: readonly Ticket[];
@@ -60,10 +51,7 @@ export function Column({ status, tickets, usual, address, drag, sorting, front }
         event.preventDefault();
         drag.drop(tickets);
       }}>
-      <h2>
-        {STATUS[status]} <span className="figures">{tickets.length}</span>
-      </h2>
-      {tickets.length === 0 && <p className="soft small nothing">{NOTHING[status]}</p>}
+      <h2>{STATUS[status]}</h2>
       {status === "backlog" && tickets.some((t) => !t.parked) && (
         <p className="soft small sorts" aria-live="polite" data-usual={SORTS}>
           <span>{sorting ? "Sorting these now." : SORTS}</span>

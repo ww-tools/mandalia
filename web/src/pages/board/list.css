@@ -1,14 +1,21 @@
 .bulk {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--ground);
+  position: fixed;
+  bottom: 56px;
+  left: var(--edge);
+  z-index: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s2);
-  min-height: 52px;
-  min-width: 0;
+  max-width: calc(100vw - 2 * var(--edge));
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule-2);
+  border-radius: calc(var(--round) + var(--s2));
+  background: var(--aside);
+}
+/* Room to scroll the last rows out from under it. */
+.page:has(.bulk) {
+  padding-bottom: 180px;
 }
 .bulk .select-box {
   width: 150px;
@@ -49,9 +56,6 @@
 }
 .tickets tr.chosen {
   background: var(--tab);
-}
-.tickets .col-title a {
-  text-decoration: none;
 }
 .tickets label {
   display: grid;

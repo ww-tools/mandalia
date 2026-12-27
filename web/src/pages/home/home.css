@@ -51,6 +51,11 @@
 }
 .folded .small {
   flex: none;
+  margin-left: auto;
+}
+.folded::after {
+  content: "›";
+  color: var(--soft);
 }
 
 .product {
@@ -77,11 +82,7 @@
 .product h3 {
   font-size: 1.375rem;
 }
-.product h3 a {
-  text-decoration: none;
-}
 .product:hover h3 a {
-  text-decoration: underline;
   text-decoration-color: var(--line);
 }
 .product-work {
