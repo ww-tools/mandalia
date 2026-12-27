@@ -43,7 +43,7 @@ Use these before writing new ones. They work by pointer, touch and keyboard, and
 - **Dialog**: a question or a short form over the dimmed, blurred page. Never for confirming a delete.
 - **IconSwap**: one control that changes between two states, such as play and pause. It names the control, so give the control no label of its own.
 - **Confirm** (and **Hold** beneath it): deleting what cannot be restored. Held for one second by mouse, finger, Enter or Space; no popup. What can be restored gets a plain button.
-- **Toast**: `toast(text)` for news, `toast(text, "problem")` for what went wrong. Messages pile up and spread out on pointing, focus or tap. A problem stays until closed. A message cannot be pressed while a dialog is open, so say what is wrong with a dialog's form inside it.
+- **Toast**: `toast(text)` for news, `toast(text, "problem")` for what went wrong. Messages pile up and spread out on pointing, focus or tap. A problem stays until closed. Say what is wrong with a dialog's form inside the dialog.
 - **Check**: a tick box; the mark draws itself when the person ticks it.
 - **useSaved**: a like or tick that shows at once, is saved after, and is undone with a message if saving fails. Give the part that uses it a `key` per record. A button that stays on takes `pressed`.
 - **Field**: put what is wrong and how to fix it in `error`. It shakes once and reads the reason, and again on each new try: use `<form noValidate>`, or count `attempt` up.

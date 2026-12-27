@@ -9,8 +9,8 @@ import "./ticket.css";
 function Panel({ name, close, more, children }: { name: string; close: string; more?: ReactNode; children: ReactNode }) {
   useEffect(() => {
     const leave = (event: KeyboardEvent): void => {
-      // A list or a menu that is open closes first.
-      if (event.key === "Escape" && document.querySelector(":popover-open") === null) go(close);
+      // A list, a menu or a large picture that is open closes first.
+      if (event.key === "Escape" && document.querySelector(":popover-open, dialog[open]") === null) go(close);
     };
     addEventListener("keydown", leave);
     return () => removeEventListener("keydown", leave);

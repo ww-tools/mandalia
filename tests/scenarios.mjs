@@ -89,6 +89,22 @@ const all = {
     same(t.attempts.filter((a) => a.kind === "review").map((a) => a.outcome), ["work", "ok"], "reviews");
     same(t.attempts.find((a) => a.kind === "review").findings.map((f) => f.blocking), [true, false], "findings");
   },
+  async "a review that passes keeps pictures of what it saw"() {
+    const criteria = [{ kind: "screen", text: "It shows the new words" }];
+    const t = await settled(await add("Seen", "Plain", { criteria }));
+    const review = t.attempts.find((a) => a.kind === "review");
+    same(t.attachments.map((f) => [f.added_by, f.attempt_id, f.criterion, f.media_type]), [["review", review.id, "It shows the new words", "image/png"]], "pictures");
+    const r = await fetch(`${base}/attachments/${t.attachments[0].id}`, { headers: { authorization: `Bearer ${token}` } });
+    same([r.status, r.headers.get("content-type")], [200, "image/png"], "the picture");
+  },
+  async "a review without a picture is handed back and then passes, with no second build"() {
+    const criteria = [{ kind: "screen", text: "It shows the new words" }];
+    const t = await settled(await add("Forgets the picture", "NO-PICTURE-ONCE", { criteria }));
+    same(kinds(t), ["build:ok", "check:ok", "review:work", "review:ok", "merge:ok", "release:ok"], "steps");
+    const back = t.attempts[2];
+    if (!back.returned || !/has no picture/.test(back.detail)) throw new Error(back.detail);
+    same(t.attachments.length, 1, "pictures");
+  },
   async "a wrong answer is handed back once with the reasons"() {
     const t = await settled(await add("Bad answer", "BAD-ANSWER-ONCE"));
     same(t.attempts[0].returned && t.attempts[0].outcome, "work", "first");
@@ -172,6 +188,13 @@ const all = {
     if (!(await ticket(made.key)).ticket.body.includes("## The two cases")) throw new Error("sorting lost the cases");
     await settled(await add("Mistake 3", "SAME-MISTAKE"));
     same((await checks()).length, 1, "after three tickets");
+  },
+  async "a ticket that could never start gets something to see and is finished"() {
+    const criteria = [{ kind: "judgement", text: "The words read well", run: null }];
+    const key = await add("Only judged", "Plain", { criteria });
+    const kept = (await ticket(key)).ticket.criteria.map((c) => [c.kind, c.text]);
+    same(kept, [["judgement", "The words read well"], ["screen", "Only judged"]], "criteria");
+    same((await settled(key)).ticket.resolution, "done", "finished");
   },
   async "what the person set aside stays there"() {
     const p = await ready();

@@ -22,6 +22,10 @@ parked: boolean, hold_until: string | null, hold_reason: string | null, merged_c
  */
 waits_for: Array<string>, 
 /**
+ * In To do for Claude, with nothing under "Finished when" that can be tried.
+ */
+cannot_start: boolean, 
+/**
  * What is happening now, while work runs.
  */
 working_on: StepKind | null, working_model: Model | null, working_since: string | null, progress: string | null, };

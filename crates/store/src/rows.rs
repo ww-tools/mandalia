@@ -157,6 +157,9 @@ pub struct Ticket {
     pub closed_at: Option<Time>,
     /// Keys of unfinished tickets this one waits for.
     pub waits_for: Vec<String>,
+    /// In To do for Claude, with nothing under "Finished when" that can be tried.
+    #[sqlx(skip)]
+    pub cannot_start: bool,
     /// What is happening now, while work runs.
     pub working_on: Option<StepKind>,
     pub working_model: Option<Model>,
@@ -212,6 +215,13 @@ pub struct Attachment {
     pub size: i64,
     pub hash: String,
     pub created_at: Time,
+    /// `person`, or `review` for a picture that shows what a review saw.
+    pub added_by: String,
+    /// The review that saved the picture.
+    #[ts(type = "number | null")]
+    pub attempt_id: Option<i64>,
+    /// What the picture shows: the criterion in the words the review was given.
+    pub criterion: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, TS)]

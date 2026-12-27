@@ -196,6 +196,41 @@ test("a_newer_version_is_installed_from_the_settings", async ({ page, request })
   expect((await seen(request)).map((s) => `${s.method} ${s.path}`)).toEqual(["POST /update", "DELETE /update", "POST /update"]);
 });
 
+test("a review shows its pictures with what they prove", async ({ page }) => {
+  const proven = ["The finished file shows 1, 2, 3 at the bottom of its pages.", "The number does not cover anything on the page."];
+  await page.goto("/board?product=PDF&ticket=PDF-8");
+  const panel = page.getByRole("complementary", { name: "PDF-8" });
+  const files = panel.locator("section", { has: page.getByRole("heading", { name: "Files" }) });
+  await expect(files.getByRole("listitem")).toHaveCount(1);
+  await expect(files).toContainText("example from the office.pdf");
+
+  await panel.getByRole("heading", { name: "How it was made" }).click();
+  const steps = panel.locator(".step");
+  await expect(steps.filter({ hasText: "It did not show what it saw." }).getByRole("img")).toHaveCount(0);
+  const review = steps.filter({ hasText: "sits on top of the text" });
+  await expect(review.getByRole("figure")).toHaveText(proven);
+  for (const text of proven) {
+    const small = review.getByRole("img", { name: `What the review saw: ${text}` });
+    await small.scrollIntoViewIfNeeded();
+    await expect.poll(() => small.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  }
+
+  const open = review.getByRole("button", { name: `What the review saw: ${proven[1]}` });
+  await open.click();
+  const large = page.getByRole("dialog");
+  await expect(large.getByRole("img", { name: `What the review saw: ${proven[1]}` })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(large).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  await expect(page).toHaveURL("/board?product=PDF&ticket=PDF-8");
+
+  await open.click();
+  await large.getByRole("button", { name: "Close" }).click();
+  await expect(large).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+});
+
 test("a product is renamed where the list of products names it", async ({ page, request }) => {
   await page.goto("/settings/products?product=PDF");
   await page.getByRole("button", { name: "Rename" }).click();
@@ -203,4 +238,22 @@ test("a product is renamed where the list of products names it", async ({ page, 
   await page.getByRole("button", { name: "Save name" }).click();
   await expect(page.getByRole("button", { name: "Rename" })).toBeVisible();
   expect(await seen(request)).toEqual([{ method: "PATCH", path: "/products/PDF", body: { name: "PDF Joiner" } }]);
+});
+
+test("a ticket that can never start says so", async ({ page, request }) => {
+  const words = "This cannot start: nothing under Finished when can be tried. Add something to see on screen.";
+  await page.goto("/board?product=PDF&ticket=PDF-12");
+  const card = page.locator('[data-key="PDF-12"]');
+  await expect(page.getByLabel("Title")).toHaveValue("Show how large the finished file will be");
+  await expect(page.getByText(words)).toHaveCount(0);
+
+  const criteria = [{ kind: "judgement", text: "It looks calm.", run: null }];
+  await request.post("/test/ticket", { data: { key: "PDF-12", part: { criteria, cannot_start: true } } });
+  await expect(card.getByText(words)).toBeVisible();
+  await expect(page.locator(".ticket").getByText(words)).toBeVisible();
+  // Only on the ticket it is true of.
+  await expect(page.getByText(words)).toHaveCount(2);
+
+  await request.post("/test/ticket", { data: { key: "PDF-12", part: { cannot_start: false } } });
+  await expect(page.getByText(words)).toHaveCount(0);
 });

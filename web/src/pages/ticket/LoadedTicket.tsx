@@ -7,7 +7,7 @@ import { EditableText } from "../../ui/EditableText.tsx";
 import { QuestionView } from "../../ui/QuestionView.tsx";
 import { TicketWork } from "../../ui/TicketWork.tsx";
 import { Skeleton, When } from "../../ui/Waiting.tsx";
-import { listed } from "../../words/words.ts";
+import { CANNOT_START, listed } from "../../words/words.ts";
 import { Attempts } from "./Attempts.tsx";
 import { Comments } from "./Comments.tsx";
 import { ConflictNote } from "./ConflictNote.tsx";
@@ -70,6 +70,7 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         )}
         <TicketWork ticket={t} usual={state.usual} detailed />
         {t.status !== "done" && t.waits_for.length > 0 && <p className="stuck">Waits for {listed(t.waits_for)}.</p>}
+        {t.cannot_start && <p className="stuck">{CANNOT_START}</p>}
         <Outcome ticket={t} />
         <EditableText
           className="ticket-body"
@@ -88,7 +89,7 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         {layout === "page" && fields}
         <Links ticketKey={t.key} links={detail.links} />
         <Files ticketKey={t.key} files={detail.attachments} />
-        <Attempts attempts={detail.attempts} />
+        <Attempts attempts={detail.attempts} files={detail.attachments} />
         <History events={detail.events} />
       </div>
     </div>

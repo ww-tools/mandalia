@@ -1,5 +1,5 @@
 import { type FocusEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { move } from "./motion";
 import "./feedback.css";
 
@@ -25,7 +25,33 @@ const listen = (tell: () => void): (() => void) => {
 
 /** A short message in the corner. News goes away by itself; a problem stays until it is closed. */
 export function toast(text: string, kind: Message["kind"] = "done"): void {
-  change([{ id: ++count, text, kind }, ...messages]);
+  const message = { id: ++count, text, kind };
+  // A moment later: a dialog that opens or closes at the same time has then taken the messages along,
+  // and a screen reader hears what is added where they now are.
+  setTimeout(() => change([message, ...messages]), 100);
+}
+
+/** The open modal dialogs. Only what is inside the last one can be pressed, so the messages go there. */
+let dialogs: readonly HTMLDialogElement[] = [];
+const moves = new Set<() => void>();
+const cover = (next: readonly HTMLDialogElement[]): void => {
+  dialogs = next;
+  for (const tell of moves) tell();
+};
+
+/** For Dialog, once its dialog is open: the messages move into it until what this returns is called. */
+export function takeMessages(dialog: HTMLDialogElement): () => void {
+  const giveBack = (): void => {
+    dialog.removeEventListener("close", closed);
+    if (dialogs.includes(dialog)) cover(dialogs.filter((d) => d !== dialog));
+  };
+  // Escape closes a dialog before React hears of it. A late "close" of an earlier opening is not this one.
+  const closed = (): void => {
+    if (!dialog.open) giveBack();
+  };
+  dialog.addEventListener("close", closed);
+  cover([...dialogs, dialog]);
+  return giveBack;
 }
 
 /** How far each older message peeks out of the pile, and the space between them when spread out. */
@@ -91,6 +117,13 @@ function Item({ message, open, behind, bottom, height, onHeight, onClose }: Item
 export function Toasts() {
   const shown = useSyncExternalStore(listen, () => messages);
   const box = useRef<HTMLDivElement>(null);
+  const home = useRef<HTMLDivElement>(null);
+  // The messages are drawn into one element that is moved, so none of them starts afresh.
+  const [host] = useState(() => {
+    const element = document.createElement("div");
+    element.style.display = "contents";
+    return element;
+  });
   const [heights, setHeights] = useState<Record<number, number>>({});
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -104,17 +137,25 @@ export function Toasts() {
     () => (id: number, height: number) => setHeights((all) => (all[id] === height ? all : { ...all, [id]: height })),
   );
 
-  // Open from the start, so that screen readers hear what is added.
+  // Open from the start, so that screen readers hear what is added. Moving closes it, so it is opened again.
   useLayoutEffect(() => {
-    box.current?.showPopover();
-    return () => box.current?.hidePopover();
-  }, []);
-  // A dialog opened since lies over the messages: show them anew, and only then, so that nothing flickers.
-  useLayoutEffect(() => {
-    if (newest === undefined || !document.querySelector("dialog:modal")) return;
-    box.current?.hidePopover();
-    box.current?.showPopover();
-  }, [newest]);
+    const place = (): void => {
+      const to = dialogs.at(-1) ?? home.current;
+      if (!to || host.parentNode === to) return;
+      to.append(host);
+      box.current?.showPopover();
+      // The pointer and the focus did not come along.
+      setHovered(false);
+      setFocused(false);
+      setTapped(false);
+    };
+    moves.add(place);
+    place();
+    return () => {
+      moves.delete(place);
+      host.remove();
+    };
+  }, [host]);
   useEffect(() => {
     if (shown.length > 0) return;
     setHovered(false);
@@ -139,7 +180,14 @@ export function Toasts() {
     if (at < 0) return;
     const next = buttons()[at] ?? buttons().at(-1);
     if (next) next.focus();
-    else cameFrom.current?.focus();
+    else leave();
+  };
+  /** The last message is closed: back to where the person was, unless that is behind an open dialog. */
+  const leave = (): void => {
+    const dialog = box.current?.closest("dialog");
+    const from = cameFrom.current;
+    if (!dialog || dialog.contains(from)) from?.focus();
+    else (dialog.querySelector<HTMLElement>("input, select, textarea, button, a[href]") ?? dialog).focus();
   };
   const focus = (event: FocusEvent): void => {
     const from = event.relatedTarget as HTMLElement | null;
@@ -157,7 +205,7 @@ export function Toasts() {
   });
   const top = places.reduce((most, p) => Math.max(most, p.bottom + p.height), 0);
 
-  return (
+  const pile = (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the keyboard spreads the pile by focusing a Close button.
     <div
       ref={box}
@@ -195,4 +243,5 @@ export function Toasts() {
       </div>
     </div>
   );
+  return <div ref={home}>{createPortal(pile, host)}</div>;
 }
