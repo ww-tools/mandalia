@@ -9,6 +9,7 @@ use engine::manifest::PORT;
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 static CLIENT: OnceLock<Client<HttpConnector, Body>> = OnceLock::new();
 
@@ -24,6 +25,28 @@ fn page(status: StatusCode, title: &str, text: &str, again: bool) -> Response {
         )),
     )
         .into_response()
+}
+
+/// Passes a request on to the address it now names, also one that turns into a two-way
+/// connection. None when nothing answers there.
+pub async fn send(mut req: Request) -> Option<Response> {
+    let upgrade = req.headers().contains_key(header::UPGRADE);
+    let up = upgrade.then(|| hyper::upgrade::on(&mut req));
+    let client = CLIENT.get_or_init(|| {
+        let mut connect = HttpConnector::new();
+        connect.set_connect_timeout(Some(Duration::from_secs(5)));
+        Client::builder(TokioExecutor::new()).build(connect)
+    });
+    let mut res = client.request(req).await.ok()?;
+    if let (Some(up), StatusCode::SWITCHING_PROTOCOLS) = (up, res.status()) {
+        let down = hyper::upgrade::on(&mut res);
+        tokio::spawn(async move {
+            if let (Ok(a), Ok(b)) = tokio::join!(up, down) {
+                let _ = tokio::io::copy_bidirectional(&mut TokioIo::new(a), &mut TokioIo::new(b)).await;
+            }
+        });
+    }
+    Some(res.map(Body::new))
 }
 
 pub async fn forward(e: &Engine, slug: &str, mut req: Request) -> Response {
@@ -42,22 +65,9 @@ pub async fn forward(e: &Engine, slug: &str, mut req: Request) -> Response {
     let to = format!("http://{}:{PORT}{}", e.app_name(&p), req.uri().path_and_query().map_or("/", |x| x.as_str()));
     let Ok(uri) = to.parse::<Uri>() else { return StatusCode::BAD_REQUEST.into_response() };
     *req.uri_mut() = uri;
-    let upgrade = req.headers().contains_key(header::UPGRADE);
-    let up = upgrade.then(|| hyper::upgrade::on(&mut req));
-    let client = CLIENT.get_or_init(|| Client::builder(TokioExecutor::new()).build_http());
-    let mut res = match client.request(req).await {
-        Ok(r) => r,
-        Err(_) => return page(StatusCode::BAD_GATEWAY, &p.name, "It does not answer just now. This page tries again by itself.", true),
+    let Some(mut res) = send(req).await else {
+        return page(StatusCode::BAD_GATEWAY, &p.name, "It does not answer just now. This page tries again by itself.", true);
     };
-    if let (Some(up), StatusCode::SWITCHING_PROTOCOLS) = (up, res.status()) {
-        let down = hyper::upgrade::on(&mut res);
-        tokio::spawn(async move {
-            if let (Ok(a), Ok(b)) = tokio::join!(up, down) {
-                let _ = tokio::io::copy_bidirectional(&mut TokioIo::new(a), &mut TokioIo::new(b)).await;
-            }
-        });
-    }
-    let mut res = res.map(Body::new);
     // A product may not be put inside another site's page.
     res.headers_mut().entry(header::X_FRAME_OPTIONS).or_insert(HeaderValue::from_static("SAMEORIGIN"));
     res

@@ -14,6 +14,7 @@ import { Radios } from "../../ui/Radios.tsx";
 import { Sites } from "../../ui/Sites.tsx";
 import { Skeleton, When } from "../../ui/Waiting.tsx";
 import { ago, until, useMinute } from "../../words/time.ts";
+import { whoUses } from "../../words/words.ts";
 import { ProductSelect } from "../board/Filters.tsx";
 import { Milestones, NamedThings } from "./NamedThings.tsx";
 import { Section } from "./Section.tsx";
@@ -196,7 +197,10 @@ function OneProduct({ detail, asked }: { detail: ProductDetail; asked: Question 
       </Section>
       <Section name="Remove it">
         <div className="across">
-          <p>The product stops and leaves mandalia. Its folder stays on this computer.</p>
+          <div>
+            <p>The product stops and leaves mandalia. Its folder stays on this computer.</p>
+            {detail.used_by.length > 0 && <p className="stuck">{whoUses(detail.used_by, p.name)} and will not reach it any more.</p>}
+          </div>
           <Confirm
             name="Remove this product"
             sure={`Yes, remove ${p.name}`}

@@ -3,6 +3,7 @@ import type { Usual } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { attempt, send } from "../../data/cache.ts";
+import { say } from "../../data/notice.ts";
 import { go } from "../../data/url.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Form } from "../../ui/Form.tsx";
@@ -10,7 +11,7 @@ import { Link } from "../../ui/Link.tsx";
 import { openRow } from "../../ui/openRow.ts";
 import { TicketWork } from "../../ui/TicketWork.tsx";
 import { ago, useMinute } from "../../words/time.ts";
-import { count, runSentence } from "../../words/words.ts";
+import { count, runSentence, whoUses } from "../../words/words.ts";
 
 export function addressOf(slug: string): string {
   return `http://${slug}.localhost:${location.port}`;
@@ -30,7 +31,11 @@ function State({ product: p }: { product: ProductCard }) {
 }
 
 function Actions({ product: p, onAsk }: { product: ProductCard; onAsk: () => void }) {
-  const run = (what: "start" | "stop") => () => send("POST", `/products/${p.key}/${what}`, undefined, ["state"]);
+  const start = () => send("POST", `/products/${p.key}/start`, undefined, ["state"]);
+  const stop = async (): Promise<void> => {
+    const { used_by } = await send<{ used_by: string[] }>("POST", `/products/${p.key}/stop`, undefined, ["state"]);
+    if (used_by.length > 0) say(`${whoUses(used_by, p.name)} and cannot reach it until ${p.name} is started again.`);
+  };
   const planning = p.plan_id !== null;
   return (
     <div className="product-actions">
@@ -39,8 +44,8 @@ function Actions({ product: p, onAsk }: { product: ProductCard; onAsk: () => voi
           Open
         </a>
       )}
-      {p.run_state === "running" && <Button onPress={run("stop")}>Stop</Button>}
-      {(p.run_state === "stopped" || p.run_state === "broken") && <Button onPress={run("start")}>Start</Button>}
+      {p.run_state === "running" && <Button onPress={stop}>Stop</Button>}
+      {(p.run_state === "stopped" || p.run_state === "broken") && <Button onPress={start}>Start</Button>}
       {planning ? (
         <Link to={`/plan/${p.plan_id}`} className="button">
           {p.plan_state === "draft" ? "Read the plan" : "See the plan"}

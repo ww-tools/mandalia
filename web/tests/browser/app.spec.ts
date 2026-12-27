@@ -290,6 +290,14 @@ test("the list says when a ticket can never start", async ({ page, request }) =>
   await expect(page.getByText(words)).toHaveCount(0);
 });
 
+test("stopping or removing a product that others use says which", async ({ page }) => {
+  await page.goto("/settings/products?product=PDF");
+  await expect(page.getByText("Book Club Votes uses PDF Binder and will not reach it any more.")).toBeVisible();
+  await page.goto("/");
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByRole("status")).toContainText("Book Club Votes uses PDF Binder and cannot reach it until PDF Binder is started again.");
+});
+
 test("the sources of a product are added and removed in its settings", async ({ page, request }) => {
   await page.goto("/settings/products?product=PDF");
   const name = page.getByLabel("Name of the site");

@@ -5,6 +5,7 @@ pub mod repeats;
 pub mod results;
 pub mod sources;
 pub mod tickets;
+pub mod uses;
 
 pub use kinds::*;
 

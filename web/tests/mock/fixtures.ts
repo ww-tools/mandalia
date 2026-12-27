@@ -449,6 +449,7 @@ export function productDetail(world: World, key: string): ProductDetail | null {
         : [],
     events: [],
     address: `http://${p.slug}.localhost:7700`,
+    used_by: p.id === 1 ? ["Book Club Votes"] : [],
   };
 }
 
