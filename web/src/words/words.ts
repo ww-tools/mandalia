@@ -82,6 +82,8 @@ export const CRITERION: Words<CriterionKind> = {
 export const LINK_OUT: Words<LinkKind> = { depends_on: "Waits for", relates_to: "Goes with", duplicates: "Is the same as" };
 export const LINK_IN: Words<LinkKind> = { depends_on: "Is needed by", relates_to: "Goes with", duplicates: "Is repeated by" };
 
+export const CANNOT_START = "This cannot start: nothing under Finished when can be tried. Add something to see on screen.";
+
 export const PLAN: Words<PlanState> = {
   interview: "Questions about the plan",
   planning: "The plan is being written",

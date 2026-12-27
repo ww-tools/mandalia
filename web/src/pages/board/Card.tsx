@@ -7,7 +7,7 @@ import { Menu, type MenuItem } from "../../ui/Menu.tsx";
 import { openRow } from "../../ui/openRow.ts";
 import { TicketWork } from "../../ui/TicketWork.tsx";
 import { day, until } from "../../words/time.ts";
-import { listed, STATUS } from "../../words/words.ts";
+import { CANNOT_START, listed, STATUS } from "../../words/words.ts";
 import type { DragControl } from "./useDrag.ts";
 
 interface Props {
@@ -85,6 +85,7 @@ export function Card({ ticket: t, usual, address, drag, column, at, mark }: Prop
       <p className="small soft">{facts(t)}</p>
       <Menu name="Move" label={`Move ${t.key}`} items={menuFor(t, column, at)} />
       {t.status !== "done" && t.waits_for.length > 0 && <p className="small stuck">Waits for {listed(t.waits_for)}</p>}
+      {t.cannot_start && <p className="small stuck">{CANNOT_START}</p>}
       {t.hold_until !== null && t.working_on === null && (
         <p className="small stuck">
           {t.hold_reason ?? "It rests for now."} Tries again {until(t.hold_until)}.

@@ -1,7 +1,7 @@
 use crate::*;
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::results::{Ask, Criterion};
-use domain::tickets::{Candidate, cycle, person_may_move};
+use domain::tickets::{Candidate, can_be_built, cycle, never_starts, person_may_move, with_something_to_try};
 use domain::*;
 use serde::{Deserialize, Deserializer};
 use std::collections::HashMap;
@@ -111,6 +111,12 @@ pub struct Edit {
     pub parent_id: Option<Option<i64>>,
 }
 
+/// Fills in what is worked out from a ticket and not stored.
+fn told(mut t: Ticket) -> Ticket {
+    t.cannot_start = never_starts(t.status, t.assignee, t.kind == TicketType::Epic, &t.criteria);
+    t
+}
+
 fn list(s: &Option<String>) -> Option<Vec<String>> {
     s.as_ref().filter(|s| !s.is_empty()).map(|s| s.split(',').map(str::to_owned).collect())
 }
@@ -124,7 +130,7 @@ impl Store {
              and ($8::text is null or t.search @@ websearch_to_tsquery('english', $8) or t.title ilike '%' || $8 || '%' or p.key || '-' || t.number = upper($8))
              order by t.rank, t.id limit 2000"
         );
-        Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        let found: Vec<Ticket> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(&f.product)
             .bind(list(&f.status))
             .bind(list(&f.kind))
@@ -134,22 +140,24 @@ impl Store {
             .bind(f.milestone)
             .bind(f.q.as_ref().filter(|q| !q.trim().is_empty()))
             .fetch_all(&self.pool)
-            .await?)
+            .await?;
+        Ok(found.into_iter().map(told).collect())
     }
 
     /// `rest` is a fixed condition on one number, never text from outside.
     pub(crate) async fn tickets_where(&self, rest: &'static str, n: i64) -> Result<Vec<Ticket>> {
-        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} {rest} order by t.id"))).bind(n).fetch_all(&self.pool).await?)
+        let found: Vec<Ticket> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} {rest} order by t.id"))).bind(n).fetch_all(&self.pool).await?;
+        Ok(found.into_iter().map(told).collect())
     }
 
     pub async fn ticket(&self, id: i64) -> Result<Ticket> {
-        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} and t.id = $1"))).bind(id).fetch_one(&self.pool).await?)
+        Ok(told(sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} and t.id = $1"))).bind(id).fetch_one(&self.pool).await?))
     }
 
     pub async fn ticket_by_key(&self, key: &str) -> Result<Ticket> {
         let found = sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} and p.key || '-' || t.number = upper($1)"))).bind(key).fetch_optional(&self.pool).await?;
         match found {
-            Some(t) => Ok(t),
+            Some(t) => Ok(told(t)),
             None => refuse("not_found", format!("There is no ticket {key}.")),
         }
     }
@@ -205,8 +213,6 @@ impl Store {
         for k in n.depends_on.iter().flatten() {
             waits.push(self.ticket_by_key(k).await?.id);
         }
-        // Without a way to tell when it is done, a ticket is judged on screen against its own title.
-        let criteria = n.criteria.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| vec![Criterion { kind: CriterionKind::Screen, text: n.title.trim().to_owned(), run: None }]);
         let mut tx = self.pool.begin().await?;
         let id = insert(
             &mut tx,
@@ -222,7 +228,7 @@ impl Store {
                 estimate: n.estimate,
                 milestone: n.milestone_id,
                 parent,
-                criteria: &criteria,
+                criteria: n.criteria.as_deref().unwrap_or_default(),
                 reverts: None,
             },
         )
@@ -290,6 +296,7 @@ impl Store {
             sqlx::query("update tickets set version = version + 1, updated_at = now() where id = $1").bind(id).execute(&mut *tx).await?;
             event(&mut tx, Some(t.product_id), Some(id), actor, "ticket.edited", json!({ "changes": log })).await?;
         }
+        complete(&mut tx, id).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -403,13 +410,13 @@ impl Store {
             assignee: Assignee,
             priority: Priority,
             rank: f64,
-            buildable: bool,
+            criteria: Json<Vec<Criterion>>,
+            held: bool,
             epic: bool,
         }
         let rows: Vec<Row> = sqlx::query_as(
-            "select t.id, t.product_id, t.status, t.resolution, t.assignee, t.priority, t.rank,
-              t.type <> 'epic' and (t.hold_until is null or t.hold_until <= now())
-              and exists (select 1 from jsonb_array_elements(t.criteria) c where c->>'kind' <> 'judgement') as buildable, t.type = 'epic' as epic
+            "select t.id, t.product_id, t.status, t.resolution, t.assignee, t.priority, t.rank, t.criteria,
+              coalesce(t.hold_until > now(), false) as held, t.type = 'epic' as epic
              from tickets t join products p on p.id = t.product_id where p.removed_at is null",
         )
         .fetch_all(&self.pool)
@@ -428,7 +435,7 @@ impl Store {
                             assignee: r.assignee,
                             priority: r.priority,
                             rank: r.rank,
-                            buildable: r.buildable,
+                            buildable: !r.held && can_be_built(r.epic, &r.criteria),
                             epic: r.epic,
                         },
                     )
@@ -506,6 +513,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         sqlx::query("update tickets set body = $2, criteria = $3, version = version + 1, updated_at = now() where id = $1").bind(id).bind(body).bind(Json(criteria)).execute(&mut *tx).await?;
         restart(&mut tx, id, rung).await?;
+        complete(&mut tx, id).await?;
         let p: i64 = sqlx::query_scalar("select product_id from tickets where id = $1").bind(id).fetch_one(&mut *tx).await?;
         event(&mut tx, Some(p), Some(id), "mandalia", "ticket.rewritten", json!({})).await?;
         tx.commit().await?;
@@ -552,6 +560,17 @@ impl Store {
         Ok(())
     }
 
+    /// Completes the tickets that were already waiting with nothing that can be tried. Harmless to repeat.
+    pub async fn complete_waiting(&self) -> Result<()> {
+        let ids: Vec<i64> = sqlx::query_scalar("select id from tickets where type <> 'epic' and status not in ('backlog','done') order by id").fetch_all(&self.pool).await?;
+        for id in ids {
+            let mut tx = self.pool.begin().await?;
+            complete(&mut tx, id).await?;
+            tx.commit().await?;
+        }
+        Ok(())
+    }
+
     /// An epic is finished when everything inside it is.
     pub async fn close_epics(&self) -> Result<()> {
         sqlx::query(
@@ -586,6 +605,7 @@ pub(crate) struct Insert<'a> {
 }
 
 pub(crate) async fn insert(c: &mut PgConnection, product: i64, n: &Insert<'_>) -> Result<i64> {
+    let criteria = if n.kind == TicketType::Epic { n.criteria.to_vec() } else { with_something_to_try(n.title, n.criteria) };
     // The product row is locked so that two new tickets never get one number.
     sqlx::query("select 1 from products where id = $1 for update").bind(product).execute(&mut *c).await?;
     Ok(sqlx::query_scalar(
@@ -603,7 +623,7 @@ pub(crate) async fn insert(c: &mut PgConnection, product: i64, n: &Insert<'_>) -
     .bind(n.estimate)
     .bind(n.milestone)
     .bind(n.parent)
-    .bind(Json(n.criteria))
+    .bind(Json(criteria))
     .bind(n.reverts)
     .fetch_one(c)
     .await?)
@@ -622,7 +642,25 @@ pub(crate) async fn set_status(c: &mut PgConnection, t: &Ticket, to: Status, res
     .bind(resolution)
     .execute(&mut *c)
     .await?;
-    event(c, Some(t.product_id), Some(t.id), actor, "ticket.moved", json!({ "from": t.status, "to": to, "resolution": resolution })).await
+    event(c, Some(t.product_id), Some(t.id), actor, "ticket.moved", json!({ "from": t.status, "to": to, "resolution": resolution })).await?;
+    if to == Status::Todo {
+        complete(c, t.id).await?;
+    }
+    Ok(())
+}
+
+/// Gives a ticket something that can be tried, unless it is an epic, in Backlog or Done. Part of the
+/// change that calls for it, so that it sees the ticket as that change leaves it.
+async fn complete(c: &mut PgConnection, id: i64) -> Result<()> {
+    let found: Option<(i64, String, Json<Vec<Criterion>>)> =
+        sqlx::query_as("select product_id, title, criteria from tickets where id = $1 and type <> 'epic' and status not in ('backlog','done') for update").bind(id).fetch_optional(&mut *c).await?;
+    let Some((product, title, Json(old))) = found else { return Ok(()) };
+    let new = with_something_to_try(&title, &old);
+    if new.len() == old.len() {
+        return Ok(());
+    }
+    sqlx::query("update tickets set criteria = $2, version = version + 1, updated_at = now() where id = $1").bind(id).bind(Json(&new)).execute(&mut *c).await?;
+    event(c, Some(product), Some(id), "mandalia", "ticket.edited", json!({ "changes": [changed("criteria", json!(old), json!(new))] })).await
 }
 
 /// Earlier attempts stay in the history but no longer count.

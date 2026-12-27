@@ -157,6 +157,9 @@ pub struct Ticket {
     pub closed_at: Option<Time>,
     /// Keys of unfinished tickets this one waits for.
     pub waits_for: Vec<String>,
+    /// In To do for Claude, with nothing under "Finished when" that can be tried.
+    #[sqlx(skip)]
+    pub cannot_start: bool,
     /// What is happening now, while work runs.
     pub working_on: Option<StepKind>,
     pub working_model: Option<Model>,
