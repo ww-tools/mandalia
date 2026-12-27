@@ -258,6 +258,14 @@ test("a ticket that can never start says so", async ({ page, request }) => {
   await expect(page.getByText(words)).toHaveCount(0);
 });
 
+test("the column tabs of a narrow screen keep the space before their number", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/board?product=PDF");
+  const tabs = page.locator(".column-tabs .tab");
+  await expect(tabs.first()).toBeVisible();
+  for (const text of await tabs.allInnerTexts()) expect(text).toMatch(/^\D+ \d+$/);
+});
+
 test("the list says when a ticket can never start", async ({ page, request }) => {
   const words = "This cannot start: nothing under Finished when can be tried. Add something to see on screen.";
   const row = (key: string) => page.getByRole("row").filter({ has: page.getByRole("cell", { name: key, exact: true }) });

@@ -47,7 +47,7 @@ export function Interview({ detail, address }: { detail: PlanDetail; address: Ad
   return (
     <div className="plan-columns">
       <section className="stack" aria-label="Question">
-        <p className="soft">
+        <p className="soft figures">
           Question {at + 1} of {items.length}
         </p>
         <h1 className="asked">{item.ask.text}</h1>

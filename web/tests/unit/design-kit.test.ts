@@ -70,6 +70,13 @@ test("the template pins the same fonts as the app", () => {
   }
 });
 
+test("the app's digit fonts are the same as the template's", () => {
+  for (const file of ["even-sans-400.woff2", "even-sans-700.woff2"]) {
+    const bytes = (folder: string) => readFileSync(new URL(`../../../${folder}/${file}`, import.meta.url));
+    expect(bytes("web/src/fonts").equals(bytes("template/src/fonts")), file).toBe(true);
+  }
+});
+
 test("the untouched template passes its own design check", () => {
   const cwd = new URL("../../../template/", import.meta.url);
   expect(execFileSync(process.execPath, ["design/check.mjs"], { cwd, encoding: "utf8" })).toBe("");

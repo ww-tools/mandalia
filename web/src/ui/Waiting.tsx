@@ -17,7 +17,7 @@ export function Skeleton({ rows, height = 44 }: { rows: number; height?: number 
           <span style={{ width: `${72 - ((i * 17) % 40)}%` }} />
         </div>
       ))}
-      {seconds >= 1 && <p className="small soft">Fetching it, {seconds} s</p>}
+      {seconds >= 1 && <p className="small soft figures">Fetching it, {seconds} s</p>}
     </div>
   );
 }

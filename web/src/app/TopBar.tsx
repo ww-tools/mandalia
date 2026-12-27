@@ -27,7 +27,7 @@ export function TopBar({ address, waiting }: { address: Address; waiting: number
         ))}
       </nav>
       {waiting > 0 && here !== "/" && (
-        <Link to="/" className="needs waiting">
+        <Link to="/" className="needs waiting figures">
           {waiting === 1 ? "One question for you" : `${waiting} questions for you`}
         </Link>
       )}

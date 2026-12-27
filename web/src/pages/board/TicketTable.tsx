@@ -65,7 +65,7 @@ function Row({ ticket: t, address, picked, onPick, now }: { ticket: Ticket; addr
       <td className="col-type">{TYPE[t.type]}</td>
       <td className="col-size figures">{t.estimate}</td>
       <td className="col-due">{t.due_on === null ? "" : day(t.due_on)}</td>
-      <td className="col-changed soft">{ago(t.updated_at, now)}</td>
+      <td className="col-changed soft figures">{ago(t.updated_at, now)}</td>
     </tr>
   );
 }

@@ -97,14 +97,14 @@ export function ProductRow({ product: p, work, usual }: { product: ProductCard; 
           )}
         </div>
         <div className="product-work">
-          {!isNew && <p>{p.open === 0 ? `All ${p.done} tickets are finished` : `${count(p.open, "ticket")} open, ${p.done} finished`}</p>}
+          {!isNew && <p className="figures">{p.open === 0 ? `All ${p.done} tickets are finished` : `${count(p.open, "ticket")} open, ${p.done} finished`}</p>}
           {isNew && <p className="soft">{p.idea}</p>}
           {work.map((t) => (
             <TicketWork key={t.id} ticket={t} usual={usual} named />
           ))}
           {p.folder_note !== null && <p className="stuck">{p.folder_note}</p>}
         </div>
-        <p className="soft product-when">Changed {ago(p.updated_at, now)}</p>
+        <p className="soft product-when figures">Changed {ago(p.updated_at, now)}</p>
         <Actions product={p} onAsk={() => setAsking(true)} />
       </div>
       {asking && <ChangeForm product={p} onClose={() => setAsking(false)} />}

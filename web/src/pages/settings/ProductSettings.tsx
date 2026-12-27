@@ -27,7 +27,7 @@ function ScheduleRow({ schedule: s }: { schedule: Schedule }) {
     <li className="schedule">
       <div>
         <p>{s.name}</p>
-        <p className="soft small">
+        <p className="soft small figures">
           {s.enabled ? (s.next_run_at === null ? "On" : `Next at ${until(s.next_run_at)}`) : "Off"}
           {s.last_run_at !== null && `. Last ran ${ago(s.last_run_at, now)}`}
           {s.last_ok === false && <span className="stuck">, and it did not work</span>}
