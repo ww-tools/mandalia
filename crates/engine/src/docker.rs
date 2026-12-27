@@ -79,6 +79,8 @@ impl Docker {
 
     pub fn args(&self, s: &Spec) -> Vec<String> {
         let (cpus, memory) = (s.cpus.to_string(), format!("{}g", s.memory_gb));
+        // Half of the memory, and counted within it. Docker's own 64 MB can stop PyTorch's data loaders.
+        let shared = format!("{}m", s.memory_gb * 512);
         let mut a: Vec<String> = [
             "run",
             "-d",
@@ -97,6 +99,8 @@ impl Docker {
             &cpus,
             "--memory",
             &memory,
+            "--shm-size",
+            &shared,
             "--log-opt",
             "max-size=50m",
         ]
@@ -289,6 +293,17 @@ mod tests {
         }
         // What comes after the image is the product's command, so the card's arguments stand before it.
         assert_eq!(more.last().map(String::as_str), Some("step"));
+    }
+
+    #[test]
+    fn shared_memory_is_half_of_what_a_container_gets() {
+        let d = docker(&["docker"]);
+        for (memory_gb, half) in [(1, "512m"), (4, "2048m"), (12, "6144m")] {
+            let a = d.args(&Spec { memory_gb, command: vec!["serve".into()], ..spec() });
+            assert_eq!(after(&a, "--shm-size"), vec![half]);
+            let at = |x: &str| a.iter().position(|w| w == x);
+            assert!(at("--shm-size") < at("step"));
+        }
     }
 
     /// A stand-in for docker: it notes every call, and `fails` says which of them do not work.
