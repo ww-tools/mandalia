@@ -220,6 +220,7 @@ function answer(method: string, url: URL, b: Body): unknown {
         state.products = state.products.map((p) => (p.key === id ? { ...p, run_state: what === "start" ? "running" : "stopped" } : p));
       if (what === "plans") return { id: 3 };
       if (what === "publish") publish(id, b.new_page === true);
+      if (what === "stop") return { used_by: productDetail(world, id)?.used_by ?? [] };
       return id === "" ? state.products[2] : state.products.find((p) => p.key === id);
     case "plans":
       return planCall(Number(id), what === "screens" ? "" : what, b);

@@ -25,16 +25,19 @@ mod sources;
 pub mod steps;
 pub mod tick;
 pub mod update;
+mod uses;
+
+pub use uses::{Closed, Way};
 
 use anyhow::Result;
 use docker::Docker;
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use store::Store;
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, watch};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -85,6 +88,11 @@ pub struct Engine {
     /// Held while a file of a ticket is written or removed, so that removing one never takes
     /// what another is just adding.
     pub files: tokio::sync::Mutex<()>,
+    containers: uses::Known,
+    /// Ports on which used products are reached.
+    ways: watch::Sender<BTreeSet<u16>>,
+    /// Held while a product that uses others lands, so that two cannot close a circle together.
+    pub(crate) landing: tokio::sync::Mutex<()>,
 }
 
 pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -109,6 +117,9 @@ impl Engine {
             held_room: AtomicBool::new(false),
             starting: tokio::sync::Mutex::default(),
             files: tokio::sync::Mutex::default(),
+            containers: uses::Known::default(),
+            ways: watch::Sender::default(),
+            landing: tokio::sync::Mutex::default(),
             config,
         })
     }

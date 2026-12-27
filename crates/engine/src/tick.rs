@@ -369,7 +369,13 @@ impl Engine {
         for c in self.docker.list("step").await? {
             if !wanted.contains(&c.name) {
                 self.docker.remove(&c.name).await;
-                self.docker.drop_network(&c.name, &[&format!("{}-relay", self.config.name)]).await;
+                self.docker.drop_network(&c.name, &[&format!("{}-relay", self.config.name), &format!("{}-engine", self.config.name)]).await;
+            }
+        }
+        let attempts: Vec<String> = self.store.running().await?.iter().map(|a| format!("{}-beside-{}-", self.config.name, a.id)).collect();
+        for c in self.docker.list("beside").await? {
+            if !attempts.iter().any(|a| c.name.starts_with(a)) {
+                self.remove_beside(&c.name).await;
             }
         }
         for c in self.docker.list("helper").await?.into_iter().filter(|c| !c.running) {

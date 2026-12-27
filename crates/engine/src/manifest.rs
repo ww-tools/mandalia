@@ -27,6 +27,9 @@ pub struct Manifest {
     pub run: Run,
     #[serde(default)]
     pub schedules: Vec<Timer>,
+    /// Short names of the other products this one uses.
+    #[serde(default)]
+    pub uses: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -139,7 +142,7 @@ fn utc() -> String {
 pub const PORT: u16 = 3000;
 
 pub fn read(text: &str) -> Result<Manifest> {
-    let m: Manifest = serde_json::from_str(text).context("mandalia.json could not be read")?;
+    let mut m: Manifest = serde_json::from_str(text).context("mandalia.json could not be read")?;
     if m.schema != 1 {
         bail!("mandalia.json has schema {}, not 1", m.schema);
     }
@@ -149,6 +152,8 @@ pub fn read(text: &str) -> Result<Manifest> {
     for t in &m.schedules {
         crate::schedule::next(&t.cron, &t.timezone, chrono::Utc::now()).with_context(|| format!("The schedule {} is not right", t.name))?;
     }
+    let mut seen = std::collections::HashSet::new();
+    m.uses.retain(|u| seen.insert(u.clone()));
     Ok(m)
 }
 

@@ -72,6 +72,7 @@ const DOCUMENT: Plan = {
     { host: "openlibrary.org", purpose: "It finds the author and the cover of a book from its title." },
     { host: "date.nager.at", purpose: "It knows the holidays, so no meeting is set on one." },
   ],
+  uses: ["pdf-binder"],
   milestones: [
     { name: "One meeting", try_it: "Set a date and see the days count down on the vote page." },
     { name: "Who is coming", try_it: "Open the page as two members and answer differently." },

@@ -11,12 +11,13 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `GET /stream` | | server-sent events. Every message is `{ "topic": "state" \| "tickets" \| "plan" \| "attempt", "product": number \| null, "id": number \| null }`. Fetch again what it names |
 | `POST /products` | `{ idea }` | `Product` |
 | `POST /products/adopt` | `{ folder, key, name }` | `Product`. Takes in a Git project that lies in the products folder and has a `mandalia.json` |
-| `GET /products/{key}` | | `{ product: Product, plans: PlanRow[], milestones: MilestoneRow[], components: Named[], releases: Named[], schedules: Schedule[], events: Event[], address }` |
+| `GET /products/{key}` | | `{ product: Product, plans: PlanRow[], milestones: MilestoneRow[], components: Named[], releases: Named[], schedules: Schedule[], events: Event[], address, used_by: string[] }` |
 | `PATCH /products/{key}` | `{ name?, internet?, publish_auto? }` | `Product` |
-| `DELETE /products/{key}` | | `{}`. The person's folder is kept |
+| `DELETE /products/{key}` | | `{ used_by }`. The person's folder is kept |
 | `POST /products/{key}/sources` | `{ host, purpose }` | `Product`. Adds an outside site to `sources`, or gives one that is there new words. The host is trimmed and taken in small letters; a name that is not a public site's, or an empty purpose, is refused with `bad_source`. The internet switch stays as it is |
 | `DELETE /products/{key}/sources/{host}` | | `Product`. The site is closed for running steps too |
-| `POST /products/{key}/start` `/stop` | | `{}` |
+| `POST /products/{key}/start` | | `{}`. Also starts the products it uses, and starts this one even when one of those does not |
+| `POST /products/{key}/stop` | | `{ used_by }`: the names of the products that use this one |
 | `POST /products/{key}/publish` | nothing, or `{ new_page? }` | `{}`. With `new_page`, for a published artifact only, it asks whether to publish it as a new page (a question of kind `publish_new`) and publishes nothing before the yes. For a product that is already published it publishes at once, and is refused with `busy` while something is being published |
 | `POST /products/{key}/plans` | `{ request }` | `{ id }` |
 | `POST /products/{key}/milestones` `/components` `/releases` | `{ name }` | `{ id }` |
@@ -61,3 +62,15 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `DELETE /update` | | `{}`. Puts away the line about a finished or failed update |
 
 A running product is at `http://<slug>.localhost:7700` (`address` above).
+
+## One product using another
+
+`mandalia.json` may name other products by their short names (slugs): `"uses": ["nashor"]`. Only an `app` may. An unknown name, the product itself and a circle, also through several products, fail the check (`bad_uses` when a folder is taken in).
+
+While both run, the using app and its timed jobs have an address in `NASHOR_URL` (the short name in capitals, `-` as `_`), such as `http://engine:20007`. Ask it from the server, not from the pages. Paths and query are passed on as they are, what comes back goes on piece by piece (server-sent events work), and the used product sees itself asked as `nashor.localhost:7700`. It stays good after either product or mandalia is updated; a stream that is open then breaks, so connect again.
+
+When the request cannot be passed on, the answer is `{ code, message, fix }`: `503` with `used_stopped`, `used_broken`, `used_starting`, `used_not_built` or `used_gone`, `502` with `used_silent`, `403` with `not_used`.
+
+While the using product is built, reviewed and checked, the released version of each used one runs beside that step with an empty data folder, under the same variable.
+
+A product cannot open another at `http://<slug>.localhost`: that is for the person's browser.

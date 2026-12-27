@@ -206,6 +206,13 @@ pub async fn run(args: &[String]) -> Result<u8> {
             }
         }
         ["ticket", "add" | "edit" | "move", ..] => println!("{}", ticket_line(&v)),
+        ["product", "stop", _] => {
+            println!("Done.");
+            let users = list("used_by");
+            if !users.is_empty() {
+                println!("These use it and cannot reach it until it is started again: {}", users.iter().map(t).collect::<Vec<_>>().join(", "));
+            }
+        }
         ["product", "new", _] => println!("{} was added. Its questions are in the browser: mandalia open", t(&v["key"])),
         _ => println!("Done."),
     }

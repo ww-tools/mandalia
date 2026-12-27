@@ -245,7 +245,8 @@ impl Engine {
         })
         .to_string();
         let image = m.tools.image(&self.config.step_image);
-        let config: String = Sha256::digest(format!("main{plan}{image}")).iter().map(|b| format!("{b:02x}")).collect();
+        let used = self.used_versions(&m.uses).await?;
+        let config: String = Sha256::digest(format!("main{plan}{image}{used}")).iter().map(|b| format!("{b:02x}")).collect();
         if let Some((false, detail)) = self.store.check_result(&tree, &config).await? {
             return Ok(Some(serde_json::from_str(&detail)?));
         }
@@ -269,8 +270,10 @@ impl Engine {
             s.image.clone_from(&image);
             if phase == "install" {
                 self.join_relay(&mut s).await?;
+            } else if self.start_beside(a, &mut s, &m.uses).await?.is_some() {
+                return Ok(None);
             }
-            self.docker.start(&s).await?;
+            self.starting_one(self.docker.start(&s)).await?;
             let ran = self.follow_from(since, a, &name, |l| l.strip_prefix("::").map(|l| format!("Without this ticket: {l}"))).await?;
             log.extend(fs::read(self.log_path(a.id)).await.unwrap_or_default());
             fs::write(self.log_path(a.id), &log).await?;
