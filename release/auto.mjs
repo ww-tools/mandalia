@@ -35,6 +35,7 @@ const limit = Number(process.env.MANDALIA_RELEASE_WAIT || 600_000);
 const args = process.argv.slice(2);
 const dry = args.includes('--dry-run');
 const HOURS = 20;
+const HELD_HOURS = 48;
 const FAILURES = 3;
 const TICKET = 'A release could not be made';
 const HOUR = 3_600_000;
@@ -196,22 +197,25 @@ const OWN = /^(tests|web\/tests|docs|release|tools)\/|^(check|cargo\.sh)$|(^|\/)
 /** Whether a change to this file changes something a person gets. */
 const noticed = (file) => GIVEN.test(file) || !OWN.test(file);
 
-/** The tickets finished since a commit that change something a person gets. */
+/** The tickets finished since a commit: the keys of all of them, and those that change something a
+ *  person gets. */
 function news(since, base) {
+  const all = new Set();
   const keys = new Set();
   const range = since ? [base, `^${since}`] : [base];
   for (const line of git(['log', '--first-parent', '--reverse', '--format=%H%x09%P%x09%s', ...range]).split('\n').filter(Boolean)) {
     const [id, parents, ...title] = line.split('\t');
     const key = /^(MAND-\d+):/.exec(title.join('\t'))?.[1];
     if (!key) continue;
+    all.add(key);
     const [first] = parents.split(' ');
     const files = git(['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--no-commit-id', ...(first ? [first, id] : ['--root', id])]).split('\0').filter(Boolean);
     if (files.some(noticed)) keys.add(key);
   }
-  return [...keys].map((key) => ask('ticket', 'show', key).ticket);
+  return { all, tickets: [...keys].map((key) => ask('ticket', 'show', key).ticket) };
 }
 
-/** The keys of the tickets that hold a release up: being built, or about to be. An epic is never
+/** The keys of the tickets that are being built, or about to be. An epic is never
  *  built itself and stays open as long as a ticket inside does, so only those inside are looked at. */
 function busy(open) {
   const byKey = new Map(open.map((t) => [t.key, t]));
@@ -227,6 +231,30 @@ function busy(open) {
   const coming = (t) => t.status === 'in_progress' || t.status === 'in_review' || (t.status === 'todo' && !stuck(t));
   return open.filter((t) => t.type !== 'epic' && coming(t)).map((t) => t.key);
 }
+
+/** Those of the keys whose ticket waits, directly or through others, for one that is finished and not
+ *  released. A ticket in the list names only unfinished ones, so each is looked up. Who waits for an
+ *  epic waits for every ticket inside it. */
+function onUnreleased(keys, unreleased) {
+  const shown = new Map();
+  const next = (key) => {
+    if (!shown.has(key)) {
+      const { ticket, links = [], children = [] } = ask('ticket', 'show', key);
+      const waits = ticket.status === 'done' ? [] : links.filter((l) => l.kind === 'depends_on' && l.outgoing);
+      shown.set(key, [...waits, ...(ticket.type === 'epic' ? children : [])].map((other) => other.key));
+    }
+    return shown.get(key);
+  };
+  const reaches = (key, seen) => next(key).some((other) => {
+    if (unreleased.has(other)) return true;
+    if (seen.has(other)) return false;
+    seen.add(other);
+    return reaches(other, seen);
+  });
+  return keys.filter((key) => reaches(key, new Set([key])));
+}
+
+const named = (keys) => `${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ' and more' : ''}`;
 
 const repair = (t) => t.type === 'bug' || (t.labels ?? []).includes('found-while-building');
 
@@ -252,13 +280,25 @@ function notesOf(tickets) {
 /** Why not now, or what to release. */
 function decide(base) {
   const newest = published()[0];
-  const tickets = news(newest ? commitOf(newest.version) : null, base);
+  const { all, tickets } = news(newest ? commitOf(newest.version) : null, base);
   if (!tickets.length) return { wait: `nothing a person would notice is new${newest ? ` since version ${newest.version}` : ''}.` };
-  const working = busy(openTickets());
-  if (working.length) return { wait: `work is still going on (${working.slice(0, 5).join(', ')}${working.length > 5 ? ' and more' : ''}).` };
+  const coming = busy(openTickets());
+  const holding = onUnreleased(coming, all);
   const urgent = tickets.some((t) => repair(t) && t.priority === 'highest');
-  if (newest && !urgent && Date.now() - newest.at < HOURS * HOUR) return { wait: `the last one is less than ${HOURS} hours old.` };
-  const why = `${tickets.map((t) => t.key).join(', ')} ${tickets.length === 1 ? 'is' : 'are'} new${urgent ? ', with an urgent repair' : ''} and no work is going on.`;
+  const age = newest ? Date.now() - newest.at : 0;
+  if (holding.length && !urgent && age < HELD_HOURS * HOUR) {
+    return { wait: `waiting for ${named(holding)}, which ${holding.length === 1 ? 'goes' : 'go'} on from finished work that is not released yet. It waits until ${HELD_HOURS} hours after the last release at most.` };
+  }
+  if (newest && !urgent && age < HOURS * HOUR) return { wait: `the last one is less than ${HOURS} hours old.` };
+  let rest = 'no work is going on';
+  if (holding.length) {
+    rest = urgent
+      ? `an urgent repair does not wait for ${named(holding)}`
+      : `the last release is more than ${HELD_HOURS} hours old, so it no longer waits for ${named(holding)}`;
+  } else if (coming.length) {
+    rest = `it does not wait for ${named(coming)}: no finished, unreleased work is needed there`;
+  }
+  const why = `${tickets.map((t) => t.key).join(', ')} ${tickets.length === 1 ? 'is' : 'are'} new${urgent ? ', with an urgent repair' : ''}, and ${rest}.`;
   return { kind: tickets.every(repair) ? 'repair' : 'new', notes: notesOf(tickets), why };
 }
 
