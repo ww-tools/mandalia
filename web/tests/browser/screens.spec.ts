@@ -34,6 +34,8 @@ const SCREENS: Screen[] = [
   { path: "/reports?product=PDF" },
   { path: "/settings/look" },
   { path: "/settings/claude" },
+  { path: "/settings/github" },
+  { path: "/settings/github", press: "Connect GitHub" },
   { path: "/settings/products?product=PDF" },
   { path: "/settings/products?product=BOOK", press: "Rename" },
   { path: "/settings/rules", press: "Add a rule" },

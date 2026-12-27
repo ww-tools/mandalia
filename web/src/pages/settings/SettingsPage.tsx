@@ -4,6 +4,7 @@ import { Link } from "../../ui/Link.tsx";
 import { isKey, keysOf } from "../../words/words.ts";
 import { BackupSettings } from "./BackupSettings.tsx";
 import { ClaudeSettings } from "./ClaudeSettings.tsx";
+import { GitHubSettings } from "./GitHubSettings.tsx";
 import { LookForm, NameField } from "./LookForm.tsx";
 import { ProductSettings } from "./ProductSettings.tsx";
 import { RuleSettings } from "./RuleSettings.tsx";
@@ -13,6 +14,7 @@ import "./settings.css";
 const SECTIONS = {
   look: "You and the look",
   claude: "Claude and its use",
+  github: "GitHub",
   products: "Products",
   rules: "Automatic rules",
   backups: "Backups and updates",
@@ -35,6 +37,8 @@ function Body({ section, state, address }: { section: keyof typeof SECTIONS; sta
       return <LookSettings state={state} />;
     case "claude":
       return <ClaudeSettings state={state} />;
+    case "github":
+      return <GitHubSettings />;
     case "products":
       return <ProductSettings state={state} address={address} />;
     case "rules":
