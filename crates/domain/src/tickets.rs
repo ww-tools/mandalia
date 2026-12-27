@@ -1,5 +1,6 @@
 //! Ticket moves, dependencies and what to build next.
-use crate::{Assignee, Priority, Resolution, Status};
+use crate::results::Criterion;
+use crate::{Assignee, CriterionKind, Priority, Resolution, Status};
 use std::collections::{HashMap, HashSet};
 
 /// Moves a person may make by hand. The engine's own moves go through `ladder`.
@@ -28,6 +29,31 @@ pub fn plain(s: Status) -> &'static str {
         Status::NeedsYou => "Needs you",
         Status::Done => "Done",
     }
+}
+
+/// Whether there is something that can be tried to tell that it is done.
+fn tryable(criteria: &[Criterion]) -> bool {
+    criteria.iter().any(|c| c.kind != CriterionKind::Judgement)
+}
+
+/// The criteria to keep. Where nothing can be tried, the ticket is also judged on screen against
+/// its own title. Not for epics, which stay as they are.
+pub fn with_something_to_try(title: &str, criteria: &[Criterion]) -> Vec<Criterion> {
+    let mut kept = criteria.to_vec();
+    if !tryable(criteria) {
+        kept.push(Criterion { kind: CriterionKind::Screen, text: title.trim().to_owned(), run: None });
+    }
+    kept
+}
+
+/// Whether Claude can ever build it. Holds and dependencies only make it wait.
+pub fn can_be_built(epic: bool, criteria: &[Criterion]) -> bool {
+    !epic && tryable(criteria)
+}
+
+/// A ticket of Claude's in To do that would stay there for ever without saying why.
+pub fn never_starts(status: Status, assignee: Assignee, epic: bool, criteria: &[Criterion]) -> bool {
+    status == Status::Todo && assignee == Assignee::Claude && !epic && !can_be_built(epic, criteria)
 }
 
 /// What scheduling needs to know about one ticket.
@@ -113,6 +139,41 @@ mod tests {
 
     fn ticket(id: i64, product: i64, priority: Priority) -> Candidate {
         Candidate { id, product, status: Status::Todo, resolution: None, assignee: Assignee::Claude, priority, rank: id as f64, buildable: true, epic: false }
+    }
+
+    fn criterion(kind: CriterionKind, text: &str) -> Criterion {
+        Criterion { kind, text: text.into(), run: None }
+    }
+
+    fn said(criteria: &[Criterion]) -> Vec<(CriterionKind, &str)> {
+        criteria.iter().map(|c| (c.kind, c.text.as_str())).collect()
+    }
+
+    #[test]
+    fn a_ticket_always_gets_something_that_can_be_tried() {
+        use CriterionKind::{Command, Judgement, Screen, Test};
+        let judged = [criterion(Judgement, "It reads well"), criterion(Judgement, "It is calm")];
+        let kept = with_something_to_try("  Show words \n", &judged);
+        assert_eq!(said(&kept), [(Judgement, "It reads well"), (Judgement, "It is calm"), (Screen, "Show words")]);
+        assert_eq!(said(&with_something_to_try("Show words", &kept)), said(&kept));
+        let none = with_something_to_try("Show words", &[]);
+        assert_eq!(said(&none), [(Screen, "Show words")]);
+        assert_eq!(said(&with_something_to_try("Show words", &none)), said(&none));
+        for kind in [Command, Test, Screen] {
+            let enough = [criterion(Judgement, "Calm"), criterion(kind, "Tried")];
+            assert_eq!(said(&with_something_to_try("Show words", &enough)), said(&enough));
+        }
+    }
+
+    #[test]
+    fn only_a_ticket_of_claudes_in_to_do_that_can_never_be_built_is_named() {
+        let judged = [criterion(CriterionKind::Judgement, "Calm")];
+        assert!(never_starts(Status::Todo, Assignee::Claude, false, &judged));
+        assert!(never_starts(Status::Todo, Assignee::Claude, false, &[]));
+        assert!(!never_starts(Status::Todo, Assignee::Claude, true, &judged));
+        assert!(!never_starts(Status::Todo, Assignee::Person, false, &judged));
+        assert!(!never_starts(Status::Backlog, Assignee::Claude, false, &judged));
+        assert!(!never_starts(Status::Todo, Assignee::Claude, false, &with_something_to_try("A", &judged)));
     }
 
     #[test]
