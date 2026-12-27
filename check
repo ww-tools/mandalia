@@ -24,6 +24,12 @@ size() {
   echo "Rust $r of 15000, TypeScript $t of 10000"; [ "$r" -le 15000 ] && [ "$t" -le 10000 ]
 }
 types() { git diff --exit-code --stat -- web/src/api/types; }
+# Left over from a merge. git grep ends with 1 when it found nothing: only that passes, not an error.
+markers() {
+  cr=$(printf '\r')
+  git grep -nIE --untracked -e "^(<{7}|>{7}|[|]{7})( |$cr?\$)" -e "^={7}$cr?\$"
+  [ $? = 1 ]
+}
 direction() {
   cargo metadata --no-deps --format-version 1 | node -e '
     const may={domain:[],store:["domain"],engine:["store","domain"],app:["engine","store","domain"]};
@@ -39,7 +45,7 @@ if packages; then
   stage web-tests web node:26-trixie-slim npm test &
 fi
 wait
-stage size size; stage direction direction; stage types types
+stage size size; stage direction direction; stage types types; stage markers markers
 if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage pages web npm run build
   stage browser web npx playwright test
