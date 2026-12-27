@@ -264,6 +264,27 @@ textarea.field {
   border-radius: 5px;
 }
 
+/* Changes of the whole page, made by morph (ui/motion.ts). Here, so that every product has them:
+   the wipe between day and lamplight needs no shared part. */
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: 220ms;
+}
+/* The new light is drawn across the old one instead of flashing. */
+:root[data-morph="wipe"]::view-transition-old(root) {
+  animation: none;
+}
+:root[data-morph="wipe"]::view-transition-new(root) {
+  mix-blend-mode: normal;
+  animation: wipe 240ms ease;
+}
+@keyframes wipe {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
