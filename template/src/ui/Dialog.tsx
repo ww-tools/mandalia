@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { takeMessages } from "./Toast";
 import "./overlays.css";
 
 interface Props {
@@ -23,8 +24,11 @@ export function Dialog({ title, open, onClose, children }: Props) {
   useEffect(() => {
     if (open) {
       setPresent(true);
-      if (!box.current?.open) box.current?.showModal();
-      return;
+      const dialog = box.current;
+      if (!dialog) return;
+      if (!dialog.open) dialog.showModal();
+      // After showModal, so that the focus does not land on a message. Given back before close().
+      return takeMessages(dialog);
     }
     box.current?.close();
     const gone = setTimeout(() => setPresent(false), LEAVING);
