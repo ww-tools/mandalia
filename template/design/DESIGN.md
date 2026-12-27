@@ -32,3 +32,16 @@ Source of truth in mandalia: web/src/theme/colors.css, base.css, fonts.ts and we
 
 ## Details, when the product has the thing
 1 Submenu stays open while the pointer travels to it (safe triangle). 2 Deleting something that cannot be restored: hold the button to delete (keyboard: hold Enter or Space), no popup. 3 Nested corners: outer = inner + padding. 4 Changing numbers: tabular figures. 5 Menus grow from the button that opened them. 6 A count that went up pulses once. 7 An opened card grows into the page. 8 Swapped icons cross-fade with a blur. 9 Scrolling past the end of a list gives a little and springs back, where the system does not already. 10 Dialog: the rest of the page dims and blurs. 11 Switching day and lamplight wipes across instead of flashing. 12 A changed number rolls up or down so the direction is seen. 13 A result that was being checked appears letter by letter. 14 A dragged item lifts and the others make room. 15 Overlapping avatars fan out on hover. 16 Several messages stack and expand on hover. 17 Touch lists: swipe a row for its actions, which also exist without swiping. 18 On success the check mark draws itself. 19 Carousel side items sit smaller behind the middle one. 20 A deleted row collapses so the list does not jump. 21 The tab highlight slides to the chosen tab. 22 A first view fades in top to bottom in a quick stagger, once. 23 A like or tick shows at once and is saved after; undo it with a message if saving fails. 24 A wrong entry shakes once and says why. 25 After the first tooltip, the next ones show at once.
+
+## Checked automatically
+The product's checks fail when a rule is broken and name the rule. `node design/check.mjs` reads the files; `tests/design.spec.ts` opens every address in `tests/design-pages.json` at each width, by day and by lamplight. Add each new screen to that list, with whatever in the address is needed to show it.
+
+Beside the names in tokens.css, only these values may be written for margin, padding, gap, radius, font size and font. The check reads this list.
+- space: `0` `auto` `12px` `48px` `64px`
+- radius: `0` `3px` `5px` `50%`
+- font-size: `1rem` `1.0625rem` `0.9375rem` `inherit`
+- font-family: `inherit`
+
+0.9375rem is for code, 50% for a circle. A left border may only be --light-rule, --heavy-rule, --rule or --rule-2.
+
+An exception in a file needs a comment on that line that starts with `design:` and says why, such as `padding-right: 26px; /* design: room for the arrow */`. The browser checks have no exceptions. A link inside a sentence may be lower than 36 px.
