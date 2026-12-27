@@ -26,6 +26,8 @@ impl Engine {
     /// Runs until the process ends.
     pub async fn run(self: Arc<Self>) -> Result<()> {
         self.prepare().await?;
+        // Tickets that waited since before every one had something to try.
+        self.store.complete_waiting().await?;
         self.look_at_sign_in().await?;
         let mut b = Beat { slow: Instant::now(), hourly: None, event: self.store.last_event().await?, idle: 0 };
         for a in self.store.running().await? {

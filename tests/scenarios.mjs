@@ -189,6 +189,13 @@ const all = {
     await settled(await add("Mistake 3", "SAME-MISTAKE"));
     same((await checks()).length, 1, "after three tickets");
   },
+  async "a ticket that could never start gets something to see and is finished"() {
+    const criteria = [{ kind: "judgement", text: "The words read well", run: null }];
+    const key = await add("Only judged", "Plain", { criteria });
+    const kept = (await ticket(key)).ticket.criteria.map((c) => [c.kind, c.text]);
+    same(kept, [["judgement", "The words read well"], ["screen", "Only judged"]], "criteria");
+    same((await settled(key)).ticket.resolution, "done", "finished");
+  },
   async "what the person set aside stays there"() {
     const p = await ready();
     const { key } = await post("/tickets", { product: p.key, title: "Aside", status: "backlog" });
