@@ -128,7 +128,11 @@ impl Engine {
         let repo = self.repo(folder);
         anyhow::ensure!(!repo.exists(), "a repository with this name is already there");
         must(&self.config.data, &["clone", "-q", "--bare", "--no-hardlinks", "--single-branch", "-b", "main", path(&dir)?, path(&repo)?]).await?;
-        match self.store.adopt_product(key, folder, name.trim(), &commit).await {
+        let adopt = async {
+            crate::libraries::keep_history(&repo, &commit).await?;
+            self.store.adopt_product(key, folder, name.trim(), &commit).await
+        };
+        match adopt.await {
             Ok(p) => Ok(p),
             Err(why) => {
                 let _ = fs::remove_dir_all(&repo).await;
@@ -263,6 +267,8 @@ impl Engine {
         let commit = p.main_commit.clone().context("nothing to release")?;
         match self.launch(p, &commit).await? {
             None => {
+                // First, so that no version is ever the released one without being written down.
+                crate::libraries::keep_released(&self.repo(&p.slug), &commit).await?;
                 self.store.released(p.id, &commit).await?;
                 self.hand_over(p).await?;
                 let m = self.manifest(p, &commit).await?;

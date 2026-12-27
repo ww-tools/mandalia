@@ -449,6 +449,23 @@ export function productDetail(world: World, key: string): ProductDetail | null {
           ]
         : [],
     events: [],
+    // The second product is a library that the other two build in.
+    libraries:
+      p.id === 2
+        ? {
+            shares: true,
+            uses: [],
+            used_by: world.state.products
+              .filter((x) => x.id !== 2)
+              .map((x) => ({ key: x.key, name: x.name, copy: x.id === 1 ? ("newest" as const) : ("older" as const) })),
+          }
+        : {
+            shares: false,
+            uses: world.state.products
+              .filter((x) => x.id === 2)
+              .map((x) => ({ slug: x.slug, name: x.name, key: x.key, copy: p.id === 1 ? ("newest" as const) : ("older" as const) })),
+            used_by: [],
+          },
     address: `http://${p.slug}.localhost:7700`,
     used_by: p.id === 1 ? ["Book Club Votes"] : [],
   };
