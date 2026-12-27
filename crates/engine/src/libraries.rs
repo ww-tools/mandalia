@@ -3,7 +3,7 @@
 use crate::git::{self, must};
 use crate::{Engine, manifest};
 use anyhow::Result;
-use domain::libraries::{CopyState, Libraries, LibraryUser, UsedLibrary, is_slug};
+use domain::libraries::{CopyState, Libraries, LibraryUser, UsedLibrary, is_folder, is_slug};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -48,13 +48,33 @@ async fn folder_in(repo: &Path, commit: &str, folder: &str) -> Result<Option<Str
     })
 }
 
-/// Every tree the folder has had in the versions up to `released`. Unfinished work is not in them:
-/// only the line of main itself is followed.
-async fn released_trees(repo: &Path, released: &str, folder: &str) -> Result<Vec<String>> {
-    let log = must(repo, &["log", "--first-parent", "--diff-merges=first-parent", "-t", "--raw", "--no-abbrev", "--no-renames", "--format=", released, "--", folder]).await?;
-    // ":040000 040000 <old> <new> M\t<path>"
-    let trees = log.lines().filter_map(|l| l.split_once('\t')).filter(|(_, path)| *path == folder).filter_map(|(what, _)| what.split(' ').nth(3));
-    Ok(trees.map(str::to_owned).collect())
+/// The folder the product shared in one of its versions. Only this is read, so that an old
+/// `mandalia.json` counts even if it would not be accepted whole today.
+async fn shared_at(repo: &Path, commit: &str) -> Option<String> {
+    let text = must(repo, &["show", &format!("{commit}:mandalia.json")]).await.ok()?;
+    let shares = serde_json::from_str::<serde_json::Value>(&text).ok()?.get("shares")?.as_str()?.to_owned();
+    is_folder(&shares).then_some(shares)
+}
+
+/// Every tree that was shared in the versions up to `released`, each from the folder that version
+/// shared, which may since have moved. Unfinished work is not in them: only the line of main
+/// itself is followed.
+async fn released_trees(repo: &Path, released: &str) -> Result<Vec<String>> {
+    // The shared folder can change only where mandalia.json does, so go from one such version to the next.
+    let changes = must(repo, &["log", "--first-parent", "--diff-merges=first-parent", "--format=%H", released, "--", "mandalia.json"]).await?;
+    let (mut trees, mut end) = (Vec::new(), released.to_owned());
+    for since in changes.lines() {
+        if let Some(folder) = shared_at(repo, since).await {
+            trees.extend(folder_in(repo, since, &folder).await?);
+            let range = format!("{since}..{end}");
+            let log = must(repo, &["log", "--first-parent", "--diff-merges=first-parent", "-t", "--raw", "--no-abbrev", "--no-renames", "--format=", &range, "--", &folder]).await?;
+            // ":040000 040000 <old> <new> M\t<path>"
+            let after = log.lines().filter_map(|l| l.split_once('\t')).filter(|(_, path)| *path == folder).filter_map(|(what, _)| what.split(' ').nth(3));
+            trees.extend(after.map(str::to_owned));
+        }
+        end = format!("{since}^");
+    }
+    Ok(trees)
 }
 
 impl Shelf {
@@ -81,7 +101,7 @@ impl Shelf {
             From::Product(p, released, folder) => {
                 if folder_in(&p.repo, released, folder).await?.as_deref() == Some(copy) {
                     CopyState::Newest
-                } else if released_trees(&p.repo, released, folder).await?.iter().any(|t| t == copy) {
+                } else if released_trees(&p.repo, released).await?.iter().any(|t| t == copy) {
                     CopyState::Older
                 } else {
                     CopyState::Changed
@@ -352,6 +372,22 @@ mod tests {
         assert_eq!(fs::read_to_string(to.join("petal/a.ts")).await.unwrap(), "two");
         assert!(!to.join("petal.index").exists() && !to.join("shop").exists());
         assert_eq!(git::tree_of(&to.join("petal")).await.unwrap(), folder_in(&repo, "main~1", "petal").await.unwrap().unwrap());
+
+        // The library moves what it shares. A copy from before is still a released one; what the new
+        // folder held before it was shared is not.
+        add(&base, &mut shelf, "kit", r#""shares":"kit","#, &[("kit/k.ts", "first"), ("lib/k.ts", "private")]).await;
+        let kit = shelf.product("kit").unwrap().repo.clone();
+        commit(&kit, &[("kit/k.ts", "second")]).await;
+        must(&kit, &["rm", "-r", "-q", "lib"]).await.unwrap();
+        must(&kit, &["mv", "kit", "lib"]).await.unwrap();
+        commit(&kit, &[("mandalia.json", &file(r#""shares":"lib","#))]).await;
+        let moved = commit(&kit, &[("lib/k.ts", "third")]).await;
+        let known = shelf.products.iter_mut().find(|p| p.slug == "kit").unwrap();
+        (known.released, known.main) = (Some(moved.clone()), Some(moved));
+        for text in ["first", "second", "third"] {
+            assert_eq!(said(&shelf, "shop", r#""libraries":["kit"],"#, &[("vendor/kit/k.ts", text)]).await, None, "{text}");
+        }
+        assert!(said(&shelf, "shop", r#""libraries":["kit"],"#, &[("vendor/kit/k.ts", "private")]).await.is_some());
 
         // The page says how old each copy is, and who uses the library.
         let shop = shelf.product("shop").unwrap().repo.clone();
