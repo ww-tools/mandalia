@@ -9,6 +9,9 @@
     "check": "biome format . && biome lint . && tsc --noEmit && vitest run && vite build && playwright test"
   },
   "dependencies": {
+    "@fontsource/averia-sans-libre": "5.3.1",
+    "@fontsource/averia-serif-libre": "5.3.1",
+    "@fontsource/courier-prime": "5.3.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
