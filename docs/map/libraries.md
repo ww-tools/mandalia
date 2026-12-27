@@ -14,3 +14,16 @@
 - Reload and restart: the look works from the stored tickets (`takes`, `takes_tree`, resolution, `reverts`) and the two commits of the product (`main_commit`, `released_commit`) alone.
 - A library removed from the computer: waiting update tickets are closed, copies stay. One whose copy is on main and does not run yet stays, and is never renewed without a newest version.
 - The table of all cases is the test `the_sweep_goes_by_what_runs_and_what_was_refused`; add a row when a case is added. Its second part has a refused ticket beside an open one: one ticket a row cannot show that a rule is asked in one arm only.
+
+## Work noticed for a library
+
+**What is there.** While building, a product notes a part that belongs in a library it uses: `discovered` with `product` (`results.rs`). The ticket lands in the library's backlog, with "... asked for this, while building KEY-1." in its text and as a comment, and is sorted like other noticed work. The briefs in `roles/` and `plugin/skills/mandalia/SKILL.md` say when work belongs in a library.
+
+**How to get there.** The library's board, Backlog.
+
+**Try it.** The scenario "a library gets the work noticed for it" (needs Docker); `work_noticed_for_a_library_is_filed_there` without.
+
+**What easily goes wrong.**
+- Only a library that is a product here and shares something has a backlog. One that only came with mandalia is refused, like any other name.
+- Empty: without `product`, the work stays in the product that noticed it.
+- Error: a refused name hands the whole answer back once. A library removed between the answer and the filing leaves the work where it was noticed.

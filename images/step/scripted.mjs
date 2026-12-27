@@ -1,7 +1,7 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
 // PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, MAKES-LIBRARY, USES-LIBRARY,
-// CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS.
+// CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY.
 import { execSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -89,7 +89,8 @@ if (kind === "build") {
   // The repair of a break made by hand mends the file that was broken.
   if (/^# \S+: Changes made by hand broke a check/.test(brief)) writeFileSync("/workspace/src/broken.ts", "export const mended: number = 1;\n");
   if (has("CLASH")) writeFileSync("/workspace/src/shared.ts", `export const from_${key.replace("-", "_")} = 1;\n`);
-  const discovered = has("NOTICES") ? ["plain", "again", "choice", "choice two", "untrue"].map((x) => ({ title: `Noticed ${x}`, body: "Plain" })) : has("DIGS") ? [{ title: "Deeper", body: "DIGS" }] : [];
+  const forLibrary = () => [{ title: "Noticed for the parts", body: "Plain", product: readdirSync("/in/libraries")[0] }];
+  const discovered = has("FOR-LIBRARY") ? forLibrary() : has("NOTICES") ? ["plain", "again", "choice", "choice two", "untrue"].map((x) => ({ title: `Noticed ${x}`, body: "Plain" })) : has("DIGS") ? [{ title: "Deeper", body: "DIGS" }] : [];
   const tried = has("The last try did not pass");
   const bad = (has("FAIL-CHECK-ONCE") && !tried) || has("NEVER");
   mkdirSync("/workspace/src/words", { recursive: true });

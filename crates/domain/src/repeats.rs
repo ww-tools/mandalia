@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn an_unknown_earlier_finding_is_ignored() {
         let json = r#"{"findings":[{"blocking":true,"claim":"c","proof":"p","same_as":"9.9"},{"blocking":true,"claim":"c","proof":"p","same_as":214.0},{"blocking":true,"claim":"c","proof":"p","same_as":"1.0"}]}"#;
-        let Ok(mut answer) = read::<ReviewAnswer>(json, 0) else { panic!("refused") };
+        let Ok(mut answer) = read::<ReviewAnswer>(json, 0, &[]) else { panic!("refused") };
         assert_eq!(to_file(2, &answer.findings[..2], &before(&[("1.0", 1, None)]), &HashSet::new()), []);
         only_listed(&mut answer.findings, "- 1.0: c\n");
         assert_eq!(answer.findings.iter().map(|f| f.same_as.as_deref()).collect::<Vec<_>>(), [None, None, Some("1.0")]);

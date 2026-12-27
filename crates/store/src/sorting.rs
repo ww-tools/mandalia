@@ -11,12 +11,21 @@ pub const FARTHEST: i32 = 2;
 /// The heading in a ticket for a check, above what sorting must not lose.
 pub const CASES: &str = "## The two cases";
 
-/// `add_found` as part of a larger change.
-pub(crate) async fn insert_found(c: &mut PgConnection, from: &Ticket, title: &str, body: &str) -> Result<i64> {
+/// `add_found` as part of a larger change. `into` is the product whose backlog it goes to.
+pub(crate) async fn insert_found(c: &mut PgConnection, from: &Ticket, into: i64, title: &str, body: &str) -> Result<i64> {
     let title = title.trim();
     if title.is_empty() {
         return refuse("empty_title", "Give the ticket a title.");
     }
+    // Filed in another product, it says who asked: in the text for sorting, and in a comment that
+    // stays when sorting rewrites the text.
+    let asked: Option<String> = if into == from.product_id {
+        None
+    } else {
+        let name: String = sqlx::query_scalar("select name from products where id = $1").bind(from.product_id).fetch_one(&mut *c).await?;
+        Some(format!("{name} asked for this, while building {}.", from.key))
+    };
+    let body = &asked.as_ref().map_or_else(|| body.to_owned(), |a| format!("{}\n\n{a}", body.trim_end()));
     // Until it is sorted, it is judged on screen against its own title.
     let criteria = [Criterion { kind: CriterionKind::Screen, text: title.to_owned(), run: None }];
     let n = Insert {
@@ -33,8 +42,11 @@ pub(crate) async fn insert_found(c: &mut PgConnection, from: &Ticket, title: &st
         criteria: &criteria,
         reverts: None,
     };
-    let id = insert(c, from.product_id, &n).await?;
-    event(c, Some(from.product_id), Some(id), "claude", "ticket.created", json!({})).await?;
+    let id = insert(c, into, &n).await?;
+    event(c, Some(into), Some(id), "claude", "ticket.created", json!({})).await?;
+    if let Some(asked) = &asked {
+        sqlx::query("insert into comments (ticket_id, author, body) values ($1,'mandalia',$2)").bind(id).bind(asked).execute(&mut *c).await?;
+    }
     let depth = from.found_depth + 1;
     let far = depth > FARTHEST;
     if far {
@@ -49,10 +61,10 @@ pub(crate) async fn insert_found(c: &mut PgConnection, from: &Ticket, title: &st
 }
 
 impl Store {
-    /// Files something noticed while building `from`.
-    pub async fn add_found(&self, from: &Ticket, title: &str, body: &str) -> Result<i64> {
+    /// Files something noticed while building `from` in the backlog of the product `into`.
+    pub async fn add_found(&self, from: &Ticket, into: i64, title: &str, body: &str) -> Result<i64> {
         let mut tx = self.pool.begin().await?;
-        let id = insert_found(&mut tx, from, title, body).await?;
+        let id = insert_found(&mut tx, from, into, title, body).await?;
         tx.commit().await?;
         Ok(id)
     }
