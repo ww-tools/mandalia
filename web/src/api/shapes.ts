@@ -48,6 +48,20 @@ export interface Updating {
   message: string | null;
 }
 
+export interface GitHub {
+  state: "idle" | "starting" | "waiting" | "choose_place" | "connected" | "failed";
+  /** GitHub's page and the code to enter there, while signing in. */
+  link: string | null;
+  code: string | null;
+  account: string | null;
+  /** The own account first, then the organizations. */
+  places: string[];
+  /** Where new repositories go. */
+  place: string | null;
+  /** Why it failed, or what else the person should know. */
+  message: string | null;
+}
+
 export interface State {
   version: string;
   settings: Settings;
@@ -57,6 +71,7 @@ export interface State {
   usage: Usage[];
   /** `checked` is false until Claude has been asked once, so `signed_in` means nothing before that. */
   claude: { signed_in: boolean; checked: boolean; ends_at: string | null };
+  github: { connected: boolean };
   publishing: Publishing | null;
   updating: Updating | null;
   paused_until: string | null;
@@ -73,6 +88,8 @@ export interface ProductDetail {
   events: Event[];
   libraries: Libraries;
   address: string;
+  /** Names of the products that use this one. */
+  used_by: string[];
 }
 
 export interface PlanDetail {

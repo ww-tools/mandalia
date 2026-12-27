@@ -36,12 +36,16 @@ function PlanBody({ detail, state, address }: { detail: PlanDetail; state: State
       return (
         <div className="stack">
           <Thinking detail={detail} usual={state.usual} words="Splitting the plan into tickets">
-            {plan.document !== null && <Draft detail={detail} document={plan.document} address={address} />}
+            {plan.document !== null && <Draft detail={detail} document={plan.document} products={state.products} address={address} />}
           </Thinking>
         </div>
       );
     case "draft":
-      return plan.document === null ? <p>The plan is empty.</p> : <Draft detail={detail} document={plan.document} address={address} />;
+      return plan.document === null ? (
+        <p>The plan is empty.</p>
+      ) : (
+        <Draft detail={detail} document={plan.document} products={state.products} address={address} />
+      );
     case "approved":
       return (
         <div className="stack">
@@ -51,7 +55,7 @@ function PlanBody({ detail, state, address }: { detail: PlanDetail; state: State
               See its tickets on the board
             </Link>
           </p>
-          {plan.document !== null && <Draft detail={detail} document={plan.document} address={address} />}
+          {plan.document !== null && <Draft detail={detail} document={plan.document} products={state.products} address={address} />}
         </div>
       );
     case "replaced":

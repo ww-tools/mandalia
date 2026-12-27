@@ -8,7 +8,6 @@ use anyhow::{Context, Result};
 use domain::*;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use store::Product;
 use tokio::fs;
@@ -119,8 +118,12 @@ impl Engine {
         let Some(commit) = (if dir.join(".git").exists() { git::rev(&dir, "refs/heads/main").await? } else { None }) else {
             return store::refuse("no_project", format!("There is no Git project with a main branch in the products folder under the name {folder}."));
         };
-        if let Err(why) = manifest::read(&must(&dir, &["show", "main:mandalia.json"]).await?) {
-            return store::refuse("bad_manifest", format!("{why:#}"));
+        let m = match manifest::read(&must(&dir, &["show", "main:mandalia.json"]).await?) {
+            Ok(m) => m,
+            Err(why) => return store::refuse("bad_manifest", format!("{why:#}")),
+        };
+        if let Some(why) = self.uses_refusal(folder, ProductKind::App, &m.uses).await? {
+            return store::refuse("bad_uses", why);
         }
         let repo = self.repo(folder);
         anyhow::ensure!(!repo.exists(), "a repository with this name is already there");
@@ -322,15 +325,10 @@ impl Engine {
         s.image = image;
         s.network = Some(name.clone());
         s.command = vec!["sh".into(), "-c".into(), format!("exec {}", m.run.command)];
-        self.start_app(&mut s, &m.run).await?;
-        for _ in 0..60 {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            if self.healthy(p, &m.run.health).await {
-                return Ok(None);
-            }
-            if self.docker.ended(&name).await?.is_some() {
-                break;
-            }
+        self.give_ways(&mut s, &m.uses).await?;
+        self.starting_one(self.start_app(&mut s, &m.run)).await?;
+        if self.answers(&name, &m.run.health).await? {
+            return Ok(None);
         }
         let said = self.docker.logs(&name, 60).await;
         self.docker.remove(&name).await;
@@ -348,15 +346,18 @@ impl Engine {
         self.docker.start_app(s, run.graphics_card == Some(true)).await
     }
 
-    async fn healthy(&self, p: &Product, at: &str) -> bool {
-        let look = async {
-            let mut c = tokio::net::TcpStream::connect((self.app_name(p), PORT)).await?;
-            c.write_all(format!("GET {at} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").as_bytes()).await?;
-            let mut b = [0u8; 12];
-            c.read_exact(&mut b).await?;
-            std::io::Result::Ok(b.starts_with(b"HTTP/1.1 2"))
-        };
-        tokio::time::timeout(Duration::from_secs(3), look).await.is_ok_and(|r| r.unwrap_or(false))
+    /// Whether the app in this container answers within 30 seconds, and has not ended.
+    pub(crate) async fn answers(&self, container: &str, health: &str) -> Result<bool> {
+        for _ in 0..60 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if healthy(container, health).await {
+                return Ok(true);
+            }
+            if self.docker.ended(container).await?.is_some() {
+                break;
+            }
+        }
+        Ok(false)
     }
 
     pub async fn start_product(&self, p: &Product) -> Result<()> {
@@ -414,18 +415,13 @@ impl Engine {
                 Err(why) => eprintln!("{}: {why:#}", c.name),
             }
         }
-        Ok(())
+        self.rejoin_steps().await
     }
 
     /// Starts what should run and does not. Too many crashes in an hour stop that and file a bug.
     pub(crate) async fn watch_products(self: &Arc<Self>) -> Result<()> {
         let seen = self.docker.list("app").await?;
-        let held = seen.iter().filter(|c| c.running).fold((0, 0), |h, c| (h.0 + c.holds.0, h.1 + c.holds.1));
-        // Asking Docker its size is only needed while some app holds more, and once after.
-        if held != (0, 0) || self.held_room.swap(false, Ordering::Relaxed) {
-            self.held_room.store(held != (0, 0), Ordering::Relaxed);
-            self.count_room(held).await;
-        }
+        self.recount().await?;
         let busy: std::collections::HashSet<i64> = self.store.running().await?.iter().filter(|a| a.kind == StepKind::Release).map(|a| a.product_id).collect();
         for c in self.store.products().await? {
             let p = c.product;
@@ -478,6 +474,17 @@ impl Engine {
         }
         self.start_product(p).await
     }
+}
+
+async fn healthy(container: &str, at: &str) -> bool {
+    let look = async {
+        let mut c = tokio::net::TcpStream::connect((container, PORT)).await?;
+        c.write_all(format!("GET {at} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+        let mut b = [0u8; 12];
+        c.read_exact(&mut b).await?;
+        std::io::Result::Ok(b.starts_with(b"HTTP/1.1 2"))
+    };
+    tokio::time::timeout(Duration::from_secs(3), look).await.is_ok_and(|r| r.unwrap_or(false))
 }
 
 /// After a restart of the computer the container is simply gone or stopped; that is no crash.

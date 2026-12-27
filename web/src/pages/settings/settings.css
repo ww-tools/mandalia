@@ -88,6 +88,13 @@
   flex: 1 1 160px;
   width: auto;
 }
+.github-code {
+  font-family: var(--mono);
+  font-size: 2.25rem;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  user-select: all;
+}
 .code-row .field {
   flex: 1 1 240px;
   width: auto;

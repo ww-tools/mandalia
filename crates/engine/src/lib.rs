@@ -8,6 +8,7 @@ mod checks;
 pub mod claude;
 pub mod docker;
 pub mod git;
+pub mod github;
 mod installing;
 mod libraries;
 pub mod manifest;
@@ -26,16 +27,19 @@ mod sources;
 pub mod steps;
 pub mod tick;
 pub mod update;
+mod uses;
+
+pub use uses::{Closed, Way};
 
 use anyhow::Result;
 use docker::Docker;
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use store::Store;
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, watch};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -68,6 +72,7 @@ pub struct Engine {
     pub notes: broadcast::Sender<Note>,
     pub sign_in: sign_in::SignIn,
     pub publisher: publish::Publisher,
+    pub github: github::GitHub,
     pub updates: update::Updates,
     pub(crate) wake: Notify,
     /// The table the relay was last given; none when that is not known. Held while one is sent, so
@@ -86,6 +91,11 @@ pub struct Engine {
     /// Held while a file of a ticket is written or removed, so that removing one never takes
     /// what another is just adding.
     pub files: tokio::sync::Mutex<()>,
+    containers: uses::Known,
+    /// Ports on which used products are reached.
+    ways: watch::Sender<BTreeSet<u16>>,
+    /// Held while a product that uses others lands, so that two cannot close a circle together.
+    pub(crate) landing: tokio::sync::Mutex<()>,
 }
 
 pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -101,6 +111,7 @@ impl Engine {
             notes: broadcast::channel(256).0,
             sign_in: sign_in::SignIn::default(),
             publisher: publish::Publisher::default(),
+            github: github::GitHub::default(),
             updates: update::Updates::default(),
             wake: Notify::new(),
             relay_has: tokio::sync::Mutex::default(),
@@ -110,6 +121,9 @@ impl Engine {
             held_room: AtomicBool::new(false),
             starting: tokio::sync::Mutex::default(),
             files: tokio::sync::Mutex::default(),
+            containers: uses::Known::default(),
+            ways: watch::Sender::default(),
+            landing: tokio::sync::Mutex::default(),
             config,
         })
     }

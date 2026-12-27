@@ -9,6 +9,6 @@ RUN cd /tmp && npx --yes playwright@1.66.1 install --with-deps --only-shell chro
 # acorn reads a built script for page-script.mjs, the same version as in web/package.json.
 # playwright-core opens the one page for open-page.mjs, the version of the browser above.
 RUN npm install --prefix /opt/mandalia --no-audit --no-fund acorn@8.19.2 playwright-core@1.66.1 && rm -rf /root/.npm
-COPY images/step/check.mjs images/step/scripted.mjs images/step/scripted-wrangler.mjs images/step/one-page.mjs images/step/page-script.mjs images/step/open-page.mjs images/step/scripted-artifact.mjs /opt/mandalia/
+COPY images/step/check.mjs images/step/scripted.mjs images/step/scripted-wrangler.mjs images/step/one-page.mjs images/step/page-script.mjs images/step/open-page.mjs images/step/scripted-artifact.mjs images/step/scripted-gh.mjs /opt/mandalia/
 RUN git config --system user.name Claude && git config --system user.email claude@localhost && git config --system safe.directory '*' && mkdir -p /cache /claude && chown 1000:1000 /cache /claude
 USER 1000

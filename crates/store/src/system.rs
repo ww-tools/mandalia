@@ -33,6 +33,21 @@ impl Store {
         Ok(())
     }
 
+    /// Something small kept beside the settings. None when there is none.
+    pub async fn kept(&self, key: &str) -> Result<Option<Value>> {
+        Ok(sqlx::query_scalar("select value from settings where key = $1").bind(key).fetch_optional(&self.pool).await?)
+    }
+
+    /// Keeps it, or with None forgets it.
+    pub async fn keep(&self, key: &str, value: Option<&Value>) -> Result<()> {
+        let query = match value {
+            Some(v) => sqlx::query("insert into settings values ($1, $2) on conflict (key) do update set value = excluded.value").bind(key).bind(Json(v)),
+            None => sqlx::query("delete from settings where key = $1").bind(key),
+        };
+        query.execute(&self.pool).await?;
+        Ok(())
+    }
+
     pub async fn problem(&self, fingerprint: &str, message: &str, fix: &str) -> Result<()> {
         sqlx::query("insert into problems (fingerprint, message, fix) values ($1,$2,$3) on conflict (fingerprint) do update set message = $2, fix = $3, last_at = now(), closed_at = null, count = case when problems.closed_at is null then problems.count + 1 else 1 end")
             .bind(fingerprint)

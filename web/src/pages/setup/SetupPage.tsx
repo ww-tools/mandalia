@@ -100,6 +100,7 @@ export function SetupPage({ state }: { state: State }) {
           <Button kind={missing(state) === null ? "main" : "second"} onPress={finish}>
             Start using mandalia
           </Button>
+          <p className="soft">You can connect GitHub later, under Settings.</p>
         </footer>
       </main>
       <NoticeLine />

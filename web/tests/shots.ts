@@ -40,6 +40,7 @@ const PAGES: Shot[] = [
   { name: "settings-claude", path: "/settings/claude" },
   { name: "settings-products", path: "/settings/products?product=BOOK", full: true },
   { name: "settings-rules", path: "/settings/rules" },
+  { name: "settings-github", path: "/settings/github" },
   { name: "settings-backups", path: "/settings/backups" },
   { name: "setup", path: "/", settings: { setup_done: false, terms_accepted_at: null, person_name: "" }, full: true },
 ];

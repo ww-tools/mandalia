@@ -29,6 +29,8 @@ impl Engine {
         // Tickets that waited since before every one had something to try.
         self.store.complete_waiting().await?;
         self.look_at_sign_in().await?;
+        self.restore_github().await?;
+        self.tend_github();
         let mut b = Beat { slow: Instant::now(), hourly: None, event: self.store.last_event().await?, idle: 0 };
         for a in self.store.running().await? {
             self.look_after(a, true);
@@ -50,6 +52,7 @@ impl Engine {
             self.phase("products", self.watch_products()).await;
             self.phase("schedules", self.timers()).await;
             self.phase("tickets", self.housekeeping()).await;
+            self.tend_github();
             // Also after the relay or this program started anew.
             self.reach_changed().await;
         }
@@ -369,7 +372,13 @@ impl Engine {
         for c in self.docker.list("step").await? {
             if !wanted.contains(&c.name) {
                 self.docker.remove(&c.name).await;
-                self.docker.drop_network(&c.name, &[&format!("{}-relay", self.config.name)]).await;
+                self.docker.drop_network(&c.name, &[&format!("{}-relay", self.config.name), &format!("{}-engine", self.config.name)]).await;
+            }
+        }
+        let attempts: Vec<String> = self.store.running().await?.iter().map(|a| format!("{}-beside-{}-", self.config.name, a.id)).collect();
+        for c in self.docker.list("beside").await? {
+            if !attempts.iter().any(|a| c.name.starts_with(a)) {
+                self.remove_beside(&c.name).await;
             }
         }
         for c in self.docker.list("helper").await?.into_iter().filter(|c| !c.running) {
