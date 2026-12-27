@@ -171,6 +171,7 @@ async fn product(State(a): S, Path(key): Path<String>) -> Out {
         "releases": s.named(Names::Releases, p.id).await?,
         "schedules": s.schedules(Some(p.id)).await?,
         "events": s.product_events(p.id).await?,
+        "libraries": a.engine.libraries_of(&p.slug).await?,
         "address": format!("http://{}.localhost:{}", p.slug, a.engine.config.port),
         "product": p,
     }))

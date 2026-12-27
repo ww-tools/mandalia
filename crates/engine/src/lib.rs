@@ -9,6 +9,7 @@ pub mod claude;
 pub mod docker;
 pub mod git;
 mod installing;
+mod libraries;
 pub mod manifest;
 mod pictures;
 pub mod planning;

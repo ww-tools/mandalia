@@ -321,3 +321,16 @@ test("the sources of a product are added and removed in its settings", async ({ 
     "DELETE /products/PDF/sources/open-meteo.com",
   ]);
 });
+
+test("a product shows its libraries, and a library shows who uses it", async ({ page }) => {
+  await page.goto("/settings/products?product=PDF");
+  const used = page.getByRole("list", { name: "It uses" });
+  await expect(used.getByRole("listitem")).toContainText("Has the newest copy");
+
+  await used.getByRole("link").click();
+  const by = page.getByRole("list", { name: "Used by" });
+  await expect(by.getByRole("listitem")).toHaveCount(2);
+  await expect(by.getByRole("listitem").filter({ hasText: "PDF Binder" })).toContainText("Has the newest copy");
+  await expect(by.getByRole("listitem").filter({ hasText: "Has an older copy" })).toHaveCount(1);
+  await expect(page.getByText("They keep their copy and go on working.")).toBeVisible();
+});

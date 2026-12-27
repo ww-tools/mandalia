@@ -23,6 +23,12 @@ pub struct Manifest {
     /// Builds the pages, to try new tests on the product without the change.
     #[serde(default = "npm_build")]
     pub build: String,
+    /// The folder other products receive; only a library has one.
+    #[serde(default)]
+    pub shares: Option<String>,
+    /// Libraries built into this product, each copied into `vendor/<slug>`.
+    #[serde(default)]
+    pub libraries: Vec<String>,
     pub checks: Vec<Check>,
     pub run: Run,
     #[serde(default)]
@@ -145,6 +151,12 @@ pub fn read(text: &str) -> Result<Manifest> {
     }
     if m.checks.is_empty() || !m.run.health.starts_with('/') || m.run.pages.contains("..") {
         bail!("mandalia.json needs checks, a health address starting with / and a pages folder inside the product");
+    }
+    if let Some(folder) = m.shares.as_deref().filter(|f| !domain::libraries::is_folder(f)) {
+        bail!("\"shares\" in mandalia.json must be a folder inside the product, such as petal, not {folder:?}");
+    }
+    if let Some(name) = m.libraries.iter().find(|n| !domain::libraries::is_slug(n)) {
+        bail!("\"libraries\" in mandalia.json takes short names, such as petal, not {name:?}");
     }
     for t in &m.schedules {
         crate::schedule::next(&t.cron, &t.timezone, chrono::Utc::now()).with_context(|| format!("The schedule {} is not right", t.name))?;

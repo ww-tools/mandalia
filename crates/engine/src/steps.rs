@@ -298,6 +298,7 @@ impl Engine {
             s.mounts.push((self.volume("programs"), "/opt/claude".into(), true));
             s.mounts.push((self.volume("claude"), "/claude".into(), false));
             self.join_relay(&mut s).await?;
+            self.put_libraries(a).await?;
             self.docker.start(&s).await?;
         }
         let mut r = Reader::default();
@@ -495,6 +496,7 @@ impl Engine {
                 trouble.push_str(brief::ARTIFACT);
             }
             trouble.push_str(&brief::sources(&p.sources));
+            trouble.push_str(brief::LIBRARIES);
             let m = self.manifest(p, "main").await?;
             let text = fill(
                 brief::BUILD,
@@ -637,6 +639,10 @@ impl Engine {
             Ok(m) => m,
             Err(why) => return Ok((Done::work("check", format!("{why:#}")), None)),
         };
+        // Before what is kept from earlier runs: the answer also depends on what each library has released.
+        if let Some(why) = self.library_refusal(&p.slug, commit, &m).await? {
+            return Ok((Done::work("check", why), None));
+        }
         let runs = |k: CriterionKind| criteria.iter().filter(move |c| c.kind == k).filter_map(|c| c.run.clone()).collect::<Vec<_>>();
         let plan = json!({
             "checks": m.checks.iter().map(|c| json!({ "name": c.name, "run": c.run })).collect::<Vec<_>>(),

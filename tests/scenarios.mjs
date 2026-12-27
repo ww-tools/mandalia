@@ -273,6 +273,22 @@ const all = {
       sh(`docker network rm ${net}`);
     }
   },
+  async "a library is built into another product and cannot be changed there"() {
+    const library = await product("Parts to share");
+    await settled(await add("Shares its parts", "MAKES-LIBRARY", { product: library.key }), 150);
+    await until("the library to be released", async () => (await get(`/products/${library.key}`)).libraries.shares);
+    const user = await product("Uses the parts");
+    await settled(await add("Takes the parts", "USES-LIBRARY", { product: user.key }), 150);
+    const uses = async () => (await get(`/products/${user.key}`)).libraries.uses.map((u) => [u.slug, u.copy]);
+    same(await uses(), [[library.slug, "newest"]], "what it uses");
+    same((await get(`/products/${library.key}`)).libraries.used_by.map((u) => u.key), [user.key], "who uses it");
+    const t = await settled(await add("Changes the parts", "CHANGES-LIBRARY-ONCE", { product: user.key }), 150);
+    same(kinds(t), ["build:ok", "check:work", "build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
+    if (!t.attempts[1].detail.includes("not here")) throw new Error(t.attempts[1].detail);
+    await call("DELETE", `/products/${library.key}`);
+    await settled(await add("Goes on without it", "Plain", { product: user.key }), 150);
+    same(await uses(), [[library.slug, "gone"]], "once removed");
+  },
   async "a running step can still reach Claude after an update"() {
     const key = await add("Updated meanwhile", "HANG");
     const a = await until("it to run", async () => (await ticket(key)).attempts.find((a) => a.state === "running"));

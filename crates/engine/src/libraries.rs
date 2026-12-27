@@ -1,0 +1,385 @@
+//! Libraries: what is shared, whether a product's copy is a released version, and who uses what.
+//! A version of a copy is its Git tree, so there are no version numbers.
+use crate::git::{self, must};
+use crate::{Engine, manifest};
+use anyhow::Result;
+use domain::libraries::{CopyState, Libraries, LibraryUser, UsedLibrary, is_slug};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use store::Attempt;
+use tokio::fs;
+
+/// A product on this computer, as far as libraries are concerned.
+struct Known {
+    slug: String,
+    key: String,
+    name: String,
+    repo: PathBuf,
+    main: Option<String>,
+    released: Option<String>,
+}
+
+/// Where the released versions of one library come from.
+enum From<'a> {
+    /// The product, with the folder it shares in what it released.
+    Product(&'a Known, &'a str, String),
+    /// The copy that came with mandalia, for a library that is not a product here.
+    Template(PathBuf),
+}
+
+/// The libraries this computer has.
+struct Shelf {
+    products: Vec<Known>,
+    /// The template, whose `vendor` holds what came with mandalia.
+    template: PathBuf,
+}
+
+async fn manifest_at(repo: &Path, commit: &str) -> Option<manifest::Manifest> {
+    manifest::read(&must(repo, &["show", &format!("{commit}:mandalia.json")]).await.ok()?).ok()
+}
+
+/// The tree of a folder in a commit; nothing when it is not a folder there.
+async fn folder_in(repo: &Path, commit: &str, folder: &str) -> Result<Option<String>> {
+    let at = format!("{commit}:{folder}");
+    Ok(match git::rev(repo, &at).await? {
+        Some(id) if must(repo, &["cat-file", "-t", &id]).await? == "tree" => Some(id),
+        _ => None,
+    })
+}
+
+/// Every tree the folder has had in the versions up to `released`. Unfinished work is not in them:
+/// only the line of main itself is followed.
+async fn released_trees(repo: &Path, released: &str, folder: &str) -> Result<Vec<String>> {
+    let log = must(repo, &["log", "--first-parent", "--diff-merges=first-parent", "-t", "--raw", "--no-abbrev", "--no-renames", "--format=", released, "--", folder]).await?;
+    // ":040000 040000 <old> <new> M\t<path>"
+    let trees = log.lines().filter_map(|l| l.split_once('\t')).filter(|(_, path)| *path == folder).filter_map(|(what, _)| what.split(' ').nth(3));
+    Ok(trees.map(str::to_owned).collect())
+}
+
+impl Shelf {
+    fn product(&self, slug: &str) -> Option<&Known> {
+        self.products.iter().find(|p| p.slug == slug)
+    }
+
+    /// The product wins over the copy that came with mandalia.
+    async fn find(&self, slug: &str) -> Option<From<'_>> {
+        if let Some(p) = self.product(slug)
+            && let Some(released) = &p.released
+            && let Some(folder) = manifest_at(&p.repo, released).await.and_then(|m| m.shares)
+        {
+            return Some(From::Product(p, released, folder));
+        }
+        let came = self.template.join("vendor").join(slug);
+        (is_slug(slug) && came.is_dir()).then_some(From::Template(came))
+    }
+
+    async fn compare(&self, from: Option<&From<'_>>, copy: Option<&str>) -> Result<CopyState> {
+        let Some(from) = from else { return Ok(CopyState::Gone) };
+        let Some(copy) = copy else { return Ok(CopyState::Changed) };
+        Ok(match from {
+            From::Product(p, released, folder) => {
+                if folder_in(&p.repo, released, folder).await?.as_deref() == Some(copy) {
+                    CopyState::Newest
+                } else if released_trees(&p.repo, released, folder).await?.iter().any(|t| t == copy) {
+                    CopyState::Older
+                } else {
+                    CopyState::Changed
+                }
+            }
+            // Only this one version of it is known, so another one is taken to be older.
+            From::Template(dir) => {
+                if git::tree_of(dir).await? == copy {
+                    CopyState::Newest
+                } else {
+                    CopyState::Older
+                }
+            }
+        })
+    }
+
+    /// Whether `from` uses `to`, itself or through other libraries.
+    async fn reaches(&self, from: &str, to: &str) -> bool {
+        let (mut next, mut seen) = (vec![from.to_owned()], BTreeSet::new());
+        while let Some(slug) = next.pop() {
+            if slug == to {
+                return true;
+            }
+            let Some(p) = self.product(&slug).filter(|_| seen.insert(slug.clone())) else { continue };
+            if let Some(main) = &p.main
+                && let Some(m) = manifest_at(&p.repo, main).await
+            {
+                next.extend(m.libraries);
+            }
+        }
+        false
+    }
+
+    /// Why `commit` of the product `slug` may not stand as it is, in words for the person. None when it may.
+    async fn refusal(&self, slug: &str, repo: &Path, commit: &str, m: &manifest::Manifest) -> Result<Option<String>> {
+        if let Some(folder) = &m.shares
+            && folder_in(repo, commit, folder).await?.is_none()
+        {
+            return Ok(Some(format!("mandalia.json shares the folder {folder}, which is not in the product.")));
+        }
+        let main = manifest_at(repo, "main").await.map(|m| m.libraries).unwrap_or_default();
+        for name in &m.libraries {
+            if name == slug {
+                return Ok(Some(format!("mandalia.json names {name} under \"libraries\", which is this product itself. A product cannot use itself.")));
+            }
+            let at = format!("vendor/{name}");
+            let copy = folder_in(repo, commit, &at).await?;
+            // What main already has, untouched, stays usable when there is nothing whole to compare with.
+            let kept = main.contains(name) && copy.is_some() && folder_in(repo, "main", &at).await? == copy;
+            let from = self.find(name).await;
+            let called = self.product(name).map_or(name.as_str(), |p| &p.name);
+            if from.is_none() && !kept {
+                return Ok(Some(match self.product(name) {
+                    Some(_) => format!("{called} shares nothing yet, so it cannot be used as a library. It needs \"shares\" in its mandalia.json, in a finished version."),
+                    None => format!("mandalia.json names the library {name}, and there is no library with that name on this computer."),
+                }));
+            }
+            if self.reaches(name, slug).await {
+                return Ok(Some(format!("{called} already uses this product, so using {called} would go in a circle.")));
+            }
+            if copy.is_none() {
+                return Ok(Some(format!("{at} is missing. It must be a copy of the library {called}, taken from /in/libraries/{name}.")));
+            }
+            let changed = match self.compare(from.as_ref(), copy.as_deref()).await? {
+                CopyState::Changed => true,
+                CopyState::Older => matches!(from, Some(From::Template(_))) && !kept,
+                CopyState::Newest | CopyState::Gone => false,
+            };
+            if changed {
+                return Ok(Some(format!("{at} is not the same as any released version of {called}: change it in {called}, not here. To put it right, replace {at} with /in/libraries/{name}.")));
+            }
+        }
+        Ok(None)
+    }
+
+    /// What the page of the product `slug` says.
+    async fn page(&self, slug: &str) -> Result<Libraries> {
+        let Some(this) = self.product(slug) else { return Ok(Libraries::default()) };
+        let shared = self.find(slug).await;
+        let mut page = Libraries { shares: matches!(shared, Some(From::Product(..))), ..Libraries::default() };
+        for p in &self.products {
+            let Some(main) = &p.main else { continue };
+            let Some(m) = manifest_at(&p.repo, main).await else { continue };
+            for name in &m.libraries {
+                if p.slug != this.slug && name != slug {
+                    continue;
+                }
+                let from = self.find(name).await;
+                let copy = self.compare(from.as_ref(), folder_in(&p.repo, main, &format!("vendor/{name}")).await?.as_deref()).await?;
+                if p.slug == this.slug {
+                    let library = self.product(name);
+                    page.uses.push(UsedLibrary { slug: name.clone(), name: library.map_or_else(|| name.clone(), |l| l.name.clone()), key: library.map(|l| l.key.clone()), copy });
+                } else {
+                    page.used_by.push(LibraryUser { key: p.key.clone(), name: p.name.clone(), copy });
+                }
+            }
+        }
+        Ok(page)
+    }
+
+    /// Puts the released shared folder of each library, but not of `but`, into `to`.
+    async fn lay_out(&self, to: &Path, but: &str) -> Result<()> {
+        let mut names: BTreeSet<String> = self.products.iter().map(|p| p.slug.clone()).collect();
+        if let Ok(mut came) = fs::read_dir(self.template.join("vendor")).await {
+            while let Some(e) = came.next_entry().await? {
+                names.extend(e.file_name().into_string().ok().filter(|n| is_slug(n)));
+            }
+        }
+        for name in names.iter().filter(|n| *n != but) {
+            let dest = to.join(name);
+            let one = async {
+                match self.find(name).await {
+                    None => {}
+                    Some(From::Product(p, released, folder)) => {
+                        if let Some(tree) = folder_in(&p.repo, released, &folder).await? {
+                            git::export(&p.repo, &tree, &dest).await?;
+                        }
+                    }
+                    Some(From::Template(from)) => {
+                        fs::create_dir_all(to).await?;
+                        let (from, dest) = (crate::steps::path(&from)?, crate::steps::path(&dest)?);
+                        anyhow::ensure!(crate::run::run("cp", &["-r", from, dest], Duration::from_secs(60)).await?.ok, "it could not be copied");
+                    }
+                }
+                anyhow::Ok(())
+            };
+            // One library that cannot be read does not stop the work on every product.
+            if let Err(why) = one.await {
+                eprintln!("the library {name}: {why:#}");
+                let _ = fs::remove_dir_all(&dest).await;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Engine {
+    async fn shelf(&self) -> Result<Shelf> {
+        let known = |p: store::Product| Known { repo: self.repo(&p.slug), slug: p.slug, key: p.key, name: p.name, main: p.main_commit, released: p.released_commit };
+        Ok(Shelf { products: self.store.products().await?.into_iter().map(|c| known(c.product)).collect(), template: self.config.template.clone() })
+    }
+
+    pub(crate) async fn library_refusal(&self, slug: &str, commit: &str, m: &manifest::Manifest) -> Result<Option<String>> {
+        self.shelf().await?.refusal(slug, &self.repo(slug), commit, m).await
+    }
+
+    pub async fn libraries_of(&self, slug: &str) -> Result<Libraries> {
+        self.shelf().await?.page(slug).await
+    }
+
+    /// The libraries of a Claude step, in its /in/libraries, which it can only read.
+    pub(crate) async fn put_libraries(&self, a: &Attempt) -> Result<()> {
+        let own = self.store.product_by_id(a.product_id).await?.slug;
+        self.shelf().await?.lay_out(&self.run_dir(a.id).join("in/libraries"), &own).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder for one test, with a template that has nothing in it yet.
+    async fn shelf(test: &str) -> (PathBuf, Shelf) {
+        git::prepare().await.unwrap();
+        let base = std::env::temp_dir().join(format!("mandalia-library-{test}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base).await;
+        fs::create_dir_all(base.join("template")).await.unwrap();
+        let shelf = Shelf { products: vec![], template: base.join("template") };
+        (base, shelf)
+    }
+
+    async fn write(file: &Path, text: &str) {
+        fs::create_dir_all(file.parent().unwrap()).await.unwrap();
+        fs::write(file, text).await.unwrap();
+    }
+
+    async fn commit(repo: &Path, files: &[(&str, &str)]) -> String {
+        for (file, text) in files {
+            write(&repo.join(file), text).await;
+        }
+        must(repo, &["add", "-A"]).await.unwrap();
+        must(repo, &["commit", "-q", "--allow-empty", "-m", "work"]).await.unwrap();
+        must(repo, &["rev-parse", "HEAD"]).await.unwrap()
+    }
+
+    fn file(more: &str) -> String {
+        format!(r#"{{"schema":1,{more}"checks":[{{"name":"t","run":"t"}}],"run":{{"command":"c","health":"/h","pages":"dist"}}}}"#)
+    }
+
+    /// A released product with this in its mandalia.json and these files.
+    async fn add(base: &Path, shelf: &mut Shelf, slug: &str, more: &str, files: &[(&str, &str)]) {
+        let repo = base.join(slug);
+        fs::create_dir_all(&repo).await.unwrap();
+        must(&repo, &["init", "-q", "-b", "main"]).await.unwrap();
+        let manifest = file(more);
+        let head = commit(&repo, &[files, &[("mandalia.json", manifest.as_str())]].concat()).await;
+        let key = slug.to_uppercase();
+        let name = format!("{}{}", &key[..1], &slug[1..]);
+        shelf.products.push(Known { slug: slug.into(), key, name, repo, main: Some(head.clone()), released: Some(head) });
+    }
+
+    /// What the check says about a ticket that leaves `slug` with these files.
+    async fn said(shelf: &Shelf, slug: &str, more: &str, files: &[(&str, &str)]) -> Option<String> {
+        let repo = &shelf.product(slug).unwrap().repo;
+        must(repo, &["checkout", "-q", "-B", "t/1", "main"]).await.unwrap();
+        let manifest = file(more);
+        let head = commit(repo, &[files, &[("mandalia.json", manifest.as_str())]].concat()).await;
+        must(repo, &["checkout", "-q", "main"]).await.unwrap();
+        shelf.refusal(slug, repo, &head, &manifest::read(&manifest).unwrap()).await.unwrap()
+    }
+
+    const USES_PETAL: &str = r#""libraries":["petal"],"#;
+
+    #[tokio::test]
+    async fn a_library_must_exist_share_something_and_not_go_in_a_circle() {
+        let (base, mut shelf) = shelf("names").await;
+        add(&base, &mut shelf, "petal", r#""shares":"petal","#, &[("petal/a.ts", "a")]).await;
+        add(&base, &mut shelf, "plain", "", &[]).await;
+        add(&base, &mut shelf, "shop", "", &[]).await;
+        let copy = [("vendor/petal/a.ts", "a")];
+
+        // Left out, and used as it should be.
+        assert_eq!(said(&shelf, "shop", "", &[]).await, None);
+        assert_eq!(said(&shelf, "shop", USES_PETAL, &copy).await, None);
+
+        let no = |why: Option<String>, words: &str| assert!(why.as_deref().is_some_and(|w| w.contains(words)), "{words}: {why:?}");
+        no(said(&shelf, "shop", r#""libraries":["nothing"],"#, &[]).await, "no library with that name");
+        no(said(&shelf, "shop", r#""libraries":["plain"],"#, &[]).await, "Plain shares nothing");
+        no(said(&shelf, "shop", r#""libraries":["shop"],"#, &[]).await, "cannot use itself");
+        no(said(&shelf, "shop", USES_PETAL, &[]).await, "vendor/petal is missing");
+        no(said(&shelf, "shop", r#""shares":"kit","#, &[]).await, "shares the folder kit");
+        for bad in [r#""libraries":["../x"],"#, r#""shares":"../x","#, r#""shares":"","#] {
+            assert!(manifest::read(&file(bad)).is_err(), "{bad}");
+        }
+
+        // Through a third one too: mid uses petal, petal would use top, and top uses mid.
+        add(&base, &mut shelf, "mid", r#""shares":"mid","libraries":["petal"],"#, &[("mid/m.ts", "m")]).await;
+        add(&base, &mut shelf, "top", r#""shares":"top","libraries":["mid"],"#, &[("top/t.ts", "t")]).await;
+        no(said(&shelf, "petal", r#""shares":"petal","libraries":["top"],"#, &[("vendor/top/t.ts", "t")]).await, "circle");
+        no(said(&shelf, "petal", r#""shares":"petal","libraries":["mid"],"#, &[("vendor/mid/m.ts", "m")]).await, "circle");
+        fs::remove_dir_all(base).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_changed_copy_of_a_library_is_refused() {
+        let (base, mut shelf) = shelf("copies").await;
+        add(&base, &mut shelf, "petal", r#""shares":"petal","#, &[("petal/a.ts", "one"), ("petal/deep/b.ts", "b")]).await;
+        add(&base, &mut shelf, "shop", "", &[]).await;
+        // A second released version, and work after it that is not released.
+        let repo = shelf.product("petal").unwrap().repo.clone();
+        let released = commit(&repo, &[("petal/a.ts", "two")]).await;
+        let unreleased = commit(&repo, &[("petal/a.ts", "three")]).await;
+        let petal = shelf.products.iter_mut().find(|p| p.slug == "petal").unwrap();
+        (petal.released, petal.main) = (Some(released), Some(unreleased));
+
+        let copy = |a: &'static str| [("vendor/petal/a.ts", a), ("vendor/petal/deep/b.ts", "b")];
+        assert_eq!(said(&shelf, "shop", USES_PETAL, &copy("two")).await, None);
+        assert_eq!(said(&shelf, "shop", USES_PETAL, &copy("one")).await, None, "an older copy is fine");
+        let added = [("vendor/petal/a.ts", "two"), ("vendor/petal/deep/b.ts", "b"), ("vendor/petal/mine.ts", "x")];
+        for files in [&copy("by hand")[..], &copy("three"), &added] {
+            let why = said(&shelf, "shop", USES_PETAL, files).await.unwrap();
+            assert!(why.contains("change it in Petal, not here"), "{why}");
+        }
+
+        // What a step is given is exactly the released folder, and a copy of it passes.
+        let to = base.join("in");
+        shelf.lay_out(&to, "shop").await.unwrap();
+        assert_eq!(fs::read_to_string(to.join("petal/a.ts")).await.unwrap(), "two");
+        assert!(!to.join("petal.index").exists() && !to.join("shop").exists());
+        assert_eq!(git::tree_of(&to.join("petal")).await.unwrap(), folder_in(&repo, "main~1", "petal").await.unwrap().unwrap());
+
+        // The page says how old each copy is, and who uses the library.
+        let shop = shelf.product("shop").unwrap().repo.clone();
+        let head = commit(&shop, &[("mandalia.json", &file(USES_PETAL)), ("vendor/petal/a.ts", "one"), ("vendor/petal/deep/b.ts", "b")]).await;
+        shelf.products.iter_mut().find(|p| p.slug == "shop").unwrap().main = Some(head);
+        let uses = shelf.page("shop").await.unwrap().uses;
+        assert_eq!(uses.iter().map(|u| (u.name.as_str(), u.copy)).collect::<Vec<_>>(), [("Petal", CopyState::Older)]);
+        let page = shelf.page("petal").await.unwrap();
+        assert!(page.shares && page.uses.is_empty());
+        assert_eq!(page.used_by.iter().map(|u| (u.name.as_str(), u.copy)).collect::<Vec<_>>(), [("Shop", CopyState::Older)]);
+
+        // The library is removed: the copy it left goes on working, and may still not be changed.
+        shelf.products.retain(|p| p.slug != "petal");
+        assert_eq!(said(&shelf, "shop", USES_PETAL, &[]).await, None);
+        assert!(said(&shelf, "shop", USES_PETAL, &copy("by hand")).await.is_some());
+        assert_eq!(shelf.page("shop").await.unwrap().uses[0].copy, CopyState::Gone);
+
+        // The copy that came with mandalia takes its place, and the product wins when both are there.
+        write(&shelf.template.join("vendor/petal/a.ts"), "came").await;
+        assert!(said(&shelf, "shop", USES_PETAL, &[("vendor/petal/a.ts", "came"), ("vendor/petal/deep/b.ts", "b")]).await.is_some());
+        fs::remove_file(shop.join("vendor/petal/deep/b.ts")).await.unwrap();
+        assert_eq!(said(&shelf, "shop", USES_PETAL, &[("vendor/petal/a.ts", "came")]).await, None);
+        assert!(said(&shelf, "shop", USES_PETAL, &[("vendor/petal/a.ts", "by hand")]).await.is_some());
+        let came = base.join("came");
+        shelf.lay_out(&came, "shop").await.unwrap();
+        assert_eq!(fs::read_to_string(came.join("petal/a.ts")).await.unwrap(), "came");
+        add(&base.join("again"), &mut shelf, "petal", r#""shares":"petal","#, &[("petal/a.ts", "new")]).await;
+        assert!(said(&shelf, "shop", USES_PETAL, &[("vendor/petal/a.ts", "came")]).await.is_some());
+        fs::remove_dir_all(base).await.unwrap();
+    }
+}

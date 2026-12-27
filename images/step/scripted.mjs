@@ -1,8 +1,9 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
-// PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE.
+// PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, MAKES-LIBRARY, USES-LIBRARY,
+// CHANGES-LIBRARY-ONCE.
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 
 /** What the relay answers, and what the stand-in source says through it. */
@@ -100,6 +101,22 @@ if (kind === "build") {
   }
   // An artifact is opened in a browser before it is published, and an empty page is refused.
   if (has("ARTIFACT")) writeFileSync("/workspace/src/App.tsx", "export function App() {\n  return <main>Words to see</main>;\n}\n");
+  const manifest = (line) => writeFileSync("/workspace/mandalia.json", readFileSync("/workspace/mandalia.json", "utf8").replace('"schema": 1,', `"schema": 1,\n  ${line},`));
+  if (has("MAKES-LIBRARY")) {
+    mkdirSync("/workspace/petal", { recursive: true });
+    writeFileSync("/workspace/petal/word.ts", 'export const shared = "petal";\n');
+    manifest('"shares": "petal"');
+  }
+  if (has("USES-LIBRARY")) {
+    const [library] = readdirSync("/in/libraries");
+    cpSync(`/in/libraries/${library}`, `/workspace/vendor/${library}`, { recursive: true });
+    manifest(`"libraries": ["${library}"]`);
+  }
+  if (has("CHANGES-LIBRARY-ONCE")) {
+    const [library] = readdirSync("/in/libraries");
+    if (tried) cpSync(`/in/libraries/${library}/word.ts`, `/workspace/vendor/${library}/word.ts`);
+    else appendFileSync(`/workspace/vendor/${library}/word.ts`, "export const mine = 1;\n");
+  }
   execSync("git add -A && git -c user.name=t -c user.email=t@t commit -qm work", { cwd: "/workspace" });
   const summary = has("FETCH-SOURCE") ? `source ${await reach("source.stand-in.dev")}; other ${await reach("other.stand-in.dev")}` : "s";
   give({ outcome: "done", summary, plain_summary: `New words from ${key}.`, question: null, discovered });
