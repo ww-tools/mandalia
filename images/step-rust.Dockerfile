@@ -17,7 +17,8 @@ COPY --chown=1000:1000 Cargo.toml Cargo.lock clippy.toml ./
 COPY --chown=1000:1000 crates crates
 COPY --chown=1000:1000 roles roles
 COPY --chown=1000:1000 mandalia.json ./
-COPY --chown=1000:1000 template/mandalia.json template/
+COPY --chown=1000:1000 template/mandalia.json template/CLAUDE.md template/
+COPY --chown=1000:1000 template/docs/map/README.md template/docs/map/
 # Our own crates are taken out again, so that a step always builds the ones it was given.
 RUN cargo clippy -q --locked --all-targets && TS_RS_EXPORT_DIR=/tmp/types cargo test -q --locked --no-run \
  && cargo clean -q -p app -p engine -p store -p domain && rm -rf /workspace/* /tmp/types
