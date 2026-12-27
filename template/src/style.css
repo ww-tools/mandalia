@@ -282,9 +282,14 @@ textarea.field {
   mix-blend-mode: normal;
   animation: wipe 240ms ease;
 }
+/* The end is written out: left to the element's own clip-path, none, it cannot be reached step by step
+   from inset(), and the browser jumps to the new light instead of drawing it across. */
 @keyframes wipe {
   from {
     clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
   }
 }
 
