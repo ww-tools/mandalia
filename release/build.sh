@@ -12,7 +12,7 @@ docker build -q -t "mandalia/step:$v" -f images/step/Dockerfile . >/dev/null
 docker build -q -t "mandalia/step-rust:$v" --build-arg "STEP=mandalia/step:$v" -f images/step-rust.Dockerfile . >/dev/null
 docker build -q -t "mandalia/engine:$v" -f images/engine.Dockerfile . >/dev/null
 db=postgres:18.7-trixie
-releases=${RELEASES_AT-https://github.com/ww-tools/mandalia/releases/latest/download/}
+releases=${RELEASES_AT-https://github.com/$(cat release/repository)/releases/latest/download/}
 case $releases in ''|*/) ;; *) releases=$releases/ ;; esac
 docker save "mandalia/engine:$v" | gzip -1 > "$out/engine.tar.gz" &
 docker save "mandalia/step:$v" | gzip -1 > "$out/step.tar.gz" &
