@@ -760,10 +760,14 @@ esac"#;
           const pdf = state === "gone" ? [] : [{ slug: "pdf", run_state: state }];
           console.log(JSON.stringify({ version: running(), products: [...pdf, { slug: "old", run_state: "stopped" }] }));
         } else if (verb === "list") {
-          console.log(JSON.stringify(tickets.filter((k) => value("--status").split(",").includes(k.status))));
+          // As mandalia does, the list names only the unfinished tickets one waits for.
+          const open = (key) => tickets.find((o) => o.key === key)?.status !== "done";
+          console.log(JSON.stringify(tickets.filter((k) => value("--status").split(",").includes(k.status)).map((k) => ({ ...k, waits_for: k.waits_for.filter(open) }))));
         } else if (verb === "show") {
           const ticket = tickets.find((k) => k.key === key);
-          console.log(JSON.stringify({ ticket, attempts: [{ id: 1, kind: "review", state: "finished", outcome: "ok" }] }));
+          const links = (ticket.waits_for ?? []).map((k) => ({ kind: "depends_on", outgoing: true, key: k }));
+          const children = tickets.filter((k) => ticket.id !== undefined && k.parent_id === ticket.id);
+          console.log(JSON.stringify({ ticket, links, children, attempts: [{ id: 1, kind: "review", state: "finished", outcome: "ok" }] }));
         } else if (verb === "add") {
           tickets.push({ key: "MAND-" + (100 + tickets.length), title: value("--title"), body: value("--body"), type: value("--type"), priority: value("--priority"), status: "todo", waits_for: [] });
           fs.writeFileSync(t + "/tickets.json", JSON.stringify(tickets));
@@ -991,11 +995,8 @@ fi
         }
 
         o.done(30, "roles/b.md", serde_json::json!({}));
-        for status in ["in_progress", "in_review", "todo"] {
-            o.set_ticket(31, serde_json::json!({ "status": status }));
-            o.would("No release: work is still going on (MAND-31).");
-        }
-        for status in ["backlog", "needs_you"] {
+        // Work that waits for nothing unreleased does not hold it up.
+        for status in ["in_progress", "in_review", "todo", "backlog", "needs_you"] {
             o.set_ticket(31, serde_json::json!({ "status": status }));
             o.would("Would release");
         }
@@ -1018,6 +1019,7 @@ fi
     #[test]
     fn a_ticket_that_waits_for_a_set_aside_one_does_not_hold_up_a_release() {
         let o = Owner::new("waits");
+        o.released(30);
         o.done(1, "roles/a.md", serde_json::json!({}));
         for aside in ["backlog", "needs_you"] {
             o.set_ticket(2, serde_json::json!({ "status": aside }));
@@ -1027,9 +1029,9 @@ fi
             o.set_ticket(4, serde_json::json!({ "status": "todo", "waits_for": ["MAND-3"] }));
             o.would("Would release");
         }
-        // Waiting for one that will be built holds it up, also in a circle.
-        o.set_ticket(2, serde_json::json!({ "status": "todo", "waits_for": ["MAND-4"] }));
-        o.would("work is still going on");
+        // One that will be built and waits for finished work holds it up, also in a circle.
+        o.set_ticket(2, serde_json::json!({ "status": "todo", "waits_for": ["MAND-4", "MAND-1"] }));
+        o.would("No release: waiting for MAND-3, MAND-4, MAND-2,");
 
         // A plan's tickets are inside an epic, which stays open as long as one of them does.
         for (aside, epic) in [("backlog", "in_progress"), ("needs_you", "todo")] {
@@ -1043,8 +1045,53 @@ fi
             o.would("Would release");
         }
         // Work inside an epic still holds it up, and the line names that work, not the epic.
-        o.set_ticket(2, serde_json::json!({ "status": "todo", "parent_id": 5 }));
-        o.would("No release: work is still going on (MAND-4, MAND-2).");
+        o.set_ticket(2, serde_json::json!({ "status": "todo", "parent_id": 5, "waits_for": ["MAND-1"] }));
+        o.would("No release: waiting for MAND-4, MAND-2,");
+    }
+
+    #[test]
+    fn only_work_that_goes_on_from_unreleased_work_holds_a_release_up() {
+        let o = Owner::new("holds");
+        // Released already: its commit is under the published version.
+        o.done(9, "roles/old.md", serde_json::json!({}));
+        o.commit("Version 0.1.0", "roles/version.md", "0.1.0\n");
+        o.done(1, "roles/a.md", serde_json::json!({}));
+        o.released(30);
+        for status in ["in_progress", "in_review", "todo"] {
+            o.set_ticket(2, serde_json::json!({ "status": status, "waits_for": ["MAND-9"] }));
+            o.would("MAND-1 is new, and it does not wait for MAND-2: no finished, unreleased work is needed there.");
+            o.set_ticket(2, serde_json::json!({ "status": status, "waits_for": ["MAND-1"] }));
+            o.would("No release: waiting for MAND-2, which goes on from finished work");
+        }
+        // Through one in between.
+        o.set_ticket(2, serde_json::json!({ "status": "todo", "waits_for": ["MAND-3"] }));
+        o.set_ticket(3, serde_json::json!({ "status": "todo", "waits_for": ["MAND-1"] }));
+        o.would("No release: waiting for MAND-2, MAND-3, which go on");
+        // Finished work that nobody notices counts too.
+        o.done(4, "docs/d.md", serde_json::json!({}));
+        o.set_ticket(3, serde_json::json!({ "status": "done" }));
+        o.set_ticket(2, serde_json::json!({ "status": "in_progress", "waits_for": ["MAND-4"] }));
+        o.would("No release: waiting for MAND-2,");
+        // A whole epic that is finished.
+        o.set_ticket(5, serde_json::json!({ "id": 5, "type": "epic" }));
+        o.set_ticket(1, serde_json::json!({ "parent_id": 5 }));
+        o.set_ticket(2, serde_json::json!({ "status": "in_progress", "waits_for": ["MAND-5"] }));
+        o.would("No release: waiting for MAND-2,");
+        // Set aside or waiting for the owner, it holds nothing up.
+        for status in ["backlog", "needs_you"] {
+            o.set_ticket(2, serde_json::json!({ "status": status, "waits_for": ["MAND-1"] }));
+            o.would("and no work is going on.");
+        }
+
+        o.set_ticket(2, serde_json::json!({ "status": "in_progress", "waits_for": ["MAND-1"] }));
+        o.released(47);
+        o.would("No release: waiting for MAND-2,");
+        o.released(49);
+        o.would("the last release is more than 48 hours old, so it no longer waits for MAND-2.");
+        // An urgent repair waits neither for it nor for the 20 hours.
+        o.released(1);
+        o.done(6, "roles/e.md", serde_json::json!({ "type": "bug", "priority": "highest" }));
+        o.would("with an urgent repair, and an urgent repair does not wait for MAND-2.");
     }
 
     #[test]
