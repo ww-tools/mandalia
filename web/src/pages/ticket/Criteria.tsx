@@ -3,6 +3,7 @@ import type { Criterion } from "../../api/types/Criterion.ts";
 import type { CriterionKind } from "../../api/types/CriterionKind.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { Button } from "../../ui/Button.tsx";
+import { collapsing } from "../../ui/collapse.ts";
 import { EditableText } from "../../ui/EditableText.tsx";
 import { Form } from "../../ui/Form.tsx";
 import { Help } from "../../ui/Help.tsx";
@@ -45,7 +46,7 @@ function AddCriterion({ onAdd }: { onAdd: (c: Criterion) => Promise<boolean> }) 
         />
       )}
       <button type="submit" className="button">
-        Add
+        Add condition
       </button>
     </Form>
   );
@@ -67,7 +68,7 @@ export function Criteria({ ticket: t, edits }: { ticket: Ticket; edits: Edits })
         </h2>
         {!adding && (
           <Button kind="bare" onPress={() => setAdding(true)}>
-            Add one
+            Add a condition
           </Button>
         )}
       </div>
@@ -81,7 +82,10 @@ export function Criteria({ ticket: t, edits }: { ticket: Ticket; edits: Edits })
               version={t.version}
               onSave={(text, version) => edits.save({ criteria: replace(i, { ...c, text }) }, version)}
             />
-            <Button kind="bare" label={`Remove: ${c.text}`} onPress={() => edits.save({ criteria: t.criteria.filter((_, at) => at !== i) })}>
+            <Button
+              kind="bare"
+              label={`Remove: ${c.text}`}
+              onPress={(button) => collapsing(button, () => edits.save({ criteria: t.criteria.filter((_, at) => at !== i) }))}>
               Remove
             </Button>
             {c.run !== null && (

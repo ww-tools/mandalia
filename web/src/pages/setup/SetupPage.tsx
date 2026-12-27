@@ -3,9 +3,8 @@ import type { State } from "../../api/shapes.ts";
 import { Banner } from "../../app/Banner.tsx";
 import { NoticeLine } from "../../app/NoticeLine.tsx";
 import { send } from "../../data/cache.ts";
-import { notice } from "../../data/notice.ts";
+import { say } from "../../data/notice.ts";
 import { saveSettings } from "../../data/settings.ts";
-import { useStore } from "../../data/store.ts";
 import { Peony } from "../../mark/Peony.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { LookForm, NameField } from "../settings/LookForm.tsx";
@@ -66,11 +65,10 @@ function missing(state: State): string | null {
 export function SetupPage({ state }: { state: State }) {
   const { settings, claude } = state;
   const accepted = settings.terms_accepted_at !== null;
-  const told = useStore(notice);
   const finish = async (): Promise<void> => {
     const first = missing(state);
     if (first === null) return saveSettings({ setup_done: true });
-    notice.set({ message: first, fix: "" });
+    say(first);
   };
   return (
     <div className="setup">
@@ -78,10 +76,7 @@ export function SetupPage({ state }: { state: State }) {
       <main>
         <header>
           <Peony size={76} />
-          <div>
-            <h1>Welcome to mandalia</h1>
-            <p>Tell it what you want to make, and it makes it. Four things first.</p>
-          </div>
+          <h1>Welcome to mandalia</h1>
         </header>
         <div className="setup-parts">
           <div>
@@ -102,13 +97,12 @@ export function SetupPage({ state }: { state: State }) {
           </div>
         </div>
         <footer>
-          <Button kind="main" onPress={finish}>
+          <Button kind={missing(state) === null ? "main" : "second"} onPress={finish}>
             Start using mandalia
           </Button>
-          <p className="soft">You can change all of this later in Settings.</p>
         </footer>
       </main>
-      {told !== null && <NoticeLine />}
+      <NoticeLine />
     </div>
   );
 }

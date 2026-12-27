@@ -1,7 +1,5 @@
 import type { State } from "../../api/shapes.ts";
-import { send } from "../../data/cache.ts";
 import { saveSettings } from "../../data/settings.ts";
-import { Button } from "../../ui/Button.tsx";
 import { Help } from "../../ui/Help.tsx";
 import { SelectBox } from "../../ui/SelectBox.tsx";
 import { day, until } from "../../words/time.ts";
@@ -58,14 +56,6 @@ export function ClaudeSettings({ state }: { state: State }) {
               </option>
             ))}
           </SelectBox>
-        </div>
-      </Section>
-      <Section name="All work">
-        <div className="across">
-          <p>{settings.paused ? "All work is paused. Products that are running stay open." : "Work goes on by itself."}</p>
-          <Button onPress={() => send("POST", settings.paused ? "/resume" : "/pause", undefined, ["state"])}>
-            {settings.paused ? "Go on with the work" : "Pause all work"}
-          </Button>
         </div>
       </Section>
     </>

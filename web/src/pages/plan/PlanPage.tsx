@@ -45,9 +45,11 @@ function PlanBody({ detail, state, address }: { detail: PlanDetail; state: State
     case "approved":
       return (
         <div className="stack">
-          <h1>{product === undefined ? "This plan is approved" : `${product.name} is being built`}</h1>
+          {plan.document === null && <h1>{product === undefined ? "This plan is approved" : `${product.name} is being built`}</h1>}
           <p>
-            <Link to={product === undefined ? "/board" : `/board?product=${product.key}`}>See its tickets on the board</Link>
+            <Link to={product === undefined ? "/board" : `/board?product=${product.key}`} className="button main">
+              See its tickets on the board
+            </Link>
           </p>
           {plan.document !== null && <Draft detail={detail} document={plan.document} address={address} />}
         </div>

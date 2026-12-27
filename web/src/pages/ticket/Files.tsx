@@ -28,7 +28,7 @@ export function Files({ ticketKey, files }: { ticketKey: string; files: readonly
       </div>
       <ul className="ruled">
         {files.map((f) => (
-          <li key={f.id} className="linked">
+          <li key={f.id} className="linked row-link">
             <a href={`${API}/attachments/${f.id}`} target="_blank" rel="noreferrer">
               {f.name}
             </a>
@@ -36,7 +36,6 @@ export function Files({ ticketKey, files }: { ticketKey: string; files: readonly
           </li>
         ))}
       </ul>
-      {files.length === 0 && <p className="soft empty-line">None.</p>}
     </section>
   );
 }

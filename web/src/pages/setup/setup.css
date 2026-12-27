@@ -1,6 +1,4 @@
 .setup > main {
-  max-width: 1500px;
-  margin: 0 auto;
   padding: var(--s4) var(--edge) var(--s5);
 }
 .setup header {

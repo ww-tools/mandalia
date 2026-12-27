@@ -19,6 +19,8 @@ export function Menu({ name, label, items }: { name: string; label: string; item
     const below = at.bottom + box.height + 8 < innerHeight;
     list.current.style.top = `${below ? at.bottom + 2 : Math.max(8, at.top - box.height - 2)}px`;
     list.current.style.left = `${Math.max(8, Math.min(at.right - box.width, innerWidth - box.width - 8))}px`;
+    // It grows from the button that opened it.
+    list.current.style.transformOrigin = below ? "top right" : "bottom right";
     list.current.querySelector("button")?.focus();
   };
 

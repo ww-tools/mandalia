@@ -1,30 +1,35 @@
 import { useEffect } from "react";
-import { notice } from "../data/notice.ts";
+import { dismiss, type Notice, notices } from "../data/notice.ts";
 import { useStore } from "../data/store.ts";
 import { Button } from "../ui/Button.tsx";
 
 const LONG_ENOUGH_MS = 12_000;
 
-/** The answer to the last thing that was pressed, when it needs words. */
-export function NoticeLine() {
-  const now = useStore(notice);
+function One({ notice }: { notice: Notice }) {
   useEffect(() => {
-    if (now === null) return;
-    const timer = setTimeout(() => notice.set(null), LONG_ENOUGH_MS);
+    const timer = setTimeout(() => dismiss(notice), LONG_ENOUGH_MS);
     return () => clearTimeout(timer);
-  }, [now]);
+  }, [notice]);
+  return (
+    <div className="notice">
+      <p>
+        <strong>{notice.message}</strong> {notice.fix}
+      </p>
+      <Button kind="bare" onPress={() => dismiss(notice)}>
+        Close
+      </Button>
+    </div>
+  );
+}
+
+/** The answers to what was pressed, when they need words, one above the other. */
+export function NoticeLine() {
+  const now = useStore(notices);
   return (
     <div role="status" className="notice-place">
-      {now !== null && (
-        <div className="notice">
-          <p>
-            <strong>{now.message}</strong> {now.fix}
-          </p>
-          <Button kind="bare" onPress={() => notice.set(null)}>
-            Close
-          </Button>
-        </div>
-      )}
+      {now.map((n) => (
+        <One key={`${n.message} ${n.fix}`} notice={n} />
+      ))}
     </div>
   );
 }

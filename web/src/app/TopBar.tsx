@@ -19,7 +19,7 @@ export function TopBar({ address, waiting }: { address: Address; waiting: number
         <Peony size={42} />
         <span>mandalia</span>
       </Link>
-      <nav aria-label="Pages">
+      <nav className="tabs" aria-label="Pages">
         {PAGES.map(([path, name]) => (
           <Link key={path} to={path === "/" ? path : pageFor(address, path)} className="tab" current={here === path}>
             {name}
