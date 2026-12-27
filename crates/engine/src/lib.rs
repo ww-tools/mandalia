@@ -29,7 +29,7 @@ use docker::Docker;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use store::Store;
 use tokio::sync::{Notify, broadcast};
@@ -73,6 +73,10 @@ pub struct Engine {
     turns: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
     /// Tickets this computer can carry at once.
     room: AtomicUsize,
+    /// Whether `room` was last counted with something held by apps.
+    pub(crate) held_room: AtomicBool,
+    /// One app is given its share at a time, so that two do not both take what is left.
+    pub(crate) starting: tokio::sync::Mutex<()>,
 }
 
 pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -81,7 +85,7 @@ pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Engine {
     pub fn new(store: Store, config: Config) -> Arc<Engine> {
-        let docker = Docker { name: config.name.clone() };
+        let docker = Docker { name: config.name.clone(), program: vec!["docker".into()] };
         Arc::new(Engine {
             store,
             docker,
@@ -93,6 +97,8 @@ impl Engine {
             live: Mutex::default(),
             turns: Mutex::default(),
             room: AtomicUsize::new(2),
+            held_room: AtomicBool::new(false),
+            starting: tokio::sync::Mutex::default(),
             config,
         })
     }
@@ -109,6 +115,13 @@ impl Engine {
 
     pub fn room(&self) -> usize {
         self.room.load(Ordering::Relaxed)
+    }
+
+    /// `held` is the processors and gigabytes that running apps were given above the ordinary.
+    pub(crate) async fn count_room(&self, held: (u64, u64)) {
+        if let Some((cpus, memory)) = self.docker.size().await {
+            self.room.store(room(cpus.saturating_sub(held.0), memory.saturating_sub(held.1 << 30)), Ordering::Relaxed);
+        }
     }
 
     /// Look again now instead of at the next beat.
@@ -140,9 +153,7 @@ impl Engine {
     /// Folders, volumes and the relay. Safe to repeat.
     pub async fn prepare(&self) -> Result<()> {
         git::prepare().await?;
-        if let Some((cpus, memory)) = self.docker.size().await {
-            self.room.store(room(cpus, memory), Ordering::Relaxed);
-        }
+        self.count_room((0, 0)).await;
         for d in ["repos", "work", "runs", "trees", "logs", "attachments", "backups", "secrets", "update"] {
             tokio::fs::create_dir_all(self.config.data.join(d)).await?;
         }
@@ -160,9 +171,40 @@ fn room(cpus: u64, memory: u64) -> usize {
     by_memory.min(cpus / 2).clamp(1, 8) as usize
 }
 
+/// The processors and gigabytes for an app that asks: what it asks for, cut so that 2 processors and
+/// 4 GB stay for mandalia and the person beside what other apps hold. Never less than the ordinary
+/// 1 and 1, which is also what one that asks for nothing gets.
+fn share(asked: (Option<u32>, Option<u32>), size: Option<(u64, u64)>, held: (u64, u64)) -> (u32, u32) {
+    let (cpus, memory) = size.unwrap_or_default();
+    let cut = |asked: Option<u32>, has: u64, kept: u64, held: u64| {
+        let left = u32::try_from(has.saturating_sub(kept + held)).unwrap_or(u32::MAX);
+        asked.unwrap_or(1).min(left).max(1)
+    };
+    (cut(asked.0, cpus, 2, held.0), cut(asked.1, memory >> 30, 4, held.1))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::room;
+    use super::{room, share};
+
+    #[test]
+    fn an_app_gets_no_more_than_the_computer_can_give() {
+        let size = Some((16, 32 << 30));
+        assert_eq!(share((None, None), size, (0, 0)), (1, 1));
+        assert_eq!(share((Some(4), Some(8)), size, (0, 0)), (4, 8));
+        assert_eq!(share((Some(64), Some(500)), size, (0, 0)), (14, 28));
+        // What another app holds is not given twice.
+        assert_eq!(share((Some(64), Some(500)), size, (8, 20)), (6, 8));
+        assert_eq!(share((Some(8), Some(8)), size, (14, 28)), (1, 1));
+        // Docker reports a little less than the computer has; a small computer keeps the ordinary.
+        assert_eq!(share((Some(8), Some(16)), Some((2, 3_900_000_000)), (0, 0)), (1, 1));
+        assert_eq!(share((Some(8), Some(16)), None, (0, 0)), (1, 1));
+    }
+
+    #[test]
+    fn what_running_apps_hold_leaves_less_room_for_tickets() {
+        assert_eq!([room(16, 32 << 30), room(16 - 14, (32 << 30) - (28 << 30)), room(16 - 8, (32 << 30) - (16 << 30))], [8, 1, 4]);
+    }
 
     #[test]
     fn a_small_computer_is_not_overloaded_and_a_large_one_is_used() {

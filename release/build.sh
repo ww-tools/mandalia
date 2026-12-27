@@ -10,6 +10,10 @@ docker build -q -t mandalia-toolchain -f images/toolchain.Dockerfile images >/de
 docker build -q -t "mandalia/step:$v" -f images/step/Dockerfile . >/dev/null
 # For work on mandalia itself, on this computer only. It is not part of the release.
 docker build -q -t "mandalia/step-rust:$v" --build-arg "STEP=mandalia/step:$v" -f images/step-rust.Dockerfile . >/dev/null
+# For products that ask for "rust-ml", on this computer only too. It is several gigabytes from outside, and
+# a release does not wait for it: without it those products say that their tools are not here.
+docker build -q -t "mandalia/step-rust-ml:$v" --build-arg "RUST=mandalia/step-rust:$v" -f images/step-rust-ml.Dockerfile images >/dev/null ||
+  echo "WARNING: mandalia/step-rust-ml:$v was not built. Products with \"tools\": \"rust-ml\" will not start." >&2
 docker build -q -t "mandalia/engine:$v" -f images/engine.Dockerfile . >/dev/null
 db=postgres:18.7-trixie
 releases=${RELEASES_AT-https://github.com/$(cat release/repository)/releases/latest/download/}

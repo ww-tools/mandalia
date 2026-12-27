@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use domain::*;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use store::Product;
 use tokio::fs;
@@ -246,8 +247,9 @@ impl Engine {
             network: None,
             mounts: vec![(format!("{}:trees/{tree}", self.volume("data")), "/app".into(), true), (self.volume(&format!("app-{}", p.slug)), "/data".into(), false)],
             env: vec![("HOME".into(), "/tmp".into()), ("PORT".into(), PORT.to_string()), ("DATA_DIR".into(), "/data".into())],
-            cpus: "1",
-            memory: "1g",
+            cpus: 1,
+            memory_gb: 1,
+            graphics_card: false,
             workdir: "/app".into(),
             command: vec![],
         }
@@ -293,6 +295,10 @@ impl Engine {
         anyhow::ensure!(self.tree_dir(&tree).exists(), "the built files of this version are gone");
         let m = self.manifest(p, commit).await?;
         let name = self.app_name(p);
+        let image = m.tools.image(&self.config.step_image);
+        if m.tools != manifest::Tools::Web && !self.docker.has_image(&image).await? {
+            return Ok(Some(m.tools.missing()));
+        }
         self.docker.remove(&name).await;
         let data = self.volume(&format!("app-{}", p.slug));
         self.docker.volume(&data).await?;
@@ -307,10 +313,10 @@ impl Engine {
             self.docker.network(&name, true, &[(&engine, "engine")]).await?;
         }
         let mut s = self.app_spec(p, &tree, &name);
-        s.image = m.tools.image(&self.config.step_image);
+        s.image = image;
         s.network = Some(name.clone());
         s.command = vec!["sh".into(), "-c".into(), format!("exec {}", m.run.command)];
-        self.docker.start(&s).await?;
+        self.start_app(&mut s, &m.run).await?;
         for _ in 0..60 {
             tokio::time::sleep(Duration::from_millis(500)).await;
             if self.healthy(p, &m.run.health).await {
@@ -323,6 +329,17 @@ impl Engine {
         let said = self.docker.logs(&name, 60).await;
         self.docker.remove(&name).await;
         Ok(Some(if said.trim().is_empty() { "It did not answer within 30 seconds.".into() } else { said }))
+    }
+
+    /// Gives the app what it asks for, as far as this computer can, and starts it.
+    async fn start_app(&self, s: &mut Spec, run: &manifest::Run) -> Result<()> {
+        let _one = self.starting.lock().await;
+        if run.processors.is_some() || run.memory_gb.is_some() {
+            let held = self.docker.list("app").await?.iter().filter(|c| c.running).fold((0, 0), |h, c| (h.0 + c.holds.0, h.1 + c.holds.1));
+            (s.cpus, s.memory_gb) = crate::share((run.processors, run.memory_gb), self.docker.size().await, held);
+            s.labels.extend([("cpus".into(), s.cpus.to_string()), ("memory".into(), s.memory_gb.to_string())]);
+        }
+        self.docker.start_app(s, run.graphics_card == Some(true)).await
     }
 
     async fn healthy(&self, p: &Product, at: &str) -> bool {
@@ -397,6 +414,12 @@ impl Engine {
     /// Starts what should run and does not. Too many crashes in an hour stop that and file a bug.
     pub(crate) async fn watch_products(self: &Arc<Self>) -> Result<()> {
         let seen = self.docker.list("app").await?;
+        let held = seen.iter().filter(|c| c.running).fold((0, 0), |h, c| (h.0 + c.holds.0, h.1 + c.holds.1));
+        // Asking Docker its size is only needed while some app holds more, and once after.
+        if held != (0, 0) || self.held_room.swap(false, Ordering::Relaxed) {
+            self.held_room.store(held != (0, 0), Ordering::Relaxed);
+            self.count_room(held).await;
+        }
         let busy: std::collections::HashSet<i64> = self.store.running().await?.iter().filter(|a| a.kind == StepKind::Release).map(|a| a.product_id).collect();
         for c in self.store.products().await? {
             let p = c.product;
