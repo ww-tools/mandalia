@@ -36,7 +36,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `DELETE /tickets/{ticket}/links` | `{ to, kind }` | `{}` |
 | `POST /tickets/{ticket}/comments` | `{ body }` | `{}` |
 | `POST /tickets/{ticket}/attachments` | multipart, field `file`, 20 MB at most | `{}` |
-| `GET /attachments/{id}` | | the file |
+| `GET /attachments/{id}` | | the file. `attachments` of a ticket holds the person's files (`added_by: "person"`) and the pictures of its newest accepted review (`added_by: "review"`, with the review's `attempt_id` and the `criterion` each shows) |
 | `POST /tickets/{ticket}/undo` | | `Ticket` |
 | `POST /questions/{id}/answer` | `{ option }` (position from 0) | `{}`. A yes to publishing (`publish` or `publish_new`, option 0) is refused with `busy` while something is being published; the question stays open |
 | `GET /attempts/{id}/log` | | plain text, last 200 KB |

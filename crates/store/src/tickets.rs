@@ -115,6 +115,15 @@ fn list(s: &Option<String>) -> Option<Vec<String>> {
     s.as_ref().filter(|s| !s.is_empty()).map(|s| s.split(',').map(str::to_owned).collect())
 }
 
+/// One picture of a review, ready to be kept.
+pub struct Shown {
+    pub name: String,
+    pub media_type: &'static str,
+    pub size: i64,
+    pub hash: String,
+    pub criterion: String,
+}
+
 impl Store {
     pub async fn tickets(&self, f: &Filter) -> Result<Vec<Ticket>> {
         let sql = format!(
@@ -183,6 +192,28 @@ impl Store {
     pub async fn add_attachment(&self, ticket: i64, name: &str, media: &str, size: i64, hash: &str) -> Result<()> {
         sqlx::query("insert into attachments (ticket_id, name, media_type, size, hash) values ($1,$2,$3,$4,$5)").bind(ticket).bind(name).bind(media).bind(size).bind(hash).execute(&self.pool).await?;
         Ok(())
+    }
+
+    /// Puts a review's pictures in place of older ones, and returns the content that no file of
+    /// any ticket holds now.
+    pub async fn replace_pictures(&self, ticket: i64, attempt: i64, new: &[Shown]) -> Result<Vec<String>> {
+        let mut tx = self.pool.begin().await?;
+        let old: Vec<String> = sqlx::query_scalar("delete from attachments where ticket_id = $1 and added_by = 'review' returning hash").bind(ticket).fetch_all(&mut *tx).await?;
+        for p in new {
+            sqlx::query("insert into attachments (ticket_id, name, media_type, size, hash, added_by, attempt_id, criterion) values ($1,$2,$3,$4,$5,'review',$6,$7)")
+                .bind(ticket)
+                .bind(&p.name)
+                .bind(p.media_type)
+                .bind(p.size)
+                .bind(&p.hash)
+                .bind(attempt)
+                .bind(&p.criterion)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let unused = sqlx::query_scalar("select distinct h from unnest($1::text[]) as h where not exists (select 1 from attachments where hash = h)").bind(old).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(unused)
     }
 
     pub async fn ticket_events(&self, id: i64) -> Result<Vec<Event>> {
