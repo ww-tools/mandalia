@@ -585,6 +585,35 @@ const all = {
     await until("it to be sent", async () => git(there, "rev-parse main") === ours());
     await call("DELETE", "/github");
   },
+  async "changes made on GitHub come in only after a yes, are checked, and sending goes on"() {
+    const p = await ready();
+    const product = async () => (await get(`/products/${p.key}`)).product;
+    const inGh = (c) => sh(`docker run --rm --user 1000 --label mandalia.name=${name} -v ${name}-github:/gh mandalia/step sh -c '${c}'`);
+    await call("DELETE", "/github");
+    await post("/github/connect");
+    await until("connected", async () => (await get("/github")).state === "connected");
+    await call("PATCH", `/products/${p.key}`, { github: true });
+    const ours = () => sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`);
+    const full = (await until("the repository", async () => (await product()).github_url && product())).github_url.replace("https://github.com/", "");
+    const there = `/gh/github/${full}.git`;
+    const theirs = () => inGh(`git -C ${there} rev-parse main`);
+    await until("GitHub to follow", async () => theirs() === ours(), 120);
+    // Someone else changes a file there, and then a ticket finishes here.
+    inGh(`git clone -q ${there} /tmp/w && cd /tmp/w && echo theirs > theirs.txt && git add -A && git -c user.name=Ann -c user.email=a@example.com commit -qm theirs && git push -q origin main`);
+    const changed = theirs();
+    await settled(await add("Beside a change on GitHub"));
+    const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.kind === "github"), 120);
+    same([q.ask.options.map((o) => o.label), q.why], [["Bring them in", "Not now"], "1 change was made there, by Ann, in theirs.txt."], "question");
+    same([theirs(), ours() === changed], [changed, false], "nothing moved without a yes");
+    await post(`/questions/${q.id}/answer`, { option: 0 });
+    const check = await until("its ticket", async () => (await get(`/tickets?product=${p.key}&label=from-github`))[0]);
+    const done = await settled(check.key, 200);
+    same(kinds(done), ["check:ok", "merge:ok", "release:ok"], "steps");
+    same((await product()).released_commit, ours(), "what runs");
+    await until("sending to go on", async () => theirs() === ours(), 120);
+    sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git show main:theirs.txt`);
+    await call("DELETE", "/github");
+  },
   async "a website is published only after a yes, and through the person's own sign-in"() {
     const p = await product("WEBSITE for a bakery");
     await until("a finished website", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 60);

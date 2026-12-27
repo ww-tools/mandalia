@@ -142,3 +142,7 @@ export function listed(items: readonly string[]): string {
   if (items.length < 2) return items.join("");
   return `${items.slice(0, -1).join(", ")} and ${items.at(-1) ?? ""}`;
 }
+
+/** The notes on a copy that come from changes someone made on GitHub, by how the engine begins them. */
+export const noFitThere = (note: string | null): boolean => note?.startsWith("The changes on GitHub do not fit") === true;
+export const changedThere = (note: string | null): boolean => noFitThere(note) || note?.startsWith("Something was changed on GitHub") === true;

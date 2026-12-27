@@ -28,8 +28,11 @@ pub(crate) enum TakenIn {
     DoesNotFit(String),
 }
 
-/// Makes the commits of the folder's main part of the repository's main. The folder is only read.
-pub(crate) async fn bring_in(repo: &Path, dir: &Path) -> Result<TakenIn> {
+/// The message of a commit that joins the folder's changes.
+pub(crate) const FROM_FOLDER: &str = "Join in the changes made in the folder";
+
+/// Makes the commits of the main in `dir` part of the repository's main. `dir` is only read.
+pub(crate) async fn bring_in(repo: &Path, dir: &Path, joining: &str) -> Result<TakenIn> {
     let Some(theirs) = git::rev(dir, "refs/heads/main").await? else { return Ok(TakenIn::Nothing) };
     // By its id, not through FETCH_HEAD: a fetch for another ticket may write that at any moment.
     must(repo, &["fetch", "-q", path(dir)?, &theirs]).await?;
@@ -43,7 +46,7 @@ pub(crate) async fn bring_in(repo: &Path, dir: &Path) -> Result<TakenIn> {
     } else if !git::git(repo, &["merge-base", &ours, &theirs]).await?.ok {
         return Ok(TakenIn::DoesNotFit(String::new()));
     } else {
-        match git::merge(repo, &ours, &theirs, "Join in the changes made in the folder", &[]).await? {
+        match git::merge(repo, &ours, &theirs, joining, &[]).await? {
             git::Merged::Commit(joined) => (joined.clone(), TakenIn::Joined(joined)),
             git::Merged::Conflict(files) => return Ok(TakenIn::DoesNotFit(files)),
         }
@@ -193,16 +196,19 @@ impl Engine {
         if !dir.join(".git").exists() {
             return Ok(TakenIn::Nothing);
         }
-        let taken = bring_in(&self.repo(&p.slug), &dir).await?;
+        let taken = bring_in(&self.repo(&p.slug), &dir, FROM_FOLDER).await?;
         match &taken {
             TakenIn::Nothing => {}
-            TakenIn::Took(commit) | TakenIn::Joined(commit) => {
-                self.store.main_commit(p.id, commit).await?;
-                self.store.note(Some(p.id), None, "person", "product.changed_by_hand", serde_json::json!({ "commit": commit })).await?;
-            }
+            TakenIn::Took(commit) | TakenIn::Joined(commit) => self.changed_by_hand(p, commit).await?,
             TakenIn::DoesNotFit(files) => self.store.folder_note(p.id, Some(&no_fit(files))).await?,
         }
         Ok(taken)
+    }
+
+    /// Main is now `commit`, which holds what the person changed outside mandalia.
+    pub(crate) async fn changed_by_hand(&self, p: &Product, commit: &str) -> Result<()> {
+        self.store.main_commit(p.id, commit).await?;
+        self.store.note(Some(p.id), None, "person", "product.changed_by_hand", serde_json::json!({ "commit": commit })).await
     }
 
     /// Looks again at every folder that was left with a note or lacks finished work, so that none
@@ -227,14 +233,15 @@ impl Engine {
         Ok(())
     }
 
-    /// The version a ticket's release starts. A main joined from the folder's changes has no built
-    /// files until the next ticket is checked; then it is the ticket's own version, or the running
-    /// one when that already holds it.
+    /// The version a ticket's release starts. A main joined from changes made outside mandalia has
+    /// not passed the checks until a ticket is checked on it; until then it is the ticket's own
+    /// version, or the running one when that already holds it.
     pub(crate) async fn to_release(&self, mut p: Product, merged: Option<&str>) -> Result<Product> {
         let repo = self.repo(&p.slug);
         let (Some(main), Some(own)) = (&p.main_commit, merged) else { return Ok(p) };
         let tree = must(&repo, &["rev-parse", &format!("{main}^{{tree}}")]).await?;
-        if !self.tree_dir(&tree).exists() {
+        // Built is not enough: the files are built before the checks run.
+        if !self.tree_dir(&tree).exists() || !self.store.passed_before(&tree).await? {
             p.main_commit = Some(match &p.released_commit {
                 Some(released) if git::is_ancestor(&repo, own, released).await? => released.clone(),
                 _ => own.to_owned(),
@@ -551,20 +558,20 @@ mod tests {
     #[tokio::test]
     async fn a_change_by_hand_and_a_finished_ticket_are_both_kept() {
         let (base, repo, dir) = product("both").await;
-        assert_eq!(bring_in(&repo, &dir).await.unwrap(), TakenIn::Nothing);
+        assert_eq!(bring_in(&repo, &dir, FROM_FOLDER).await.unwrap(), TakenIn::Nothing);
         commit(&dir, "mine.txt", "mine").await;
         ticket(&base, "ticket.txt", "ticket").await;
         let (ours, theirs) = (head(&repo).await, head(&dir).await);
-        let TakenIn::Joined(joined) = bring_in(&repo, &dir).await.unwrap() else { panic!("not joined") };
+        let TakenIn::Joined(joined) = bring_in(&repo, &dir, FROM_FOLDER).await.unwrap() else { panic!("not joined") };
         assert_eq!(head(&repo).await, joined);
         assert_eq!(must(&repo, &["log", "-1", "--format=%P", "main"]).await.unwrap(), format!("{ours} {theirs}"));
         update_folder(&repo, &dir).await;
         assert_eq!(head(&dir).await, joined);
         assert!(dir.join("mine.txt").exists() && dir.join("ticket.txt").exists());
-        assert_eq!(bring_in(&repo, &dir).await.unwrap(), TakenIn::Nothing);
+        assert_eq!(bring_in(&repo, &dir, FROM_FOLDER).await.unwrap(), TakenIn::Nothing);
         // A commit on a folder that is up to date is taken in as it is.
         commit(&dir, "more.txt", "more").await;
-        assert_eq!(bring_in(&repo, &dir).await.unwrap(), TakenIn::Took(head(&dir).await));
+        assert_eq!(bring_in(&repo, &dir, FROM_FOLDER).await.unwrap(), TakenIn::Took(head(&dir).await));
         fs::remove_dir_all(base).await.unwrap();
     }
 
@@ -574,7 +581,7 @@ mod tests {
         commit(&dir, "mine.txt", "mine").await;
         ticket(&base, "ticket.txt", "ticket").await;
         must(&repo, &["fetch", "-q", path(&dir).unwrap(), "main"]).await.unwrap();
-        assert!(matches!(bring_in(&repo, &dir).await.unwrap(), TakenIn::Joined(_)));
+        assert!(matches!(bring_in(&repo, &dir, FROM_FOLDER).await.unwrap(), TakenIn::Joined(_)));
         update_folder(&repo, &dir).await;
         assert!(dir.join("mine.txt").exists() && dir.join("ticket.txt").exists());
         fs::remove_dir_all(base).await.unwrap();
@@ -586,13 +593,13 @@ mod tests {
         commit(&dir, "page.txt", "mine\n").await;
         ticket(&base, "page.txt", "ticket\n").await;
         let (ours, theirs) = (head(&repo).await, head(&dir).await);
-        assert_eq!(bring_in(&repo, &dir).await.unwrap(), TakenIn::DoesNotFit("page.txt".into()));
+        assert_eq!(bring_in(&repo, &dir, FROM_FOLDER).await.unwrap(), TakenIn::DoesNotFit("page.txt".into()));
         assert_eq!((head(&repo).await, head(&dir).await), (ours, theirs));
         assert_eq!(fs::read_to_string(dir.join("page.txt")).await.unwrap(), "mine\n");
         assert!(no_fit("page.txt").starts_with(NO_FIT) && no_fit("page.txt").contains("page.txt"));
         // Taking the change back makes the two fit again.
         commit(&dir, "page.txt", "start\n").await;
-        assert!(matches!(bring_in(&repo, &dir).await.unwrap(), TakenIn::Joined(_)));
+        assert!(matches!(bring_in(&repo, &dir, FROM_FOLDER).await.unwrap(), TakenIn::Joined(_)));
         update_folder(&repo, &dir).await;
         assert_eq!(fs::read_to_string(dir.join("page.txt")).await.unwrap(), "ticket\n");
         fs::remove_dir_all(base).await.unwrap();
@@ -610,7 +617,7 @@ mod tests {
         let looked = std::sync::atomic::AtomicBool::new(false);
         let looks = async {
             for _ in 0..200 {
-                assert_eq!(bring_in(&repo, &dir).await.unwrap(), TakenIn::Nothing);
+                assert_eq!(bring_in(&repo, &dir, FROM_FOLDER).await.unwrap(), TakenIn::Nothing);
                 assert_eq!(head(&repo).await, start);
             }
             looked.store(true, std::sync::atomic::Ordering::Relaxed);

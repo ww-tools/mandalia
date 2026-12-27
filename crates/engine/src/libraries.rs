@@ -279,7 +279,7 @@ impl Engine {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::products::{TakenIn, bring_in, bring_up_to_date};
+    use crate::products::{FROM_FOLDER, TakenIn, bring_in, bring_up_to_date};
 
     /// A folder for one test, with a template that has nothing in it yet.
     pub(super) async fn shelf(test: &str) -> (PathBuf, Shelf) {
@@ -468,7 +468,7 @@ pub(super) mod tests {
         must(&dir, &["merge", "-q", "--no-edit", "main"]).await.unwrap();
         must(&dir, &["checkout", "-q", "main"]).await.unwrap();
         must(&dir, &["merge", "-q", "mine"]).await.unwrap();
-        let TakenIn::Took(joined) = bring_in(&repo, &dir).await.unwrap() else { panic!("not taken as it is") };
+        let TakenIn::Took(joined) = bring_in(&repo, &dir, FROM_FOLDER).await.unwrap() else { panic!("not taken as it is") };
         release(&mut shelf, "petal", &joined).await;
 
         for text in ["one", "two", "three"] {

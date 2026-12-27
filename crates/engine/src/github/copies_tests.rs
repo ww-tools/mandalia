@@ -44,14 +44,37 @@ impl World {
         self.main().await
     }
 
+    /// As `commit`, on top of what main became without the working copy.
+    async fn commit_after_pull(&self, file: &str, text: &str) -> String {
+        must(&self.work, &["pull", "-q", "--ff-only", "origin", "main"]).await.unwrap();
+        self.commit(file, text).await
+    }
+
     async fn main(&self) -> String {
         must(&self.repo, &["rev-parse", "main"]).await.unwrap()
     }
 
     /// One round, `later` after now.
     async fn round_in(&self, m: &mut Mirror, later: TimeDelta) -> Option<Ask> {
+        self.tried(m, false, later).await.map(|(ask, _)| ask)
+    }
+
+    async fn tried(&self, m: &mut Mirror, look: bool, later: TimeDelta) -> Option<(Ask, String)> {
         let about = About { slug: "tips", account: "test-person", place: "test-person", purpose: "Splits a tip" };
-        tried(self, &self.repo, &about, m, &self.main().await, Utc::now() + later).await.unwrap()
+        tried(self, &self.repo, &about, m, &self.main().await, look, Utc::now() + later).await.unwrap()
+    }
+
+    /// Someone with access changes a file in the repository on GitHub.
+    async fn there_commit(&self, author: &str, file: &str, text: &str) -> String {
+        let at = self.at("test-person/tips");
+        let elsewhere = self.t.join("elsewhere");
+        let _ = std::fs::remove_dir_all(&elsewhere);
+        must(&self.t, &["clone", "-q", at.to_str().unwrap(), elsewhere.to_str().unwrap()]).await.unwrap();
+        std::fs::write(elsewhere.join(file), text).unwrap();
+        must(&elsewhere, &["add", "-A"]).await.unwrap();
+        must(&elsewhere, &["commit", "-q", "-m", "Theirs", &format!("--author={author} <a@b.c>")]).await.unwrap();
+        must(&elsewhere, &["push", "-q", "origin", "main"]).await.unwrap();
+        self.their_main("tips").await.unwrap()
     }
 
     async fn round(&self, m: &mut Mirror) -> Option<Ask> {
@@ -108,6 +131,13 @@ impl Hub for World {
 
     fn url(&self, full_name: &str) -> String {
         self.at(full_name).to_string_lossy().into_owned()
+    }
+
+    async fn fetched(&self, url: &str) -> Result<PathBuf> {
+        let dir = self.t.join("fetched");
+        let _ = std::fs::remove_dir_all(&dir);
+        must(&self.t, &["clone", "-q", "--bare", "--single-branch", "-b", "main", url, dir.to_str().unwrap()]).await?;
+        Ok(dir)
     }
 
     async fn keep(&self, m: &Mirror) -> Result<()> {
@@ -279,4 +309,74 @@ async fn github_holds_back_a_key() {
     let ask = w.round(&mut m).await.expect("a question");
     assert!(ask.text.contains("a password in tests.txt") && ask.text.contains("public") && !ask.text.contains("hunter"), "{}", ask.text);
     assert_eq!(w.their_main("tips").await, sent);
+}
+
+/// A product whose copy was sent, then changed on GitHub.
+async fn changed_there(test: &str, file: &str, text: &str) -> (World, Mirror, String) {
+    let w = World::new(test).await;
+    let mut m = on();
+    w.round(&mut m).await;
+    let theirs = w.there_commit("Ann", file, text).await;
+    (w, m, theirs)
+}
+
+#[tokio::test]
+async fn github_changes_come_in_after_a_yes() {
+    let (w, mut m, _) = changed_there("yes", "page.txt", "theirs\n").await;
+    for i in 0..3 {
+        w.there_commit("Ann", &format!("file{i}.txt"), "x").await;
+    }
+    // Names are whatever someone there chose.
+    let theirs = w.there_commit(&format!("Bo\u{202e}{}", "b".repeat(60)), "file3.txt", "x").await;
+    // As after a restored backup: everything was sent, so only a look notices.
+    let (start, sent) = (w.main().await, m.sent_at);
+    assert!(w.tried(&mut m, false, TimeDelta::zero()).await.is_none());
+    let (ask, why) = w.tried(&mut m, true, TimeDelta::zero()).await.expect("a question");
+    assert_eq!((ask.text.as_str(), ask.recommended), (BRING, 1));
+    assert_eq!((ask.options[0].label.as_str(), ask.options[1].label.as_str()), ("Bring them in", "Not now"));
+    let bo = format!("Bo{}…", "b".repeat(38));
+    assert_eq!(why, format!("5 changes were made there, by {bo} and Ann, in file0.txt, file1.txt, file2.txt and 2 more files."));
+    assert_eq!((m.state.theirs.as_ref(), m.note.as_deref(), m.sent_at), (Some(&theirs), Some(DIVERGED), sent));
+    // Nothing moves without a yes, and "Not now" is not asked again until there is more there.
+    assert_eq!(w.main().await, start);
+    m.state.0.declined = m.state.0.theirs.take();
+    assert!(w.tried(&mut m, true, TimeDelta::hours(2)).await.is_none());
+    let asked = w.there_commit("Ann", "more.txt", "x").await;
+    let (_, why) = w.tried(&mut m, true, TimeDelta::hours(4)).await.expect("asked again");
+    assert!(why.starts_with("6 changes"), "{why}");
+
+    // A yes is for what was shown: what came later waits for its own.
+    let later = w.there_commit("Eve", "later.txt", "x").await;
+    assert_eq!(agreed(&w, &w.repo, &mut m, &asked, Utc::now()).await.unwrap(), TakenIn::Took(asked.clone()));
+    assert_eq!(w.main().await, asked);
+    let (_, why) = w.tried(&mut m, false, TimeDelta::hours(4)).await.map_or_else(|| (None, String::new()), |(a, why)| (Some(a), why));
+    assert_eq!(why, "1 change was made there, by Eve, in later.txt.");
+    agreed(&w, &w.repo, &mut m, &later, Utc::now()).await.unwrap();
+
+    // Sending goes on by itself.
+    let next = w.commit_after_pull("page.txt", "after\n").await;
+    assert!(w.round(&mut m).await.is_none());
+    assert_eq!((w.their_main("tips").await, m.note.as_deref()), (Some(next), None));
+}
+
+#[tokio::test]
+async fn github_changes_that_do_not_fit_are_kept() {
+    let (w, mut m, theirs) = changed_there("clash", "page.txt", "theirs\n").await;
+    let ours = w.commit("page.txt", "ours\n").await;
+    w.round(&mut m).await.expect("a question");
+    assert_eq!(agreed(&w, &w.repo, &mut m, &theirs, Utc::now()).await.unwrap(), TakenIn::DoesNotFit("page.txt".into()));
+    assert_eq!((w.main().await, w.their_main("tips").await), (ours.clone(), Some(theirs)));
+    let note = m.note.clone().unwrap();
+    assert!(note.starts_with(NO_FIT) && note.contains("in page.txt."), "{note}");
+    // Neither asked again nor forgotten while both stay as they are.
+    for hours in [2, 4] {
+        assert!(w.tried(&mut m, true, TimeDelta::hours(hours)).await.is_none());
+        assert_eq!(m.note.as_deref(), Some(note.as_str()));
+    }
+    // The change is undone on GitHub: asked again, and now it fits.
+    let undone = w.there_commit("Ann", "page.txt", "start\n").await;
+    w.tried(&mut m, false, TimeDelta::hours(6)).await.expect("asked again");
+    assert!(matches!(agreed(&w, &w.repo, &mut m, &undone, Utc::now()).await.unwrap(), TakenIn::Joined(_)));
+    w.round(&mut m).await;
+    assert_eq!((w.their_main("tips").await, m.note.as_deref()), (Some(w.main().await), None));
 }

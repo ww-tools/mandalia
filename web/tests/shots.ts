@@ -45,6 +45,10 @@ const PAGES: Shot[] = [
   { name: "settings-backups", path: "/settings/backups" },
   { name: "setup", path: "/", settings: { setup_done: false, terms_accepted_at: null, person_name: "" }, full: true },
 ];
+const CHANGED = "Something was changed on GitHub, so mandalia stopped updating it there.";
+const NO_FIT =
+  "The changes on GitHub do not fit the finished work: both changed the same lines in src/pages/Home.tsx. Neither is copied to the other, and both are kept. To join them, undo the change to those lines on GitHub.";
+
 const SHOTS: Shot[] = [
   ...PAGES,
   { name: "readme-board", path: "/board?product=PDF", deviceScaleFactor: 2 },
@@ -129,6 +133,18 @@ const SHOTS: Shot[] = [
       state: { github: { connected: false } },
     },
     { name: `github-home-${width}`, path: "/", width, full: true },
+    ...[
+      { name: "changes-home", path: "/", note: CHANGED, ask: true },
+      { name: "changes-settings", path: "/settings/products?product=PDF", note: CHANGED, ask: true },
+      { name: "changes-not-now", path: "/settings/products?product=PDF", note: CHANGED, ask: false },
+      { name: "changes-no-fit", path: "/", note: NO_FIT, ask: false },
+    ].map((s) => ({
+      name: `github-${s.name}-${width}`,
+      path: s.path,
+      width,
+      full: true,
+      act: () => post("/test/github-changes", { key: "PDF", note: s.note, ask: s.ask }),
+    })),
     { name: `github-connect-${width}`, path: "/settings/github", width, act: () => post("/test/github", { state: "idle" }) },
   ]),
   { name: "ticket-390", path: "/board?ticket=PDF-8", width: 390 },
