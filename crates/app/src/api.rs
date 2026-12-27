@@ -107,6 +107,9 @@ pub fn routes() -> Router<App> {
         .route("/claude/terms", post(terms))
         .route("/claude/sign-in", get(sign_in).post(start_sign_in))
         .route("/claude/sign-in/code", post(sign_in_code))
+        .route("/github", get(github).delete(disconnect_github))
+        .route("/github/connect", post(connect_github))
+        .route("/github/place", post(choose_place))
         .route("/backup", post(backup))
         .route("/backups", get(backups))
         .route("/update", get(update).post(install_update).delete(dismiss_update))
@@ -123,6 +126,7 @@ async fn state(State(a): S) -> Out {
         "usage": s.usage().await?,
         "claude": e.sign_in.status(),
         "publishing": e.publisher.now(),
+        "github": { "connected": e.github.connected() },
         "updating": e.updates.now(),
         "paused_until": e.held_until().await?,
         "usual": {
@@ -630,6 +634,25 @@ struct Code {
 }
 async fn sign_in_code(State(a): S, Json(v): In) -> Out {
     a.engine.give_code(&body::<Code>(v)?.code)?;
+    nothing()
+}
+async fn github(State(a): S) -> Out {
+    out(a.engine.github.shown())
+}
+async fn connect_github(State(a): S) -> Out {
+    a.engine.connect_github().await?;
+    nothing()
+}
+#[derive(Deserialize)]
+struct Place {
+    place: String,
+}
+async fn choose_place(State(a): S, Json(v): In) -> Out {
+    a.engine.choose_place(&body::<Place>(v)?.place).await?;
+    nothing()
+}
+async fn disconnect_github(State(a): S) -> Out {
+    a.engine.disconnect_github().await?;
     nothing()
 }
 async fn backup(State(a): S) -> Out {

@@ -7,7 +7,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 
 | Call | Body | Returns |
 | --- | --- | --- |
-| `GET /state` | | `State`: `{ version, settings: Settings, products: ProductCard[], questions: Question[], problems: Problem[], usage: Usage[], claude: { signed_in, checked, ends_at }, publishing, updating, paused_until, usual: { plan, build, check, review } }` (`usual` in minutes or null; `publishing` is null or `{ product, state: "preparing" \| "sign_in" \| "publishing" \| "done" \| "failed", since, link, code, message }`, where `message` is the address when done; it covers websites and Claude artifacts, and only a website has a `link` and `code` to sign in with). `updating` is null or `{ version, state: "downloading" \\| "backing_up" \\| "installing" \\| "done" \\| "failed", since, backup, message }`: mandalia's own update, and how the last one ended until it is put away. Each `ProductCard` has `sorting`, true while mandalia sorts that product's backlog |
+| `GET /state` | | `State`: `{ version, settings: Settings, products: ProductCard[], questions: Question[], problems: Problem[], usage: Usage[], claude: { signed_in, checked, ends_at }, publishing, github: { connected }, updating, paused_until, usual: { plan, build, check, review } }` (`usual` in minutes or null; `publishing` is null or `{ product, state: "preparing" \| "sign_in" \| "publishing" \| "done" \| "failed", since, link, code, message }`, where `message` is the address when done; it covers websites and Claude artifacts, and only a website has a `link` and `code` to sign in with). `updating` is null or `{ version, state: "downloading" \\| "backing_up" \\| "installing" \\| "done" \\| "failed", since, backup, message }`: mandalia's own update, and how the last one ended until it is put away. Each `ProductCard` has `sorting`, true while mandalia sorts that product's backlog |
 | `GET /stream` | | server-sent events. Every message is `{ "topic": "state" \| "tickets" \| "plan" \| "attempt", "product": number \| null, "id": number \| null }`. Fetch again what it names |
 | `POST /products` | `{ idea }` | `Product` |
 | `POST /products/adopt` | `{ folder, key, name }` | `Product`. Takes in a Git project that lies in the products folder and has a `mandalia.json` |
@@ -54,6 +54,10 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `POST /claude/sign-in` | | `{}`. Starts Claude's own sign-in |
 | `GET /claude/sign-in` | | `{ state: "idle" \| "starting" \| "waiting_for_code" \| "checking" \| "done" \| "failed", link, message }` |
 | `POST /claude/sign-in/code` | `{ code }` | `{}`. Passed to Claude Code, never kept |
+| `GET /github` | | `{ state: "idle" \| "starting" \| "waiting" \| "choose_place" \| "connected" \| "failed", link, code, account, places, place, message }`. `link` (only ever `https://github.com/login/device`) and `code` are there while `waiting`. `places` is where new repositories can go, the person's own account first, then their organizations. `message` says why it `failed` (signed out, too), that GitHub cannot be reached while `connected`, or, after disconnecting, what else the person can do |
+| `POST /github/connect` | | `{}`. Starts GitHub's own sign-in |
+| `POST /github/place` | `{ place }` | `{}`. One of `places`; refused with `no_place` otherwise. It counts for new repositories only |
+| `DELETE /github` | | `{}`. Removes the sign-in, or stops one that is under way (then without a `message`). GitHub's repositories are left alone |
 | `POST /backup` | | `{ file }` |
 | `GET /backups` | | `{ file, size, at }[]` |
 | `DELETE /publishing` | | `{}`. Puts away the line about a finished or failed publishing |
