@@ -6,7 +6,14 @@
 
 **Try:** `cargo test github` (bare repositories on disk, `images/step/scripted-gh.mjs` as GitHub), or the scenario "private repository" with Docker. In a test instance the repositories are in the `<name>-github` volume under `github/`; a file `offline` or `rejected` there stands for no network or a refused sign-in.
 
+**Changes made there:** when GitHub's main has commits the product lacks, sending stops and `copies.rs` asks "Bring the changes from GitHub into the product?" (under Needs you and in the product's settings; the home row shows the note when they do not fit). "Bring them in" runs `agreed`, then the ticket "Check the changes from GitHub" (label `from-github`), which starts at the checks. "Not now" asks again when there is more there, or with "Ask me about the changes again" in the settings.
+
+**Try the screens:** on the mock, `POST /test/github-changes {"key":"PDF","note":"Something was changed on GitHub…","ask":true}`, or `node tests/shots.ts github-changes`. For real: the scenario "made on GitHub".
+
 **Goes wrong easily:**
+- A yes is for the commit that was shown (`Sending.theirs`), never for whatever is there by then.
+- Names and file names in the question come from anyone with access there: cut and shown as text only (`shown`).
+- Signed out or offline at the yes: refused, or asked again shortly.
 - Signed out: nothing is sent and no product says anything; Settings, GitHub does.
 - A failure is silent for a day, then `github_note` says it. What only the person can fix is said at once.
 - A product with an open question is left out until it is answered.

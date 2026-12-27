@@ -11,7 +11,7 @@ import { Link } from "../../ui/Link.tsx";
 import { openRow } from "../../ui/openRow.ts";
 import { TicketWork } from "../../ui/TicketWork.tsx";
 import { ago, useMinute } from "../../words/time.ts";
-import { count, runSentence, whoUses } from "../../words/words.ts";
+import { count, noFitThere, runSentence, whoUses } from "../../words/words.ts";
 
 export function addressOf(slug: string): string {
   return `http://${slug}.localhost:${location.port}`;
@@ -108,6 +108,7 @@ export function ProductRow({ product: p, work, usual }: { product: ProductCard; 
             <TicketWork key={t.id} ticket={t} usual={usual} named />
           ))}
           {p.folder_note !== null && <p className="stuck">{p.folder_note}</p>}
+          {p.github && noFitThere(p.github_note) && <p className="stuck">{p.github_note}</p>}
         </div>
         <div className="soft product-when figures">
           <p>Changed {ago(p.updated_at, now)}</p>

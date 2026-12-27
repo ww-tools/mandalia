@@ -9,6 +9,7 @@ use crate::run::{Out, tail};
 use crate::{Engine, locked};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -283,11 +284,20 @@ pub struct GitHub {
     looked: Mutex<Option<Instant>>,
     /// Held while copies are being sent.
     sending: Arc<tokio::sync::Mutex<()>>,
+    /// The products whose copy was looked at since the start.
+    looked_at: Mutex<HashSet<i64>>,
 }
 
 impl Default for GitHub {
     fn default() -> Self {
-        GitHub { shown: Mutex::new(Shown::only("idle", None)), turn: tokio::sync::Mutex::default(), job: Mutex::default(), looked: Mutex::default(), sending: Arc::default() }
+        GitHub {
+            shown: Mutex::new(Shown::only("idle", None)),
+            turn: tokio::sync::Mutex::default(),
+            job: Mutex::default(),
+            looked: Mutex::default(),
+            sending: Arc::default(),
+            looked_at: Mutex::default(),
+        }
     }
 }
 

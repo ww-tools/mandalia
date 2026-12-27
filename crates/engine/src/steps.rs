@@ -7,7 +7,7 @@ use crate::run::tail;
 use crate::{Engine, before, blame, locked, manifest, pictures};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration as Span, Utc};
-use domain::ladder::{Past, REPAIRS_MAIN, fingerprint, late_review, ran_out_of_time, showed_nothing, without_pictures};
+use domain::ladder::{FROM_GITHUB, Past, REPAIRS_MAIN, fingerprint, late_review, ran_out_of_time, showed_nothing, without_pictures};
 use domain::repeats;
 use domain::results::{self, Answer, BuildAnswer, BuildOutcome, DiagnoseAnswer, Finding, ReviewAnswer};
 use domain::*;
@@ -406,7 +406,9 @@ impl Engine {
                 let _turn = self.turn(p.id).await;
                 // Another ticket may have been added since; the newest version is the one to start.
                 let newest = self.store.product_by_id(p.id).await?;
-                self.release(&self.to_release(newest, t.merged_commit.as_deref()).await?).await
+                // One that had nothing to merge has its checked version on its branch.
+                let own = t.merged_commit.as_deref().or(t.branch_commit.as_deref().filter(|_| t.labels.iter().any(|l| l == FROM_GITHUB)));
+                self.release(&self.to_release(newest, own).await?).await
             }
             StepKind::Diagnose => self.diagnose(a, adopted, &t, &p).await,
             StepKind::Plan | StepKind::Tickets | StepKind::Sort => anyhow::bail!("not a step of one ticket"),
@@ -604,12 +606,20 @@ impl Engine {
     async fn check(&self, a: &Attempt, t: &Ticket, p: &Product) -> Result<Done> {
         let repo = self.repo(&p.slug);
         let earlier = self.store.attempts_of(t.id).await?;
+        let from_github = t.labels.iter().any(|l| l == FROM_GITHUB);
         let taken = match &t.takes {
             // Until Claude has written something, it is main with the newest copy, made anew each time.
             Some(library) if !written(&earlier, t) => match self.take_library(t, p, library).await? {
                 Some(head) => Some(head),
                 None => return Ok(Done { outcome: Outcome::Stopped, end: End::default(), pictures: None }),
             },
+            // Likewise main itself, which holds what came from GitHub.
+            None if from_github && !written(&earlier, t) => {
+                let main = must(&repo, &["rev-parse", "main"]).await?;
+                must(&repo, &["update-ref", &format!("refs/heads/t/{}", t.key), &main]).await?;
+                self.store.branch(t.id, &main).await?;
+                Some(main)
+            }
             _ => None,
         };
         let mut head = taken.clone().or_else(|| t.branch_commit.clone()).context("nothing was built")?;
@@ -633,7 +643,7 @@ impl Engine {
         let repairs = t.labels.iter().any(|l| l == REPAIRS_MAIN);
         let same = must(&repo, &["rev-parse", &format!("{head}^{{tree}}")]).await? == must(&repo, &["rev-parse", &format!("{main}^{{tree}}")]).await?;
         // A repair that holds nothing of its own has nothing to say about a main that moved on.
-        // An update whose copy is on main already checks main itself: what is left is to start it.
+        // What is on main already checks main itself: what is left is to start it.
         let landed = taken.is_some() && head == main;
         if t.reverts.is_none() && !landed && (same || (repairs && git::is_ancestor(&repo, &head, &main).await?)) {
             if repairs && let Some(d) = self.repaired_already(a, t, p, &main).await? {
@@ -870,8 +880,8 @@ impl Engine {
         self.take_in(p).await?;
         let head = t.branch_commit.clone().context("nothing was built")?;
         let main = must(&repo, &["rev-parse", "main"]).await?;
-        if t.takes.is_some() && head == main {
-            // Its copy is on main already, and only the release is left. Merging main into itself
+        if (t.takes.is_some() || t.labels.iter().any(|l| l == FROM_GITHUB)) && head == main {
+            // What it brings is on main already, and only the release is left. Merging main into itself
             // would add an empty commit, which nothing that sends commits on can account for.
             return Ok(Done::ok());
         }

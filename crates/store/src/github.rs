@@ -18,6 +18,12 @@ pub struct Sending {
     pub next: Option<Time>,
     /// What the open question is about, as fingerprints and never the values.
     pub found: Vec<String>,
+    /// GitHub's main that the open question asks to bring in. A yes is for this commit only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theirs: Option<String>,
+    /// What not to ask about again: that commit after "Not now", or it and main when they do not fit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declined: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, sqlx::FromRow)]
@@ -73,15 +79,16 @@ impl Store {
         .await?)
     }
 
-    /// The person's switch. Either way an open question about it is over, and the next try is at once.
+    /// The person's switch, also pressed to be asked again after "Not now". Either way an open question about it is over, and the next try is at once.
     /// With `forget`, switching on starts a new repository.
     pub async fn switch_github(&self, product: i64, on: bool, forget: &str) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             "update products set github_id = case when not github and $2 and github_note = $3 then null else github_id end,
                github_name = case when not github and $2 and github_note = $3 then null else github_name end,
-               github_sent = case when not github and $2 and github_note = $3 then null else github_sent end,
-               github = $2, github_note = case when $2 then null else github_note end, github_state = github_state - 'next' - 'fails' - 'failing_since' - 'found', updated_at = now() where id = $1 and github <> $2",
+               github_sent = case when (not github and $2 and github_note = $3) or github_state ? 'declined' then null else github_sent end,
+               github = $2, github_note = case when $2 then null else github_note end, github_state = github_state - 'next' - 'fails' - 'failing_since' - 'found' - 'theirs' - 'declined', updated_at = now()
+               where id = $1 and (github <> $2 or ($2 and github_state ? 'declined'))",
         )
         .bind(product)
         .bind(on)
@@ -106,14 +113,15 @@ impl Store {
     }
 
     /// One open question about a product's copy at a time. Nobody answers it but the person.
-    pub async fn github_question(&self, product: i64, ask: &Ask) -> Result<()> {
+    pub async fn github_question(&self, product: i64, ask: &Ask, why: &str) -> Result<()> {
         sqlx::query(
-            "insert into questions (product_id, kind, ask) select $1, $2, $3
+            "insert into questions (product_id, kind, ask, why) select $1, $2, $3, $4
              where not exists (select 1 from questions where product_id = $1 and kind = $2 and answered_at is null)",
         )
         .bind(product)
         .bind(QuestionKind::Github)
         .bind(Json(ask))
+        .bind(why)
         .execute(&self.pool)
         .await?;
         Ok(())

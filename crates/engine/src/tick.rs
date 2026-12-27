@@ -145,8 +145,8 @@ impl Engine {
         let ready = choose(&all, &edges, room.saturating_sub(begun));
         let some_ready = begun == 0 && !ready.is_empty();
         for id in ready {
-            // Taking in a newer library begins with the checks, which need no Claude.
-            if !may(claude) && self.store.ticket(id).await?.takes.is_none() {
+            // Some tickets begin with the checks, which need no Claude.
+            if !may(claude) && !starts_at_checks(&self.store.ticket(id).await?) {
                 continue;
             }
             self.store.set_status(id, Status::InProgress, None, "mandalia").await?;
@@ -183,10 +183,7 @@ impl Engine {
     async fn step(self: &Arc<Self>, id: i64, may: bool, claude: &mut usize) -> Result<bool> {
         let t = self.store.ticket(id).await?;
         let past = self.store.past(&t).await?;
-        let next = match t.takes {
-            Some(_) => ladder::next_update(&past, t.start_rung as usize, written(&self.store.attempts_of(id).await?, &t)),
-            None => ladder::next(&past, t.start_rung as usize),
-        };
+        let next = if starts_at_checks(&t) { ladder::next_update(&past, t.start_rung as usize, written(&self.store.attempts_of(id).await?, &t)) } else { ladder::next(&past, t.start_rung as usize) };
         let (kind, model, fresh) = match next {
             Next::Build { model, fresh } => (StepKind::Build, Some(model), fresh),
             Next::Review => (StepKind::Review, Some(Model::Opus), false),
@@ -309,6 +306,9 @@ impl Engine {
             self.nudge();
             return Ok(());
         }
+        if let (QuestionKind::Github, Some(p)) = (q.kind, q.product_id) {
+            self.may_answer_github(p, option).await?;
+        }
         // Read and take the place first: a yes must not be used up and then not done.
         let publish = match q.product_id {
             Some(id) if publishes(q.kind, option) => Some(self.store.product_by_id(id).await?),
@@ -351,12 +351,7 @@ impl Engine {
             }
             (QuestionKind::Github, _, n) => {
                 if let Some(p) = q.product_id {
-                    if n == 1 {
-                        self.store.allow_github(p).await?;
-                    } else {
-                        self.store.switch_github(p, false, crate::github::GONE).await?;
-                    }
-                    self.tend_copies();
+                    self.answer_github(p, n).await?;
                 }
             }
             (QuestionKind::Usage | QuestionKind::Publish | QuestionKind::PublishNew | QuestionKind::Choice | QuestionKind::Stuck | QuestionKind::Dependency, _, _) => {}
@@ -443,6 +438,11 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// Whether nothing is written for this ticket until its checks fail.
+fn starts_at_checks(t: &store::Ticket) -> bool {
+    t.takes.is_some() || t.labels.iter().any(|l| l == ladder::FROM_GITHUB)
 }
 
 /// Whether this answer is a yes to publishing.

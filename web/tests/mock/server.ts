@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname } from "node:path";
 import type { GitHub, StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
-import { ago, countProducts, days, githubQuestion, newWorld, productDetail, publishedArtifact, publishQuestion } from "./fixtures.ts";
+import { ago, changesQuestion, countProducts, days, githubQuestion, newWorld, productDetail, publishedArtifact, publishQuestion } from "./fixtures.ts";
 import { picture } from "./pictures.ts";
 import { SCREENS, thinking } from "./plans.ts";
 
@@ -212,6 +212,16 @@ function askAboutKey(key: string): void {
   tell("state");
 }
 
+/** Someone changed something there; after "Not now" only the note is left. */
+function changedOnGitHub(key: string, note: string, ask: boolean): void {
+  world.state.products = world.state.products.map((p) => (p.key === key ? { ...p, github_note: note } : p));
+  const p = world.state.products.find((x) => x.key === key);
+  if (p === undefined) return;
+  if (ask) world.state.questions = [changesQuestion(p), ...world.state.questions];
+  countProducts(world);
+  tell("state");
+}
+
 function setGitHub(part: Partial<GitHub>): void {
   world.github = { state: "idle", link: null, code: null, account: null, places: [], place: null, message: null, ...part };
   world.state.github = { connected: world.github.state === "connected" };
@@ -337,6 +347,7 @@ function test(what: string, b: Body): unknown {
   }
   if (what === "github") setGitHub(b as Partial<GitHub>);
   if (what === "github-question") askAboutKey(String(b.key));
+  if (what === "github-changes") changedOnGitHub(String(b.key), String(b.note), b.ask === true);
   if (what === "artifact") publishedArtifact(world, String(b.key));
   if (what === "ticket") change(String(b.key), b.part as Partial<Ticket>);
   return what === "seen" ? seen : {};

@@ -16,7 +16,7 @@ import { Radios } from "../../ui/Radios.tsx";
 import { Sites } from "../../ui/Sites.tsx";
 import { Skeleton, When } from "../../ui/Waiting.tsx";
 import { ago, until, useMinute } from "../../words/time.ts";
-import { whoUses } from "../../words/words.ts";
+import { changedThere, whoUses } from "../../words/words.ts";
 import { ProductSelect } from "../board/Filters.tsx";
 import { Milestones, NamedThings } from "./NamedThings.tsx";
 import { Section } from "./Section.tsx";
@@ -136,6 +136,13 @@ function OnGitHub({
         p.github && <p>It has not been updated on GitHub yet.</p>
       )}
       {p.github && p.github_note !== null && <p className="stuck">{p.github_note}</p>}
+      {asked !== undefined && <QuestionView question={asked} source={false} />}
+      {/* The way back to the question after "Not now". */}
+      {asked === undefined && p.github && connected && changedThere(p.github_note) && (
+        <div>
+          <Button onPress={() => onChoose(true)}>Ask me about the changes again</Button>
+        </div>
+      )}
       <Radios name="Keep a copy on GitHub?" words={KEEP} value={p.github ? "on" : "off"} onChoose={(v) => onChoose(v === "on")} />
       {p.github && !connected && (
         <p className="stuck">
@@ -149,7 +156,6 @@ function OnGitHub({
             : "What is on GitHub stays there; nothing was deleted."}
         </p>
       )}
-      {asked !== undefined && <QuestionView question={asked} source={false} />}
     </Section>
   );
 }
