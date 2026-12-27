@@ -62,3 +62,10 @@
 - **A release does not start used products; the person's Start does.** A used product the person stopped stays stopped when the using one gets a new version or is started again after a crash.
 - **What may be used is checked against every other product's main**, at each check and again when a ticket lands, so two cannot close a circle together.
 - **Not covered:** a product that may use the internet can reach whatever the computer itself offers, which with Docker Desktop includes mandalia's address. That was so before.
+
+## A library change reaches its products as a checked copy
+
+- **Each product keeps its own copy and takes a new one through its checks, not one live file for all.** One mistake in a library would otherwise break every product at once, and unchecked. A product that does not fit stays on the copy it has and goes on working.
+- **The new copy goes in without a Claude review.** The library's change was reviewed there and only the copy moves. Where the checks fail, Claude fits the product to it and that is reviewed as usual. `release/github.mjs` sends an unreviewed ticket only when its commit changes nothing but `vendor/<library>/`.
+- **An update ticket is not made simpler or rewritten by a troubleshooter when it fails.** A smaller version of it would take something away from the product. It is set aside at once after the last try.
+- **One open ticket a product and library, filed by a look through all products** after every release and in the regular round, not by the release itself. So a missed moment, or a newer copy that came with mandalia, is caught up. A version already dealt with, also by dropping or undoing the ticket, is not filed again.

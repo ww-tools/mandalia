@@ -683,6 +683,28 @@ esac"#;
     }
 
     #[test]
+    fn a_newer_copy_of_a_library_is_sent_without_a_review() {
+        let w = World::new("copy");
+        let update = |key: &str, attempts: &[(&str, &str)]| {
+            w.ticket(key, "Newest Petal: rounder corners.", attempts);
+            let at = w.t.join(format!("tickets/{key}.json"));
+            put(&at, &read(&at).replace(r#""plain_summary":"#, r#""takes":"petal","plain_summary":"#));
+        };
+        update("MAND-1", &[("check", "ok"), ("merge", "ok")]);
+        w.finished("MAND-1: Take in the newest Petal", "vendor/petal/a.ts", "two\n");
+        let (code, out) = w.send();
+        assert_eq!(code, 0, "{out}");
+        assert!(w.pulls()[0]["text"].as_str().unwrap().contains("Only the copy of a library moved"));
+
+        // Anything beside the copy was written by someone, and needs its review.
+        update("MAND-2", &[("check", "ok"), ("merge", "ok")]);
+        w.finished("MAND-2: Take in the newest Petal", "adapted.ts", "fitted\n");
+        let (code, out) = w.send();
+        assert!(code == 1 && out.contains("MAND-2 was not sent"), "{out}");
+        assert_eq!(w.pulls().len(), 1);
+    }
+
+    #[test]
     fn without_a_sign_in_or_in_a_dry_run_nothing_is_sent() {
         let w = World::new("dry");
         w.finished("MAND-1: One", "one.txt", "one\n");

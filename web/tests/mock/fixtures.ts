@@ -64,6 +64,7 @@ function ticket(product_id: number, prefix: string, t: Given): Ticket {
     parent_id: null,
     rank: t.number,
     labels: [],
+    takes: null,
     criteria: [{ kind: "screen", text: t.title, run: null }],
     plain_summary: done ? "It is in the product now." : null,
     hold_until: null,

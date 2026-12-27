@@ -289,6 +289,22 @@ const all = {
     await settled(await add("Goes on without it", "Plain", { product: user.key }), 150);
     same(await uses(), [[library.slug, "gone"]], "once removed");
   },
+  async "a library change reaches the products that use it"() {
+    const library = await product("Parts that change");
+    await settled(await add("Shares parts that change", "MAKES-LIBRARY", { product: library.key }), 150);
+    await until("the library to be released", async () => (await get(`/products/${library.key}`)).libraries.shares);
+    const user = await product("Takes in the changes");
+    await settled(await add("Takes the parts in", "USES-LIBRARY", { product: user.key }), 150);
+    await settled(await add("Changes what it shares", "NEW-PARTS", { product: library.key }), 150);
+    const title = (t) => t.title.startsWith("Take in the newest");
+    const update = await until("the update ticket", async () => (await get(`/tickets?product=${user.key}`)).find(title));
+    const t = await settled(update.key, 150);
+    same(kinds(t), ["check:ok", "merge:ok", "release:ok"], "steps");
+    if (!t.ticket.body.includes("Changes what it shares")) throw new Error(t.ticket.body);
+    const uses = (await get(`/products/${user.key}`)).libraries.uses.map((u) => u.copy);
+    same(uses, ["newest"], "its copy");
+    same((await get(`/tickets?product=${user.key}`)).filter(title).length, 1, "one update");
+  },
   async "a running step can still reach Claude after an update"() {
     const key = await add("Updated meanwhile", "HANG");
     const a = await until("it to run", async () => (await ticket(key)).attempts.find((a) => a.state === "running"));

@@ -96,6 +96,8 @@ pub struct Engine {
     ways: watch::Sender<BTreeSet<u16>>,
     /// Held while a product that uses others lands, so that two cannot close a circle together.
     pub(crate) landing: tokio::sync::Mutex<()>,
+    /// Update tickets for libraries are looked after one at a time, so that none is filed twice.
+    pub(crate) updating: tokio::sync::Mutex<()>,
 }
 
 pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -124,6 +126,7 @@ impl Engine {
             containers: uses::Known::default(),
             ways: watch::Sender::default(),
             landing: tokio::sync::Mutex::default(),
+            updating: tokio::sync::Mutex::default(),
             config,
         })
     }

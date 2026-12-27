@@ -25,3 +25,8 @@ No check catches these:
 - A limit on what Claude returns belongs in `crates/domain/src/results.rs`, which also writes it into the brief.
 - Words on ordinary screens are ones a beginner knows. No commit, branch, container, token.
 - `docs/decisions.md` records where the build differs from the specification, and why.
+
+## Learned here
+
+- mandalia's repositories are bare, test repositories mostly are not. Git commands that need a work tree (`add`, `rm --cached`, `read-tree --prefix`) pass alone in tests and fail for real: go through `git::with_index` and test against a bare clone too.
+- A ticket with `takes` has no build and no review on its usual way (`ladder::next_update`). What asks for a review of every ticket, as `release/github.mjs` does, has to allow for it.

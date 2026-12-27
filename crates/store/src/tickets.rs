@@ -70,6 +70,17 @@ pub struct GiveUp {
     pub simpler: String,
     /// The comment when that was done already.
     pub aside: String,
+    /// Set aside without trying a simpler version first.
+    pub at_once: bool,
+}
+
+/// What an update ticket for a library says.
+pub struct Update<'a> {
+    pub library: &'a str,
+    pub tree: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub works: &'a str,
 }
 
 /// Tells "leave it" (missing) from "clear it" (null).
@@ -558,6 +569,52 @@ impl Store {
         Ok(())
     }
 
+    /// Every update ticket for a library, oldest first.
+    pub async fn updates(&self) -> Result<Vec<Ticket>> {
+        self.tickets_where("and t.takes is not null and t.id > $1", 0).await
+    }
+
+    pub async fn add_update(&self, product: i64, u: &Update<'_>) -> Result<i64> {
+        let criteria = [Criterion { kind: CriterionKind::Screen, text: u.works.to_owned(), run: None }];
+        let mut tx = self.pool.begin().await?;
+        let new = Insert {
+            kind: TicketType::Task,
+            title: u.title,
+            body: u.body,
+            status: Status::Todo,
+            priority: Priority::Medium,
+            assignee: Assignee::Claude,
+            reporter: "mandalia",
+            estimate: Some(1),
+            milestone: None,
+            parent: None,
+            criteria: &criteria,
+            reverts: None,
+        };
+        let id = insert(&mut tx, product, &new).await?;
+        sqlx::query("update tickets set takes = $2, takes_tree = $3 where id = $1").bind(id).bind(u.library).bind(u.tree).execute(&mut *tx).await?;
+        event(&mut tx, Some(product), Some(id), "mandalia", "ticket.created", json!({})).await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// A newer version of the library than the ticket knew.
+    pub async fn renew_update(&self, id: i64, u: &Update<'_>) -> Result<()> {
+        sqlx::query("update tickets set takes_tree = $2, body = $3, version = version + 1, updated_at = now() where id = $1").bind(id).bind(u.tree).bind(u.body).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Starts a ticket that was set aside all over again.
+    pub async fn start_afresh(&self, id: i64) -> Result<()> {
+        let t = self.ticket(id).await?;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("update tickets set parked = false, simplified = false where id = $1").bind(id).execute(&mut *tx).await?;
+        restart(&mut tx, id, 0).await?;
+        set_status(&mut tx, &t, Status::Todo, None, "mandalia").await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Replaces what a ticket asks for and starts its work again.
     pub async fn rewrite(&self, id: i64, body: &str, criteria: &[Criterion], rung: i32) -> Result<()> {
         let mut tx = self.pool.begin().await?;
@@ -580,9 +637,9 @@ impl Store {
         sqlx::query("update questions set answered_at = now() where ticket_id = $1 and kind = 'stuck' and answered_at is null").bind(id).execute(&mut *tx).await?;
         // The person may have moved it in the meantime. Then theirs counts.
         if status == t.status && matches!(status, Status::InProgress | Status::InReview | Status::NeedsYou) {
-            let comment = if simplified {
+            let comment = if simplified || g.at_once {
                 set_status(&mut tx, &t, Status::Backlog, None, "mandalia").await?;
-                sqlx::query("update tickets set parked = true where id = $1").bind(id).execute(&mut *tx).await?;
+                sqlx::query("update tickets set parked = true, simplified = true where id = $1").bind(id).execute(&mut *tx).await?;
                 &g.aside
             } else {
                 if status == Status::NeedsYou {

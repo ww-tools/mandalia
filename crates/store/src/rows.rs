@@ -146,6 +146,16 @@ pub struct Ticket {
     pub parent_id: Option<i64>,
     pub rank: f64,
     pub labels: Vec<String>,
+    /// The library whose newest version this ticket puts into the product.
+    pub takes: Option<String>,
+    /// The version of it, as a Git tree, that the ticket was filed or last started with.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub takes_tree: Option<String>,
+    /// Made simpler, or given up on, by mandalia itself.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub simplified: bool,
     #[ts(as = "Vec<Criterion>")]
     pub criteria: Json<Vec<Criterion>>,
     pub plain_summary: Option<String>,

@@ -43,7 +43,7 @@ pub(crate) async fn bring_in(repo: &Path, dir: &Path) -> Result<TakenIn> {
     } else if !git::git(repo, &["merge-base", &ours, &theirs]).await?.ok {
         return Ok(TakenIn::DoesNotFit(String::new()));
     } else {
-        match git::merge(repo, &ours, &theirs, "Join in the changes made in the folder").await? {
+        match git::merge(repo, &ours, &theirs, "Join in the changes made in the folder", &[]).await? {
             git::Merged::Commit(joined) => (joined.clone(), TakenIn::Joined(joined)),
             git::Merged::Conflict(files) => return Ok(TakenIn::DoesNotFit(files)),
         }
@@ -277,6 +277,7 @@ impl Engine {
                 if p.publish_auto && p.public_url.is_some() {
                     self.start_publishing(&self.store.product_by_id(p.id).await?);
                 }
+                self.phase("libraries", self.update_libraries()).await;
                 self.tell("state", Some(p.id), None);
                 Ok(Done::ok())
             }

@@ -1,7 +1,7 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
 // PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, MAKES-LIBRARY, USES-LIBRARY,
-// CHANGES-LIBRARY-ONCE.
+// CHANGES-LIBRARY-ONCE, NEW-PARTS.
 import { execSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -107,6 +107,7 @@ if (kind === "build") {
     writeFileSync("/workspace/petal/word.ts", 'export const shared = "petal";\n');
     manifest('"shares": "petal"');
   }
+  if (has("NEW-PARTS")) writeFileSync("/workspace/petal/word.ts", 'export const shared = "newer petal";\n');
   if (has("USES-LIBRARY")) {
     const [library] = readdirSync("/in/libraries");
     cpSync(`/in/libraries/${library}`, `/workspace/vendor/${library}`, { recursive: true });

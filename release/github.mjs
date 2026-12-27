@@ -127,12 +127,20 @@ const oneLine = (text, most) => {
   return t.length > most ? `${t.slice(0, most - 1)}…` : t;
 };
 
+/** Whether a commit changes nothing but the copy of this library. */
+function onlyCopy(commit, library) {
+  const files = git('diff-tree', '-r', '-z', '--name-only', '--no-renames', '--no-commit-id', `${commit}^1`, commit).split('\0').filter(Boolean);
+  return files.length > 0 && files.every((f) => f.startsWith(`vendor/${library}/`));
+}
+
 /** What the ticket's attempts say, or why this commit may not be sent. Never comments, body or proof. */
 function report(commit, key) {
   const { ticket: t, attempts = [] } = ticket(key);
   const finished = [...attempts].sort((a, b) => b.id - a.id).filter((a) => a.state === 'finished');
   const review = finished.find((a) => a.kind === 'review' && (a.outcome === 'ok' || a.outcome === 'work'));
-  if (review?.outcome !== 'ok') {
+  // A library's newer copy goes in without a review: its own change was reviewed in the library.
+  const copied = !review && t.takes && onlyCopy(commit, t.takes) && finished.find((a) => a.kind === 'check' && (a.outcome === 'ok' || a.outcome === 'work'))?.outcome === 'ok';
+  if (review?.outcome !== 'ok' && !copied) {
     throw new Stop(`${key} was not sent: ${review ? 'its last review was not good' : 'it has no review'} (commit ${short(commit)}).`);
   }
   let checks = [];
@@ -144,12 +152,12 @@ function report(commit, key) {
     }
     if (!checks.length) checks = ["the ticket's own"];
   }
-  const found = (review.findings ?? []).map((f) => `- ${oneLine(f.claim, 200)}`);
+  const found = (review?.findings ?? []).map((f) => `- ${oneLine(f.claim, 200)}`);
   return [
     oneLine(t.plain_summary || 'No summary was written.', 600),
     '',
     checks.length ? `Checks passed: ${checks.join(', ')}.` : 'Checks: no passed run is on record.',
-    found.length ? `The review passed, and noted:\n${found.slice(0, 8).join('\n')}` : 'The review passed and found nothing.',
+    copied ? 'Only the copy of a library moved; its change was reviewed there.' : found.length ? `The review passed, and noted:\n${found.slice(0, 8).join('\n')}` : 'The review passed and found nothing.',
   ].join('\n');
 }
 
