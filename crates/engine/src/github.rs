@@ -17,6 +17,7 @@ const DEVICE_PAGE: &str = "https://github.com/login/device";
 const CODE_LINE: &str = "First copy your one-time code:";
 const SIGNED_OUT: &str = "GitHub signed you out. Connect again to go on.";
 const UNREACHABLE: &str = "GitHub cannot be reached right now. mandalia tries again by itself.";
+const UNREADABLE: &str = "GitHub sent an answer mandalia could not read, so this did not work. Trying again may not help.";
 const DISCONNECTED: &str = "Disconnected. Your repositories on GitHub stay as they are. You can also remove “GitHub CLI” at https://github.com/settings/applications.";
 /// Where the settings table keeps what is remembered of the connection. Never anything secret.
 const KEY: &str = "github";
@@ -56,7 +57,12 @@ enum Found {
     NotSignedIn,
     Rejected,
     Unreachable,
-    SignedIn { account: String, organizations: Vec<String> },
+    /// GitHub answered, but not with names mandalia can read.
+    Unreadable,
+    SignedIn {
+        account: String,
+        organizations: Vec<String>,
+    },
 }
 
 /// What is shown and remembered after a look. No record means that there is no connection to remember.
@@ -64,15 +70,10 @@ fn settle(found: Found, record: Record, before: &Shown) -> (Shown, Option<Record
     match found {
         Found::NotSignedIn if record.account.is_none() => (Shown::only("idle", None), None),
         Found::NotSignedIn | Found::Rejected => (Shown::only("failed", Some(SIGNED_OUT)), Some(record)),
-        // No network says nothing about the sign-in.
-        Found::Unreachable if before.state == "choose_place" || before.message.as_deref() == Some(SIGNED_OUT) => (before.clone(), Some(record)),
-        Found::Unreachable => {
-            let shown = match (&record.account, &record.place) {
-                (Some(account), Some(place)) => connected(account, place, before, Some(UNREACHABLE)),
-                _ => Shown::only("failed", Some(UNREACHABLE)),
-            };
-            (shown, Some(record))
-        }
+        // Neither no network nor an unreadable answer says anything about the sign-in.
+        Found::Unreachable | Found::Unreadable if before.state == "choose_place" || before.message.as_deref() == Some(SIGNED_OUT) => (before.clone(), Some(record)),
+        Found::Unreachable => (unknown(&record, before, UNREACHABLE), Some(record)),
+        Found::Unreadable => (unknown(&record, before, UNREADABLE), Some(record)),
         Found::SignedIn { account, organizations } => {
             let asked = record.place.filter(|_| record.account.as_ref() == Some(&account));
             let places: Vec<String> = std::iter::once(account.clone()).chain(organizations).collect();
@@ -82,6 +83,14 @@ fn settle(found: Found, record: Record, before: &Shown) -> (Shown, Option<Record
             let shown = Shown { state, account: Some(account.clone()), places, place: place.clone(), ..Shown::only(state, None) };
             (shown, Some(Record { account: Some(account), place }))
         }
+    }
+}
+
+/// What is shown when a look told nothing: what was remembered, and why.
+fn unknown(record: &Record, before: &Shown, why: &str) -> Shown {
+    match (&record.account, &record.place) {
+        (Some(account), Some(place)) => connected(account, place, before, Some(why)),
+        _ => Shown::only("failed", Some(why)),
     }
 }
 
@@ -128,9 +137,10 @@ fn prompt(text: &str) -> Option<(String, String)> {
     (fine && link == DEVICE_PAGE).then(|| (link.to_owned(), code.to_owned()))
 }
 
-/// The name of an account or organization. Nothing else from `gh` is taken for one.
+/// The name of an account or organization. Nothing else from `gh` is taken for one. An account that a
+/// company manages is `name_shortcode`. GitHub's tokens are all longer than a name can be.
 fn login(name: &str) -> Option<String> {
-    let fine = !name.is_empty() && name.len() <= 39 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let fine = !name.is_empty() && name.len() <= 39 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     fine.then(|| name.to_owned())
 }
 
@@ -189,11 +199,13 @@ impl Gh {
         Ok(())
     }
 
+    /// stdout is left as it is, because a long name looks like a token. It is never shown: only what
+    /// `login` takes for a name is used of it.
     async fn call(&self, args: &[&str]) -> Result<Out> {
         let a = self.args(None, args);
         let refs: Vec<&str> = a.iter().map(String::as_str).collect();
         let o = self.docker.call(&refs, Duration::from_secs(60)).await?;
-        Ok(Out { stdout: clean(&o.stdout), stderr: clean(&o.stderr), ..o })
+        Ok(Out { stderr: clean(&o.stderr), ..o })
     }
 
     async fn look(&self) -> Found {
@@ -217,9 +229,12 @@ impl Gh {
         if refused(&user) || orgs.as_ref().is_some_and(refused) {
             return Ok(Found::Rejected);
         }
-        Ok(match (login(user.stdout.trim()), orgs) {
-            (Some(account), Some(orgs)) if orgs.ok => Found::SignedIn { account, organizations: orgs.stdout.lines().filter_map(|l| login(l.trim())).collect() },
-            _ => Found::Unreachable,
+        let Some(orgs) = orgs.filter(|o| o.ok) else { return Ok(Found::Unreachable) };
+        // One name that cannot be read spoils the list: leaving it out would not ask where to go.
+        let organizations: Option<Vec<String>> = orgs.stdout.lines().map(str::trim).filter(|l| !l.is_empty()).map(login).collect();
+        Ok(match (login(user.stdout.trim()), organizations) {
+            (Some(account), Some(organizations)) => Found::SignedIn { account, organizations },
+            _ => Found::Unreadable,
         })
     }
 
@@ -449,7 +464,7 @@ mod tests {
         // gh answers every question with tokens: they reach neither what is shown nor what is kept.
         let talking = gh("talks", &format!("echo '{all}'; echo 'HTTP 500 {all}' >&2\n")).await;
         let o = talking.call(&["api", "user"]).await.unwrap();
-        hidden(&format!("{}{}", o.stdout, o.stderr));
+        hidden(&o.stderr);
         let (shown, record) = settle(talking.look().await, Record::default(), &Shown::only("idle", None));
         hidden(&serde_json::to_string(&(shown, record)).unwrap());
         assert_eq!(login(&tokens[0]), None);
@@ -477,6 +492,36 @@ mod tests {
         assert_eq!(after(signed_in(&["club"]), chosen("ada", "club")).0.state, "connected");
         assert_eq!(after(signed_in(&["club"]), chosen("bob", "club")).0.state, "choose_place");
         assert_eq!(after(signed_in(&["club"]), chosen("ada", "left")).0.state, "choose_place");
+    }
+
+    /// What is found when `gh` names this account and this organization.
+    async fn named(test: &str, account: &str, organization: &str) -> Found {
+        let script = format!("case \"$*\" in *'api user/orgs'*) echo '{organization}' ;; *'api user'*) echo '{account}' ;; esac\n");
+        gh(test, &script).await.look().await
+    }
+
+    #[tokio::test]
+    async fn github_accepts_every_real_account_name() {
+        // Managed by a company, as long as a name can be, and one that holds a token's beginning.
+        let long = "abcdefghijklmnopqrstuvwxyzabcdefghijklm";
+        assert_eq!(long.len(), 39);
+        for (i, name) in ["ada_acme", "hugho_acme", &long[..32], long].into_iter().enumerate() {
+            let found = named(&format!("name{i}"), name, name).await;
+            assert_eq!(found, Found::SignedIn { account: name.into(), organizations: vec![name.into()] });
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_answer_is_not_taken_for_no_network() {
+        for (i, (account, organization)) in [("<html>", "club"), ("ada", "<html>")].into_iter().enumerate() {
+            let found = named(&format!("unreadable{i}"), account, organization).await;
+            assert_eq!(found, Found::Unreadable);
+            let (shown, _) = after(found, Record::default());
+            assert_eq!((shown.state, shown.message.as_deref()), ("failed", Some(UNREADABLE)));
+        }
+        let record = Record { account: Some("ada".into()), place: Some("ada".into()) };
+        let (shown, _) = after(Found::Unreadable, record);
+        assert_eq!((shown.state, shown.message.as_deref()), ("connected", Some(UNREADABLE)));
     }
 
     #[tokio::test]
