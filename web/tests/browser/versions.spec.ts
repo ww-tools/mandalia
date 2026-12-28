@@ -169,3 +169,56 @@ test("what mandalia left in the backlog holds no version up, and what the person
   await expect(holds).toContainText("PDF-15 is in the backlog, not started");
   await expect(holds).not.toContainText("PDF-16");
 });
+
+test("a version that a higher one overtook is no longer called next, and its tickets move on", async ({ page, request }) => {
+  const edit = (key: string, data: object) => request.patch(`/api/v1/tickets/${key}`, { data });
+  // The work of 0.3.0 goes into 0.4.0 and is finished, so 0.4.0 comes out ahead of it. PDF-15 stays behind in the backlog.
+  for (const n of [6, 8, 9, 10, 11, 12, 13, 14]) {
+    await edit(`PDF-${n}`, { release_id: 6 });
+    await request.post(`/api/v1/tickets/PDF-${n}/move`, { data: { status: "done", resolution: "done" } });
+  }
+  // Stands in for the engine, which alone makes a version come out.
+  await request.patch("/api/v1/releases/6", { data: { released_at: new Date().toISOString() } });
+  const added = await request.post("/api/v1/products/PDF/releases", { data: { name: "0.5.0" } });
+  await edit("PDF-16", { release_id: (await added.json()).id });
+
+  await page.goto("/products/PDF/releases");
+  await expect(page.getByRole("region", { name: "In use" }).getByRole("listitem", { name: "Version 0.4.0" })).toBeVisible();
+  const coming = page.getByRole("region", { name: "To come" });
+  const next = coming.getByRole("listitem", { name: "Version 0.5.0" });
+  await expect(next).toContainText("Next");
+  await expect(next).toContainText("Left:");
+  await expect(coming.getByRole("listitem", { name: "Version 0.3.0" })).toHaveCount(0);
+  const passed = page.getByRole("region", { name: "Not coming out" }).getByRole("listitem", { name: "Version 0.3.0" });
+  await expect(passed).toContainText("Passed over");
+  await expect(passed).toContainText("0.4.0 is out, so 0.3.0 no longer comes out. Move its tickets to a later version, or raise its number.");
+  await expect(passed).not.toContainText("Next");
+  await expect(passed).not.toContainText("Expected");
+
+  // Started work in it holds the next one up no more, and nothing can be moved into it.
+  await request.post("/api/v1/tickets/PDF-15/move", { data: { status: "in_progress" } });
+  await next.getByRole("link", { name: "0.5.0", exact: true }).click();
+  await expect(next.getByRole("heading", { name: "What holds it up" })).toBeVisible();
+  await expect(next).not.toContainText("comes out first");
+  await expect(next.getByRole("combobox", { name: "Move to" })).toHaveCount(0);
+  await page.goto("/ticket/PDF-16");
+  await expect(page.getByRole("combobox", { name: "Version" }).getByRole("option", { name: "0.5.0" })).toHaveCount(1);
+  await expect(page.getByRole("combobox", { name: "Version" }).getByRole("option", { name: "0.3.0" })).toHaveCount(0);
+
+  // Finished there, it would never come out: it can go on too.
+  await request.post("/api/v1/tickets/PDF-15/move", { data: { status: "done", resolution: "done" } });
+  await page.goto("/products/PDF/releases?open=3");
+  await expect(passed).not.toContainText("mandalia gives the product this number");
+  await passed.getByRole("checkbox", { name: "Choose PDF-15" }).click();
+  await expect(passed.getByRole("combobox", { name: "Move to" }).getByRole("option")).toHaveText(["0.5.0"]);
+  await passed.getByRole("button", { name: "Move 1 ticket" }).click();
+  await expect(passed.getByRole("checkbox", { name: "Choose PDF-15" })).toHaveCount(0);
+  await expect(next).toContainText("1 of 2 tickets finished");
+
+  // With a higher number it is a version to come again.
+  const number = passed.getByRole("textbox", { name: "Number of version 0.3.0" });
+  await number.fill("0.6.0");
+  await number.press("Enter");
+  await expect(coming.getByRole("listitem", { name: "Version 0.6.0" })).toContainText("Expected");
+  await expect(page.getByRole("region", { name: "Not coming out" })).toHaveCount(0);
+});

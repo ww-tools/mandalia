@@ -11,7 +11,23 @@ import { type Address, go, withQuery } from "../../data/url.ts";
 import { DateField } from "../../parts/DateField.tsx";
 import { openRow } from "../../parts/openRow.ts";
 import { count, listed, STATUS } from "../../words/words.ts";
-import { BUILDING, brings, byNumber, counted, holds, holdUps, news, notesOf, stateOf, VERSION_STATE, when } from "./releaseWords.ts";
+import {
+  BUILDING,
+  brings,
+  byNumber,
+  counted,
+  holds,
+  holdUps,
+  type LineUp,
+  lineUp,
+  news,
+  notesOf,
+  passedState,
+  stateOf,
+  VERSION_STATE,
+  when,
+  whyPassed,
+} from "./releaseWords.ts";
 import "./milestones.css";
 import "./releases.css";
 
@@ -25,8 +41,7 @@ interface Shared {
   detail: ProductDetail;
   tickets: readonly Ticket[];
   address: Address;
-  /** The versions to come, the next one first. */
-  toCome: readonly Release[];
+  line: LineUp;
 }
 
 const versionLink = (address: Address, id: number | null): string => withQuery(address, { open: id === null ? null : String(id), ticket: null });
@@ -76,14 +91,19 @@ function News({ version: v, own }: { version: Release; own: readonly Ticket[] })
   );
 }
 
-/** A version's tickets by state. Those not finished can be chosen and moved to another version to come. */
+/**
+ * A version's tickets by state. Those not finished can be chosen and moved to another version to come.
+ * Out of one that was passed over the finished ones can go too, or no version would ever bring them.
+ */
 function Tickets({ version: v, own, shared }: { version: Release; own: readonly Ticket[]; shared: Shared }) {
-  const { address, toCome } = shared;
+  const { address } = shared;
+  const { toCome, passed } = shared.line;
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [chosen, setChosen] = useState("");
   const targets = v.released_at === null ? toCome.filter((other) => other.id !== v.id) : [];
   const target = targets.find((other) => String(other.id) === chosen) ?? targets.find((other) => byNumber(other, v) > 0) ?? targets[0];
-  const open = own.filter((t) => t.status !== "done");
+  const movable = (t: Ticket): boolean => t.status !== "done" || passed.includes(v);
+  const open = own.filter(movable);
   const keys = open.filter((t) => picked.has(t.key)).map((t) => t.key);
   const pick = (key: string, on: boolean): void => {
     const next = new Set(picked);
@@ -108,14 +128,12 @@ function Tickets({ version: v, own, shared }: { version: Release; own: readonly 
                 return (
                   // biome-ignore lint/a11y/useKeyWithClickEvents: the title inside is the same link for the keyboard
                   <li key={t.id} className="release-ticket" onClick={openRow(to)}>
-                    {status !== "done" && targets.length > 0 && (
-                      <Check label={`Choose ${t.key}`} checked={picked.has(t.key)} onChange={(on) => pick(t.key, on)} />
-                    )}
+                    {movable(t) && targets.length > 0 && <Check label={`Choose ${t.key}`} checked={picked.has(t.key)} onChange={(on) => pick(t.key, on)} />}
                     <Link go={go} href={to} aria-current={address.query.get("ticket") === t.key ? "page" : undefined}>
                       {t.title}
                     </Link>
-                    {/* The check beside an open one already names it. */}
-                    {(status === "done" || targets.length === 0) && <span className="small soft figures">{t.key}</span>}
+                    {/* The check beside one that can move already names it. */}
+                    {(!movable(t) || targets.length === 0) && <span className="small soft figures">{t.key}</span>}
                     {status !== "done" && t.waits_for.length > 0 && <span className="small stuck">Waits for {listed(t.waits_for)}</span>}
                   </li>
                 );
@@ -124,7 +142,7 @@ function Tickets({ version: v, own, shared }: { version: Release; own: readonly 
           </section>
         );
       })}
-      {v.released_at === null && open.length > 0 && target === undefined && <p className="soft">To move a ticket on, add another version below.</p>}
+      {v.released_at === null && open.length > 0 && target === undefined && <p className="soft">To move a ticket on, add another version under “To come”.</p>}
       {open.length > 0 && target !== undefined && (
         <div className="across">
           <Select label="Move to" items={targets.map((other) => ({ id: String(other.id), name: other.name }))} value={String(target.id)} onChoose={setChosen} />
@@ -142,8 +160,8 @@ function Tickets({ version: v, own, shared }: { version: Release; own: readonly 
   );
 }
 
-/** What can be written about a version to come. */
-function About({ version: v }: { version: Release }) {
+/** What can be written about a version that is not out. One that was passed over has no day to expect. */
+function About({ version: v, passed }: { version: Release; passed: boolean }) {
   const save = async (body: ReleaseEdit): Promise<boolean> => (await attempt(send("PATCH", `/releases/${v.id}`, body, ["state"]))) !== null;
   return (
     <div className="release-edit">
@@ -153,13 +171,13 @@ function About({ version: v }: { version: Release }) {
       <Labeled name="What it brings">
         <EditableText label={`What version ${v.name} brings`} value={v.description} version={0} onSave={(description) => save({ description })} />
       </Labeled>
-      <DateField label="Expected day" value={v.due_on ?? ""} onSave={(due_on) => save({ due_on })} />
+      {!passed && <DateField label="Expected day" value={v.due_on ?? ""} onSave={(due_on) => save({ due_on })} />}
     </div>
   );
 }
 
 function HoldUps({ version: v, own, shared }: { version: Release; own: readonly Ticket[]; shared: Shared }) {
-  const all = holdUps(v, own, shared.toCome, shared.tickets, shared.detail.version_pages.download !== null);
+  const all = holdUps(v, own, shared.line.toCome, shared.tickets, shared.detail.version_pages.download !== null);
   const aside = own.filter((t) => !holds(t)).map((t) => t.key);
   return (
     <section>
@@ -192,9 +210,10 @@ function HoldUps({ version: v, own, shared }: { version: Release; own: readonly 
 }
 
 function Opened({ version: v, own, shared, inUse }: { version: Release; own: readonly Ticket[]; shared: Shared; inUse: boolean }) {
-  const { detail, tickets, toCome } = shared;
+  const { detail, tickets } = shared;
   const out = v.released_at !== null;
-  const next = toCome[0];
+  const next = shared.line.toCome[0];
+  const passed = shared.line.passed.includes(v);
   const filtered = (page: string): string => `/${page}?product=${encodeURIComponent(detail.product.key)}&release=${v.id}`;
   // Any ticket keeps it, also a dropped one or a group.
   const empty = !tickets.some((t) => t.release_id === v.id);
@@ -212,8 +231,8 @@ function Opened({ version: v, own, shared, inUse }: { version: Release; own: rea
         </p>
       ) : (
         <>
-          <About version={v} />
-          <HoldUps version={v} own={own} shared={shared} />
+          <About version={v} passed={passed} />
+          {!passed && <HoldUps version={v} own={own} shared={shared} />}
         </>
       )}
       <News version={v} own={own} />
@@ -243,6 +262,7 @@ function Opened({ version: v, own, shared, inUse }: { version: Release; own: rea
 function Row({ version: v, mark, shared, inUse = false }: { version: Release; mark?: string; shared: Shared; inUse?: boolean }) {
   const open = shared.address.query.get("open") === String(v.id);
   const own = counted(shared.tickets, v.id);
+  const passed = shared.line.passed.includes(v);
   const done = own.filter((t) => t.status === "done").length;
   const left = own.filter((t) => t.status !== "done");
   const building = left.filter((t) => BUILDING.includes(t.status)).length;
@@ -259,8 +279,8 @@ function Row({ version: v, mark, shared, inUse = false }: { version: Release; ma
           </Link>
         </h4>
         {mark !== undefined && <strong>{mark}</strong>}
-        <span>{VERSION_STATE[stateOf(v, own)]}</span>
-        <span className="soft figures">{when(v)}</span>
+        <span>{passed ? passedState(v) : VERSION_STATE[stateOf(v, own)]}</span>
+        {!passed && <span className="soft figures">{when(v)}</span>}
       </div>
       <div className="milestone-facts">
         <p>{brings(v, own)}</p>
@@ -281,6 +301,7 @@ function Row({ version: v, mark, shared, inUse = false }: { version: Release; ma
           )}
         </div>
       </div>
+      {passed && <p className="small release-left">{whyPassed(v, shared.line.inUse, own)}</p>}
       {!open && mark === "Next" && needed.length > 0 && (
         <p className="small release-left">
           Left:{" "}
@@ -320,10 +341,9 @@ function AddVersion({ product, address }: { product: string; address: Address })
 }
 
 function Loaded({ detail, address, tickets }: { detail: ProductDetail; address: Address; tickets: readonly Ticket[] }) {
-  const sorted = [...detail.releases].sort(byNumber);
-  const toCome = sorted.filter((v) => v.released_at === null);
-  const [inUse, ...before] = sorted.filter((v) => v.released_at !== null).reverse();
-  const shared: Shared = { detail, tickets, address, toCome };
+  const line = lineUp(detail.releases);
+  const { inUse, toCome, passed, before } = line;
+  const shared: Shared = { detail, tickets, address, line };
   const { download } = detail.version_pages;
   return (
     <div className="stack">
@@ -358,6 +378,16 @@ function Loaded({ detail, address, tickets }: { detail: ProductDetail; address: 
         )}
         <AddVersion product={detail.product.key} address={address} />
       </section>
+      {passed.length > 0 && (
+        <section aria-label="Not coming out" className="release-group">
+          <h3>Not coming out</h3>
+          <ul className="ruled">
+            {passed.map((v) => (
+              <Row key={v.id} version={v} shared={shared} />
+            ))}
+          </ul>
+        </section>
+      )}
       {before.length > 0 && (
         <section aria-label="Before" className="release-group">
           <h3>Before</h3>
@@ -372,7 +402,7 @@ function Loaded({ detail, address, tickets }: { detail: ProductDetail; address: 
   );
 }
 
-/** A product's versions: the one in use, those to come in order, and those before. */
+/** A product's versions: the one in use, those to come in order, any that were passed over, and those before. */
 export function Releases({ detail, address }: { detail: ProductDetail; address: Address }) {
   const loaded = useQuery<Ticket[]>(`/tickets?product=${detail.product.key}`);
   return (

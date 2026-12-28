@@ -17,12 +17,51 @@ export function stateOf(v: Release, own: readonly Ticket[]): VersionState {
   return own.some((t) => t.status === "done" || BUILDING.includes(t.status)) ? "being_built" : "planned";
 }
 
+/** As `Number::parse` in the engine: "0.2.0", also written "v0.2" or "0.2". */
+function numberOf(v: Release): number[] | null {
+  const parts = /^v?(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9}))?$/.exec(v.name.trim());
+  return parts === null ? null : [Number(parts[1]), Number(parts[2]), Number(parts[3] ?? 0)];
+}
+
 /** Lowest number first. A name that is no number comes last. */
 export function byNumber(a: Release, b: Release): number {
-  const parts = (v: Release): number[] => (/^\d+\.\d+\.\d+$/.test(v.name) ? v.name.split(".").map(Number) : [Number.MAX_SAFE_INTEGER]);
-  const [x, y] = [parts(a), parts(b)];
+  const [x, y] = [numberOf(a), numberOf(b)];
+  if (x === null || y === null) return Number(x === null) - Number(y === null);
   return x.map((n, at) => n - (y[at] ?? 0)).find((difference) => difference !== 0) ?? 0;
 }
+
+export interface LineUp {
+  /** The one with the highest number that is out. */
+  inUse: Release | undefined;
+  /** Those that can still come out, the next one first. */
+  toCome: Release[];
+  /** Neither out nor able to come out: a higher number is out already, or the name is no number. */
+  passed: Release[];
+  /** The others that are out, the newest first. */
+  before: Release[];
+}
+
+/** Where each version stands, as `latest` and `open` in the engine tell it. Every page asks here. */
+export function lineUp(releases: readonly Release[]): LineUp {
+  const sorted = [...releases].sort(byNumber);
+  const out = sorted.filter((v) => v.released_at !== null);
+  const [inUse, ...before] = [...out.filter((v) => numberOf(v) !== null).reverse(), ...out.filter((v) => numberOf(v) === null)];
+  const after = inUse !== undefined && numberOf(inUse) !== null ? inUse : null;
+  const comes = (v: Release): boolean => numberOf(v) !== null && (after === null || byNumber(v, after) > 0);
+  const open = sorted.filter((v) => v.released_at === null);
+  return { inUse, toCome: open.filter(comes), passed: open.filter((v) => !comes(v)), before };
+}
+
+/** Why one that was passed over does not come out, and what to do about it. */
+export function whyPassed(v: Release, inUse: Release | undefined, own: readonly Ticket[]): string {
+  const numbered = numberOf(v) !== null;
+  const why = numbered && inUse !== undefined ? `${inUse.name} is out, so ${v.name} no longer comes out.` : `${v.name} is no number, so it does not come out.`;
+  const number = numbered ? "raise its number" : "give it a number";
+  return own.length > 0 ? `${why} Move its tickets to a later version, or ${number}.` : `${why} To use it after all, ${number}.`;
+}
+
+/** The state of one that was passed over. */
+export const passedState = (v: Release): string => (numberOf(v) === null ? "No number" : "Passed over");
 
 /** The day it came out, or the one the person expects. */
 export function when(v: Release): string {
