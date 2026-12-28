@@ -1,11 +1,10 @@
+import { Link, Menu, type MenuItem } from "../../../../vendor/petal/ui";
 import type { Usual } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { move, moveLast, movesFrom } from "../../data/tickets.ts";
-import { type Address, withQuery } from "../../data/url.ts";
-import { Link } from "../../ui/Link.tsx";
-import { Menu, type MenuItem } from "../../ui/Menu.tsx";
-import { openRow } from "../../ui/openRow.ts";
-import { TicketWork } from "../../ui/TicketWork.tsx";
+import { type Address, go, withQuery } from "../../data/url.ts";
+import { openRow } from "../../parts/openRow.ts";
+import { TicketWork } from "../../parts/TicketWork.tsx";
 import { day, until } from "../../words/time.ts";
 import { CANNOT_START, listed, STATUS } from "../../words/words.ts";
 import type { DragControl } from "./useDrag.ts";
@@ -65,7 +64,7 @@ export function Card({ ticket: t, usual, address, drag, column, at, mark }: Prop
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the title inside is the same link for the keyboard
     <li
-      className={`card${chosen ? " chosen" : ""}${mark ? " mark-above" : ""}${moving ? " moving" : ""}`}
+      className={`ticket-card${chosen ? " chosen" : ""}${mark ? " mark-above" : ""}${moving ? " moving" : ""}`}
       data-key={t.key}
       draggable
       onDragStart={(event) => {
@@ -79,11 +78,13 @@ export function Card({ ticket: t, usual, address, drag, column, at, mark }: Prop
       }}
       onDragEnd={drag.end}
       onClick={openRow(to)}>
-      <Link to={to} className="card-title" current={chosen}>
+      <Link go={go} href={to} className="ticket-card-title" aria-current={chosen ? "page" : undefined}>
         {t.title}
       </Link>
       <p className="small soft">{facts(t)}</p>
-      <Menu name="Move" label={`Move ${t.key}`} items={menuFor(t, column, at)} />
+      <span className="move-menu">
+        <Menu name="Move" label={`Move ${t.key}`} items={menuFor(t, column, at)} />
+      </span>
       {t.status !== "done" && t.waits_for.length > 0 && <p className="small stuck">Waits for {listed(t.waits_for)}</p>}
       {t.cannot_start && <p className="small stuck">{CANNOT_START}</p>}
       {t.hold_until !== null && t.working_on === null && (
@@ -91,7 +92,9 @@ export function Card({ ticket: t, usual, address, drag, column, at, mark }: Prop
           {t.hold_reason ?? "It rests for now."} Tries again {until(t.hold_until)}.
         </p>
       )}
-      <TicketWork ticket={t} usual={usual} />
+      <div className="ticket-card-work">
+        <TicketWork ticket={t} usual={usual} />
+      </div>
     </li>
   );
 }

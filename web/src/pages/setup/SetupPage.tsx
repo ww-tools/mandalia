@@ -1,12 +1,10 @@
 import type { ReactNode } from "react";
+import { BackToTop, Button, toast } from "../../../../vendor/petal/ui";
 import type { State } from "../../api/shapes.ts";
 import { Banner } from "../../app/Banner.tsx";
-import { NoticeLine } from "../../app/NoticeLine.tsx";
 import { send } from "../../data/cache.ts";
-import { say } from "../../data/notice.ts";
 import { saveSettings } from "../../data/settings.ts";
 import { Peony } from "../../mark/Peony.tsx";
-import { Button } from "../../ui/Button.tsx";
 import { LookForm, NameField } from "../settings/LookForm.tsx";
 import { SignInForm } from "../settings/SignInForm.tsx";
 import "./setup.css";
@@ -22,7 +20,7 @@ function Part({ name, children }: { name: string; children: ReactNode }) {
 
 function LookRow({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <div className="setup-look">
+    <div className="setup-look unnamed">
       <h3>{name}</h3>
       {children}
     </div>
@@ -68,7 +66,7 @@ export function SetupPage({ state }: { state: State }) {
   const finish = async (): Promise<void> => {
     const first = missing(state);
     if (first === null) return saveSettings({ setup_done: true });
-    say(first);
+    toast(first, "problem");
   };
   return (
     <div className="setup">
@@ -103,7 +101,7 @@ export function SetupPage({ state }: { state: State }) {
           <p className="soft">You can connect GitHub later, under Settings.</p>
         </footer>
       </main>
-      <NoticeLine />
+      <BackToTop />
     </div>
   );
 }

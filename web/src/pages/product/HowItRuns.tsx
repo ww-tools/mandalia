@@ -1,19 +1,16 @@
 import { useState } from "react";
+import { Button, Confirm, Field, Link, Radios } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { Product } from "../../api/types/Product.ts";
 import type { Question } from "../../api/types/Question.ts";
 import type { Schedule } from "../../api/types/Schedule.ts";
-import { attempt, put, send } from "../../data/cache.ts";
+import { attempt, put, send, sends } from "../../data/cache.ts";
 import { go } from "../../data/url.ts";
-import { Button } from "../../ui/Button.tsx";
-import { Confirm } from "../../ui/Confirm.tsx";
-import { Form } from "../../ui/Form.tsx";
-import { Libraries, stillUsed } from "../../ui/Libraries.tsx";
-import { Link } from "../../ui/Link.tsx";
-import { QuestionView } from "../../ui/QuestionView.tsx";
-import { Radios } from "../../ui/Radios.tsx";
-import { Section } from "../../ui/Section.tsx";
-import { Sites } from "../../ui/Sites.tsx";
+import { focusFirst } from "../../parts/focusFirst.ts";
+import { Libraries, stillUsed } from "../../parts/Libraries.tsx";
+import { QuestionView } from "../../parts/QuestionView.tsx";
+import { Section } from "../../parts/Section.tsx";
+import { Sites } from "../../parts/Sites.tsx";
 import { ago, until, useMinute } from "../../words/time.ts";
 import { changedThere, whoUses } from "../../words/words.ts";
 import "./parts.css";
@@ -56,7 +53,7 @@ function OutsideSites({ product: p }: { product: Product }) {
   const [purpose, setPurpose] = useState("");
   const path = `/products/${p.key}/sources`;
   const add = async (): Promise<void> => {
-    if ((await attempt(send("POST", path, { host, purpose }, ["state"]))) === null) return;
+    await send("POST", path, { host, purpose }, ["state"]);
     setHost("");
     setPurpose("");
   };
@@ -79,10 +76,10 @@ function OutsideSites({ product: p }: { product: Product }) {
           )}
         />
       )}
-      <Form className="add-site" onSend={add}>
+      <form className="add-site" onSubmit={sends(add)}>
         <label>
           <span className="small soft">Name of the site</span>
-          <input
+          <input /* petal: Field has no placeholder */
             className="field"
             placeholder="example.com"
             autoCapitalize="none"
@@ -91,14 +88,9 @@ function OutsideSites({ product: p }: { product: Product }) {
             onChange={(event) => setHost(event.target.value)}
           />
         </label>
-        <label>
-          <span className="small soft">What it is for</span>
-          <input className="field" value={purpose} onChange={(event) => setPurpose(event.target.value)} />
-        </label>
-        <button type="submit" className="button">
-          Add site
-        </button>
-      </Form>
+        <Field label="What it is for" value={purpose} onChange={setPurpose} />
+        <Button submit>Add site</Button>
+      </form>
     </>
   );
 }
@@ -117,7 +109,7 @@ function OnGitHub({
 }) {
   const now = useMinute();
   return (
-    <Section name="On GitHub">
+    <Section name="On GitHub" unnamed>
       <p className="soft">A repository is a place on GitHub that holds one product’s files and their history.</p>
       {p.github_url !== null && (
         <p className="address">
@@ -140,10 +132,13 @@ function OnGitHub({
           <Button onPress={() => onChoose(true)}>Ask me about the changes again</Button>
         </div>
       )}
-      <Radios name="Keep a copy on GitHub?" words={KEEP} value={p.github ? "on" : "off"} onChoose={(v) => onChoose(v === "on")} />
+      <Radios label="Keep a copy on GitHub?" words={KEEP} value={p.github ? "on" : "off"} onChoose={(v) => onChoose(v === "on")} />
       {p.github && !connected && (
         <p className="stuck">
-          GitHub is not connected, so nothing is sent there. <Link to="/settings/github">Connect GitHub</Link>
+          GitHub is not connected, so nothing is sent there.{" "}
+          <Link go={go} href="/settings/github">
+            Connect GitHub
+          </Link>
         </p>
       )}
       {p.github_url !== null && (
@@ -163,16 +158,15 @@ function Name({ product: p }: { product: Product }) {
   const rename = async (): Promise<void> => {
     const to = name?.trim() ?? "";
     if (to === "" || to === p.name) return setName(null);
-    if ((await attempt(send("PATCH", `/products/${p.key}`, { name: to }, ["state"]))) !== null) setName(null);
+    await send("PATCH", `/products/${p.key}`, { name: to }, ["state"]);
+    setName(null);
   };
   if (name !== null)
     return (
-      <Form className="across add-named" onSend={rename}>
-        <input className="field" autoFocus aria-label="Name of the product" value={name} onChange={(event) => setName(event.target.value)} />
-        <button type="submit" className="button">
-          Save name
-        </button>
-      </Form>
+      <form className="across add-named unnamed" ref={focusFirst} onSubmit={sends(rename)}>
+        <Field label="Name of the product" value={name} onChange={setName} />
+        <Button submit>Save name</Button>
+      </form>
     );
   return (
     <div className="across">
@@ -188,13 +182,14 @@ function Letters({ product: p }: { product: Product }) {
   const save = async (): Promise<void> => {
     const to = letters?.trim().toUpperCase() ?? "";
     if (to === "" || to === p.key) return setLetters(null);
-    if ((await attempt(send("PATCH", `/products/${p.key}`, { key: to }, ["state", "tickets"]))) !== null) setLetters(null);
+    await send("PATCH", `/products/${p.key}`, { key: to }, ["state", "tickets"]);
+    setLetters(null);
   };
   if (letters !== null)
     return (
-      <Form className="stack" onSend={save}>
+      <form className="stack" onSubmit={sends(save)}>
         <div className="across add-named">
-          <input
+          <input /* petal: Field cannot stop at three letters, or take the focus as it appears */
             className="field"
             autoFocus
             maxLength={3}
@@ -202,12 +197,10 @@ function Letters({ product: p }: { product: Product }) {
             value={letters}
             onChange={(event) => setLetters(event.target.value)}
           />
-          <button type="submit" className="button">
-            Save letters
-          </button>
+          <Button submit>Save letters</Button>
         </div>
         <p className="soft small">2 or 3 letters. The old ones keep working.</p>
-      </Form>
+      </form>
     );
   return (
     <div className="across">
@@ -232,13 +225,13 @@ export function HowItRuns({ detail, connected, questions }: { detail: ProductDet
         <Name product={p} />
         <Letters product={p} />
       </Section>
-      <Section name="Internet">
-        <Radios name="May it use the internet?" words={INTERNET} value={p.internet ? "yes" : "no"} onChoose={(v) => void save({ internet: v === "yes" })} />
+      <Section name="Internet" unnamed>
+        <Radios label="May it use the internet?" words={INTERNET} value={p.internet ? "yes" : "no"} onChoose={(v) => void save({ internet: v === "yes" })} />
         <OutsideSites product={p} />
       </Section>
-      <Section name="When a change is finished">
+      <Section name="When a change is finished" unnamed>
         <Radios
-          name="When a change is finished"
+          label="When a change is finished"
           words={PUBLISH}
           value={p.publish_auto ? "auto" : "ask"}
           onChoose={(v) => void save({ publish_auto: v === "auto" })}
@@ -297,7 +290,6 @@ export function HowItRuns({ detail, connected, questions }: { detail: ProductDet
           </div>
           <Confirm
             name="Remove this product"
-            sure={`Yes, remove ${p.name}`}
             onYes={async () => {
               await send("DELETE", path, undefined, ["state", "tickets"]);
               // /state is still being fetched: with the old list, /products would lead back to this product.

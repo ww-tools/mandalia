@@ -3,6 +3,9 @@
 import { expect, type Page, test } from "@playwright/test";
 import { CANNOT_START } from "../../src/words/words.ts";
 
+// Each test sets up what it needs, on the server of its worker.
+test.describe.configure({ mode: "parallel" });
+
 const WIDTHS = [390, 768, 1024, 1280, 1440];
 const LIGHTS = ["day", "lamplight"];
 const SETUP = { setup_done: false, terms_accepted_at: null };

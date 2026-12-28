@@ -1,5 +1,5 @@
 import { useCallback, useRef, useSyncExternalStore } from "react";
-import { call } from "../api/client.ts";
+import { call, Unreachable } from "../api/client.ts";
 import type { Topic } from "../api/shapes.ts";
 import { noticeAnswer, noticeFailure } from "./connection.ts";
 import { notify } from "./notice.ts";
@@ -111,6 +111,20 @@ export function dataOf<T>(loaded: Loaded<T>): T | null {
   return loaded.kind === "ready" ? loaded.data : null;
 }
 
+/** What Petal's `When` asks about an answer. */
+export function fetched<T>(loaded: Loaded<T>): { data: T | undefined; error: Error | null } {
+  return { data: loaded.kind === "ready" ? loaded.data : undefined, error: loaded.kind === "failed" ? loaded.error : null };
+}
+
+/** For a form of mandalia's own: sends without loading a page, and tells the person if that is refused. */
+export function sends(onSend: () => unknown): (event: { preventDefault: () => void }) => void {
+  return (event) => {
+    event.preventDefault();
+    const work = onSend();
+    if (work instanceof Promise) void attempt(work);
+  };
+}
+
 /** Sends a change and fetches again what it touches. Throws when it is refused. */
 export async function send<T>(method: "POST" | "PATCH" | "DELETE", path: string, body: unknown, topics: Topic[]): Promise<T> {
   try {
@@ -119,6 +133,7 @@ export async function send<T>(method: "POST" | "PATCH" | "DELETE", path: string,
     return answer;
   } catch (error) {
     noticeFailure(error);
+    if (error instanceof Unreachable) throw new Unreachable("That was not saved, because mandalia is not answering. Try again when it is back.");
     throw error;
   } finally {
     refresh(topics);

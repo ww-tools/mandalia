@@ -1,9 +1,20 @@
 import { defineConfig } from "@playwright/test";
 
+// Every test sets up the made-up world of its server for itself, so each worker has a server of its own.
+const WORKERS = 3;
+const at = (worker: number) => `http://localhost:${7799 - worker}`;
+
 export default defineConfig({
   testDir: "tests/browser",
-  workers: 1,
+  // Petal lies beside web/, in ../vendor, and has no packages of its own: its parts take React from here.
+  tsconfig: "./tsconfig.playwright.json",
+  workers: WORKERS,
   timeout: 20_000,
-  use: { baseURL: "http://localhost:7799", viewport: { width: 1280, height: 800 } },
-  webServer: { command: "node tests/mock/server.ts", url: "http://localhost:7799/api/v1/state", reuseExistingServer: false },
+  use: { baseURL: at(Number(process.env.TEST_PARALLEL_INDEX ?? 0)), viewport: { width: 1280, height: 800 } },
+  webServer: Array.from({ length: WORKERS }, (_, worker) => ({
+    command: "node tests/mock/server.ts",
+    env: { PORT: new URL(at(worker)).port },
+    url: `${at(worker)}/api/v1/state`,
+    reuseExistingServer: false,
+  })),
 });

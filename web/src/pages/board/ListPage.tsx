@@ -1,10 +1,10 @@
 import { useState } from "react";
+import { When } from "../../../../vendor/petal/ui";
 import type { State } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
-import { useSteadyQuery } from "../../data/cache.ts";
+import { fetched, useSteadyQuery } from "../../data/cache.ts";
 import { ticketsPath } from "../../data/tickets.ts";
 import type { Address } from "../../data/url.ts";
-import { Skeleton, When } from "../../ui/Waiting.tsx";
 import { TicketPanel } from "../ticket/TicketPanel.tsx";
 import { BulkBar } from "./BulkBar.tsx";
 import { Filters } from "./Filters.tsx";
@@ -12,7 +12,7 @@ import { sorted } from "./sort.ts";
 import { TicketTable } from "./TicketTable.tsx";
 import "./list.css";
 
-function List({ tickets, address }: { tickets: readonly Ticket[]; address: Address }) {
+function Rows({ tickets, address }: { tickets: readonly Ticket[]; address: Address }) {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const rows = sorted(tickets, address.query.get("sort"));
   // A ticket that a filter has hidden must not be changed unseen.
@@ -37,11 +37,11 @@ export function ListPage({ state, address }: { state: State; address: Address })
   const loaded = useSteadyQuery<Ticket[]>(ticketsPath(address.query));
   return (
     <main className="with-panel">
-      <div className="page">
+      <div className="page list-page">
         <h1 className="unseen">List</h1>
         <Filters state={state} address={address} status />
-        <When of={loaded} meanwhile={<Skeleton rows={14} height={40} />}>
-          {(tickets) => <List tickets={tickets} address={address} />}
+        <When {...fetched(loaded)} rows={14} height={40}>
+          {(tickets) => <Rows tickets={tickets} address={address} />}
         </When>
       </div>
       <TicketPanel state={state} address={address} />

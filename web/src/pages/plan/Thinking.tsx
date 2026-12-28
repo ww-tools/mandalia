@@ -1,8 +1,8 @@
 import { type ReactNode, useState } from "react";
+import { Working } from "../../../../vendor/petal/ui";
 import type { PlanDetail, Usual } from "../../api/shapes.ts";
 import { Peony } from "../../mark/Peony.tsx";
-import { usualFor } from "../../ui/TicketWork.tsx";
-import { Working } from "../../ui/Working.tsx";
+import { seconds, usualFor } from "../../parts/TicketWork.tsx";
 import { STEP } from "../../words/words.ts";
 
 /** Shown while Claude works on the plan. The page moves on by itself. */
@@ -16,9 +16,14 @@ export function Thinking({ detail, usual, words, children }: { detail: PlanDetai
         <div className="stack">
           <h1>{words}</h1>
           {running === undefined ? (
-            <Working step="Waiting for its turn" since={opened} />
+            <Working what="Waiting for its turn" since={Date.parse(opened)} />
           ) : (
-            <Working step={STEP[running.kind]} since={running.started_at} usual={usualFor(running.kind, usual)} detail={running.progress} />
+            <Working
+              what={STEP[running.kind]}
+              since={Date.parse(running.started_at)}
+              usual={seconds(usualFor(running.kind, usual))}
+              detail={running.progress}
+            />
           )}
           <p>You can leave this page.</p>
         </div>

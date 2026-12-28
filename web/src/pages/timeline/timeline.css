@@ -8,19 +8,19 @@
 .time-head {
   position: relative;
   height: 30px;
-  margin-left: var(--name-width);
+  margin-left: var(--name-width); /* design: the drawing starts after the column of names */
   border-bottom: 1px solid var(--rule-2);
 }
 .time-head span {
   position: absolute;
   bottom: 4px;
-  padding-left: 5px;
+  padding-left: var(--s1);
   white-space: nowrap;
 }
 .time-head strong {
   position: absolute;
   bottom: 4px;
-  padding-inline: 5px;
+  padding-inline: var(--s1);
   background: var(--ground);
   color: var(--accent-text);
 }
@@ -35,7 +35,7 @@
   border-left: var(--light-rule);
 }
 .time-lines .today {
-  border-left: 2px solid var(--line);
+  border-left: 2px solid var(--line); /* design: the line of today in a drawing, not the edge of a box */
 }
 .waits {
   position: absolute;
@@ -48,11 +48,16 @@
   stroke: var(--cold);
   stroke-width: 1.25;
 }
+/* Names are read whole. All rows are as high as the highest, as the lines between them are drawn by rows. */
+.time-rows {
+  display: grid;
+  grid-auto-rows: 1fr;
+}
 .time-rows li {
   display: grid;
   grid-template-columns: var(--name-width) minmax(0, 1fr);
   align-items: center;
-  height: 34px;
+  min-height: var(--control);
   border-bottom: var(--light-rule);
 }
 .time-rows .pressable {
@@ -65,10 +70,9 @@
   background: var(--tab);
 }
 .time-name {
-  overflow: hidden;
+  min-width: 0;
   padding-right: var(--s3);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .pressable .time-name {
   padding-left: var(--s3);
@@ -106,7 +110,7 @@
   top: calc(50% - 5px);
   width: 9px;
   height: 9px;
-  margin-left: -9px;
+  margin-left: -9px; /* design: as wide as the diamond, so that it ends on its day */
   border: 1.5px solid var(--ink);
   background: var(--ground);
   transform: rotate(45deg);

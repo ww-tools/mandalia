@@ -1,10 +1,9 @@
-import "./theme/fonts.ts";
-import "./theme/colors.css";
-import "./theme/base.css";
+import "../../vendor/petal/base.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { Toasts } from "../../vendor/petal/ui";
 import { App } from "./app/App.tsx";
-import { dressFromMemory } from "./theme/look.ts";
+import { dressFromMemory } from "./look.ts";
 
 dressFromMemory();
 const root = document.getElementById("root");
@@ -12,5 +11,6 @@ if (root !== null)
   createRoot(root).render(
     <StrictMode>
       <App />
+      <Toasts />
     </StrictMode>,
   );

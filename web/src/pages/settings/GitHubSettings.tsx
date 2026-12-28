@@ -1,12 +1,8 @@
 import { Fragment, useState } from "react";
+import { Button, Radios, toast, When, Working } from "../../../../vendor/petal/ui";
 import type { GitHub } from "../../api/shapes.ts";
-import { attempt, put, send, useQuery } from "../../data/cache.ts";
-import { say } from "../../data/notice.ts";
-import { Button } from "../../ui/Button.tsx";
-import { Radios } from "../../ui/Radios.tsx";
-import { Section } from "../../ui/Section.tsx";
-import { Skeleton, When } from "../../ui/Waiting.tsx";
-import { Working } from "../../ui/Working.tsx";
+import { attempt, fetched, put, send, useQuery } from "../../data/cache.ts";
+import { Section } from "../../parts/Section.tsx";
 
 /** The one address in the engine's messages that the person may want to open. */
 const APPS = "https://github.com/settings/applications";
@@ -37,16 +33,16 @@ function Message({ text, className }: { text: string; className?: string }) {
 /** How long it has been is counted from when this page first showed it. */
 function Running({ step }: { step: string }) {
   const [since] = useState(() => new Date().toISOString());
-  return <Working step={step} since={since} />;
+  return <Working what={step} since={Date.parse(since)} />;
 }
 
 function Code({ link, code }: { link: string | null; code: string | null }) {
   const copy = async (): Promise<void> => {
     try {
       await navigator.clipboard.writeText(code ?? "");
-      say("The code is copied.");
+      toast("The code is copied.");
     } catch {
-      say("The code could not be copied. Select it and copy it yourself.");
+      toast("The code could not be copied. Select it and copy it yourself.", "problem");
     }
   };
   return (
@@ -77,14 +73,16 @@ function Code({ link, code }: { link: string | null; code: string | null }) {
 /** The places are named by their number, so that they stay in the engine's order whatever they are called. */
 function Places({ places, value, onChoose }: { places: string[]; value: string; onChoose: (place: string) => void }) {
   const words = Object.fromEntries(places.map((place, i) => [String(i), i === 0 ? `${place}, your own account (recommended)` : place]));
-  return <Radios name="Where new repositories go" words={words} value={String(places.indexOf(value))} onChoose={(i) => onChoose(places[Number(i)] ?? value)} />;
+  return (
+    <Radios label="Where new repositories go" words={words} value={String(places.indexOf(value))} onChoose={(i) => onChoose(places[Number(i)] ?? value)} />
+  );
 }
 
 function ChoosePlace({ github }: { github: GitHub }) {
   const [picked, setPicked] = useState<string | null>(null);
   const place = picked ?? github.place ?? github.places[0] ?? "";
   return (
-    <Section name="One question">
+    <Section name="One question" unnamed>
       <p>You are signed in as {github.account}. Where should new repositories go?</p>
       <p className="soft">{REPOSITORY}</p>
       <Places places={github.places} value={place} onChoose={setPicked} />
@@ -113,7 +111,7 @@ function Connected({ github }: { github: GitHub }) {
         </p>
       </Section>
       {github.places.length > 1 && (
-        <Section name="New repositories">
+        <Section name="New repositories" unnamed>
           <Places places={github.places} value={github.place ?? github.places[0] ?? ""} onChoose={change} />
           <p className="soft">A change here counts for new repositories only.</p>
         </Section>
@@ -170,7 +168,7 @@ function Shown({ github }: { github: GitHub }) {
 
 export function GitHubSettings() {
   return (
-    <When of={useQuery<GitHub>("/github")} meanwhile={<Skeleton rows={3} />}>
+    <When {...fetched(useQuery<GitHub>("/github"))} rows={3}>
       {(github) => <Shown github={github} />}
     </When>
   );

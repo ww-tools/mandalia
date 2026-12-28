@@ -1,11 +1,11 @@
+import { Link, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
-import { useQuery, useSteadyQuery } from "../../data/cache.ts";
+import { fetched, useQuery, useSteadyQuery } from "../../data/cache.ts";
 import { ticketsPath } from "../../data/tickets.ts";
 import type { Address } from "../../data/url.ts";
-import { Link } from "../../ui/Link.tsx";
-import { Skeleton, When } from "../../ui/Waiting.tsx";
+import { go } from "../../data/url.ts";
 import { useMinute } from "../../words/time.ts";
 import { Filters } from "../board/Filters.tsx";
 import { TicketPanel } from "../ticket/TicketPanel.tsx";
@@ -21,13 +21,15 @@ function ProductTimeline({ product, tickets, address }: { product: ProductCard; 
     <section className="timeline" aria-label={product.name}>
       <div className="head">
         <h2>
-          <Link to={`/products/${product.key}`}>{product.name}</Link>
+          <Link go={go} href={`/products/${product.key}`}>
+            {product.name}
+          </Link>
         </h2>
-        <Link to={`/products/${product.key}/milestones`} className="small">
+        <Link go={go} href={`/products/${product.key}/milestones`} className="small">
           Change the milestones
         </Link>
       </div>
-      <When of={loaded} meanwhile={<Skeleton rows={tickets.length + 1} height={34} />}>
+      <When {...fetched(loaded)} rows={tickets.length + 1} height={44}>
         {(detail) => (
           <Chart
             rows={rowsOf(
@@ -51,7 +53,7 @@ export function TimelinePage({ state, address }: { state: State; address: Addres
       <div className="page">
         <h1 className="unseen">Timeline</h1>
         <Filters state={state} address={address} about={false} />
-        <When of={loaded} meanwhile={<Skeleton rows={14} height={36} />}>
+        <When {...fetched(loaded)} rows={14} height={36}>
           {(tickets) => {
             const shown = state.products.filter((p) => tickets.some((t) => t.product_id === p.id));
             if (shown.length === 0) return <p className="gone">No tickets to show.</p>;

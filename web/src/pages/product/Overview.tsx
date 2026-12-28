@@ -1,12 +1,13 @@
+import { Link } from "../../../../vendor/petal/ui";
 import type { ProductDetail, Usual } from "../../api/shapes.ts";
 import type { MilestoneRow } from "../../api/types/MilestoneRow.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { dataOf, useQuery } from "../../data/cache.ts";
-import { Link } from "../../ui/Link.tsx";
-import { RunButtons, RunLine } from "../../ui/ProductRun.tsx";
-import { Section } from "../../ui/Section.tsx";
-import { TicketWork } from "../../ui/TicketWork.tsx";
+import { go } from "../../data/url.ts";
+import { RunButtons, RunLine } from "../../parts/ProductRun.tsx";
+import { Section } from "../../parts/Section.tsx";
+import { TicketWork } from "../../parts/TicketWork.tsx";
 import { day } from "../../words/time.ts";
 import { count, noFitThere, versionLabel } from "../../words/words.ts";
 
@@ -26,11 +27,15 @@ function Next({ product: p, milestones }: { product: ProductCard; milestones: re
     <Section name="Next milestone">
       {next === undefined ? (
         <p className="soft">
-          <Link to={to}>{milestones.length === 0 ? "No milestones yet" : "No milestone is waiting"}</Link>
+          <Link go={go} href={to}>
+            {milestones.length === 0 ? "No milestones yet" : "No milestone is waiting"}
+          </Link>
         </p>
       ) : (
         <p>
-          <Link to={to}>{next.name}</Link>
+          <Link go={go} href={to}>
+            {next.name}
+          </Link>
           <span className="soft figures">
             {next.due_on === null ? ", no date yet" : `, due ${day(next.due_on)}`}
             {next.done + next.open > 0 && `. ${next.done} of ${next.done + next.open} finished`}
@@ -50,7 +55,7 @@ function Progress({ product: p }: { product: ProductCard }) {
       ) : (
         <>
           <p className="figures">
-            <Link to={`/list?product=${p.key}`}>
+            <Link go={go} href={`/list?product=${p.key}`}>
               {p.done} of {count(all, "ticket")} finished
             </Link>
           </p>
@@ -73,7 +78,9 @@ function Now({ product: p, usual }: { product: ProductCard; usual: Usual }) {
       ))}
       {tickets !== null && work.length === 0 && (
         <p className="soft">
-          <Link to={`/board?product=${p.key}`}>Nothing right now</Link>
+          <Link go={go} href={`/board?product=${p.key}`}>
+            Nothing right now
+          </Link>
         </p>
       )}
     </Section>
@@ -92,7 +99,9 @@ function Last({ product: p }: { product: ProductCard }) {
       <ul aria-label="Finished last">
         {last?.map((t) => (
           <li key={t.id}>
-            <Link to={`/ticket/${t.key}`}>{t.title}</Link>
+            <Link go={go} href={`/ticket/${t.key}`}>
+              {t.title}
+            </Link>
             {t.closed_at !== null && <span className="soft small figures"> {day(t.closed_at)}</span>}
           </li>
         ))}
@@ -115,14 +124,14 @@ export function Overview({ product: p, detail, usual }: { product: ProductCard; 
         </div>
         {p.plan_id !== null && (
           <p>
-            <Link to={`/plan/${p.plan_id}`} className="needs">
+            <Link go={go} href={`/plan/${p.plan_id}`} className="needs">
               {p.plan_state === "draft" ? "A plan is ready for you to read" : "See the plan"}
             </Link>
           </p>
         )}
         {p.needs_you > 0 && (
           <p>
-            <Link to="/" className="needs">
+            <Link go={go} href="/" className="needs">
               {p.needs_you === 1 ? "One question for you" : `${p.needs_you} questions for you`}
             </Link>
           </p>
@@ -130,13 +139,17 @@ export function Overview({ product: p, detail, usual }: { product: ProductCard; 
         {p.folder_note !== null && <p className="stuck">{p.folder_note}</p>}
         {p.github && noFitThere(p.github_note) && (
           <p className="stuck">
-            <Link to={`/products/${p.key}/how-it-runs`}>{p.github_note}</Link>
+            <Link go={go} href={`/products/${p.key}/how-it-runs`}>
+              {p.github_note}
+            </Link>
           </p>
         )}
       </div>
       <Section name="Version">
         <p className="figures">
-          <Link to={`/products/${p.key}/releases`}>{p.version === null ? "No version yet" : versionLabel(p.version, p.later)}</Link>
+          <Link go={go} href={`/products/${p.key}/releases`}>
+            {p.version === null ? "No version yet" : versionLabel(p.version, p.later)}
+          </Link>
         </p>
       </Section>
       <Progress product={p} />

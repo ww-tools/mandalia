@@ -1,13 +1,10 @@
+import { Button, EditableText, Link, toast, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State, TicketDetail } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
-import { dataOf, send, useQuery } from "../../data/cache.ts";
-import { say } from "../../data/notice.ts";
-import { Button } from "../../ui/Button.tsx";
-import { EditableText } from "../../ui/EditableText.tsx";
-import { Link } from "../../ui/Link.tsx";
-import { QuestionView } from "../../ui/QuestionView.tsx";
-import { TicketWork } from "../../ui/TicketWork.tsx";
-import { Skeleton, When } from "../../ui/Waiting.tsx";
+import { dataOf, fetched, send, useQuery } from "../../data/cache.ts";
+import { go } from "../../data/url.ts";
+import { QuestionView } from "../../parts/QuestionView.tsx";
+import { TicketWork } from "../../parts/TicketWork.tsx";
 import { CANNOT_START, listed } from "../../words/words.ts";
 import { Attempts } from "./Attempts.tsx";
 import { Comments } from "./Comments.tsx";
@@ -23,7 +20,7 @@ import { useEdits } from "./useEdits.ts";
 function Outcome({ ticket: t }: { ticket: Ticket }) {
   const undo = async (): Promise<void> => {
     const made = await send<Ticket>("POST", `/tickets/${t.key}/undo`, undefined, ["tickets"]);
-    say(`${made.key} will take this change back.`);
+    toast(`${made.key} will take this change back.`);
   };
   if (t.plain_summary === null && t.merged_commit === null) return null;
   return (
@@ -57,17 +54,15 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
       <div className="ticket-main">
         {layout === "panel" && product !== null && (
           <p className="soft small">
-            In <Link to={`/products/${product.product.key}`}>{product.product.name}</Link>
+            In{" "}
+            <Link go={go} href={`/products/${product.product.key}`}>
+              {product.product.name}
+            </Link>
           </p>
         )}
-        <EditableText
-          single
-          className="ticket-title"
-          label="Title"
-          value={t.title}
-          version={t.version}
-          onSave={(title, version) => edits.save({ title }, version)}
-        />
+        <div className="ticket-title">
+          <EditableText label="Title" value={t.title} version={t.version} onSave={(title, version) => edits.save({ title }, version)} />
+        </div>
         <ConflictNote ticket={t} edits={edits} />
         {detail.question !== null && (
           <div className="need-box ticket-question">
@@ -78,14 +73,9 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         {t.status !== "done" && t.waits_for.length > 0 && <p className="stuck">Waits for {listed(t.waits_for)}.</p>}
         {t.cannot_start && <p className="stuck">{CANNOT_START}</p>}
         <Outcome ticket={t} />
-        <EditableText
-          className="ticket-body"
-          label="Description"
-          placeholder="Describe it in your own words"
-          value={t.body}
-          version={t.version}
-          onSave={(body, version) => edits.save({ body }, version)}
-        />
+        <div className="ticket-body">
+          <EditableText long label="Description" value={t.body} version={t.version} onSave={(body, version) => edits.save({ body }, version)} />
+        </div>
         {layout === "panel" && fields}
         <Criteria ticket={t} edits={edits} />
         <Children tickets={detail.children} />
@@ -106,7 +96,7 @@ export function LoadedTicket({ ticketKey, state, layout }: { ticketKey: string; 
   const loaded = useQuery<TicketDetail>(`/tickets/${encodeURIComponent(ticketKey)}`);
   const product = dataOf(useQuery<ProductDetail>(`/products/${encodeURIComponent(ticketKey.replace(/-\d+$/, ""))}`));
   return (
-    <When of={loaded} meanwhile={<Skeleton rows={10} height={48} />}>
+    <When {...fetched(loaded)} rows={10} height={48}>
       {(detail) => <TicketView detail={detail} product={product} state={state} layout={layout} />}
     </When>
   );

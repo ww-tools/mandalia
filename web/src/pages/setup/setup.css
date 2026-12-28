@@ -9,7 +9,7 @@
   border-bottom: var(--heavy-rule);
 }
 .setup h1 {
-  font-size: 2.25rem;
+  font-size: var(--title);
 }
 .setup-parts {
   display: grid;

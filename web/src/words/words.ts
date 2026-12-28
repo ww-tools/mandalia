@@ -15,6 +15,11 @@ import type { TicketType } from "../api/types/TicketType.ts";
 
 export type Words<K extends string> = Readonly<Record<K, string>>;
 
+/** The words for some of the values, in the order they are named. */
+export function only<K extends string>(words: Words<K>, keys: readonly NoInfer<K>[]): Record<K, string> {
+  return Object.fromEntries(keys.map((key) => [key, words[key]])) as Record<K, string>;
+}
+
 export const STATUS: Words<Status> = {
   backlog: "Backlog",
   todo: "To do",

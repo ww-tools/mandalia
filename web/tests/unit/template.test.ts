@@ -19,7 +19,9 @@ test("a new product has no copies of the shared parts", () => {
     expect(found.stdout).toBe("0 findings, 0 exceptions\n");
     expect(found.status).toBe(0);
     // Also what the finder cannot see: the old places are gone, not only unused.
-    for (const old of ["design", "src/ui", "src/fonts", "src/style.css", "tests/design-rules.ts", "tests/design-rules.spec.ts"]) {
+    // Named here to show they are gone.
+    const gone = ["design", "src/ui", "src/fonts", "src/style.css", "tests/design-rules.ts", "tests/design-rules.spec.ts"]; // petal: old places, named to show they are gone
+    for (const old of gone) {
       expect(existsSync(join(work, old)), old).toBe(false);
     }
   } finally {
@@ -36,6 +38,6 @@ test("only a font's own notice in a library's copy may name its author", () => {
   const address = ["someone", "iotic.com"].join("@");
   const line = `Copyright (c) 2011, Someone (${address}), with Reserved Font Name 'X'.`;
   expect(secretIn(line, "template/vendor/petal/fonts/LICENSE-x")).toBeNull();
-  for (const file of ["notes.txt", "src/fonts/LICENSE", "vendor/petal/ui/LICENSE"]) expect(secretIn(line, file), file).toBe("an email address");
+  for (const file of ["notes.txt", "src/fonts/LICENSE", "vendor/petal/ui/LICENSE"]) expect(secretIn(line, file), file).toBe("an email address"); // petal: old places, named to show what happens to them
   expect(secretIn(`Write to ${address}`, "vendor/petal/fonts/LICENSE-x")).toBe("an email address");
 });

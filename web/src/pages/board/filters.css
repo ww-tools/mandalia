@@ -1,12 +1,13 @@
 .filters {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: var(--s2);
   padding-bottom: var(--s3);
 }
-.filters > .select-box {
-  flex: 1 1 128px;
-  max-width: 220px;
+.filters > div {
+  flex: 1 1 8rem;
+  max-width: 14rem;
 }
 .filters > .search {
   flex: 2 1 110px;
@@ -16,7 +17,7 @@
   width: 180px;
 }
 @media (max-width: 700px) {
-  .filters > :is(.select-box, .search, .button) {
+  .filters > :is(div, .search, a, button) {
     flex: 1 1 calc(50% - 8px);
     max-width: none;
   }

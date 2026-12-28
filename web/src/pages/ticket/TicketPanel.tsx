@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect } from "react";
+import { BackToTop, Link } from "../../../../vendor/petal/ui";
 import type { State } from "../../api/shapes.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
-import { Link } from "../../ui/Link.tsx";
 import { LoadedTicket } from "./LoadedTicket.tsx";
 import { NewTicket } from "./NewTicket.tsx";
 import "./ticket.css";
@@ -9,8 +9,9 @@ import "./ticket.css";
 function Panel({ name, close, more, children }: { name: string; close: string; more?: ReactNode; children: ReactNode }) {
   useEffect(() => {
     const leave = (event: KeyboardEvent): void => {
-      // A list, a menu or a large picture that is open closes first.
-      if (event.key === "Escape" && document.querySelector(":popover-open, dialog[open]") === null) go(close);
+      // A menu, a help text or a large picture that is open closes first. Petal's messages and its way back to
+      // the top are popovers too, but of the kind that Escape leaves open.
+      if (event.key === "Escape" && document.querySelector("[popover='auto']:popover-open, dialog[open]") === null) go(close);
     };
     addEventListener("keydown", leave);
     return () => removeEventListener("keydown", leave);
@@ -21,12 +22,13 @@ function Panel({ name, close, more, children }: { name: string; close: string; m
         <span className="soft">{name}</span>
         <span className="across">
           {more}
-          <Link to={close} className="button bare">
+          <Link go={go} href={close} className="button bare">
             Close
           </Link>
         </span>
       </div>
       {children}
+      <BackToTop />
     </aside>
   );
 }
@@ -48,7 +50,7 @@ export function TicketPanel({ state, address }: { state: State; address: Address
       name={key}
       close={close}
       more={
-        <Link to={`/ticket/${key}`} className="button bare">
+        <Link go={go} href={`/ticket/${key}`} className="button bare">
           Full page
         </Link>
       }>

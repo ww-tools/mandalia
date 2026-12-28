@@ -1,7 +1,6 @@
+import { Button, Working } from "../../../vendor/petal/ui";
 import type { Publishing } from "../api/shapes.ts";
 import { send } from "../data/cache.ts";
-import { Button } from "../ui/Button.tsx";
-import { Working } from "../ui/Working.tsx";
 
 /** How publishing goes, on every page, since it can need the person for a sign-in. */
 export function PublishLine({ now }: { now: Publishing | null }) {
@@ -9,8 +8,8 @@ export function PublishLine({ now }: { now: Publishing | null }) {
   const putAway = <Button onPress={() => send("DELETE", "/publishing", undefined, ["state"])}>Close</Button>;
   return (
     <section className="publish-line" aria-label="Publishing" aria-live="polite">
-      {now.state === "preparing" && <Working step={`Getting ready to publish ${now.product}`} since={now.since} />}
-      {now.state === "publishing" && <Working step={`Publishing ${now.product}`} since={now.since} />}
+      {now.state === "preparing" && <Working what={`Getting ready to publish ${now.product}`} since={Date.parse(now.since)} />}
+      {now.state === "publishing" && <Working what={`Publishing ${now.product}`} since={Date.parse(now.since)} />}
       {now.state === "sign_in" && now.link !== null && (
         <>
           <p>

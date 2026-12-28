@@ -1,6 +1,6 @@
+import { Link } from "../../../../vendor/petal/ui";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
-import { Link } from "../../ui/Link.tsx";
 import { day } from "../../words/time.ts";
 import { listed, STATUS } from "../../words/words.ts";
 import { type Row, rangeOf, type Span, ticksOf } from "./rows.ts";
@@ -86,7 +86,7 @@ function Track({ row, place, now }: { row: Row; place: Place; now: number }) {
 function Name({ row, address }: { row: Row; address: Address }) {
   if (row.kind === "ticket")
     return (
-      <Link to={withQuery(address, { ticket: row.key })} className="time-name">
+      <Link go={go} href={withQuery(address, { ticket: row.key })} className="time-name">
         {row.ticket.title}
       </Link>
     );

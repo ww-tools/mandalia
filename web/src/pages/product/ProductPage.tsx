@@ -1,11 +1,9 @@
 import { useEffect } from "react";
+import { Link, Select, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
-import { useQuery } from "../../data/cache.ts";
+import { fetched, useQuery } from "../../data/cache.ts";
 import { type Address, go } from "../../data/url.ts";
-import { Link } from "../../ui/Link.tsx";
-import { SelectBox } from "../../ui/SelectBox.tsx";
-import { Skeleton, When } from "../../ui/Waiting.tsx";
 import { isKey, keysOf } from "../../words/words.ts";
 import { HowItRuns } from "./HowItRuns.tsx";
 import { Milestones, NamedThings } from "./NamedThings.tsx";
@@ -67,25 +65,25 @@ function OneProduct({ card, part, state }: { card: ProductCard; part: Part; stat
   return (
     <main className="page product-page">
       <h1 className="unseen">{card.name}</h1>
-      <div className="product-title">
-        <SelectBox label="Product" value={card.key} quiet onPick={(key) => go(pageOf(key, part))}>
-          {state.products.map((p) => (
-            <option key={p.id} value={p.key}>
-              {p.name}
-            </option>
-          ))}
-        </SelectBox>
+      <div className="product-title unnamed">
+        <Select
+          quiet
+          label="Product"
+          items={state.products.map((p) => ({ id: p.key, name: p.name }))}
+          value={card.key}
+          onChoose={(key) => go(pageOf(key, part))}
+        />
       </div>
-      <nav className="tabs parts" aria-label={`Parts of ${card.name}`}>
+      <nav className="ways parts" aria-label={`Parts of ${card.name}`}>
         {keysOf(PARTS).map((key) => (
-          <Link key={key} to={pageOf(card.key, key)} className="tab" current={key === part}>
+          <Link key={key} go={go} href={pageOf(card.key, key)} className="way" aria-current={key === part ? "page" : undefined}>
             {PARTS[key]}
           </Link>
         ))}
       </nav>
       <h2 className="unseen">{PARTS[part]}</h2>
       <div className="stack">
-        <When of={loaded} meanwhile={<Skeleton rows={8} height={64} />}>
+        <When {...fetched(loaded)} rows={8} height={64}>
           {(detail) => <Body part={part} card={card} detail={detail} state={state} />}
         </When>
       </div>
@@ -98,7 +96,7 @@ function Instead({ words, to, way }: { words: string; to: string; way: string })
     <main className="page">
       <h1>{words}</h1>
       <p className="gone">
-        <Link to={to} className="button main">
+        <Link go={go} href={to} className="button main">
           {way}
         </Link>
       </p>

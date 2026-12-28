@@ -1,5 +1,6 @@
+import { Link } from "../../../../vendor/petal/ui";
 import type { State } from "../../api/shapes.ts";
-import { Link } from "../../ui/Link.tsx";
+import { go } from "../../data/url.ts";
 import { LoadedTicket } from "./LoadedTicket.tsx";
 import "./ticket.css";
 
@@ -11,7 +12,10 @@ export function TicketPage({ ticketKey, state }: { ticketKey: string; state: Sta
         {ticketKey}
         {product !== undefined && (
           <>
-            , in <Link to={`/products/${product.key}`}>{product.name}</Link>
+            , in{" "}
+            <Link go={go} href={`/products/${product.key}`}>
+              {product.name}
+            </Link>
           </>
         )}
       </p>

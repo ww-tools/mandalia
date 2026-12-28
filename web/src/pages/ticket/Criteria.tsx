@@ -1,13 +1,9 @@
 import { useState } from "react";
+import { Button, EditableText, Fold, Help, Select } from "../../../../vendor/petal/ui";
 import type { Criterion } from "../../api/types/Criterion.ts";
 import type { CriterionKind } from "../../api/types/CriterionKind.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
-import { Button } from "../../ui/Button.tsx";
-import { collapsing } from "../../ui/collapse.ts";
-import { EditableText } from "../../ui/EditableText.tsx";
-import { Form } from "../../ui/Form.tsx";
-import { Help } from "../../ui/Help.tsx";
-import { Select } from "../../ui/Select.tsx";
+import { sends } from "../../data/cache.ts";
 import { CRITERION } from "../../words/words.ts";
 import type { Edits } from "./useEdits.ts";
 
@@ -27,8 +23,8 @@ function AddCriterion({ onAdd }: { onAdd: (c: Criterion) => Promise<boolean> }) 
     }
   };
   return (
-    <Form className="add-row" onSend={add}>
-      <input
+    <form className="add-row unnamed" onSubmit={sends(add)}>
+      <input /* petal: Field has no placeholder */
         className="field"
         aria-label="Another thing that must be true"
         placeholder="Another thing that must be true"
@@ -37,7 +33,7 @@ function AddCriterion({ onAdd }: { onAdd: (c: Criterion) => Promise<boolean> }) 
       />
       <Select label="How it is checked" words={CRITERION} value={kind} onChoose={setKind} />
       {runs(kind) && (
-        <input
+        <input /* petal: Field has no placeholder */
           className="field"
           aria-label="What is run to check it"
           placeholder={kind === "test" ? "Exact name of the test" : "The command"}
@@ -45,10 +41,8 @@ function AddCriterion({ onAdd }: { onAdd: (c: Criterion) => Promise<boolean> }) 
           onChange={(event) => setRun(event.target.value)}
         />
       )}
-      <button type="submit" className="button">
-        Add condition
-      </button>
-    </Form>
+      <Button submit>Add condition</Button>
+    </form>
   );
 }
 
@@ -74,32 +68,31 @@ export function Criteria({ ticket: t, edits }: { ticket: Ticket; edits: Edits })
       </div>
       <ul className="ruled">
         {t.criteria.map((c, i) => (
-          <li key={`${String(i)} ${c.text}`} className="criterion">
-            <EditableText
-              single
-              label={`Condition ${i + 1}`}
-              value={c.text}
-              version={t.version}
-              onSave={(text, version) => edits.save({ criteria: replace(i, { ...c, text }) }, version)}
-            />
-            <Button
-              kind="bare"
-              label={`Remove: ${c.text}`}
-              onPress={(button) => collapsing(button, () => edits.save({ criteria: t.criteria.filter((_, at) => at !== i) }))}>
-              Remove
-            </Button>
-            {c.run !== null && (
-              <code className="criterion-run">
+          <Fold key={`${String(i)} ${c.text}`} className="criterion" onRemove={() => edits.save({ criteria: t.criteria.filter((_, at) => at !== i) })}>
+            {(remove) => (
+              <>
                 <EditableText
-                  single
-                  label={`What is run for condition ${i + 1}`}
-                  value={c.run}
+                  label={`Condition ${i + 1}`}
+                  value={c.text}
                   version={t.version}
-                  onSave={(run, version) => edits.save({ criteria: replace(i, { ...c, run }) }, version)}
+                  onSave={(text, version) => edits.save({ criteria: replace(i, { ...c, text }) }, version)}
                 />
-              </code>
+                <Button kind="bare" label={`Remove: ${c.text}`} onPress={remove}>
+                  Remove
+                </Button>
+                {c.run !== null && (
+                  <code className="criterion-run">
+                    <EditableText
+                      label={`What is run for condition ${i + 1}`}
+                      value={c.run}
+                      version={t.version}
+                      onSave={(run, version) => edits.save({ criteria: replace(i, { ...c, run }) }, version)}
+                    />
+                  </code>
+                )}
+              </>
             )}
-          </li>
+          </Fold>
         ))}
       </ul>
       {adding && <AddCriterion onAdd={(c) => edits.save({ criteria: [...t.criteria, c] })} />}

@@ -1,8 +1,8 @@
 import { useState } from "react";
+import { Button } from "../../../../vendor/petal/ui";
 import { text } from "../../api/client.ts";
 import type { Attachment } from "../../api/types/Attachment.ts";
 import type { Attempt } from "../../api/types/Attempt.ts";
-import { attempt } from "../../data/cache.ts";
 import { duration, stopwatch, useNow } from "../../words/time.ts";
 import { count, MODEL, OUTCOME, STEP, STEP_DONE } from "../../words/words.ts";
 import { Pictures } from "./Pictures.tsx";
@@ -25,7 +25,7 @@ function ended(a: Attempt): string | null {
 
 function Step({ attempt: a, pictures }: { attempt: Attempt; pictures: readonly Attachment[] }) {
   const [log, setLog] = useState<string | null>(null);
-  const show = async (): Promise<void> => setLog(log === null ? await attempt(text(`/attempts/${a.id}/log`)) : null);
+  const show = async (): Promise<void> => setLog(log === null ? await text(`/attempts/${a.id}/log`) : null);
   return (
     <li className="step">
       <p>
@@ -46,9 +46,9 @@ function Step({ attempt: a, pictures }: { attempt: Attempt; pictures: readonly A
         </ul>
       )}
       <Pictures pictures={pictures} />
-      <button type="button" className="words small" onClick={() => void show()}>
+      <Button kind="bare" onPress={show}>
         {log === null ? "Show the full record" : "Hide the full record"}
-      </button>
+      </Button>
       {log !== null && <pre className="log">{log === "" ? "It is empty." : log}</pre>}
     </li>
   );

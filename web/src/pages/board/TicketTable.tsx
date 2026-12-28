@@ -1,10 +1,9 @@
+import { Check, Link, Select } from "../../../../vendor/petal/ui";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { attempt } from "../../data/cache.ts";
 import { edit } from "../../data/tickets.ts";
-import { type Address, withQuery } from "../../data/url.ts";
-import { Link } from "../../ui/Link.tsx";
-import { openRow } from "../../ui/openRow.ts";
-import { Select } from "../../ui/Select.tsx";
+import { type Address, go, withQuery } from "../../data/url.ts";
+import { openRow } from "../../parts/openRow.ts";
 import { ago, day, useMinute } from "../../words/time.ts";
 import { CANNOT_START, listed, PRIORITY, STATUS, TYPE, WHO } from "../../words/words.ts";
 import { COLUMNS, type ColumnName } from "./sort.ts";
@@ -22,7 +21,7 @@ function Heading({ name, address }: { name: ColumnName; address: Address }) {
   const next = way === "none" ? name : way === "ascending" ? `-${name}` : null;
   return (
     <th scope="col" aria-sort={way} className={`col-${name}`}>
-      <Link to={withQuery(address, { sort: next })}>
+      <Link go={go} href={withQuery(address, { sort: next })}>
         {COLUMNS[name]}
         {way !== "none" && <span aria-hidden="true">{way === "ascending" ? " ↓" : " ↑"}</span>}
       </Link>
@@ -35,19 +34,13 @@ function Row({ ticket: t, address, picked, onPick, now }: { ticket: Ticket; addr
   return (
     <tr className={address.query.get("ticket") === t.key ? "chosen" : ""} onClick={openRow(to)}>
       <td className="col-pick">
-        <label>
-          <input
-            type="checkbox"
-            className="check"
-            aria-label={`Choose ${t.key}`}
-            checked={picked}
-            onChange={(event) => onPick([t.key], event.target.checked)}
-          />
-        </label>
+        <Check label={`Choose ${t.key}`} checked={picked} onChange={(on) => onPick([t.key], on)} />
       </td>
       <td className="col-key soft">{t.key}</td>
       <td className="col-title">
-        <Link to={to}>{t.title}</Link>
+        <Link go={go} href={to}>
+          {t.title}
+        </Link>
         {t.status !== "done" && t.waits_for.length > 0 && <span className="small stuck"> Waits for {listed(t.waits_for)}</span>}
         {t.cannot_start && <p className="small stuck">{CANNOT_START}</p>}
       </td>
@@ -75,25 +68,21 @@ export function TicketTable({ tickets, address, picked, onPick }: Props) {
   if (tickets.length === 0) return <p className="gone">No ticket matches these filters.</p>;
   const all = tickets.every((t) => picked.has(t.key));
   return (
-    <div className="ticket-list">
+    <div className="ticket-list unnamed">
       <table className="tickets">
         <thead>
           <tr>
             <th scope="col" className="col-pick">
-              <label>
-                <input
-                  type="checkbox"
-                  className="check"
-                  aria-label="Choose every ticket shown"
-                  checked={all}
-                  onChange={(event) =>
-                    onPick(
-                      tickets.map((t) => t.key),
-                      event.target.checked,
-                    )
-                  }
-                />
-              </label>
+              <Check
+                label="Choose every ticket shown"
+                checked={all}
+                onChange={(on) =>
+                  onPick(
+                    tickets.map((t) => t.key),
+                    on,
+                  )
+                }
+              />
             </th>
             {(Object.keys(COLUMNS) as ColumnName[]).map((name) => (
               <Heading key={name} name={name} address={address} />

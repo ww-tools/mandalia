@@ -1,9 +1,9 @@
-import { type DragEvent, useState } from "react";
+import { useState } from "react";
+import { Button } from "../../../../vendor/petal/ui";
 import type { Usual } from "../../api/shapes.ts";
 import type { Status } from "../../api/types/Status.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import type { Address } from "../../data/url.ts";
-import { STATUS } from "../../words/words.ts";
 import { Card } from "./Card.tsx";
 import type { DragControl } from "./useDrag.ts";
 
@@ -19,39 +19,17 @@ interface Props {
   drag: DragControl;
   /** mandalia is sorting tickets shown in this column right now. */
   sorting: boolean;
-  /** The one column shown on a narrow screen. */
-  front: boolean;
 }
 
-/** Above which card the pointer is: a card counts until its middle. */
-function cardBelow(event: DragEvent<HTMLElement>): string | null {
-  for (const card of event.currentTarget.querySelectorAll<HTMLElement>("[data-key]")) {
-    const box = card.getBoundingClientRect();
-    if (event.clientY < box.top + box.height / 2) return card.dataset.key ?? null;
-  }
-  return null;
-}
-
-export function Column({ status, tickets, usual, address, drag, sorting, front }: Props) {
+/** What one column of the board holds. BoardPage listens for what is dropped on the column. */
+export function Column({ status, tickets, usual, address, drag, sorting }: Props) {
   const [all, setAll] = useState(false);
   const shown = all ? tickets : tickets.slice(0, FITS[status]);
   const more = tickets.length - shown.length;
   const over = drag.now.kind === "dragging" && drag.now.over?.status === status ? drag.now.over : null;
   const accepts = drag.accepts(status);
   return (
-    <section
-      className={`column${front ? " front" : ""}${accepts ? " accepts" : ""}${accepts && over !== null ? " over" : ""}`}
-      aria-label={STATUS[status]}
-      onDragOver={(event) => {
-        if (!accepts) return;
-        event.preventDefault();
-        drag.over(status, cardBelow(event));
-      }}
-      onDrop={(event) => {
-        event.preventDefault();
-        drag.drop(tickets);
-      }}>
-      <h2>{STATUS[status]}</h2>
+    <div className={`lane${accepts ? " accepts" : ""}${accepts && over !== null ? " over" : ""}`} data-status={status}>
       {status === "backlog" && tickets.some((t) => !t.parked) && (
         <p className="soft small sorts" aria-live="polite" data-usual={SORTS}>
           <span>{sorting ? "Sorting these now." : SORTS}</span>
@@ -73,10 +51,12 @@ export function Column({ status, tickets, usual, address, drag, sorting, front }
       </ul>
       {over !== null && status !== "done" && over.before === null && <div className="drop-here" />}
       {more > 0 && (
-        <button type="button" className="words small more" onClick={() => setAll(true)}>
-          {more} more
-        </button>
+        <p className="show-more">
+          <Button kind="bare" onPress={() => setAll(true)}>
+            {more} more
+          </Button>
+        </p>
       )}
-    </section>
+    </div>
   );
 }
