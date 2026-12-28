@@ -1,11 +1,11 @@
 // A library as a package. Exit code 0: done; anything else says why on stderr.
 //   node pack.mjs pack <work> <out> <folder> <version> <file>   runs the library's own code
-//   node pack.mjs look <file> <name> <version>                  reads the file, runs nothing of it
+//   node pack.mjs look <file> <folder> <name> <version>         reads the file, runs nothing of it
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { secretIn } from "./secrets.mjs";
+import { fingerprint, isTest, secretIn } from "./secrets.mjs";
 
 const [mode, ...args] = process.argv.slice(2);
 const fail = (why) => {
@@ -30,10 +30,10 @@ if (mode === "pack") {
   if (!made) fail(`Packing made no file named ${file}.`);
   copyFileSync(made, join(out, file));
 } else if (mode === "look") {
-  const [file, name, version] = args;
+  const [file, folder, name, version] = args;
   const tar = gunzipSync(readFileSync(file), { maxOutputLength: 2 ** 29 });
   const text = (from, to) => tar.toString("utf8", from, to).split("\0")[0];
-  const found = [];
+  const found = new Map();
   let long = null;
   let described = null;
   for (let at = 0; at + 512 <= tar.length && tar[at]; ) {
@@ -52,14 +52,18 @@ if (mode === "pack") {
       const inside = path.replace(/^[^/]+\//, "");
       if (inside === "package.json") described = JSON.parse(body.toString("utf8"));
       const binary = body.includes(0);
+      // Named as in the product, so that what the person said of it there holds here too.
+      const place = `${folder}/${inside}`;
       // Zero bytes are dropped, so that text saved in two bytes a letter is read too.
       for (const line of [inside, ...body.toString("utf8").replaceAll("\0", "").split(/\r?\n/)]) {
-        const kind = secretIn(line, inside);
+        const kind = secretIn(line, place, isTest(place), [folder]);
         // In a file that is not text, only what surely is a key counts.
-        if (kind && !(binary && ["a password", "an email address"].includes(kind))) found.push(`${kind} in ${secretIn(inside) ? "a file whose name holds it" : inside}`);
+        if (!kind || (binary && ["a password", "an email address"].includes(kind))) continue;
+        const id = fingerprint(kind, place, line);
+        found.set(id, { kind, file: secretIn(inside) ? "a file whose name holds it" : inside, id });
       }
     }
   }
   if (described?.name !== name || described?.version !== version) fail(`The packed file is not ${name} ${version}.`);
-  console.log(JSON.stringify([...new Set(found)]));
+  console.log(JSON.stringify([...found.values()]));
 } else fail("pack or look");

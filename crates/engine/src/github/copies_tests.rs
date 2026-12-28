@@ -422,6 +422,7 @@ async fn a_copied_tag_is_not_sent_as_a_version() {
         name: name.into(),
         description: String::new(),
         notes: String::new(),
+        package_only: false,
         package_tree: None,
         package_sha256: None,
         package_sent_at: None,

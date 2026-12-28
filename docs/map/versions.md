@@ -4,6 +4,8 @@
 
 Every ticket but an epic is put into a version by `Store::place_releases`, also a set-aside or finished one. mandalia's own versions are finished by the running version number, once its main holds the commit "Version x.y.z" (`finish_own` in `engine/src/fields.rs`): what was merged after that commit moves to the next version. `release/auto.mjs` then says what went out (`mandalia release done`).
 
+A library's package gives its changes numbers of their own in the same table (`package_only`, libraries.md). They are no versions here: read versions through `Store::releases`.
+
 **How to get there.** Home and a product's page show the number; the page's Releases shows the versions and what is new in each (product-page.md). A ticket's "Version" field. `mandalia status`.
 
 **Try it with Playwright.** `npx playwright test versions` in `web/` (mock server). Petal's `Select` is a native one: `selectOption`, not a click on an option. The engine side needs PostgreSQL and Docker.

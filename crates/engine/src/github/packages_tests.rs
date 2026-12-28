@@ -1,11 +1,12 @@
 // The whole file is tests, which this tells the check of the size.
 #[cfg(test)]
-use super::super::copies::{About, tests::World, tried};
+use super::super::copies::{About, Hub, tests::World, tried};
 use super::*;
 use crate::run::run_with;
 use chrono::Utc;
 use serde_json::{Value, json};
 use std::process::Command;
+use store::tickets::NewTicket;
 
 const STEP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../images/step");
 const RUN: &str = r#""checks":[{"name":"t","run":"true"}],"run":{"command":"c","health":"/h","pages":"dist"}}"#;
@@ -18,7 +19,7 @@ async fn node(args: &[&str], env: &[(&str, &str)]) -> Out {
 }
 
 impl Shop for Stand<'_> {
-    async fn pack(&self, commit: &str, library: &Shared, version: &str) -> Result<(PathBuf, Vec<String>)> {
+    async fn pack(&self, commit: &str, library: &Shared, version: &str) -> Result<(PathBuf, Vec<Found>)> {
         let (script, name) = (format!("{STEP}/pack.mjs"), file_of(&library.name, version));
         let file = self.0.t.join("packed").join(version).join(&name);
         if !file.exists() {
@@ -29,7 +30,7 @@ impl Shop for Stand<'_> {
             let o = node(&[&script, "pack", path(&work)?, path(&out)?, &library.folder, version, &name], &[("npm_config_cache", path(&self.0.t.join("cache"))?)]).await;
             ensure!(o.ok, "{}", o.stderr);
         }
-        let o = node(&[&script, "look", path(&file)?, &library.name, version], &[]).await;
+        let o = node(&[&script, "look", path(&file)?, &library.folder, &library.name, version], &[]).await;
         ensure!(o.ok, "{}", o.stderr);
         Ok((file, serde_json::from_str(&o.stdout)?))
     }
@@ -76,10 +77,19 @@ struct Library {
 
 impl Library {
     async fn new(name: &str, note: &str) -> Library {
+        Library::with(name, note, None).await
+    }
+
+    /// With what `from` holds in its folder too.
+    async fn with(name: &str, note: &str, from: Option<&Path>) -> Library {
         let w = World::new(name).await;
+        if let Some(from) = from {
+            let o = Command::new("cp").arg("-r").arg(from).arg(w.t.join("work/lib")).status().unwrap();
+            assert!(o.success());
+        }
         let e = engine(name, &w.t).await;
         std::os::unix::fs::symlink(&w.repo, e.repo("tips")).unwrap();
-        w.commit("lib/package.json", r#"{"name":"tips","files":["a.js","notes.md"]}"#).await;
+        w.commit("lib/package.json", r#"{"name":"tips","files":["a.js","notes.md","fonts","ui"]}"#).await;
         w.commit("lib/notes.md", note).await;
         w.commit("lib/a.js", "export default 1;\n").await;
         let main = w.commit("mandalia.json", &format!(r#"{{"schema":1,"shares":"lib",{RUN}"#)).await;
@@ -123,7 +133,7 @@ impl Library {
     }
 
     async fn numbers(&self) -> Vec<String> {
-        self.e.store.releases(self.id).await.unwrap().into_iter().rev().map(|r| r.name).collect()
+        self.e.store.numbered(self.id).await.unwrap().into_iter().rev().map(|r| r.name).collect()
     }
 
     fn there(&self) -> Vec<There> {
@@ -165,11 +175,11 @@ async fn tests_with_a_stand_in_for_github_cover_a_finished_change_becomes_a_vers
     l.w.switch("stops", true);
     assert!(l.publish().await.unwrap().contains("tries again"));
     assert_eq!(l.there()[1], ("v0.0.2".into(), true, vec![("tips-0.0.2.tgz".into(), "starter".into())]));
-    let first = l.e.store.releases(l.id).await.unwrap()[0].package_sha256.clone();
+    let first = l.e.store.numbered(l.id).await.unwrap()[0].package_sha256.clone();
     l.w.switch("stops", false);
     assert_eq!(l.publish().await, None);
     assert_eq!(l.there(), [whole("0.0.1"), whole("0.0.2")]);
-    assert_eq!(l.e.store.releases(l.id).await.unwrap()[0].package_sha256, first);
+    assert_eq!(l.e.store.numbered(l.id).await.unwrap()[0].package_sha256, first);
 
     // A number is never used twice, also when the content is as it was before.
     l.change("export default 1;\n").await;
@@ -204,6 +214,94 @@ async fn tests_with_a_stand_in_for_github_cover_a_finished_change_becomes_a_vers
     let why = l.publish().await.unwrap();
     assert!(why.contains("an email address in lib/notes.md") && !why.contains(&address), "{why}");
     assert!(l.private() && l.there().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn petal_itself_is_published_with_the_licences_of_its_fonts() {
+    let petal = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/petal");
+    let l = Library::with("publishing_petal", "Parts.\n", Some(&petal)).await;
+    l.e.publish_package_switch(l.id, true).await.unwrap();
+    assert_eq!(l.publish().await, None);
+    assert!(!l.private());
+    assert_eq!(l.there(), [whole("0.0.1")]);
+    let listed = Command::new("tar").arg("-tzf").arg(l.w.t.join("packed/0.0.1/tips-0.0.1.tgz")).output().unwrap();
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    assert!(listed.contains("package/fonts/LICENSE-averia-sans-libre") && listed.contains("package/fonts/LICENSE-averia-serif-libre"), "{listed}");
+
+    // Its copy, public now, is searched for everything too, and goes on.
+    l.change("export default 2;\n").await;
+    assert_eq!(l.publish().await, None);
+    assert_eq!(l.there(), [whole("0.0.1"), whole("0.0.2")]);
+
+    // An address anywhere else is still found, also beside the notice in such a file.
+    let address = format!("ada{}company.com", '\u{40}');
+    let font = "lib/fonts/LICENSE-averia-sans-libre";
+    let licence = std::fs::read_to_string(petal.join("fonts/LICENSE-averia-sans-libre")).unwrap();
+    l.w.commit(font, &format!("{licence}\nWrite to {address}\n")).await;
+    let main = l.w.commit("lib/ui/note.txt", &format!("Copyright (c) 2026, Ada ({address})\n")).await;
+    let found = tried_scan(&l.w, &main).await;
+    assert_eq!(found, [format!("an email address in {font}"), "an email address in lib/ui/note.txt".into()]);
+    let shop = Stand(&l.w);
+    let library = shared(&l.w.repo, &main).await.unwrap();
+    let mut packed: Vec<_> = shop.pack(&main, &library, "9.0.0").await.unwrap().1.into_iter().map(|f| f.file.unwrap()).collect();
+    packed.sort();
+    assert_eq!(packed, ["fonts/LICENSE-averia-sans-libre", "ui/note.txt"]);
+}
+
+async fn tried_scan(w: &World, main: &str) -> Vec<String> {
+    let mut found: Vec<String> = w.scan(main, None, true).await.unwrap().into_iter().map(|f| format!("{} in {}", f.kind, f.file.unwrap())).collect();
+    found.sort();
+    found
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn what_the_person_allowed_in_the_product_is_allowed_in_its_packed_file() {
+    let l = Library::new("publishing_allowed", &format!("Ask ada{}company.com\n", '\u{40}')).await;
+    l.e.publish_package_switch(l.id, true).await.unwrap();
+    assert!(l.publish().await.unwrap().contains("The packed file of 0.0.1 has an email address in notes.md"));
+    let main = must(&l.w.repo, &["rev-parse", "main"]).await.unwrap();
+    let mut m = l.e.store.mirror(l.id).await.unwrap();
+    m.state.0.found = l.w.scan(&main, None, true).await.unwrap().into_iter().map(|f| f.id).collect();
+    l.e.store.save_mirror(l.id, &m).await.unwrap();
+    l.e.store.allow_github(l.id).await.unwrap();
+    assert_eq!(l.publish().await, None);
+    assert_eq!(l.there(), [whole("0.0.1")]);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn a_number_of_the_package_never_touches_what_the_person_planned() {
+    let l = Library::new("publishing_planned", "Splits a tip.\n").await;
+    let s = &l.e.store;
+    let versions = async || s.releases(l.id).await.unwrap().into_iter().map(|r| (r.name, r.released_at.is_some(), r.tickets)).collect::<Vec<_>>();
+    assert_eq!(versions().await, [], "a number of the package alone is no version of the product");
+    let planned = s.add_release(l.id, "0.0.2", "My planned fixes").await.unwrap();
+    let ticket = s.add_ticket(&NewTicket { product: "TIP".into(), title: "Still open".into(), release_id: Some(planned), ..NewTicket::default() }, "person").await.unwrap();
+    l.change("export default 2;\n").await;
+    s.place_releases(l.id).await.unwrap();
+    assert_eq!(l.numbers().await, ["0.0.1", "0.0.2", "0.0.3"]);
+    assert_eq!(versions().await, [("0.0.2".to_owned(), false, 1)]);
+    assert_eq!(s.ticket(ticket).await.unwrap().release_id, Some(planned));
+    assert_eq!(s.known(l.id).await.unwrap().releases, [(planned, "0.0.2".to_owned())]);
+
+    // It can still be changed, and come out. The package goes on from its own newest number.
+    assert!(s.add_release(l.id, "0.0.3", "").await.unwrap_err().to_string().contains("package already has"));
+    let edit = store::versions::ReleaseEdit { description: Some("Fixes".into()), ..Default::default() };
+    s.edit_release(planned, &edit).await.unwrap();
+    let main = must(&l.w.repo, &["rev-parse", "main"]).await.unwrap();
+    s.finish_release(planned, "Fixed", Some(&main), None).await.unwrap();
+    l.released().await;
+    assert_eq!(l.numbers().await, ["0.0.1", "0.0.2", "0.0.3"]);
+    l.change("export default 3;\n").await;
+    assert_eq!(l.numbers().await, ["0.0.1", "0.0.2", "0.0.3", "0.0.4"]);
+    let card = s.products().await.unwrap().remove(0);
+    assert_eq!(card.version.as_deref(), Some("0.0.2"));
+
+    // A version mandalia makes passes over the package's numbers.
+    let made = s.made_release(l.id, Number(0, 0, 3)).await.unwrap();
+    assert_eq!(s.release(made).await.unwrap().name, "0.0.5");
 }
 
 /// Gives the packed file the way GitHub does: the address sends the download on to another.

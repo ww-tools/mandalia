@@ -64,8 +64,13 @@ impl Release {
 const RELEASE: &str = "select r.*, (select count(*) from tickets t where t.release_id = r.id) as tickets from releases r where ";
 
 impl Store {
-    /// The highest number first; names that are no number last.
+    /// A product's versions, the highest number first; names that are no number last.
     pub async fn releases(&self, product: i64) -> Result<Vec<Release>> {
+        Ok(self.numbered(product).await?.into_iter().filter(|r| !r.package_only).collect())
+    }
+
+    /// As `releases`, with the numbers only its package has.
+    pub async fn numbered(&self, product: i64) -> Result<Vec<Release>> {
         let mut all: Vec<Release> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{RELEASE} r.product_id = $1 order by r.name"))).bind(product).fetch_all(&self.pool).await?;
         all.sort_by_key(|r| std::cmp::Reverse(Number::parse(&r.name)));
         Ok(all)
@@ -81,12 +86,13 @@ impl Store {
     /// The number as it is kept, unless another version has it or a finished one comes after it.
     async fn free_number(&self, product: i64, name: &str, but: Option<i64>) -> Result<String> {
         let Some(number) = Number::parse(name) else { return refuse("bad_version", "A version is a number, such as 0.2.0.") };
-        for r in self.releases(product).await?.iter().filter(|r| Some(r.id) != but) {
+        for r in self.numbered(product).await?.iter().filter(|r| Some(r.id) != but) {
             let other = Number::parse(&r.name);
             if other == Some(number) {
-                return refuse("version_taken", format!("There is already a version {number}."));
+                let what = if r.package_only { "Its package already has a version" } else { "There is already a version" };
+                return refuse("version_taken", format!("{what} {number}."));
             }
-            if let Some(other) = other.filter(|o| r.released_at.is_some() && *o > number) {
+            if let Some(other) = other.filter(|o| r.released_at.is_some() && !r.package_only && *o > number) {
                 return refuse("version_passed", format!("{number} comes before {other}, which is finished."));
             }
         }
@@ -153,13 +159,13 @@ impl Store {
         Ok(sqlx::query_scalar("select versions_from from products where id = $1").bind(product).fetch_one(&self.pool).await?)
     }
 
-    /// The version of this number, made when there is none.
-    pub async fn made_release(&self, product: i64, number: Number) -> Result<i64> {
-        Ok(sqlx::query_scalar("insert into releases (product_id, name) values ($1,$2) on conflict (product_id, name) do update set name = excluded.name returning id")
-            .bind(product)
-            .bind(number.to_string())
-            .fetch_one(&self.pool)
-            .await?)
+    /// The version of this number, made when there is none. A number only the package has is passed over.
+    pub async fn made_release(&self, product: i64, mut number: Number) -> Result<i64> {
+        while self.numbered(product).await?.iter().any(|r| r.package_only && Number::parse(&r.name) == Some(number)) {
+            number.2 += 1;
+        }
+        let sql = "insert into releases (product_id, name) values ($1,$2) on conflict (product_id, name) do update set name = excluded.name returning id";
+        Ok(sqlx::query_scalar(sql).bind(product).bind(number.to_string()).fetch_one(&self.pool).await?)
     }
 
     /// mandalia's own planning: no new version of the ticket, so nothing someone is typing is refused.
@@ -172,13 +178,8 @@ impl Store {
     /// `commit` is the version's; its tag is there unless someone else's has the number. None for an old
     /// version that could not be placed.
     pub async fn finish_release(&self, id: i64, notes: &str, commit: Option<&str>, at: Option<Time>) -> Result<()> {
-        sqlx::query("update releases set released_at = coalesce($4, now()), notes = $2, commit_hash = $3 where id = $1 and released_at is null")
-            .bind(id)
-            .bind(notes)
-            .bind(commit)
-            .bind(at)
-            .execute(&self.pool)
-            .await?;
+        let sql = "update releases set released_at = coalesce($4, now()), notes = $2, commit_hash = $3 where id = $1 and released_at is null";
+        sqlx::query(sql).bind(id).bind(notes).bind(commit).bind(at).execute(&self.pool).await?;
         Ok(())
     }
 

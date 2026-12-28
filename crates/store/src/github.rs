@@ -84,16 +84,17 @@ impl Store {
         Ok(sqlx::query_as("select slug, github_name from products where removed_at is null and publish_package and github_name is not null").fetch_all(&self.pool).await?)
     }
 
+    /// Gives a change of a library that runs a number of its package. False when that is taken by now.
+    pub async fn number_package(&self, product: i64, number: domain::versions::Number, tree: &str, commit: &str, notes: &str) -> Result<bool> {
+        let sql = "insert into releases (product_id, name, package_only, package_tree, commit_hash, notes, released_at) values ($1,$2,true,$3,$4,$5,now()) on conflict do nothing";
+        Ok(sqlx::query(sql).bind(product).bind(number.to_string()).bind(tree).bind(commit).bind(notes).execute(&self.pool).await?.rows_affected() == 1)
+    }
+
     /// What a version is as a package: the folder it holds and its file's checksum, each written
     /// once so that a number never gets other content, and whether that file is published.
     pub async fn package(&self, release: i64, tree: Option<&str>, sha256: Option<&str>, sent: bool) -> Result<()> {
-        sqlx::query("update releases set package_tree = coalesce(package_tree, $2), package_sha256 = coalesce(package_sha256, $3), package_sent_at = case when $4 then now() else package_sent_at end where id = $1")
-            .bind(release)
-            .bind(tree)
-            .bind(sha256)
-            .bind(sent)
-            .execute(&self.pool)
-            .await?;
+        let sql = "update releases set package_tree = coalesce(package_tree, $2), package_sha256 = coalesce(package_sha256, $3), package_sent_at = case when $4 then now() else package_sent_at end where id = $1";
+        sqlx::query(sql).bind(release).bind(tree).bind(sha256).bind(sent).execute(&self.pool).await?;
         Ok(())
     }
 

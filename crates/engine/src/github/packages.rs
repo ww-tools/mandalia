@@ -1,7 +1,7 @@
 //! A library given out as a package: a product that shares a folder with a package.json. Each finished
 //! change of it gets a number, and after the person's yes each number's file goes into a release of
 //! the library's public repository. A number never gets other content.
-use super::copies::Helpers;
+use super::copies::{Found, Helpers};
 use crate::git::{self, must};
 use crate::products::is_own_way;
 use crate::run::Out;
@@ -40,7 +40,7 @@ pub(crate) struct Packages {
 pub(crate) trait Shop {
     /// The file of this version, made from `commit` unless it was made before, and what was found in
     /// it that must not become public.
-    async fn pack(&self, commit: &str, library: &Shared, version: &str) -> Result<(PathBuf, Vec<String>)>;
+    async fn pack(&self, commit: &str, library: &Shared, version: &str) -> Result<(PathBuf, Vec<Found>)>;
     /// Runs `publish.mjs` with the job, filled in with where things are.
     async fn send(&self, job: Value, files: &Path) -> Result<Out>;
 }
@@ -99,7 +99,7 @@ async fn released_at(repo: &Path, commit: &str) -> BTreeSet<(String, String)> {
 /// number. Returns why something was not sent, when that is for the person to know.
 async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, id: i64, allowed: &[String], main: &str) -> Result<Option<String>> {
     let repo = engine.repo(&p.slug);
-    let releases = engine.store.releases(p.id).await?;
+    let releases = engine.store.numbered(p.id).await?;
     let (mut waiting, mut versions, mut said, mut name) = (vec![], vec![], None, String::new());
     for (i, r) in releases.iter().filter(|r| r.package_tree.is_some()).enumerate().collect::<Vec<_>>().into_iter().rev() {
         let (Some(commit), None) = (&r.commit_hash, r.package_sent_at) else { continue };
@@ -110,8 +110,8 @@ async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, id: i64, allowe
         let library = shared(&repo, commit).await.context("it has no package.json")?;
         let (file, found) = shop.pack(commit, &library, &r.name).await?;
         let sha: String = Sha256::digest(fs::read(&file).await?).iter().map(|b| format!("{b:02x}")).collect();
-        if let Some(what) = found.first() {
-            said = Some(format!("The packed file of {} has {what}, so it was not published.", r.name));
+        if let Some(f) = found.iter().find(|f| !allowed.contains(&f.id)) {
+            said = Some(format!("The packed file of {} has {} in {}, so it was not published.", r.name, f.kind, f.file.as_deref().unwrap_or_default()));
         } else if r.package_sha256.as_ref().is_some_and(|before| *before != sha) {
             said = Some(format!("{} would get other content than it was given before, so it was not published.", r.name));
         } else {
@@ -139,7 +139,7 @@ async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, id: i64, allowe
 }
 
 impl Shop for Helpers {
-    async fn pack(&self, commit: &str, library: &Shared, version: &str) -> Result<(PathBuf, Vec<String>)> {
+    async fn pack(&self, commit: &str, library: &Shared, version: &str) -> Result<(PathBuf, Vec<Found>)> {
         let e = &self.engine;
         let slug = &self.product.slug;
         let at = format!("packages/{slug}");
@@ -188,7 +188,7 @@ impl Shop for Helpers {
             fs::rename(out.join(&name), &file).await?;
         }
         // Read by itself, where nothing of the product's runs.
-        let found = run("none", &[(version, "/packed")], &["node", "/opt/mandalia/pack.mjs", "look", &format!("/packed/{name}"), &library.name, version]).await?;
+        let found = run("none", &[(version, "/packed")], &["node", "/opt/mandalia/pack.mjs", "look", &format!("/packed/{name}"), &library.folder, &library.name, version]).await?;
         Ok((file, serde_json::from_str(&found)?))
     }
 
@@ -208,7 +208,8 @@ impl Shop for Helpers {
 
 impl Engine {
     /// A version that was just finished is the package's too, so the middle number goes up with it.
-    /// Any other change of the shared folder that runs raises the last number.
+    /// Any other change of the shared folder that runs raises the last number, in a row that only
+    /// the package has: planning never sees it, so what the person planned goes on as it was.
     pub(crate) async fn number_package(&self, p: &Product) -> Result<()> {
         let repo = self.repo(&p.slug);
         let Some(released) = &p.released_commit else { return Ok(()) };
@@ -219,7 +220,7 @@ impl Engine {
             let library = shared(&repo, commit).await?;
             git::rev(&repo, &format!("{commit}:{}", library.folder)).await.ok().flatten()
         };
-        let releases = self.store.releases(p.id).await?;
+        let releases = self.store.numbered(p.id).await?;
         let top = releases.iter().find(|r| r.released_at.is_some() && Number::parse(&r.name).is_some());
         if let Some(top) = top.filter(|r| r.package_tree.is_none())
             && let Some(commit) = &top.commit_hash
@@ -231,15 +232,15 @@ impl Engine {
         // Only what differs from the last number's.
         let Some(tree) = folder_of(released).await.filter(|t| last.is_none_or(|l| l.0 != t)) else { return Ok(()) };
         let mut number = top.and_then(|r| Number::parse(&r.name)).map_or(Number(0, 0, 1), |n| Number(n.0, n.1, n.2 + 1));
-        // A tag someone else made is never moved, so its number is passed over.
-        while git::rev(&repo, &format!("refs/tags/v{number}^{{commit}}")).await?.is_some_and(|there| there != *released) {
+        // Passed over: the number of a version the person planned, and one with a tag someone else made.
+        while releases.iter().any(|r| Number::parse(&r.name) == Some(number)) || git::rev(&repo, &format!("refs/tags/v{number}^{{commit}}")).await?.is_some_and(|there| there != *released) {
             number.2 += 1;
         }
         let since = last.map_or_else(|| released.clone(), |l| format!("{}..{released}", l.1));
         let notes = must(&repo, &["log", "--no-merges", "--max-count=20", "--format=%s", &since, "--"]).await?;
-        let id = self.store.made_release(p.id, number).await?;
-        self.store.package(id, Some(&tree), None, false).await?;
-        self.store.finish_release(id, &notes, Some(released), None).await?;
+        if !self.store.number_package(p.id, number, &tree, released, &notes).await? {
+            return Ok(());
+        }
         must(&repo, &["update-ref", &format!("refs/tags/v{number}"), released]).await?;
         self.github.look_again(p.id);
         self.tell("state", Some(p.id), None);
@@ -355,7 +356,7 @@ impl Engine {
         if let Some(released) = &p.released_commit
             && shared(&repo, released).await.is_some()
         {
-            let releases = self.store.releases(p.id).await?;
+            let releases = self.store.numbered(p.id).await?;
             let (publish, note) = self.store.publishing(p.id).await?;
             let newest = releases.iter().find(|r| r.package_tree.is_some()).map(|r| r.name.clone());
             let published = releases.iter().find(|r| r.package_sent_at.is_some()).map(|r| r.name.clone());

@@ -18,7 +18,7 @@
 
 ## Libraries given out as packages
 
-**What is there.** A library whose shared folder has a `package.json`. `crates/engine/src/github/packages.rs`: `number_package` (after the product's versions, every ten seconds) gives each change of that folder that runs a version row with `package_tree` (a finished planned version takes it over, else the last number goes up, with a tag). Publishing is the switch `products.publish_package`; `images/step/pack.mjs` runs `npm run pack` (or `npm pack`) and searches the file, `images/step/publish.mjs` searches the history, makes the repository public and puts the release there. `package_sha256` is written before the upload. Steps of products that use such a file reach GitHub through the relay (`uses_package`). The newest number of what a product uses comes from GitHub hourly.
+**What is there.** A library whose shared folder has a `package.json`. `crates/engine/src/github/packages.rs`: `number_package` (after the product's versions, every ten seconds) gives each change of that folder that runs a number: a version that was just finished gives its own, else the last number goes up, with a tag, in a row of `releases` marked `package_only`. `Store::releases` leaves those rows out, so planning, the Releases page and the number on Home go on as without a package; `Store::numbered` has them all. Publishing is the switch `products.publish_package`; `images/step/pack.mjs` runs `npm run pack` (or `npm pack`) and searches the file, `images/step/publish.mjs` searches the history, makes the repository public and puts the release there. `package_sha256` is written before the upload. Steps of products that use such a file reach GitHub through the relay (`uses_package`). The newest number of what a product uses comes from GitHub hourly.
 
 **How to get there.** The library's page, How it runs, Libraries, Publishing. A product with such a package sees it under the same heading.
 
@@ -27,6 +27,8 @@
 **What easily goes wrong.**
 - Nothing is sent before the yes, or while the copy on GitHub is off or behind.
 - A find (history or file) is said on the page and as a problem; nothing is made public for a find in the history. Tried again after ten minutes or when main moves.
+- The notice of a font's licence (`fonts/LICENSE*` in the shared folder) may name its author, in the history and in the packed file. What the person said is no real key or address in the product passes in the packed file too (same `fingerprint` in `secrets.mjs`).
+- A planned version with the next number keeps it: the package passes over it, and that version still comes out later, without becoming the package's when a higher number is out. A number the package has cannot be planned any more (`free_number`), and mandalia's own planning passes over it (`made_release`).
 - An upload that stops leaves a draft with a half file: the next try removes it and sends the same content.
 - A file there with other content is never replaced; newer versions still go.
 - Stopping the publishing does not make the repository private, and its copy goes on being sent.

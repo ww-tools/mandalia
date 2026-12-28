@@ -31,7 +31,7 @@ impl Store {
                  where t.product_id = p.id and t.type <> 'epic' and t.status = 'done' and t.resolution = 'done' and t.merged_commit is not null
                  and t.closed_at > v.released_at and r.released_at is null) as later
              from products p left join lateral (select id, state from plans where product_id = p.id and state not in ('approved','replaced') order by id desc limit 1) l on true
-               left join lateral (select name, released_at from releases where product_id = p.id and released_at is not null and name ~ '^[0-9]{1,9}(\\.[0-9]{1,9}){2}$'
+               left join lateral (select name, released_at from releases where product_id = p.id and released_at is not null and not package_only and name ~ '^[0-9]{1,9}(\\.[0-9]{1,9}){2}$'
                  order by string_to_array(name, '.')::bigint[] desc limit 1) v on true
              where p.removed_at is null order by p.id",
         )

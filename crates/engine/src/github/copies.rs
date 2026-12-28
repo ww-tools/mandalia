@@ -50,10 +50,10 @@ impl std::error::Error for Needs {}
 /// Something that must not be sent. The fingerprint stands for the value, which is nowhere else.
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Found {
-    kind: String,
+    pub(super) kind: String,
     /// None for the words that go with a change.
-    file: Option<String>,
-    id: String,
+    pub(super) file: Option<String>,
+    pub(super) id: String,
 }
 
 /// What GitHub says of a repository.
@@ -564,7 +564,7 @@ impl Engine {
                 continue;
             }
             let purpose = self.store.purpose(product.id).await?;
-            let tags = version_tags(&repo, &self.store.releases(product.id).await?).await?;
+            let tags = version_tags(&repo, &self.store.numbered(product.id).await?).await?;
             let about = About { slug: &product.slug, account: &account, place: &place, purpose: &purpose, tags: &tags };
             let hub = Helpers { engine: self.clone(), gh: self.gh(), product: product.clone() };
             if let Some((mut ask, why)) = tried(&hub, &repo, &about, &mut m, &main, look, Utc::now()).await? {
