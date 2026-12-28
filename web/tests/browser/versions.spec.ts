@@ -4,18 +4,19 @@ test.beforeEach(async ({ request }) => {
   await request.post("/test/reset", { data: {} });
 });
 
-test("Home and the settings show the number beside the product's name", async ({ page }) => {
+test("Home and the product's page show the number beside the product's name", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "PDF Binder 0.2.0 and 3 later changes" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Book Club Votes 0.1.0" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Keep track of my plants" })).toHaveText("Keep track of my plants");
-  await page.goto("/settings/products?product=PDF");
-  await expect(page.getByText("0.2.0 and 3 later changes")).toBeVisible();
+  await page.goto("/products/PDF");
+  await expect(page.getByRole("link", { name: "0.2.0 and 3 later changes" })).toBeVisible();
+  await page.goto("/products/PDF/releases");
   await expect(page.getByRole("list", { name: "New in 0.2.0" })).toContainText("Pages can now be turned the right way up.");
 });
 
 test("a version is added, renamed, described and removed, and one with tickets stays", async ({ page }) => {
-  await page.goto("/settings/products?product=PDF");
+  await page.goto("/products/PDF/releases");
   const versions = page.getByRole("list", { name: "Versions" });
 
   await page.getByRole("textbox", { name: "Number of a new version" }).fill("Later");

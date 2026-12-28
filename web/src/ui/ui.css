@@ -187,3 +187,12 @@
   background: var(--tab);
   outline: none;
 }
+.progress-line {
+  height: 10px;
+  background: var(--rule);
+}
+.progress-line span {
+  display: block;
+  height: 100%;
+  background: var(--btn);
+}

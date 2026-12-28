@@ -10,6 +10,7 @@ import { BoardPage } from "../pages/board/BoardPage.tsx";
 import { ListPage } from "../pages/board/ListPage.tsx";
 import { HomePage } from "../pages/home/HomePage.tsx";
 import { PlanPage } from "../pages/plan/PlanPage.tsx";
+import { OldProductSettings, ProductPage } from "../pages/product/ProductPage.tsx";
 import { ReportsPage } from "../pages/reports/ReportsPage.tsx";
 import { SettingsPage } from "../pages/settings/SettingsPage.tsx";
 import { SetupPage } from "../pages/setup/SetupPage.tsx";
@@ -28,7 +29,7 @@ import { UpdateLine } from "./UpdateLine.tsx";
 import "./app.css";
 
 function Page({ state, address }: { state: State; address: Address }) {
-  const [, page = "", id = ""] = address.path.split("/");
+  const [, page = "", id = "", part = ""] = address.path.split("/");
   switch (page) {
     case "":
       return <HomePage state={state} />;
@@ -44,7 +45,10 @@ function Page({ state, address }: { state: State; address: Address }) {
       return <TicketPage key={id} ticketKey={decodeURIComponent(id)} state={state} />;
     case "reports":
       return <ReportsPage state={state} address={address} />;
+    case "products":
+      return <ProductPage productKey={id === "" ? null : decodeURIComponent(id)} part={part} state={state} />;
     case "settings":
+      if (id === "products") return <OldProductSettings state={state} address={address} />;
       return <SettingsPage section={id} state={state} address={address} />;
     default:
       return (

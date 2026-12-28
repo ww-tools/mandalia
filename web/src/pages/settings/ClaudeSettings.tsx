@@ -1,10 +1,10 @@
 import type { State } from "../../api/shapes.ts";
 import { saveSettings } from "../../data/settings.ts";
 import { Help } from "../../ui/Help.tsx";
+import { Section } from "../../ui/Section.tsx";
 import { SelectBox } from "../../ui/SelectBox.tsx";
 import { day, until } from "../../words/time.ts";
 import { count } from "../../words/words.ts";
-import { Section } from "./Section.tsx";
 import { SignInForm } from "./SignInForm.tsx";
 
 const KEPT = [0, 10, 20, 30, 40, 50, 60, 70, 80];

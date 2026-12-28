@@ -163,11 +163,11 @@ test("setup goes from terms to sign-in to the first idea", async ({ page, reques
 
 test("a published artifact can be published as a new page", async ({ page, request }) => {
   await request.post("/test/artifact", { data: { key: "PDF" } });
-  await page.goto("/settings/products?product=BOOK");
+  await page.goto("/products/BOOK/how-it-runs");
   await expect(page.getByRole("button", { name: "Publish it", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Publish as a new page" })).toHaveCount(0);
 
-  await page.goto("/settings/products?product=PDF");
+  await page.goto("/products/PDF/how-it-runs");
   await expect(page.getByRole("button", { name: "Publish it again" })).toBeVisible();
   await page.getByRole("button", { name: "Publish as a new page" }).click();
   await expect(page.getByRole("heading", { name: "Publish PDF Binder as a new page?" })).toBeVisible();
@@ -259,7 +259,7 @@ test("a review shows its pictures with what they prove", async ({ page }) => {
 });
 
 test("a product is renamed where the list of products names it", async ({ page, request }) => {
-  await page.goto("/settings/products?product=PDF");
+  await page.goto("/products/PDF/how-it-runs");
   await page.getByRole("button", { name: "Rename" }).click();
   await page.getByLabel("Name of the product").fill("PDF Joiner");
   await page.getByRole("button", { name: "Save name" }).click();
@@ -318,7 +318,7 @@ test("the list says when a ticket can never start", async ({ page, request }) =>
 });
 
 test("stopping or removing a product that others use says which", async ({ page }) => {
-  await page.goto("/settings/products?product=PDF");
+  await page.goto("/products/PDF/how-it-runs");
   await expect(page.getByText("Book Club Votes uses PDF Binder and will not reach it any more.")).toBeVisible();
   await page.goto("/");
   await page.getByRole("button", { name: "Stop" }).click();
@@ -326,7 +326,7 @@ test("stopping or removing a product that others use says which", async ({ page 
 });
 
 test("the sources of a product are added and removed in its settings", async ({ page, request }) => {
-  await page.goto("/settings/products?product=PDF");
+  await page.goto("/products/PDF/how-it-runs");
   const name = page.getByLabel("Name of the site");
   const purpose = page.getByLabel("What it is for");
   const add = page.getByRole("button", { name: "Add site" });
@@ -358,7 +358,7 @@ test("the sources of a product are added and removed in its settings", async ({ 
 });
 
 test("a product shows its libraries, and a library shows who uses it", async ({ page }) => {
-  await page.goto("/settings/products?product=PDF");
+  await page.goto("/products/PDF/how-it-runs");
   const used = page.getByRole("list", { name: "It uses" });
   await expect(used.getByRole("listitem")).toContainText("Has the newest copy");
 

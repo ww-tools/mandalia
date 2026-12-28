@@ -1,11 +1,10 @@
 import { useState } from "react";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { Product } from "../../api/types/Product.ts";
-import type { ProductCard } from "../../api/types/ProductCard.ts";
 import type { Question } from "../../api/types/Question.ts";
 import type { Schedule } from "../../api/types/Schedule.ts";
-import { attempt, send, useQuery } from "../../data/cache.ts";
-import { type Address, go } from "../../data/url.ts";
+import { attempt, put, send } from "../../data/cache.ts";
+import { go } from "../../data/url.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Confirm } from "../../ui/Confirm.tsx";
 import { Form } from "../../ui/Form.tsx";
@@ -13,14 +12,11 @@ import { Libraries, stillUsed } from "../../ui/Libraries.tsx";
 import { Link } from "../../ui/Link.tsx";
 import { QuestionView } from "../../ui/QuestionView.tsx";
 import { Radios } from "../../ui/Radios.tsx";
+import { Section } from "../../ui/Section.tsx";
 import { Sites } from "../../ui/Sites.tsx";
-import { Skeleton, When } from "../../ui/Waiting.tsx";
 import { ago, until, useMinute } from "../../words/time.ts";
-import { changedThere, versionLabel, whoUses } from "../../words/words.ts";
-import { ProductSelect } from "../board/Filters.tsx";
-import { Milestones, NamedThings } from "./NamedThings.tsx";
-import { Section } from "./Section.tsx";
-import { Versions } from "./Versions.tsx";
+import { changedThere, whoUses } from "../../words/words.ts";
+import "./parts.css";
 
 const INTERNET = { no: "It cannot reach the internet", yes: "It may use the internet" } as const;
 const PUBLISH = { ask: "Ask me before publishing it", auto: "Publish it by itself" } as const;
@@ -161,13 +157,13 @@ function OnGitHub({
   );
 }
 
-/** The list of products names the chosen one; renaming puts a field in its place. */
-function Which({ state, chosen, path }: { state: State; chosen: ProductCard; path: string }) {
+/** Its name; renaming puts a field in its place. */
+function Name({ product: p }: { product: Product }) {
   const [name, setName] = useState<string | null>(null);
   const rename = async (): Promise<void> => {
     const to = name?.trim() ?? "";
-    if (to === "" || to === chosen.name) return setName(null);
-    if ((await attempt(send("PATCH", `/products/${chosen.key}`, { name: to }, ["state"]))) !== null) setName(null);
+    if (to === "" || to === p.name) return setName(null);
+    if ((await attempt(send("PATCH", `/products/${p.key}`, { name: to }, ["state"]))) !== null) setName(null);
   };
   if (name !== null)
     return (
@@ -178,19 +174,16 @@ function Which({ state, chosen, path }: { state: State; chosen: ProductCard; pat
         </button>
       </Form>
     );
-  const query = new URLSearchParams({ product: chosen.key });
   return (
     <div className="across">
-      <div className="narrow grow">
-        <ProductSelect state={state} address={{ path, query }} all={false} />
-      </div>
-      <Button onPress={() => setName(chosen.name)}>Rename</Button>
-      {chosen.version !== null && <span className="soft figures">{versionLabel(chosen.version, chosen.later)}</span>}
+      <p>{p.name}</p>
+      <Button onPress={() => setName(p.name)}>Rename</Button>
     </div>
   );
 }
 
-function OneProduct({ detail, connected, questions }: { detail: ProductDetail; connected: boolean; questions: State["questions"] }) {
+/** Everything that decides how one product runs. Removing it is last, on its own. */
+export function HowItRuns({ detail, connected, questions }: { detail: ProductDetail; connected: boolean; questions: State["questions"] }) {
   const { product: p } = detail;
   const own = questions.filter((q) => q.product_id === p.id);
   const asked = own.find((q) => q.kind === "publish" || q.kind === "publish_new");
@@ -198,6 +191,9 @@ function OneProduct({ detail, connected, questions }: { detail: ProductDetail; c
   const save = (change: Partial<Pick<Product, "internet" | "publish_auto" | "github">>) => attempt(send<Product>("PATCH", path, change, ["state"]));
   return (
     <>
+      <Section name="Name">
+        <Name product={p} />
+      </Section>
       <Section name="Internet">
         <Radios name="May it use the internet?" words={INTERNET} value={p.internet ? "yes" : "no"} onChoose={(v) => void save({ internet: v === "yes" })} />
         <OutsideSites product={p} />
@@ -240,15 +236,6 @@ function OneProduct({ detail, connected, questions }: { detail: ProductDetail; c
       <Section name="Libraries">
         <Libraries name={p.name} libraries={detail.libraries} />
       </Section>
-      <Section name="Milestones">
-        <Milestones productPath={path} milestones={detail.milestones} />
-      </Section>
-      <Section name="Areas">
-        <NamedThings path={`${path}/components`} things={detail.components} what="area" />
-      </Section>
-      <Section name="Versions">
-        <Versions path={`${path}/releases`} versions={detail.releases} />
-      </Section>
       <Section name="Things it does by the clock">
         {detail.schedules.length === 0 ? (
           <p className="soft">None yet. Ask for a change to add one.</p>
@@ -275,33 +262,13 @@ function OneProduct({ detail, connected, questions }: { detail: ProductDetail; c
             sure={`Yes, remove ${p.name}`}
             onYes={async () => {
               await send("DELETE", path, undefined, ["state", "tickets"]);
-              go("/settings/products");
+              // /state is still being fetched: with the old list, /products would lead back to this product.
+              put<State>("/state", (s) => ({ ...s, products: s.products.filter((other) => other.id !== p.id) }));
+              go("/products", "replace");
             }}
           />
         </div>
       </Section>
-    </>
-  );
-}
-
-function LoadedProduct({ productKey, state }: { productKey: string; state: State }) {
-  const loaded = useQuery<ProductDetail>(`/products/${productKey}`);
-  return (
-    <When of={loaded} meanwhile={<Skeleton rows={8} height={64} />}>
-      {(detail) => <OneProduct detail={detail} connected={state.github.connected} questions={state.questions} />}
-    </When>
-  );
-}
-
-export function ProductSettings({ state, address }: { state: State; address: Address }) {
-  const chosen = state.products.find((p) => p.key === address.query.get("product")) ?? state.products[0];
-  if (chosen === undefined) return <p className="gone">There are no products yet.</p>;
-  return (
-    <>
-      <Section name="Product">
-        <Which key={chosen.key} state={state} chosen={chosen} path={address.path} />
-      </Section>
-      <LoadedProduct key={chosen.key} productKey={chosen.key} state={state} />
     </>
   );
 }

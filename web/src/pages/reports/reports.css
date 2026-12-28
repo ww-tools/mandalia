@@ -80,15 +80,6 @@
   align-items: center;
   min-height: var(--control);
 }
-.progress-line {
-  height: 10px;
-  background: var(--rule);
-}
-.progress-line span {
-  display: block;
-  height: 100%;
-  background: var(--btn);
-}
 @media (max-width: 860px) {
   .charts {
     grid-template-columns: minmax(0, 1fr);

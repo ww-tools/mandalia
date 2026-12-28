@@ -3,10 +3,10 @@ import type { RuleRow } from "../../api/types/RuleRow.ts";
 import { send, useQuery } from "../../data/cache.ts";
 import { Button } from "../../ui/Button.tsx";
 import { collapsing } from "../../ui/collapse.ts";
+import { Section } from "../../ui/Section.tsx";
 import { Skeleton, When } from "../../ui/Waiting.tsx";
 import { RuleForm } from "./RuleForm.tsx";
 import { ruleSentence } from "./ruleWords.ts";
-import { Section } from "./Section.tsx";
 
 type Editing = { kind: "none" } | { kind: "new" } | { kind: "one"; row: RuleRow };
 
