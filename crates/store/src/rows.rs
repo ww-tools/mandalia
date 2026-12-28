@@ -83,7 +83,7 @@ pub struct Release {
     /// What it brought, one line a ticket. Empty until it is finished.
     pub notes: String,
     pub released_at: Option<Time>,
-    /// Where its tag is.
+    /// The commit of the version. Its tag is there, unless someone else's has the number.
     #[serde(skip)]
     #[ts(skip)]
     pub commit_hash: Option<String>,

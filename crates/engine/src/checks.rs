@@ -231,6 +231,119 @@ echo "$*" >> "$CALLS""#
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A folder with the script of the database tests and nothing of a repository.
+    fn database(name: &str) -> PathBuf {
+        let dir = folder(name);
+        fs::create_dir_all(dir.join("tools")).unwrap();
+        for file in ["check", "cargo.sh", "tools/database-tests.sh"] {
+            fs::copy(repository().join(file), dir.join(file)).unwrap();
+        }
+        dir
+    }
+
+    const PASSED: &str = "echo 'test result: ok. 3 passed; 0 failed'";
+
+    #[test]
+    fn the_database_container_is_removed_on_every_way_out() {
+        let dir = database("database-docker");
+        // `server` is what starting PostgreSQL does, `tests` what cargo's container does.
+        let docker = |server: &str, tests: &str| {
+            let script = format!(
+                r#"echo "$*" >> "$CALLS"
+case "$*" in
+"run -d "*) {server};;
+"run --rm "*" test -p store -- --ignored") for a; do case $a in TEST_OLD_MIGRATIONS=/src/*) cat "${{a#*/src/}}"/* >> "$CALLS";; esac; done; {tests};;
+esac"#
+            );
+            stand_in(&dir, "docker", &script);
+        };
+        let run = |args: &[&str]| {
+            let _ = fs::remove_file(dir.join("calls"));
+            let out = sh(&dir, &dir, args);
+            let left: Vec<_> = fs::read_dir(&dir).unwrap().filter_map(|e| e.unwrap().file_name().into_string().ok()).filter(|n| n.starts_with(".database-tests")).collect();
+            assert!(left.is_empty(), "{left:?}");
+            (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        // The one container that was asked for is removed, with its volume.
+        let removed = || {
+            let calls = calls(&dir);
+            let made = calls.iter().find(|c| c.starts_with("run -d ")).unwrap();
+            let name = made.split_whitespace().nth(3).unwrap();
+            assert!(made.contains(&format!("--label mandalia.name={name} ")), "{made}");
+            assert_eq!(calls.last().unwrap(), &format!("rm -f -v {name}"), "{calls:?}");
+        };
+        let script = ["tools/database-tests.sh"];
+
+        docker("exit 0", PASSED);
+        let (ok, said) = run(&script);
+        assert!(ok && said.contains("Left out"), "{said}");
+        removed();
+        // The check shows what was left out although the stage passes.
+        let (_, said) = run(&["check", "--fast"]);
+        assert!(said.contains("ok    database") && said.contains("\nLeft out"), "{said}");
+
+        for (server, tests, why) in
+            [("exit 1", PASSED, "PostgreSQL cannot start"), ("exit 0", "exit 101", "The database tests failed."), ("exit 0", "echo 'test result: ok. 0 passed; 0 failed'", "No database test ran.")]
+        {
+            docker(server, tests);
+            let (ok, said) = run(&script);
+            assert!(!ok && said.contains(why), "{said}");
+            removed();
+        }
+
+        // With a release in the history, its migrations are handed over and not today's.
+        let git = |args: &[&str]| {
+            let made = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).current_dir(&dir).output().unwrap();
+            assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        };
+        fs::create_dir_all(dir.join("crates/store/migrations")).unwrap();
+        let migration = |text: &str| fs::write(dir.join("crates/store/migrations/0001_a.sql"), text).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        for (text, subject) in [("released\n", "Version 1.2.3"), ("changed\n", "Version of the list changed")] {
+            migration(text);
+            git(&["add", "crates"]);
+            git(&["commit", "-qm", subject]);
+        }
+        docker("exit 0", PASSED);
+        let (ok, said) = run(&script);
+        assert!(ok && !said.contains("Left out"), "{said}");
+        assert!(calls(&dir).iter().any(|c| c == "released") && !calls(&dir).iter().any(|c| c == "changed"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_sealed_database_is_stopped_and_removed_and_never_a_real_one() {
+        let dir = database("database-sealed");
+        let native = dir.join("web/node_modules/@embedded-postgres/linux-x64/native");
+        fs::create_dir_all(native.join("bin")).unwrap();
+        fs::create_dir_all(dir.join("temp")).unwrap();
+        stand_in(&native, "initdb", r#"mkdir "$2""#);
+        stand_in(&native, "pg_ctl", r#"for last; do :; done; echo "$last" >> "$CALLS"; [ "$last" != start ] || touch "$2/postmaster.pid""#);
+        let run = |tests: &str| {
+            let _ = fs::remove_file(dir.join("calls"));
+            stand_in(&dir, "cargo", &format!(r#"echo "real=$DATABASE_URL at=${{TEST_DATABASE_URL##*@}}" >> "$CALLS"; {tests}"#));
+            let out = sh(&dir, &dir, &["-c", r#"DATABASE_URL=postgres://real TMPDIR="$PWD/temp" sh tools/database-tests.sh --sealed"#]);
+            assert_eq!(fs::read_dir(dir.join("temp")).unwrap().count(), 0);
+            let calls = calls(&dir);
+            assert!(calls[1].starts_with("real= at=127.0.0.1:"), "{calls:?}");
+            assert_eq!((calls[0].as_str(), calls[2].as_str()), ("start", "stop"), "{calls:?}");
+            out.status.success()
+        };
+        assert!(run(PASSED));
+        assert!(!run("exit 101"));
+        assert!(!run("echo 'test result: ok. 0 passed'"));
+        // Neither a folder that cannot be made nor a server that does not start is passed over.
+        for program in ["initdb", "pg_ctl"] {
+            stand_in(&native, program, "exit 1");
+            let out = sh(&dir, &dir, &["-c", r#"TMPDIR="$PWD/temp" sh tools/database-tests.sh --sealed"#]);
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(!out.status.success() && said.contains("PostgreSQL cannot start"), "{said}");
+            assert_eq!(fs::read_dir(dir.join("temp")).unwrap().count(), 0);
+            stand_in(&native, "initdb", r#"mkdir "$2""#);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn an_own_copy_of_a_shared_part_fails_the_check() {
         let dir = folder("drift");

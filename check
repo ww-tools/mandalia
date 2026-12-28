@@ -54,6 +54,9 @@ if packages; then
   stage web-tests web node:26-trixie-slim npm test &
 fi
 wait
+database() { sh tools/database-tests.sh ${sealed:+--sealed}; }
+stage database database
+grep '^Left out' "$tmp/database"
 stage size size; stage direction direction; stage types types; stage markers markers; stage drift drift
 if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage pages web npm run build

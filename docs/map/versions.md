@@ -11,5 +11,6 @@ Every ticket but an epic is put into a version by `Store::place_releases`, also 
 **What easily goes wrong.**
 - Empty: no finished version, no number anywhere. A version without tickets, or with only dropped ones, holds no higher one back.
 - Error: checks that fail with the number written are said under problems; the same main is not tried again. A tag someone else made is never moved; the version is then finished without one.
+- Copied product: `adopt` keeps the other product's tags and "Version " commits. One is this version's only when it holds the work of its tickets (`is_write`); else the tag stays, the version is recorded without one, and `copies.rs` does not send it (tag and `commit_hash` differ).
 - Restart: the step decides from main, the tags and the rows, so it can run again from any point.
 - A version from before (all its work closed before `products.versions_from`) is only tagged, at its last ticket, with that ticket's closing time.
