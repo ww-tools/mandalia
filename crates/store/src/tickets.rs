@@ -27,50 +27,31 @@ pub struct Filter {
     pub priority: Option<String>,
     pub assignee: Option<Assignee>,
     pub label: Option<String>,
-    #[ts(optional, type = "number")]
     pub milestone: Option<i64>,
-    #[ts(optional, type = "number")]
     pub release: Option<i64>,
     pub q: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, TS)]
 #[ts(export, optional_fields)]
 #[serde(deny_unknown_fields)]
 pub struct NewTicket {
     pub product: String,
     pub title: String,
-    #[serde(default)]
     pub body: Option<String>,
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type")]
     pub kind: Option<TicketType>,
-    #[serde(default)]
     pub priority: Option<Priority>,
-    #[serde(default)]
     pub assignee: Option<Assignee>,
-    #[serde(default)]
     pub status: Option<Status>,
-    #[serde(default)]
     pub estimate: Option<i32>,
-    #[serde(default)]
-    #[ts(optional, type = "number")]
     pub milestone_id: Option<i64>,
-    #[serde(default)]
-    #[ts(optional, type = "number")]
     pub release_id: Option<i64>,
-    #[serde(default)]
-    #[ts(optional, type = "number")]
     pub component_id: Option<i64>,
-    #[serde(default)]
-    #[ts(optional, type = "string")]
     pub due_on: Option<NaiveDate>,
-    #[serde(default)]
     pub parent: Option<String>,
-    #[serde(default)]
     pub labels: Option<Vec<String>>,
-    #[serde(default)]
     pub criteria: Option<Vec<Criterion>>,
-    #[serde(default)]
     pub depends_on: Option<Vec<String>>,
 }
 
@@ -115,22 +96,16 @@ pub struct Edit {
     pub labels: Option<Vec<String>>,
     pub criteria: Option<Vec<Criterion>>,
     #[serde(deserialize_with = "given")]
-    #[ts(optional, type = "number | null")]
     pub estimate: Option<Option<i32>>,
     #[serde(deserialize_with = "given")]
-    #[ts(optional, type = "string | null")]
     pub due_on: Option<Option<NaiveDate>>,
     #[serde(deserialize_with = "given")]
-    #[ts(optional, type = "number | null")]
     pub component_id: Option<Option<i64>>,
     #[serde(deserialize_with = "given")]
-    #[ts(optional, type = "number | null")]
     pub milestone_id: Option<Option<i64>>,
     #[serde(deserialize_with = "given")]
-    #[ts(optional, type = "number | null")]
     pub release_id: Option<Option<i64>>,
     #[serde(deserialize_with = "given")]
-    #[ts(optional, type = "number | null")]
     pub parent_id: Option<Option<i64>>,
 }
 

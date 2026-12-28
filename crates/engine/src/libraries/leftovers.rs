@@ -387,19 +387,12 @@ impl Engine {
                     product: p.key.clone(),
                     title: format!("Use {name} instead of own parts"),
                     body: Some(body),
-                    kind: None,
                     priority: Some(Priority::Medium),
-                    assignee: None,
                     status: Some(Status::Todo),
                     estimate: Some(3),
-                    milestone_id: None,
-                    release_id: None,
-                    component_id: None,
-                    due_on: None,
-                    parent: None,
                     labels: Some(vec![label(library)]),
                     criteria: Some(criteria),
-                    depends_on: None,
+                    ..Default::default()
                 };
                 self.store.add_ticket(&new, "mandalia").await?
             }

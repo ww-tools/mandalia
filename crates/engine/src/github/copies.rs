@@ -656,17 +656,11 @@ impl Engine {
             body: Some("You brought changes from GitHub into the product. It is checked with them, and until that passes the version before goes on running. Keep what was changed there.".into()),
             kind: Some(TicketType::Task),
             priority: Some(Priority::Highest),
-            assignee: None,
             status: Some(Status::Todo),
             estimate: Some(1),
-            milestone_id: None,
-            release_id: None,
-            component_id: None,
-            due_on: None,
-            parent: None,
             labels: Some(vec![FROM_GITHUB.into()]),
             criteria: Some(vec![Criterion { kind: CriterionKind::Screen, text: "The product installs and starts with the changes from GitHub.".into(), run: None }]),
-            depends_on: None,
+            ..Default::default()
         };
         let id = self.store.add_ticket(&ticket, "mandalia").await?;
         self.tell("tickets", Some(p.id), Some(id));

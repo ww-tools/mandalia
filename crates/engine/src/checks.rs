@@ -378,4 +378,90 @@ if (existsSync("src/Button.tsx")) { console.log("src/Button.tsx: Petal has Butto
         assert!(fs::read_to_string(dir.join("out/failures.json")).unwrap().contains("drift:petal"));
         fs::remove_dir_all(dir).unwrap();
     }
+
+    /// The template's script, run on built pages: what it said, or nothing when it passed.
+    fn icon_check(dir: &Path, pages: &str) -> Option<String> {
+        let out = Command::new("node").arg(repository().join("template/tools/icon.mjs")).arg(pages).current_dir(dir).output().unwrap();
+        (!out.status.success()).then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    #[test]
+    fn tests_cover_the_same_name_always_gives_the_same_drawing_two_of_the_names_of_today_never_give_the_same_one_and_the_check_refuses_a_missing_an_empty_and_a_lost_icon() {
+        let today = ["Paperwork", "Rift Study", "Nashor", "Petal", "Riftbound Card Library"];
+        let drawn: BTreeSet<String> = today.iter().map(|n| domain::icon::svg(n)).collect();
+        assert_eq!(drawn.len(), today.len());
+        assert!(today.iter().all(|n| drawn.contains(&domain::icon::svg(n))));
+
+        let dir = folder("icon");
+        fs::create_dir_all(dir.join("dist")).unwrap();
+        let page = |head: &str| {
+            fs::write(dir.join("dist/index.html"), format!("<!doctype html><head>{head}</head><script>\"<link rel=icon href=x>\"</script>")).unwrap();
+            icon_check(&dir, "dist")
+        };
+        let link = |href: &str| format!("<link rel=\"icon\" href=\"{href}\">");
+        for (head, why) in [
+            (String::new(), "has no picture"),
+            ("<!-- <link rel=\"icon\" href=\"/a.svg\"> -->".into(), "has no picture"),
+            (link("data:,"), "is empty"),
+            (link(""), "is empty"),
+            (link("/lost.svg"), "is missing from what is built"),
+            (link("../index.html"), "is missing from what is built"),
+            (link("https://example.com/a.png"), "is not part of what is built"),
+            (format!("{}<link rel=\"apple-touch-icon\" href=\"/lost.png\">", link("data:image/svg+xml,<svg/>")), "is missing"),
+        ] {
+            let said = page(&head).unwrap_or_default();
+            assert!(said.contains(why), "{head}: {said:?}");
+        }
+        fs::write(dir.join("dist/a.svg"), "").unwrap();
+        assert!(page(&link("/a.svg")).unwrap().contains("is empty"));
+        fs::write(dir.join("dist/a.svg"), domain::icon::svg("Books")).unwrap();
+        assert_eq!(page(&link("/a.svg")), None);
+
+        fs::copy(repository().join("web/public/icon.svg"), dir.join("dist/a.svg")).unwrap();
+        assert!(page(&link("/a.svg")).unwrap().contains("mandalia's own mark"));
+        // mandalia itself wears it.
+        fs::create_dir_all(dir.join("release")).unwrap();
+        fs::write(dir.join("release/auto.mjs"), "").unwrap();
+        assert_eq!(page(&link("/a.svg")), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_new_product_from_the_template_serves_its_icon() {
+        let dir = folder("new-icon");
+        let work = dir.join("work");
+        fs::create_dir_all(&work).unwrap();
+        crate::products::from_template(&repository().join("template"), &work, "books", "Books").await.unwrap();
+        // As the build does: the page, and beside it what lies in public/.
+        fs::create_dir_all(work.join("dist")).unwrap();
+        for (from, to) in [("index.html", "index.html"), ("public/icon.svg", "icon.svg")] {
+            fs::copy(work.join(from), work.join("dist").join(to)).unwrap();
+        }
+        // The home screen's picture is drawn from it by the build, which needs a browser.
+        assert!(fs::read_to_string(work.join("package.json")).unwrap().contains("vite build && node tools/touch-icon.mjs dist"));
+        fs::write(work.join("dist/icon.png"), "drawn by the build").unwrap();
+        assert_eq!(icon_check(&work, "dist"), None);
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut server = Command::new("node").arg("server.js").env("PORT", port.to_string()).current_dir(&work).spawn().unwrap();
+        for (path, kind, bytes) in [("/icon.svg", "image/svg+xml", domain::icon::svg("Books").into_bytes()), ("/icon.png", "image/png", b"drawn by the build".to_vec())] {
+            let ask =
+                format!("const r = await fetch('http://127.0.0.1:{port}{path}'); process.stdout.write(r.headers.get('content-type') + '\\n' + Buffer.from(await r.arrayBuffer()).toString('base64'))");
+            let said = loop {
+                let out = Command::new("node").args(["--input-type=module", "-e", &ask]).output().unwrap();
+                if out.status.success() {
+                    break String::from_utf8(out.stdout).unwrap();
+                }
+                assert!(server.try_wait().unwrap().is_none(), "the server ended");
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            };
+            let (said_kind, body) = said.split_once('\n').unwrap();
+            assert_eq!(said_kind, kind);
+            fs::write(dir.join("got"), body).unwrap();
+            let decoded = Command::new("base64").arg("-d").arg(dir.join("got")).output().unwrap().stdout;
+            assert!(decoded == bytes, "{path} is not the drawing");
+        }
+        server.kill().unwrap();
+        server.wait().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

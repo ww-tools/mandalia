@@ -4,3 +4,10 @@
 - Get there: the board; a finished product has buttons to open, stop and start it.
 - Try with Playwright: on a scripted instance (`tests/up.sh NAME PORT scripted`), make a product, wait until it runs, stop it and start it.
 - Goes wrong: a product that could not be started is put back to stopped and the reason is shown. When Docker has no free address left for a network, the reason says to stop a product or remove unused Docker networks. A network that is there is reused as it is. A network holds its range until it is removed, so whatever gives up a product's app (stop, failed start, three crashes, removal) removes both with `close`.
+
+## The picture in the tab
+
+- What: a new product gets `public/icon.svg` (`crates/domain/src/icon.rs`: a petal with its first letter, color from the name); its build draws `icon.png` from it for a phone. `GET /products/{key}/icon` gives the one the built `index.html` names, else that drawing (`Engine::icon`). Home and a product's page show it (`web/src/parts/ProductMark.tsx`). On a product's address `/favicon.ico` is answered with it when the product has no picture, and a page naming `data:,` is made to ask for it (`crates/app/src/proxy.rs`).
+- Get there: Home; a product's name leads to its page.
+- Try with Playwright: `node tests/mock/server.ts` draws stand-ins of its own, not the engine's. The real drawings are in `docs/pictures/product-icons.png`.
+- Goes wrong: a browser keeps a tab's picture for long; look in a new private window. A stopped product shows the built picture or the drawing. A step refuses a page without a picture (`template/tools/icon.mjs`): missing, empty, not among the built files, or mandalia's own mark.

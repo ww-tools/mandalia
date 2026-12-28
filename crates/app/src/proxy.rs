@@ -10,6 +10,7 @@ use hyper_util::client::legacy::{Client, connect::HttpConnector};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use std::sync::OnceLock;
 use std::time::Duration;
+use store::Product;
 
 static CLIENT: OnceLock<Client<HttpConnector, Body>> = OnceLock::new();
 
@@ -55,12 +56,49 @@ pub async fn send(mut req: Request) -> Option<Response> {
     Some(res.map(Body::new))
 }
 
+async fn to_app(e: &Engine, p: &Product, mut req: Request) -> Option<Response> {
+    let to = format!("http://{}:{PORT}{}", e.app_name(p), req.uri().path_and_query().map_or("/", |x| x.as_str()));
+    *req.uri_mut() = to.parse::<Uri>().ok()?;
+    send(req).await
+}
+
+fn is_a(res: &Response, kind: &str) -> bool {
+    res.headers().get(header::CONTENT_TYPE).and_then(|t| t.to_str().ok()).is_some_and(|t| t.starts_with(kind))
+}
+
+/// A product's picture. A drawing may carry script, so it runs none when opened by itself.
+pub fn picture((kind, bytes): (&'static str, Vec<u8>)) -> Response {
+    let alone = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+    ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "no-cache"), (header::CONTENT_SECURITY_POLICY, alone)], bytes).into_response()
+}
+
+/// A page that names an empty picture names the one asked for above.
+async fn never_empty(res: Response) -> Response {
+    if !is_a(&res, "text/html") || res.headers().contains_key(header::CONTENT_ENCODING) {
+        return res;
+    }
+    let (mut parts, body) = res.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 16 << 20).await else { return StatusCode::BAD_GATEWAY.into_response() };
+    let Ok(html) = std::str::from_utf8(&bytes) else { return Response::from_parts(parts, bytes.into()) };
+    let html = html.replace("href=\"data:,\"", "href=\"/favicon.ico\"").replace("href='data:,'", "href='/favicon.ico'");
+    parts.headers.remove(header::CONTENT_LENGTH);
+    Response::from_parts(parts, html.into())
+}
+
 pub async fn forward(e: &Engine, slug: &str, mut req: Request) -> Response {
     let p = match e.store.product_by_slug(slug).await {
         Ok(Some(p)) => p,
         Ok(None) => return page(StatusCode::NOT_FOUND, "Nothing is here", "No product has this address.", false),
         Err(why) => return page(StatusCode::INTERNAL_SERVER_ERROR, "mandalia has a problem", &format!("{why:#}"), true),
     };
+    // What a browser asks for when a page names no picture. A product without one gets mandalia's.
+    if req.uri().path() == "/favicon.ico" {
+        let own = if p.run_state == RunState::Running { to_app(e, &p, req).await } else { None };
+        return match own.filter(|r| r.status().is_success() && is_a(r, "image/")) {
+            Some(own) => own,
+            None => picture(e.icon(&p).await),
+        };
+    }
     match p.run_state {
         RunState::Running => {}
         RunState::Starting => return page(StatusCode::SERVICE_UNAVAILABLE, &p.name, "It is starting. This page opens it by itself.", true),
@@ -68,12 +106,14 @@ pub async fn forward(e: &Engine, slug: &str, mut req: Request) -> Response {
         RunState::Stopped => return page(StatusCode::SERVICE_UNAVAILABLE, &p.name, "It is stopped. Start it from mandalia.", false),
         RunState::Broken => return page(StatusCode::SERVICE_UNAVAILABLE, &p.name, "It keeps stopping. mandalia has made a ticket to repair it.", false),
     }
-    let to = format!("http://{}:{PORT}{}", e.app_name(&p), req.uri().path_and_query().map_or("/", |x| x.as_str()));
-    let Ok(uri) = to.parse::<Uri>() else { return StatusCode::BAD_REQUEST.into_response() };
-    *req.uri_mut() = uri;
-    let Some(mut res) = send(req).await else {
+    // A page is read here, so it has to come unpacked.
+    if req.headers().get(header::ACCEPT).and_then(|a| a.to_str().ok()).is_some_and(|a| a.contains("text/html")) {
+        req.headers_mut().remove(header::ACCEPT_ENCODING);
+    }
+    let Some(res) = to_app(e, &p, req).await else {
         return page(StatusCode::BAD_GATEWAY, &p.name, "It does not answer just now. This page tries again by itself.", true);
     };
+    let mut res = never_empty(res).await;
     // A product may not be put inside another site's page.
     res.headers_mut().entry(header::X_FRAME_OPTIONS).or_insert(HeaderValue::from_static("SAMEORIGIN"));
     res
@@ -82,6 +122,15 @@ pub async fn forward(e: &Engine, slug: &str, mut req: Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_page_with_an_empty_picture_names_mandalias() {
+        let html = |kind: &str| ([(header::CONTENT_TYPE, kind.to_owned())], "<link rel=\"icon\" href=\"data:,\"><link rel=\"icon\" href=\"data:,x\">").into_response();
+        for (kind, named) in [("text/html; charset=utf-8", "/favicon.ico"), ("text/plain", "data:,")] {
+            let body = axum::body::to_bytes(never_empty(html(kind)).await.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(std::str::from_utf8(&body).unwrap(), format!("<link rel=\"icon\" href=\"{named}\"><link rel=\"icon\" href=\"data:,x\">"));
+        }
+    }
 
     #[tokio::test]
     async fn the_waiting_page_has_the_librarys_colors() {
