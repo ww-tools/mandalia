@@ -135,7 +135,8 @@ impl Store {
         Ok(())
     }
 
-    /// `commit` is where the tag is; none when it could not be placed.
+    /// `commit` is the version's; its tag is there unless someone else's has the number. None for an old
+    /// version that could not be placed.
     pub async fn finish_release(&self, id: i64, notes: &str, commit: Option<&str>, at: Option<Time>) -> Result<()> {
         sqlx::query("update releases set released_at = coalesce($4, now()), notes = $2, commit_hash = $3 where id = $1 and released_at is null")
             .bind(id)
