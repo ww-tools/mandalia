@@ -165,10 +165,10 @@ pub struct Shown {
 impl Store {
     pub async fn tickets(&self, f: &Filter) -> Result<Vec<Ticket>> {
         let sql = format!(
-            "{SELECT} and ($1::text is null or p.key = $1) and ($2::text[] is null or t.status = any($2)) and ($3::text[] is null or t.type = any($3))
+            "{SELECT} and ($1::text is null or p.id = product_of($1)) and ($2::text[] is null or t.status = any($2)) and ($3::text[] is null or t.type = any($3))
              and ($4::text[] is null or t.priority = any($4)) and ($5::text is null or t.assignee = $5) and ($6::text is null or $6 = any(t.labels))
              and ($7::bigint is null or t.milestone_id = $7)
-             and ($8::text is null or t.search @@ websearch_to_tsquery('english', $8) or t.title ilike '%' || $8 || '%' or p.key || '-' || t.number = upper($8))
+             and ($8::text is null or t.search @@ websearch_to_tsquery('english', $8) or t.title ilike '%' || $8 || '%' or (p.id = product_of(split_part($8, '-', 1)) and t.number::text = split_part($8, '-', 2)))
              order by t.rank, t.id limit 2000"
         );
         let found: Vec<Ticket> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
@@ -196,7 +196,11 @@ impl Store {
     }
 
     pub async fn ticket_by_key(&self, key: &str) -> Result<Ticket> {
-        let found = sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} and p.key || '-' || t.number = upper($1)"))).bind(key).fetch_optional(&self.pool).await?;
+        let found =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} and t.product_id = product_of(split_part($1, '-', 1)) and t.number::text = split_part($1, '-', 2) and split_part($1, '-', 3) = ''")))
+                .bind(key)
+                .fetch_optional(&self.pool)
+                .await?;
         match found {
             Some(t) => Ok(told(t)),
             None => refuse("not_found", format!("There is no ticket {key}.")),

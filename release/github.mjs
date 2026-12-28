@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { lock, secretIn } from './common.mjs';
+import { lock, ownKeys, secretIn, titled } from './common.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const repo = readFileSync(new URL('repository', import.meta.url), 'utf8').trim();
@@ -102,26 +102,42 @@ function signedIn() {
   if (!o.ok) throw new Stop('You are not signed in to GitHub. Run: gh auth login', 2);
 }
 
+/** What the running mandalia answers, or null. */
+function mandalia(...list) {
+  const container = `${process.env.MANDALIA_NAME || 'mandalia'}-engine`;
+  const o = run('docker', ['exec', container, 'mandalia', ...list, '--json']);
+  try {
+    return { answer: o.ok ? JSON.parse(o.stdout) : null, why: firstLine(o.stderr) };
+  } catch {
+    return { answer: null, why: firstLine(o.stderr) };
+  }
+}
+
 const shown = new Map();
 function ticket(key) {
   if (!shown.has(key)) {
-    const container = `${process.env.MANDALIA_NAME || 'mandalia'}-engine`;
-    const o = run('docker', ['exec', container, 'mandalia', 'ticket', 'show', key, '--json']);
-    let answer;
-    try {
-      answer = o.ok ? JSON.parse(o.stdout) : null;
-    } catch {
-      answer = null;
-    }
-    if (!answer?.ticket) throw new Stop(`mandalia did not answer about ${key}. Is it running? ${firstLine(o.stderr)}`, 2);
+    const { answer, why } = mandalia('ticket', 'show', key);
+    if (!answer?.ticket) throw new Stop(`mandalia did not answer about ${key}. Is it running? ${why}`, 2);
     shown.set(key, answer);
   }
   return shown.get(key);
 }
 
+let keys;
+/** The ticket a title names, as it is written there: mandalia's key now, or one it had. */
+function ticketOf(title) {
+  if (!/^[A-Z]+[0-9]*-\d+:/.test(title)) return undefined;
+  if (!keys) {
+    const { answer, why } = mandalia('status');
+    const found = ownKeys(answer);
+    if (!found.length) throw new Stop(`mandalia did not say which key its own product has. Is it running? ${why}`, 2);
+    keys = found;
+  }
+  return titled(title, keys)?.name;
+}
+
 // ---- what a pull request says --------------------------------------------------------------
 
-const ticketOf = (title) => /^(MAND-\d+):/.exec(title)?.[1];
 const oneLine = (text, most) => {
   const t = String(text).replace(/\s+/g, ' ').trim();
   return t.length > most ? `${t.slice(0, most - 1)}…` : t;
@@ -285,7 +301,9 @@ function drop(branch) {
 function tidy(ours, theirs) {
   const sent = new Set(lines(git('rev-list', '--first-parent', ours)));
   for (const [name, id] of branches()) {
-    if (!/^(mand-\d+|version-\d+\.\d+\.\d+|change)(-[0-9a-f]{8})?$/.test(name) || !sent.has(id) || !contains(theirs, id)) continue;
+    const plain = name.replace(/-[0-9a-f]{8}$/, '');
+    if (!sent.has(id) || !contains(theirs, id)) continue;
+    if (!/^(version-\d+\.\d+\.\d+|change)$/.test(plain) && !(plain === plain.toLowerCase() && ticketOf(`${plain.toUpperCase()}:`))) continue;
     if (!pulls(name).some((p) => p.state === 'MERGED' && p.headRefOid === id)) continue;
     if (!dry) drop(name);
     console.log(`${dry ? 'Would delete' : 'Deleted'} the left-over branch ${name}.`);

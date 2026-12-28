@@ -1,5 +1,6 @@
 //! Pure rules. No I/O and no clock: time is always an argument.
 pub mod fields;
+pub mod keys;
 pub mod kinds;
 pub mod ladder;
 pub mod libraries;

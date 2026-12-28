@@ -445,6 +445,7 @@ mod tests {
         let old = Product {
             id: 1,
             key: "TIP".into(),
+            old_keys: vec![],
             slug: "tips".into(),
             name: "Tips".into(),
             kind: domain::ProductKind::Artifact,

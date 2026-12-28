@@ -81,6 +81,8 @@ export function sentence(e: Event): string {
       return "The due date passed.";
     case "question.answered":
       return `${who} answered “${str(p.question)}” with “${str(p.answer)}”.`;
+    case "product.key_changed":
+      return `${who} changed the letters on its tickets from ${str(p.from)} to ${str(p.to)}.`;
     case "product.created":
       return `${who} asked for this product.`;
     case "product.crashed":

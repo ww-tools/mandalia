@@ -79,6 +79,107 @@ async fn a_database_of_the_last_release_is_brought_up_to_date() {
     assert_eq!(s.release(1).await.unwrap().name, "0.1.0");
 }
 
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn the_products_there_were_move_to_short_keys() {
+    let url = database("shortkeys").await;
+    let s = Store::open(&url).await.unwrap();
+    // As they were: the six, of which Rift Study is split in two, and one whose key nobody listed.
+    let there = [
+        ("MAND", "mandalia", "MDL"),
+        ("PAPER", "Paper Trail", "PPR"),
+        ("NASH", "Porodigy", "PGY"),
+        ("PETAL", "Petal", "PTL"),
+        ("RIFT2", "Porodex", "PDX"),
+        ("RIFT", "Porophet", "PHT"),
+        ("PORO", "Poroscope", "PSC"),
+        ("BAKE", "Bakery Orders", "BO"),
+        ("PDF", "PDF Binder", "PDF"),
+    ];
+    for (i, (key, name, _)) in there.iter().enumerate() {
+        let id = i as i64 + 1;
+        sqlx::query("insert into products (id, key, slug, name, idea) values ($1,$2,$3,$4,'')").bind(id).bind(key).bind(slug(name)).bind(name).execute(&s.pool).await.unwrap();
+        sqlx::query("insert into tickets (product_id, number, type, title, status, rank) values ($1,12,'task',$2,'todo',1)")
+            .bind(id)
+            .bind(format!("A ticket of {name}"))
+            .execute(&s.pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("select setval('products_id_seq', 20)").execute(&s.pool).await.unwrap();
+    // One is being built, and waits for a ticket of another product.
+    sqlx::query("insert into attempts (id, product_id, ticket_id, kind) select 1, product_id, id, 'build' from tickets where product_id = 1").execute(&s.pool).await.unwrap();
+    sqlx::query("insert into ticket_links select a.id, b.id, 'depends_on' from tickets a, tickets b where a.product_id = 1 and b.product_id = 4").execute(&s.pool).await.unwrap();
+    // As in a database, or a backup, from before this version.
+    sqlx::query("delete from settings where key = 'short_keys'").execute(&s.pool).await.unwrap();
+    s.pool.close().await;
+
+    let s = Store::open(&url).await.unwrap();
+    for (old, name, new) in there {
+        let p = s.product(old).await.unwrap();
+        assert_eq!((p.key.as_str(), p.name.as_str()), (new, name));
+        assert_eq!(p.old_keys, if old == new { vec![] } else { vec![old.to_owned()] });
+        for written in [format!("{old}-12"), format!("{}-12", old.to_lowercase()), format!("{new}-12")] {
+            let t = s.ticket_by_key(&written).await.unwrap();
+            assert_eq!((t.key, t.title), (format!("{new}-12"), format!("A ticket of {name}")), "{written}");
+        }
+        let found = s.tickets(&Filter { product: Some(old.into()), q: Some(format!("{old}-12")), ..Filter::default() }).await.unwrap();
+        assert_eq!(found.len(), 1, "{old}");
+    }
+    let t = s.ticket_by_key("MAND-12").await.unwrap();
+    assert_eq!((t.key.as_str(), t.working_on, t.waits_for.as_slice()), ("MDL-12", Some(StepKind::Build), &["PTL-12".to_owned()][..]));
+    s.finish(1, Outcome::Ok, &End::default()).await.unwrap();
+    assert_eq!(s.attempt(1).await.unwrap().state, AttemptState::Finished);
+    // A new ticket counts on, and may name another by an old key.
+    let mut next = new_ticket("MAND", "Next");
+    next.depends_on = Some(vec!["RIFT-12".into()]);
+    let next = s.ticket(s.add_ticket(&next, "person").await.unwrap()).await.unwrap();
+    assert_eq!((next.key.as_str(), next.waits_for), ("MDL-13", vec!["PHT-12".to_owned()]));
+
+    // Once only: what the person then chooses stays over a restart.
+    let mandalia = s.product("MDL").await.unwrap().id;
+    s.set_key(mandalia, "man").await.unwrap();
+    // Also when the step that added the old keys runs again, as after a backup is put back over this.
+    sqlx::query("delete from _sqlx_migrations where version = 13").execute(&s.pool).await.unwrap();
+    s.pool.close().await;
+    let s = Store::open(&url).await.unwrap();
+    let p = s.product_by_id(mandalia).await.unwrap();
+    assert_eq!((p.key.as_str(), p.old_keys), ("MAN", vec!["MAND".to_owned(), "MDL".to_owned()]));
+    assert_eq!(s.ticket_by_key("MDL-12").await.unwrap().key, "MAN-12");
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn a_key_is_never_two_products() {
+    let s = store("keys").await;
+    let first = s.adopt_product("REC", "recipes", "Recipes", "c0").await.unwrap();
+    // Wanted again, another is found from the name.
+    let second = s.adopt_product("REC", "records", "Records", "c0").await.unwrap();
+    assert_eq!((first.key.as_str(), second.key.as_str()), ("REC", "RCR"));
+    let why = s.set_key(second.id, "REC").await.unwrap_err().to_string();
+    assert_eq!(why, "REC is or was another product's. RCR is free.");
+    for bad in ["R", "LONG", "R2"] {
+        assert_eq!(s.set_key(second.id, bad).await.unwrap_err().to_string(), "Use 2 or 3 letters from A to Z.", "{bad}");
+    }
+    // Once used: after a change, and after the product is gone.
+    s.set_key(first.id, "COO").await.unwrap();
+    assert!(s.set_key(second.id, "REC").await.is_err());
+    assert_eq!(s.product("REC").await.unwrap().id, first.id);
+    s.remove_product(first.id).await.unwrap();
+    for used in ["REC", "COO"] {
+        assert!(s.set_key(second.id, used).await.is_err(), "{used}");
+        assert!(s.product(used).await.is_err(), "{used}");
+    }
+    assert_eq!(s.adopt_product("COO", "cooking", "Cooking", "c0").await.unwrap().key, "CKN");
+    // Its own old one can be taken back.
+    s.set_key(second.id, "RDS").await.unwrap();
+    s.set_key(second.id, "RCR").await.unwrap();
+    assert_eq!(s.product("RDS").await.unwrap().old_keys, ["RDS"]);
+    // An idea's working key is such a key too.
+    let idea = s.add_product("Keep my old recipes", "person").await.unwrap();
+    assert_eq!(idea.key, "KMO");
+}
+
 fn ask(text: &str) -> Ask {
     let choice = |label: &str| Choice { label: label.into(), effect: "so".into() };
     Ask { text: text.into(), options: vec![choice("Yes"), choice("No")], recommended: 0, drops: None, adds: None }
@@ -290,7 +391,7 @@ async fn the_commands_of_planning() {
 
     let document = Plan {
         name: "Bird List".into(),
-        key: "BIRD".into(),
+        key: "BRD".into(),
         kind: ProductKind::Website,
         purpose: "to remember birds".into(),
         audience: "me".into(),
@@ -313,31 +414,31 @@ async fn the_commands_of_planning() {
     s.plan_state(plan, PlanState::Draft, Some("odd")).await.unwrap();
     assert_eq!(s.plan(plan).await.unwrap().problem.as_deref(), Some("odd"));
     let p = s.approve_plan(plan, "person").await.unwrap();
-    assert_eq!((p.key.as_str(), p.slug.as_str(), p.kind, p.internet, p.sources.0.len()), ("BIRD", slug("Bird List").as_str(), ProductKind::Website, true, 1));
+    assert_eq!((p.key.as_str(), p.slug.as_str(), p.kind, p.internet, p.sources.0.len()), ("BRD", slug("Bird List").as_str(), ProductKind::Website, true, 1));
     assert_eq!(s.purpose(p.id).await.unwrap(), "to remember birds");
 
     let row = s.plan(plan).await.unwrap();
     s.add_planned(&row, &[draft("Make it", vec![]), draft("Show it", vec![0])]).await.unwrap();
     assert_eq!(s.plan(plan).await.unwrap().state, PlanState::Approved);
-    assert_eq!(s.ticket_by_key("BIRD-3").await.unwrap().waits_for, ["BIRD-2"]);
+    assert_eq!(s.ticket_by_key("BRD-3").await.unwrap().waits_for, ["BRD-2"]);
     let stage = s.milestones(Some(p.id)).await.unwrap().remove(0);
     assert_eq!((stage.name.as_str(), stage.try_it.as_str(), stage.open), ("A list", "open it", 2));
     let card = s.products().await.unwrap().remove(0);
     assert_eq!((card.open, card.done, card.needs_you, card.plan_id, card.sorting, card.version, card.later), (2, 0, 0, None, false, None, 0));
 
-    let first = s.ticket_by_key("BIRD-2").await.unwrap();
+    let first = s.ticket_by_key("BRD-2").await.unwrap();
     s.split(first.id, &[draft("Half", vec![]), draft("Other half", vec![])], "Too big.").await.unwrap();
     assert_eq!(s.ticket(first.id).await.unwrap().resolution, Some(Resolution::Dropped));
-    assert_eq!(s.ticket_by_key("BIRD-3").await.unwrap().waits_for, ["BIRD-4", "BIRD-5"]);
+    assert_eq!(s.ticket_by_key("BRD-3").await.unwrap().waits_for, ["BRD-4", "BRD-5"]);
 
-    assert_eq!(s.product_by_id(p.id).await.unwrap().key, "BIRD");
+    assert_eq!(s.product_by_id(p.id).await.unwrap().key, "BRD");
     assert!(s.product_by_slug(&p.slug).await.unwrap().is_some());
     s.edit_product(p.id, Some("Birds"), Some(false), Some(true)).await.unwrap();
-    let p = s.product("bird").await.unwrap();
+    let p = s.product("brd").await.unwrap();
     assert_eq!((p.name.as_str(), p.internet, p.publish_auto), ("Birds", false, true));
     s.add_source(p.id, &Source { host: "example.org".into(), purpose: "pictures".into() }).await.unwrap();
     s.remove_source(p.id, "example.com").await.unwrap();
-    assert_eq!(s.product("BIRD").await.unwrap().sources.0.iter().map(|x| x.host.as_str()).collect::<Vec<_>>(), ["example.org"]);
+    assert_eq!(s.product("BRD").await.unwrap().sources.0.iter().map(|x| x.host.as_str()).collect::<Vec<_>>(), ["example.org"]);
 
     s.add_component(p.id, "Part").await.unwrap();
     s.add_component(p.id, "Part").await.unwrap();

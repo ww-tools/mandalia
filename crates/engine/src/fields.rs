@@ -96,6 +96,11 @@ impl Engine {
             Said::Done(d) => return Ok(d),
             Said::Answer(r) => r.items,
         };
+        let mut items = items;
+        for i in &mut items {
+            // A key may have changed since the step began.
+            i.ticket = self.store.current_key(&i.ticket).await;
+        }
         let wrong = misfits(&items, &asked);
         if !wrong.is_empty() {
             let mut d = Done::work("answer", format!("The answer broke these rules: {}", wrong.join(" ")));

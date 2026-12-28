@@ -192,6 +192,7 @@ async fn product(State(a): S, Path(key): Path<String>) -> Out {
 #[serde(deny_unknown_fields)]
 struct ProductEdit {
     name: Option<String>,
+    key: Option<String>,
     internet: Option<bool>,
     publish_auto: Option<bool>,
     github: Option<bool>,
@@ -199,6 +200,11 @@ struct ProductEdit {
 async fn edit_product(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
     let e: ProductEdit = body(v)?;
     let p = a.engine.store.product(&key).await?;
+    // First, so that a key that is refused changes nothing else.
+    if let Some(new) = &e.key {
+        a.engine.store.set_key(p.id, new).await?;
+        a.engine.tell("tickets", Some(p.id), None);
+    }
     a.engine.store.edit_product(p.id, e.name.as_deref(), e.internet, e.publish_auto).await?;
     a.engine.internet_changed(&p, &a.engine.store.product(&key).await?).await?;
     if let Some(on) = e.github {

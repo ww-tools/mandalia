@@ -210,12 +210,16 @@ const all = {
     sh(`${g} clone -q /data/repos/${p.slug}.git /products/elsewhere`);
     const none = await post("/products/adopt", { folder: "nothing", key: "NO", name: "No" }).catch((e) => e);
     same(none.code, "no_project", "refusal");
-    const made = await post("/products/adopt", { folder: "elsewhere", key: "ELSE", name: "Elsewhere" });
+    const made = await post("/products/adopt", { folder: "elsewhere", key: "ELS", name: "Elsewhere" });
     same(made.main_commit, sh(`${g} -C /products/elsewhere rev-parse main`), "history");
-    const { key } = await post("/tickets", { product: "ELSE", title: "First here", body: "Plain", status: "todo", priority: "highest" });
+    const { key } = await post("/tickets", { product: "ELS", title: "First here", body: "Plain", status: "todo", priority: "highest" });
     const t = await settled(key);
     same(kinds(t), ["build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
     sh(`${g} -C /products/elsewhere cat-file -e main:src/words/${key}.ts`);
+    // Under other letters, the old ones still lead to it.
+    await call("PATCH", "/products/ELS", { key: "ELZ" });
+    same((await ticket(key)).ticket.key, key.replace("ELS-", "ELZ-"), "the ticket under its new key");
+    same((await get("/products/ELS")).product.key, "ELZ", "the product under its old key");
   },
   async "work that keeps bringing more work comes to an end"() {
     const p = await ready();
@@ -829,19 +833,19 @@ const all = {
     write(using, "mandalia.json", naming("nobody"));
     commit(used);
     commit(using);
-    await post("/products/adopt", { folder: used, key: "SNAS", name: "Small Nashor" });
-    const refused = await post("/products/adopt", { folder: using, key: "SRIFT", name: "Small Rift" }).catch((e) => e);
+    await post("/products/adopt", { folder: used, key: "SNS", name: "Small Nashor" });
+    const refused = await post("/products/adopt", { folder: using, key: "SRF", name: "Small Rift" }).catch((e) => e);
     same(refused.code, "bad_uses", "an unknown product");
     write(using, "mandalia.json", naming(used));
     commit(using);
-    await post("/products/adopt", { folder: using, key: "SRIFT", name: "Small Rift" });
+    await post("/products/adopt", { folder: using, key: "SRF", name: "Small Rift" });
 
     const land = async (product) => (await settled((await post("/tickets", { product, title: "Land", body: "Plain", status: "todo", priority: "highest" })).key, 200)).ticket.key;
-    const theirs = await land("SNAS");
-    const ours = await land("SRIFT");
-    const waits = await post("/tickets", { product: "SRIFT", title: "Waits", status: "backlog", depends_on: [theirs] });
+    const theirs = await land("SNS");
+    const ours = await land("SRF");
+    const waits = await post("/tickets", { product: "SRF", title: "Waits", status: "backlog", depends_on: [theirs] });
     same(waits.waits_for, [], "a finished one is not waited for");
-    const open = (await post("/tickets", { product: "SNAS", title: "Open", status: "backlog" })).key;
+    const open = (await post("/tickets", { product: "SNS", title: "Open", status: "backlog" })).key;
     await post(`/tickets/${waits.key}/links`, { kind: "depends_on", to: open });
     same((await ticket(waits.key)).ticket.waits_for, [open], "the key of the other product");
 
@@ -852,7 +856,7 @@ const all = {
       }).on("error", no);
     });
     const running = async (key) => (await get("/state")).products.find((x) => x.key === key).run_state === "running";
-    await until("both to run", async () => (await running("SNAS")) && running("SRIFT"));
+    await until("both to run", async () => (await running("SNS")) && running("SRF"));
     same(await at(using, "/api/ask"), "200 ok", "asked through the variable");
 
     const inside = (slug, script) => execSync(`docker exec -i ${name}-app-${slug} node -`, { input: script, encoding: "utf8", timeout: 30_000 }).trim();
@@ -866,11 +870,11 @@ const all = {
     await until("the engine to answer", () => get("/state"), 30);
     await until("the address after an update", async () => (await at(using, "/api/ask")) === "200 ok", 30);
 
-    same((await post("/products/SNAS/stop")).used_by, ["Small Rift"], "who is told");
+    same((await post("/products/SNS/stop")).used_by, ["Small Rift"], "who is told");
     if (!(await at(using, "/api/ask")).startsWith("503 ")) throw new Error("a stopped product still answers");
-    await post("/products/SRIFT/stop");
+    await post("/products/SRF/stop");
     same(sh(`docker network ls -q --filter name=${name}-app-${using}`), "", "a stopped product's network");
-    await post("/products/SRIFT/start");
+    await post("/products/SRF/start");
     same(await at(using, "/api/ask"), "200 ok", "started with the one it uses");
   },
   async "a backup can be restored"() {

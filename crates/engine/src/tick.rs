@@ -449,7 +449,8 @@ impl Engine {
                     keep.insert(tree);
                 }
             }
-            open.extend(live.into_iter().filter(|t| t.status != Status::Done).map(|t| (p.slug.clone(), t.key)));
+            let unfinished = live.iter().filter(|t| t.status != Status::Done);
+            open.extend(unfinished.flat_map(|t| crate::steps::names(&p, t)).map(|name| (p.slug.clone(), name)));
         }
         if !locked(&self.live).is_empty() {
             return Ok(());

@@ -46,3 +46,16 @@ export function lock(folder, name, busy) {
     rmSync(mine, { force: true });
   }
 }
+
+/** The key mandalia's own product has, and after it those it had, out of `mandalia status --json`.
+ *  A commit or a ticket from before a change of key names an old one. None when there is no such product. */
+export function ownKeys(status) {
+  const own = status?.products?.find((p) => p.slug === 'mandalia');
+  return own ? [own.key, ...(own.old_keys ?? [])] : [];
+}
+
+/** The key and number a commit's title begins with, such as "PDF-12: …", when the key is one of these. */
+export function titled(title, keys) {
+  const found = /^([A-Z]+[0-9]*)-(\d+):/.exec(title);
+  return found && keys.includes(found[1]) ? { name: `${found[1]}-${found[2]}`, number: found[2] } : null;
+}
