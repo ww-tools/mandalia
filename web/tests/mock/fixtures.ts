@@ -594,7 +594,7 @@ function librariesOf(world: World, p: ProductCard): ProductDetail["libraries"] {
     own: library === undefined ? [] : [{ library: library.name, leftovers: leftovers(p.id) }],
     products: [],
     package: null,
-    packages: p.id === 1 ? [{ name: "print-kit", version: "1.4.0", newest: "1.4.2", url: "https://github.com/example/print-kit/releases" }] : [],
+    packages: [],
   };
 }
 
