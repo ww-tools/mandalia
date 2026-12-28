@@ -1,15 +1,13 @@
 import { useState } from "react";
+import { Button, Link } from "../../../../vendor/petal/ui";
 import type { Usual } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
-import { attempt, send } from "../../data/cache.ts";
+import { send, sends } from "../../data/cache.ts";
 import { go } from "../../data/url.ts";
-import { Button } from "../../ui/Button.tsx";
-import { Form } from "../../ui/Form.tsx";
-import { Link } from "../../ui/Link.tsx";
-import { openRow } from "../../ui/openRow.ts";
-import { RunButtons, RunLine } from "../../ui/ProductRun.tsx";
-import { TicketWork } from "../../ui/TicketWork.tsx";
+import { openRow } from "../../parts/openRow.ts";
+import { RunButtons, RunLine } from "../../parts/ProductRun.tsx";
+import { TicketWork } from "../../parts/TicketWork.tsx";
 import { ago, useMinute } from "../../words/time.ts";
 import { count, noFitThere, versionLabel } from "../../words/words.ts";
 
@@ -19,7 +17,7 @@ function Actions({ product: p, onAsk }: { product: ProductCard; onAsk: () => voi
     <div className="product-actions">
       <RunButtons product={p} />
       {planning ? (
-        <Link to={`/plan/${p.plan_id}`} className="button">
+        <Link go={go} href={`/plan/${p.plan_id}`} className="button">
           {p.plan_state === "draft" ? "Read the plan" : "See the plan"}
         </Link>
       ) : (
@@ -32,12 +30,12 @@ function Actions({ product: p, onAsk }: { product: ProductCard; onAsk: () => voi
 function ChangeForm({ product, onClose }: { product: ProductCard; onClose: () => void }) {
   const [request, setRequest] = useState("");
   const ask = async (): Promise<void> => {
-    const made = await attempt(send<{ id: number }>("POST", `/products/${product.key}/plans`, { request }, ["state", "plan"]));
-    if (made !== null) go(`/plan/${made.id}`);
+    const made = await send<{ id: number }>("POST", `/products/${product.key}/plans`, { request }, ["state", "plan"]);
+    go(`/plan/${made.id}`);
   };
   return (
-    <Form className="ask-row change-form" onSend={ask}>
-      <input
+    <form className="ask-row change-form" onSubmit={sends(ask)}>
+      <input /* petal: Field has no placeholder, and cannot take the focus as it appears */
         className="field"
         autoFocus
         aria-label={`What should change in ${product.name}?`}
@@ -45,13 +43,11 @@ function ChangeForm({ product, onClose }: { product: ProductCard; onClose: () =>
         value={request}
         onChange={(event) => setRequest(event.target.value)}
       />
-      <button type="submit" className="button">
-        Ask for this change
-      </button>
+      <Button submit>Ask for this change</Button>
       <Button kind="bare" onPress={onClose}>
         Close
       </Button>
-    </Form>
+    </form>
   );
 }
 
@@ -66,7 +62,9 @@ export function ProductRow({ product: p, work, usual }: { product: ProductCard; 
       <div className="product-row">
         <div className="product-name">
           <h3>
-            <Link to={to}>{p.name}</Link>
+            <Link go={go} href={to}>
+              {p.name}
+            </Link>
             {p.version !== null && <span className="product-version soft figures"> {versionLabel(p.version, p.later)}</span>}
           </h3>
           <RunLine product={p} />

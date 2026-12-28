@@ -1,9 +1,7 @@
 import { useState } from "react";
+import { Button, EditableText } from "../../../../vendor/petal/ui";
 import type { Release } from "../../api/types/Release.ts";
-import { attempt, send } from "../../data/cache.ts";
-import { Button } from "../../ui/Button.tsx";
-import { EditableText } from "../../ui/EditableText.tsx";
-import { Form } from "../../ui/Form.tsx";
+import { attempt, send, sends } from "../../data/cache.ts";
 import { day } from "../../words/time.ts";
 import { count } from "../../words/words.ts";
 
@@ -20,7 +18,7 @@ function Version({ version: v }: { version: Release }) {
           <strong className="figures">{v.name}</strong>
         ) : (
           <span className="version-number figures">
-            <EditableText single label={`Number of version ${v.name}`} value={v.name} version={0} onSave={(name) => save({ name })} />
+            <EditableText label={`Number of version ${v.name}`} value={v.name} version={0} onSave={(name) => save({ name })} />
           </span>
         )}
         <span className="soft small figures">{v.released_at === null ? `Planned, ${count(v.tickets, "ticket")}` : `Finished ${day(v.released_at)}`}</span>
@@ -28,14 +26,9 @@ function Version({ version: v }: { version: Release }) {
           Remove
         </Button>
       </div>
-      <EditableText
-        single
-        label={`What version ${v.name} brings`}
-        placeholder="Say in a few words what it brings"
-        value={v.description}
-        version={0}
-        onSave={(description) => save({ description })}
-      />
+      <div className="version-brings">
+        <EditableText label={`What version ${v.name} brings`} value={v.description} version={0} onSave={(description) => save({ description })} />
+      </div>
       {v.notes !== "" && (
         <ul className="version-notes small" aria-label={`New in ${v.name}`}>
           {[...new Set(v.notes.split("\n"))].map((line) => (
@@ -52,7 +45,8 @@ export function Versions({ path, versions }: { path: string; versions: readonly 
   const [name, setName] = useState("");
   const add = async (): Promise<void> => {
     if (name.trim() === "") return;
-    if ((await attempt(send("POST", path, { name: name.trim() }, ["state"]))) !== null) setName("");
+    await send("POST", path, { name: name.trim() }, ["state"]);
+    setName("");
   };
   return (
     <>
@@ -65,18 +59,16 @@ export function Versions({ path, versions }: { path: string; versions: readonly 
           ))}
         </ul>
       )}
-      <Form className="across add-named" onSend={add}>
-        <input
+      <form className="across add-named" onSubmit={sends(add)}>
+        <input /* petal: Field has no placeholder */
           className="field"
           aria-label="Number of a new version"
-          placeholder="Number of a new version, such as 1.0.0"
+          placeholder="New version, like 1.0.0"
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
-        <button type="submit" className="button">
-          Add version
-        </button>
-      </Form>
+        <Button submit>Add version</Button>
+      </form>
     </>
   );
 }

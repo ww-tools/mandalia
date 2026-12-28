@@ -2,6 +2,8 @@ FROM mandalia-toolchain AS rust
 COPY Cargo.toml Cargo.lock clippy.toml ./
 COPY crates crates
 COPY roles roles
+# Petal's colors are part of the program.
+COPY vendor vendor
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
     cargo build --release --locked -p app && cp target/release/mandalia /mandalia
 
@@ -10,6 +12,8 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY web .
+# The shared library lies beside web/, which the pages import it from.
+COPY vendor /vendor
 RUN npm run build
 
 FROM docker:29.10.2-cli AS docker

@@ -1,13 +1,14 @@
+import { toast } from "../../../vendor/petal/ui";
 import type { Change } from "../api/shapes.ts";
 import type { Assignee } from "../api/types/Assignee.ts";
+import type { Filter } from "../api/types/Filter.ts";
 import type { Resolution } from "../api/types/Resolution.ts";
 import type { Status } from "../api/types/Status.ts";
 import type { Ticket } from "../api/types/Ticket.ts";
 import { attempt, putEach, send } from "./cache.ts";
-import { say } from "./notice.ts";
 
 /** The parts of the address that narrow the tickets shown. */
-export const FILTERS = ["product", "status", "type", "priority", "assignee", "label", "milestone", "q"] as const;
+export const FILTERS = ["product", "status", "type", "priority", "assignee", "label", "milestone", "q"] as const satisfies readonly (keyof Filter)[];
 
 export function ticketsPath(query: URLSearchParams, without: readonly string[] = []): string {
   const asked = new URLSearchParams();
@@ -66,7 +67,7 @@ export async function move({ ticket, to, before = null, resolution }: Move): Pro
   const body = { status: to, ...(before === null ? {} : { before }), ...(resolution === undefined ? {} : { resolution }) };
   const moved = await attempt(send<Ticket>("POST", `/tickets/${ticket.key}/move`, body, ["tickets"]));
   if (moved?.resolution === "dropped" && ticket.status !== "done")
-    say(`${ticket.key} was dropped, so it will not be built. Move it back to To do to change that.`);
+    toast(`${ticket.key} was dropped, so it will not be built. Move it back to To do to change that.`);
 }
 
 /** The engine can only put a ticket above another, so last place takes two moves. */
@@ -86,5 +87,5 @@ interface BulkAnswer {
 export async function bulk(keys: readonly string[], what: { edit?: Change; move?: Status }): Promise<void> {
   const answer = await attempt(send<BulkAnswer>("POST", "/tickets/bulk", { tickets: keys, ...what }, ["tickets"]));
   const failed = answer?.failed ?? [];
-  if (failed.length > 0) say(failed.map((f) => `${f.ticket}: ${f.message}`).join(" "));
+  if (failed.length > 0) toast(failed.map((f) => `${f.ticket}: ${f.message}`).join(" "), "problem");
 }

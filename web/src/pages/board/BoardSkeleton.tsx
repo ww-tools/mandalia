@@ -1,15 +1,10 @@
-import { Skeleton } from "../../ui/Waiting.tsx";
+import { ScrollColumns, Skeleton } from "../../../../vendor/petal/ui";
 import { keysOf, STATUS } from "../../words/words.ts";
 
 export function BoardSkeleton() {
   return (
     <div className="board">
-      {keysOf(STATUS).map((s) => (
-        <section key={s} className="column">
-          <h2>{STATUS[s]}</h2>
-          <Skeleton rows={5} height={76} />
-        </section>
-      ))}
+      <ScrollColumns label="Board" columns={keysOf(STATUS).map((s) => ({ id: s, name: STATUS[s], children: <Skeleton rows={5} height={76} /> }))} />
     </div>
   );
 }

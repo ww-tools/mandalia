@@ -1,13 +1,13 @@
 import { useState } from "react";
 import type { Question } from "../../api/types/Question.ts";
-import { QuestionView } from "../../ui/QuestionView.tsx";
+import { QuestionView } from "../../parts/QuestionView.tsx";
 
 /** The first question is open; the others are one line each until they are pressed. */
 export function NeedsYou({ questions }: { questions: readonly Question[] }) {
   const [chosen, setChosen] = useState<number | null>(null);
   const open = questions.find((q) => q.id === chosen) ?? questions[0];
   return (
-    <section className="need-box on-need" aria-labelledby="needs-you">
+    <section className="need-box" aria-labelledby="needs-you">
       <h2 id="needs-you" className="needs">
         {questions.length === 1 ? "One question for you" : `${questions.length} questions for you`}
       </h2>
@@ -17,7 +17,7 @@ export function NeedsYou({ questions }: { questions: readonly Question[] }) {
             {q === open ? (
               <QuestionView question={q} />
             ) : (
-              <button type="button" className="folded" onClick={() => setChosen(q.id)}>
+              <button type="button" className="folded" aria-expanded={false} onClick={() => setChosen(q.id)}>
                 <span className="serif">{q.ask.text}</span>
                 <span className="small">{q.ticket_key ?? q.product_name}</span>
               </button>

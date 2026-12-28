@@ -109,7 +109,7 @@ function page() {
       if (element === "link") {
         const rel = (a.get("rel") ?? "").toLowerCase();
         const href = a.get("href") ?? "";
-        if (rel === "stylesheet") return `<style>${style(text(find(href, "index.html")), find(href, "index.html")).replace(/<\/style/gi, "<\\/style")}</style>`;
+        if (rel === "stylesheet") return `<style>${style(text(find(href, "index.html")), find(href, "index.html")).replace(/<\/style/gi, "<\\/style")}</style>`; // petal: the product's own style, carried into its one page
         if (rel.includes("icon")) return tag(name, a.set("href", carry(href, "index.html")));
         // Hints and the like: there is nothing left to fetch ahead.
         return /preload|prefetch|preconnect|manifest/.test(rel) ? "" : all;

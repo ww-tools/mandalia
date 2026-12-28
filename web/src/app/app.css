@@ -1,3 +1,104 @@
+/* What every page of mandalia shares beyond Petal's base. */
+.serif {
+  font-family: var(--serif);
+}
+.need-box {
+  background: var(--need);
+  padding: 12px var(--edge) var(--s2);
+}
+.gone {
+  padding-block: var(--s4);
+}
+/* A choice whose name already stands beside it: Petal's Select and Radios keep theirs in sight. */
+.unnamed :is(legend, label[for]) /* petal: Select and Radios have no name for screen readers only */ {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* A row that leads somewhere by one link is that link over its whole width. */
+.row-link {
+  position: relative;
+}
+.row-link:hover {
+  background: var(--tab-hover);
+}
+.row-link a:first-of-type::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.row-link :is(button, a ~ a) {
+  position: relative;
+  z-index: 1;
+}
+.progress-line {
+  height: 10px;
+  background: var(--rule);
+}
+.progress-line span {
+  display: block;
+  height: 100%;
+  background: var(--btn);
+}
+
+/* Links between the views of one place. Petal's Tabs switch parts of a page and are not links. */
+.ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.way /* petal: Petal's Tabs are not links to addresses */ {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control);
+  padding: 0 var(--s3);
+  border-radius: 5px;
+  text-decoration: none;
+  transition: background-color var(--quick);
+}
+.way:hover {
+  background: var(--tab-hover);
+}
+.way[aria-current] {
+  background: var(--tab);
+}
+/* The highlight is one thing that slides from the old one to the new one. */
+@supports (anchor-scope: --here) {
+  .ways {
+    position: relative;
+    isolation: isolate;
+    anchor-scope: --here;
+  }
+  .ways::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    position-anchor: --here;
+    top: anchor(top);
+    left: anchor(left);
+    width: anchor-size(width);
+    height: anchor-size(height);
+    border-radius: 5px;
+    background: var(--tab);
+    transition: all var(--quick);
+  }
+  .ways .way[aria-current] {
+    anchor-name: --here;
+    background: none;
+  }
+}
+/* The peony beside mandalia's name in Petal's TopBar. */
+.mark {
+  margin-right: var(--s2);
+}
+/* Put there after the name, which it stands before. */
+a > .mark {
+  order: -1;
+}
+
 .app {
   display: flex;
   flex-direction: column;
@@ -7,73 +108,6 @@
   flex: 1;
   min-width: 0;
 }
-.top-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s4);
-  min-height: 66px;
-  margin: 0 var(--edge);
-  border-bottom: var(--heavy-rule);
-}
-.name {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  margin-left: -6px;
-  font-family: var(--serif);
-  font-size: 1.5rem;
-  text-decoration: none;
-}
-.top-bar nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s1);
-}
-.tab {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control);
-  padding: 0 14px;
-  border-radius: 5px;
-  text-decoration: none;
-  transition: background-color var(--quick);
-}
-.tab:hover {
-  background: var(--tab-hover);
-}
-.tab[aria-current] {
-  background: var(--tab);
-}
-/* The highlight is one thing that slides from the old tab to the new one. */
-@supports (anchor-scope: --here) {
-  .tabs {
-    position: relative;
-    isolation: isolate;
-    anchor-scope: --here;
-  }
-  .tabs::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    position-anchor: --here;
-    top: anchor(top);
-    left: anchor(left);
-    width: anchor-size(width);
-    height: anchor-size(height);
-    border-radius: var(--round);
-    background: var(--tab);
-    transition: all var(--quick);
-  }
-  .tabs .tab[aria-current] {
-    anchor-name: --here;
-    background: none;
-  }
-}
-.waiting {
-  margin-left: auto;
-}
-
 .banner {
   display: grid;
   gap: var(--s1);
@@ -82,27 +116,6 @@
 }
 .banner strong {
   color: var(--cold);
-}
-
-.notice-place {
-  position: fixed;
-  inset: auto 0 56px;
-  z-index: 5;
-  display: grid;
-  justify-items: center;
-  gap: var(--s2);
-  pointer-events: none;
-}
-.notice {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  max-width: min(720px, calc(100vw - 32px));
-  padding: var(--s2) var(--s2) var(--s2) var(--s3);
-  border: 1px solid var(--rule-2);
-  border-radius: calc(var(--round) + var(--s2));
-  background: var(--aside);
-  pointer-events: auto;
 }
 
 .status-line {
@@ -119,7 +132,7 @@
   background: var(--ground);
 }
 /* Its words line up with the edge of the page. */
-.status-line > .button:first-child {
+.status-line > button:first-child {
   margin-left: calc(-1 * var(--s3));
 }
 .usage {
@@ -162,10 +175,10 @@
   padding-bottom: var(--s3);
   border-bottom: 1px solid var(--rule);
 }
-.publish-line .working {
+.publish-line > .working {
   flex: 1;
 }
-.publish-line .whole {
+.publish-line > .whole {
   flex-basis: 100%;
 }
 .publish-line code {
@@ -173,7 +186,7 @@
 }
 .publish-code {
   user-select: all;
-  font-size: 1.25rem;
+  font-size: var(--head);
 }
 
 .alone {
@@ -187,22 +200,6 @@
 }
 
 @media (max-width: 860px) {
-  .top-bar {
-    gap: 0 var(--s3);
-    padding-block: var(--s2);
-  }
-  .top-bar nav {
-    order: 3;
-    /* As wide as the page and its own pull to both sides. */
-    width: calc(100% + 12px);
-    justify-content: space-between;
-    gap: 0;
-    margin-inline: -6px;
-  }
-  .top-bar .tab {
-    padding: 0 min(3px, 0.8vw);
-    font-size: var(--small);
-  }
   .status-line {
     position: static;
     padding-block: var(--s1);
@@ -213,4 +210,11 @@
 }
 .turns {
   padding: var(--s2) 0;
+}
+
+/* A link that stands on its own takes a press as high as a row (DESIGN.md). What is added above and below is taken
+   back in the margin, so nothing moves. Links that are buttons or ways have a height of their own. */
+a:where(:not([class]), .time-name, .ticket-card-title, .needs, .soft, .small, .row-link, .waiting) {
+  margin-block: calc(-1 * 12px);
+  padding-block: 12px;
 }

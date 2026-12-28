@@ -1,12 +1,10 @@
 import { useState } from "react";
+import { Button, Field, Select } from "../../../../vendor/petal/ui";
 import type { Action } from "../../api/types/Action.ts";
 import type { Rule } from "../../api/types/Rule.ts";
 import type { RuleRow } from "../../api/types/RuleRow.ts";
 import type { Trigger } from "../../api/types/Trigger.ts";
-import { attempt, send } from "../../data/cache.ts";
-import { Button } from "../../ui/Button.tsx";
-import { Form } from "../../ui/Form.tsx";
-import { Select } from "../../ui/Select.tsx";
+import { send, sends } from "../../data/cache.ts";
 import { PRIORITY, STATUS, TYPE } from "../../words/words.ts";
 import { ACTION, TRIGGER } from "./ruleWords.ts";
 
@@ -41,9 +39,7 @@ function TriggerFields({ trigger: t, onChange }: { trigger: Trigger; onChange: (
       <span>When</span>
       <Select label="When" words={TRIGGER} value={t.on} onChoose={(on) => onChange(newTrigger(on))} />
       {t.on === "status_changed" && <Select label="Status" words={STATUS} value={t.to} onChoose={(to) => onChange({ ...t, to })} />}
-      {t.on === "label_added" && (
-        <input className="field" aria-label="Label" value={t.label} onChange={(event) => onChange({ ...t, label: event.target.value })} />
-      )}
+      {t.on === "label_added" && <Field label="Label" value={t.label} onChange={(label) => onChange({ ...t, label })} />}
     </>
   );
 }
@@ -53,12 +49,8 @@ function ActionFields({ action: a, onChange }: { action: Action; onChange: (a: A
     <>
       <Select label="What to do" words={ACTION} value={a.do} onChoose={(what) => onChange(newAction(what))} />
       {a.do === "set_priority" && <Select label="Priority" words={PRIORITY} value={a.priority} onChoose={(priority) => onChange({ ...a, priority })} />}
-      {a.do === "add_label" && (
-        <input className="field" aria-label="Label to add" value={a.label} onChange={(event) => onChange({ ...a, label: event.target.value })} />
-      )}
-      {a.do === "add_comment" && (
-        <input className="field" aria-label="Comment to write" value={a.body} onChange={(event) => onChange({ ...a, body: event.target.value })} />
-      )}
+      {a.do === "add_label" && <Field label="Label to add" value={a.label} onChange={(label) => onChange({ ...a, label })} />}
+      {a.do === "add_comment" && <Field label="Comment to write" value={a.body} onChange={(body) => onChange({ ...a, body })} />}
     </>
   );
 }
@@ -69,12 +61,13 @@ export function RuleForm({ row, onClose }: { row: RuleRow | null; onClose: () =>
   const [rule, setRule] = useState<Rule>(row?.rule ?? START);
   const save = async (): Promise<void> => {
     const body = { ...(row === null ? {} : { id: row.id }), name, rule, enabled: row?.enabled ?? true };
-    if ((await attempt(send("POST", "/rules", body, ["state"]))) !== null) onClose();
+    await send("POST", "/rules", body, ["state"]);
+    onClose();
   };
   const setAction = (at: number, action: Action): void => setRule({ ...rule, actions: rule.actions.map((a, i) => (i === at ? action : a)) });
   return (
-    <Form className="rule-form stack" onSend={save}>
-      <input
+    <form className="rule-form stack unnamed" onSubmit={sends(save)}>
+      <input /* petal: Field has no placeholder, and cannot take the focus as it appears */
         className="field"
         autoFocus
         aria-label="Name of the rule"
@@ -90,8 +83,7 @@ export function RuleForm({ row, onClose }: { row: RuleRow | null; onClose: () =>
           words={TYPE}
           value={rule.only_types[0] ?? ""}
           empty="every kind"
-          onChoose={(t) => setRule({ ...rule, only_types: [t] })}
-          onClear={() => setRule({ ...rule, only_types: [] })}
+          onChoose={(t) => setRule({ ...rule, only_types: t === "" ? [] : [t] })}
         />
       </div>
       {rule.actions.map((a, i) => (
@@ -101,14 +93,14 @@ export function RuleForm({ row, onClose }: { row: RuleRow | null; onClose: () =>
         </div>
       ))}
       <div className="across">
-        <button type="submit" className="button main">
+        <Button submit kind="main">
           Keep this rule
-        </button>
+        </Button>
         <Button onPress={() => setRule({ ...rule, actions: [...rule.actions, newAction("add_label")] })}>Do one more thing</Button>
         <Button kind="bare" onPress={onClose}>
           Close
         </Button>
       </div>
-    </Form>
+    </form>
   );
 }

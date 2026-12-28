@@ -8,7 +8,7 @@
   display: grid;
   gap: var(--s1);
   align-content: start;
-  margin-left: -14px;
+  margin-left: calc(-1 * var(--s3));
 }
 .backup-file {
   flex: 1;
@@ -26,20 +26,22 @@
 .rule-line > span:first-child {
   width: 3rem;
 }
-.rule-line > :is(.select-box, .field) {
+.rule-line > div {
   flex: 1 1 160px;
   width: auto;
 }
 .github-code {
   font-family: var(--mono);
-  font-size: 2.25rem;
+  font-size: var(--title);
   letter-spacing: 0.08em;
   white-space: nowrap;
   user-select: all;
 }
-.code-row .field {
+.code-row {
+  align-items: end;
+}
+.code-row > div {
   flex: 1 1 240px;
-  width: auto;
 }
 
 @media (max-width: 860px) {
@@ -50,6 +52,6 @@
   .settings > nav {
     display: flex;
     flex-wrap: wrap;
-    margin-inline: -14px;
+    margin-inline: calc(-1 * var(--s3));
   }
 }

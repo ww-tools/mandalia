@@ -4,7 +4,7 @@ export class Refusal extends Error {
   readonly code: string;
   readonly fix: string;
   constructor(status: number, code: string, message: string, fix: string) {
-    super(message);
+    super(fix === "" ? message : `${message} ${fix}`);
     this.status = status;
     this.code = code;
     this.fix = fix;
@@ -13,8 +13,8 @@ export class Refusal extends Error {
 
 /** Nothing answered at all. */
 export class Unreachable extends Error {
-  constructor() {
-    super("mandalia is not answering.");
+  constructor(message = "mandalia is not answering.") {
+    super(message);
   }
 }
 

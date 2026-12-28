@@ -1,8 +1,7 @@
+import { Help, Select } from "../../../../vendor/petal/ui";
 import type { State } from "../../api/shapes.ts";
 import { saveSettings } from "../../data/settings.ts";
-import { Help } from "../../ui/Help.tsx";
-import { Section } from "../../ui/Section.tsx";
-import { SelectBox } from "../../ui/SelectBox.tsx";
+import { Section } from "../../parts/Section.tsx";
 import { day, until } from "../../words/time.ts";
 import { count } from "../../words/words.ts";
 import { SignInForm } from "./SignInForm.tsx";
@@ -28,34 +27,24 @@ export function ClaudeSettings({ state }: { state: State }) {
             </Help>
           </>
         }>
-        <div className="narrow">
-          <SelectBox
+        <div className="narrow unnamed">
+          <Select
             label="Part of your Claude use kept free"
-            quiet={false}
-            value={settings.reserve_percent}
-            onPick={(v) => void saveSettings({ reserve_percent: Number(v) })}>
-            {kept.map((n) => (
-              <option key={n} value={n}>
-                {n === 0 ? "Nothing, use all of it" : `${n}% of each limit`}
-              </option>
-            ))}
-          </SelectBox>
+            items={kept.map((n) => ({ id: String(n), name: n === 0 ? "Nothing, use all of it" : `${n}% of each limit` }))}
+            value={String(settings.reserve_percent)}
+            onChoose={(v) => void saveSettings({ reserve_percent: Number(v) })}
+          />
         </div>
         {settings.use_reserve_until !== null && <p>You let mandalia use this part too until {until(settings.use_reserve_until)}.</p>}
       </Section>
       <Section name="Tickets built at once">
-        <div className="narrow">
-          <SelectBox
+        <div className="narrow unnamed">
+          <Select
             label="Tickets built at once"
-            quiet={false}
-            value={settings.tickets_at_once}
-            onPick={(v) => void saveSettings({ tickets_at_once: Number(v) })}>
-            {[0, 1, 2, 3, 4, 6, 8, 12].map((n) => (
-              <option key={n} value={n}>
-                {n === 0 ? "As many as this computer can carry" : count(n, "ticket")}
-              </option>
-            ))}
-          </SelectBox>
+            items={[0, 1, 2, 3, 4, 6, 8, 12].map((n) => ({ id: String(n), name: n === 0 ? "All this computer can carry" : count(n, "ticket") }))}
+            value={String(settings.tickets_at_once)}
+            onChoose={(v) => void saveSettings({ tickets_at_once: Number(v) })}
+          />
         </div>
         <p className="soft">Every product always gets one, if this computer can carry that many.</p>
       </Section>

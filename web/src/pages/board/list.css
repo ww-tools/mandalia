@@ -14,10 +14,10 @@
   background: var(--aside);
 }
 /* Room to scroll the last rows out from under it. */
-.page:has(.bulk) {
-  padding-bottom: 180px;
+.list-page:has(.bulk) {
+  padding-bottom: 180px; /* design: the height of the bar of chosen tickets that lies over the foot of the page */
 }
-.bulk .select-box {
+.bulk > div {
   width: 150px;
 }
 .bulk > p {
@@ -32,7 +32,7 @@
 .tickets th,
 .tickets td {
   height: 40px;
-  padding: 2px var(--s2);
+  padding: var(--s1) var(--s2);
   border-bottom: var(--light-rule);
   text-align: left;
   font-weight: 400;
@@ -57,18 +57,19 @@
 .tickets tr.chosen {
   background: var(--tab);
 }
+/* The tick box alone: the column says what it is, and its name is read aloud. */
 .tickets label {
-  display: grid;
-  place-items: center start;
+  gap: 0;
   min-height: var(--row);
-  cursor: pointer;
+  font-size: 0;
 }
 .tickets .col-pick {
   width: 36px;
   padding-inline: 0;
 }
 .tickets td.col-priority {
-  padding-inline: 0;
+  /* The list is as high as a control has to be: no more room is put around it. */
+  padding: 0;
 }
 
 .tickets .col-key {
@@ -118,7 +119,7 @@
     flex-wrap: wrap;
     align-items: center;
     position: relative;
-    padding-left: 36px;
+    padding-left: calc(var(--s5) + var(--s1));
     border-bottom: var(--light-rule);
   }
   .tickets thead tr {
@@ -151,7 +152,7 @@
   .tickets td.col-title {
     order: -1;
     width: 100%;
-    padding-top: 10px;
+    padding-top: 12px;
   }
   .tickets td:not(.col-pick, .col-title, .col-priority) {
     font-size: var(--small);

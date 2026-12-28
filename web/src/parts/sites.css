@@ -1,0 +1,17 @@
+.site-name {
+  overflow-wrap: anywhere;
+}
+.sites li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s3);
+  padding-block: 12px;
+}
+.sites li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.adds {
+  overflow-wrap: anywhere;
+}

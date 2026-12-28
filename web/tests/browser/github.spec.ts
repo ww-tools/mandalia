@@ -19,7 +19,7 @@ test("connecting shows GitHub's page and the code, which can be copied", async (
   await expect(page.getByRole("link", { name: "Open GitHub" })).toHaveAttribute("href", "https://github.com/login/device");
   await expect(page.getByText("The code works for 15 minutes.")).toBeVisible();
   await page.getByRole("button", { name: "Copy the code" }).click();
-  await expect(page.getByRole("status")).toContainText("The code is copied.");
+  await expect(page.locator(".toast")).toContainText("The code is copied.");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("ABCD-1234");
 });
 

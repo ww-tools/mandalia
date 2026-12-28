@@ -1,7 +1,7 @@
+import { Button } from "../../../vendor/petal/ui";
 import type { State } from "../api/shapes.ts";
 import type { Usage } from "../api/types/Usage.ts";
 import { send } from "../data/cache.ts";
-import { Button } from "../ui/Button.tsx";
 import { until } from "../words/time.ts";
 import { usageName } from "../words/words.ts";
 

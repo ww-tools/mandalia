@@ -1,31 +1,28 @@
 import { useState } from "react";
+import { Button, EditableText, Field } from "../../../../vendor/petal/ui";
 import type { MilestoneRow } from "../../api/types/MilestoneRow.ts";
 import type { Named } from "../../api/types/Named.ts";
-import { attempt, send } from "../../data/cache.ts";
-import { EditableText } from "../../ui/EditableText.tsx";
-import { Form } from "../../ui/Form.tsx";
+import { attempt, send, sends } from "../../data/cache.ts";
 import { listed } from "../../words/words.ts";
 
 function AddNamed({ path, what }: { path: string; what: string }) {
   const [name, setName] = useState("");
   const add = async (): Promise<void> => {
     if (name.trim() === "") return;
-    const made = await attempt(send("POST", path, { name: name.trim() }, ["state"]));
-    if (made !== null) setName("");
+    await send("POST", path, { name: name.trim() }, ["state"]);
+    setName("");
   };
   return (
-    <Form className="across add-named" onSend={add}>
-      <input
+    <form className="across add-named" onSubmit={sends(add)}>
+      <input /* petal: Field has no placeholder */
         className="field"
         aria-label={`Name of a new ${what}`}
         placeholder={`Name of a new ${what}`}
         value={name}
         onChange={(event) => setName(event.target.value)}
       />
-      <button type="submit" className="button">
-        Add {what}
-      </button>
-    </Form>
+      <Button submit>Add {what}</Button>
+    </form>
   );
 }
 
@@ -46,15 +43,13 @@ function MilestoneLine({ milestone: m }: { milestone: MilestoneRow }) {
   const date = (value: string): string | null => (value === "" ? null : value);
   return (
     <li className="milestone-line">
-      <EditableText single label={`Name of milestone ${m.name}`} value={m.name} version={0} onSave={(name) => save({ name })} />
-      <label>
-        <span className="soft">From</span>
-        <input type="date" className="field" value={m.starts_on ?? ""} onChange={(event) => void save({ starts_on: date(event.target.value) })} />
-      </label>
-      <label>
-        <span className="soft">to</span>
-        <input type="date" className="field" value={m.due_on ?? ""} onChange={(event) => void save({ due_on: date(event.target.value) })} />
-      </label>
+      <EditableText label={`Name of milestone ${m.name}`} value={m.name} version={0} onSave={(name) => save({ name })} />
+      <div className="when">
+        <Field type="date" label="From" value={m.starts_on ?? ""} onChange={(value) => void save({ starts_on: date(value) })} />
+      </div>
+      <div className="when">
+        <Field type="date" label="to" value={m.due_on ?? ""} onChange={(value) => void save({ due_on: date(value) })} />
+      </div>
     </li>
   );
 }

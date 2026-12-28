@@ -13,13 +13,19 @@ use std::time::Duration;
 
 static CLIENT: OnceLock<Client<HttpConnector, Body>> = OnceLock::new();
 
+/// Petal's colors and fonts, taken when mandalia is built. These pages are served on a product's own
+/// address, where nothing else of mandalia's can be fetched.
+const TOKENS: &str = include_str!("../../../vendor/petal/tokens.css");
+/// Day or lamplight, as the computer says, before anything is painted.
+const LIGHT: &str = "<script>document.documentElement.dataset.light=matchMedia('(prefers-color-scheme: dark)').matches?'lamplight':'day'</script>";
+
 fn page(status: StatusCode, title: &str, text: &str, again: bool) -> Response {
     let refresh = if again { "<meta http-equiv=refresh content=2>" } else { "" };
     let safe = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;");
     (
         status,
         Html(format!(
-            "<!doctype html><meta charset=utf-8>{refresh}<title>{0}</title><style>body{{font:18px/1.5 Georgia,serif;background:#fffaf4;color:#2c211b;padding:12vh 8vw}}</style><h1>{0}</h1><p>{1}</p>",
+            "<!doctype html><meta charset=utf-8>{refresh}<title>{0}</title>{LIGHT}<style>{TOKENS}body{{font:1.125rem/1.5 var(--serif);background:var(--ground);color:var(--ink);padding:12vh 8vw}}</style><h1>{0}</h1><p>{1}</p>", // petal: a page with nothing to fetch
             safe(title),
             safe(text)
         )),
@@ -71,4 +77,18 @@ pub async fn forward(e: &Engine, slug: &str, mut req: Request) -> Response {
     // A product may not be put inside another site's page.
     res.headers_mut().entry(header::X_FRAME_OPTIONS).or_insert(HeaderValue::from_static("SAMEORIGIN"));
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_waiting_page_has_the_librarys_colors() {
+        let res = page(StatusCode::SERVICE_UNAVAILABLE, "Books", "It is starting.", true);
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let html = String::from_utf8(body.to_vec()).unwrap();
+        assert!(html.contains("--ground:") && html.contains("background:var(--ground)"), "{html}");
+        assert!(html.contains("color:var(--ink)") && html.contains("lamplight"), "{html}");
+    }
 }

@@ -1,12 +1,12 @@
 import { useState } from "react";
+import { Button, Field } from "../../../../vendor/petal/ui";
 import type { PlanDetail } from "../../api/shapes.ts";
 import type { Plan } from "../../api/types/Plan.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
-import { attempt } from "../../data/cache.ts";
+import { sends } from "../../data/cache.ts";
 import type { Address } from "../../data/url.ts";
-import { Button } from "../../ui/Button.tsx";
-import { Form } from "../../ui/Form.tsx";
-import { Sites } from "../../ui/Sites.tsx";
+import { focusFirst } from "../../parts/focusFirst.ts";
+import { Sites } from "../../parts/Sites.tsx";
 import { approvePlan, askForChange } from "./actions.ts";
 import { Screens } from "./Screens.tsx";
 
@@ -41,23 +41,20 @@ function Outside({ sites, draft }: { sites: Plan["sources"]; draft: boolean }) {
 function ChangePlan({ plan, onClose }: { plan: number; onClose: () => void }) {
   const [note, setNote] = useState("");
   const submit = async (): Promise<void> => {
-    await attempt(askForChange(plan, note));
+    await askForChange(plan, note);
   };
   return (
-    <Form className="stack" onSend={submit}>
-      <label htmlFor="note" className="serif">
-        What should be different?
-      </label>
-      <textarea id="note" className="field" autoFocus value={note} onChange={(event) => setNote(event.target.value)} />
+    <form className="stack" ref={focusFirst} onSubmit={sends(submit)}>
+      <Field long label="What should be different?" value={note} onChange={setNote} />
       <div className="across">
-        <button type="submit" className="button main">
+        <Button submit kind="main">
           Send the change
-        </button>
+        </Button>
         <Button kind="bare" onPress={onClose}>
           Close
         </Button>
       </div>
-    </Form>
+    </form>
   );
 }
 

@@ -1,9 +1,8 @@
+import { Button, Link, When } from "../../../../vendor/petal/ui";
 import type { PlanDetail, State } from "../../api/shapes.ts";
-import { useQuery } from "../../data/cache.ts";
+import { fetched, useQuery } from "../../data/cache.ts";
 import type { Address } from "../../data/url.ts";
-import { Button } from "../../ui/Button.tsx";
-import { Link } from "../../ui/Link.tsx";
-import { Skeleton, When } from "../../ui/Waiting.tsx";
+import { go } from "../../data/url.ts";
 import { cancelPlan, retryPlan } from "./actions.ts";
 import { Draft } from "./Draft.tsx";
 import { Interview } from "./Interview.tsx";
@@ -51,7 +50,7 @@ function PlanBody({ detail, state, address }: { detail: PlanDetail; state: State
         <div className="stack">
           {plan.document === null && <h1>{product === undefined ? "This plan is approved" : `${product.name} is being built`}</h1>}
           <p>
-            <Link to={product === undefined ? "/board" : `/board?product=${product.key}`} className="button main">
+            <Link go={go} href={product === undefined ? "/board" : `/board?product=${product.key}`} className="button main">
               See its tickets on the board
             </Link>
           </p>
@@ -80,7 +79,7 @@ export function PlanPage({ id, state, address }: { id: string; state: State; add
   const loaded = useQuery<PlanDetail>(`/plans/${encodeURIComponent(id)}`);
   return (
     <main className="page">
-      <When of={loaded} meanwhile={<Skeleton rows={6} height={60} />}>
+      <When {...fetched(loaded)} rows={6} height={60}>
         {(detail) => <PlanBody detail={detail} state={state} address={address} />}
       </When>
     </main>

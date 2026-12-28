@@ -1,11 +1,9 @@
 import { useState } from "react";
+import { Button, toast, When } from "../../../../vendor/petal/ui";
 import { call } from "../../api/client.ts";
 import type { Backup, State, Update } from "../../api/shapes.ts";
-import { attempt, dataOf, refreshAll, send, useQuery } from "../../data/cache.ts";
-import { say } from "../../data/notice.ts";
-import { Button } from "../../ui/Button.tsx";
-import { Section } from "../../ui/Section.tsx";
-import { Skeleton, When } from "../../ui/Waiting.tsx";
+import { attempt, dataOf, fetched, refreshAll, send, useQuery } from "../../data/cache.ts";
+import { Section } from "../../parts/Section.tsx";
 import { clockTime, day } from "../../words/time.ts";
 import { fileSize } from "../ticket/Files.tsx";
 
@@ -57,7 +55,7 @@ export function BackupSettings() {
   const back = async (): Promise<void> => {
     const made = await send<{ file: string }>("POST", "/backup", undefined, []);
     refreshAll();
-    say(`Saved as ${made.file}.`);
+    toast(`Saved as ${made.file}.`);
   };
   return (
     <>
@@ -76,7 +74,7 @@ export function BackupSettings() {
             Make a backup now
           </Button>
         </p>
-        <When of={backups} meanwhile={<Skeleton rows={4} />}>
+        <When {...fetched(backups)} rows={4}>
           {(list) => (
             <ul className="ruled">
               {list.map((b) => (

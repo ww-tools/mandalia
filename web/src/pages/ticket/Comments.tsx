@@ -1,7 +1,7 @@
 import { useState } from "react";
+import { Button } from "../../../../vendor/petal/ui";
 import type { Comment } from "../../api/types/Comment.ts";
-import { attempt, send } from "../../data/cache.ts";
-import { Form } from "../../ui/Form.tsx";
+import { send, sends } from "../../data/cache.ts";
 import { actorName } from "../../words/events.ts";
 import { ago, useMinute } from "../../words/time.ts";
 
@@ -10,8 +10,8 @@ export function Comments({ ticketKey, comments, main }: { ticketKey: string; com
   const [body, setBody] = useState("");
   const now = useMinute();
   const add = async (): Promise<void> => {
-    const done = await attempt(send("POST", `/tickets/${ticketKey}/comments`, { body }, ["tickets"]));
-    if (done !== null) setBody("");
+    await send("POST", `/tickets/${ticketKey}/comments`, { body }, ["tickets"]);
+    setBody("");
   };
   return (
     <section>
@@ -28,18 +28,18 @@ export function Comments({ ticketKey, comments, main }: { ticketKey: string; com
           </li>
         ))}
       </ul>
-      <Form className="comment-form" onSend={add}>
-        <textarea
+      <form className="comment-form" onSubmit={sends(add)}>
+        <textarea /* petal: Field has no placeholder */
           className="field"
           aria-label="Write a comment"
           placeholder="A comment for Claude"
           value={body}
           onChange={(event) => setBody(event.target.value)}
         />
-        <button type="submit" className={main ? "button main" : "button"}>
+        <Button submit kind={main ? "main" : "second"}>
           Add comment
-        </button>
-      </Form>
+        </Button>
+      </form>
     </section>
   );
 }

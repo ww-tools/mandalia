@@ -1,5 +1,6 @@
 .swatch {
   display: grid;
+  flex: none;
   grid-template-columns: repeat(3, 14px);
   height: 24px;
   border: 1px solid var(--rule-2);
@@ -13,9 +14,45 @@
 .swatch i:nth-child(3) {
   background: var(--line);
 }
+/* Petal names the usual set for the whole page only, so its own three colors are written here. */
+.swatch.usual[data-light="day"] i:nth-child(1) {
+  background: #fffaf4; /* design: Petal's usual ground by day */ /* petal: Petal has no usual set for a part of a page */
+}
+.swatch.usual[data-light="lamplight"] i:nth-child(1) {
+  background: #2f2524; /* design: Petal's usual ground by lamplight */ /* petal: Petal has no usual set for a part of a page */
+}
+.swatch.usual i:nth-child(2) {
+  background: #f3a3ba; /* design: Petal's usual button */ /* petal: Petal has no usual set for a part of a page */
+}
+.swatch.usual[data-light="day"] i:nth-child(3) {
+  background: #b83b63; /* design: Petal's usual line by day */ /* petal: Petal has no usual set for a part of a page */
+}
+.swatch.usual[data-light="lamplight"] i:nth-child(3) {
+  background: #f3a3ba; /* design: Petal's usual line by lamplight */ /* petal: Petal has no usual set for a part of a page */
+}
+.shown {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+/* Each typeface's name in itself. Petal sets a typeface for the whole page only. */
 .face {
-  font-family: var(--serif);
-  font-size: 1.125rem;
+  font-size: 1.0625rem;
+}
+.face[data-type="averia"] {
+  font-family: "Averia Serif Libre", Georgia, serif; /* design: the face named */ /* petal: a preview of one typeface */
+}
+.face[data-type="alegreya"] {
+  font-family: "Alegreya", Georgia, serif; /* design: the face named */
+}
+.face[data-type="clear"] {
+  font-family: "Literata", Georgia, serif; /* design: the face named */
+}
+.face[data-type="round"] {
+  font-family: "Fredoka", "Segoe UI", sans-serif; /* design: the face named */
+}
+.face[data-type="system"] {
+  font-family: Georgia, serif; /* design: the face named */
 }
 .name-field {
   max-width: 420px;

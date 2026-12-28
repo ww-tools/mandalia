@@ -151,7 +151,7 @@ test("setup goes from terms to sign-in to the first idea", async ({ page, reques
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Start using mandalia" }).click();
-  await expect(page.getByRole("status")).toContainText("Agree to Anthropic’s terms first.");
+  await expect(page.locator(".toast")).toContainText("Agree to Anthropic’s terms first.");
   await page.getByRole("button", { name: "I agree" }).click();
   await page.getByRole("button", { name: "Sign in to Claude" }).click();
   await page.getByLabel(/Paste it here/).fill("abc");
@@ -288,7 +288,7 @@ test("a ticket that can never start says so", async ({ page, request }) => {
 test("the column tabs of a narrow screen keep the space before their number", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto("/board?product=PDF");
-  const tabs = page.locator(".column-tabs .tab");
+  const tabs = page.locator(".column-ways .way");
   await expect(tabs.first()).toBeVisible();
   for (const text of await tabs.allInnerTexts()) expect(text).toMatch(/^\D+ \d+$/);
 });
@@ -322,7 +322,7 @@ test("stopping or removing a product that others use says which", async ({ page 
   await expect(page.getByText("Book Club Votes uses PDF Binder and will not reach it any more.")).toBeVisible();
   await page.goto("/");
   await page.getByRole("button", { name: "Stop" }).click();
-  await expect(page.getByRole("status")).toContainText("Book Club Votes uses PDF Binder and cannot reach it until PDF Binder is started again.");
+  await expect(page.locator(".toast")).toContainText("Book Club Votes uses PDF Binder and cannot reach it until PDF Binder is started again.");
 });
 
 test("the sources of a product are added and removed in its settings", async ({ page, request }) => {
@@ -334,7 +334,7 @@ test("the sources of a product are added and removed in its settings", async ({ 
   await name.fill("https://open-meteo.com/");
   await purpose.fill("It reads the weather.");
   await add.click();
-  await expect(page.locator(".notice")).toContainText(
+  await expect(page.locator(".toast")).toContainText(
     '"https://open-meteo.com/" is not a site\'s name. Write only the name, in small letters, such as example.com',
   );
   await expect(name).toHaveValue("https://open-meteo.com/");

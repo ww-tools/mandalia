@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
+import { Button, Field, Working } from "../../../../vendor/petal/ui";
 import { call } from "../../api/client.ts";
 import type { SignIn } from "../../api/shapes.ts";
-import { attempt, refresh, send } from "../../data/cache.ts";
-import { Button } from "../../ui/Button.tsx";
-import { Form } from "../../ui/Form.tsx";
-import { Working } from "../../ui/Working.tsx";
+import { refresh, send, sends } from "../../data/cache.ts";
 
 const LOOK_EVERY_MS = 1200;
 
@@ -17,10 +15,10 @@ function goesOn(s: SignIn): boolean {
 function CodeForm({ link }: { link: string | null }) {
   const [code, setCode] = useState("");
   const submit = async (): Promise<void> => {
-    if (code.trim() !== "") await attempt(send("POST", "/claude/sign-in/code", { code: code.trim() }, []));
+    if (code.trim() !== "") await send("POST", "/claude/sign-in/code", { code: code.trim() }, []);
   };
   return (
-    <Form className="stack" onSend={submit}>
+    <form className="stack" onSubmit={sends(submit)}>
       {link !== null && (
         <p>
           <a className="button main" href={link} target="_blank" rel="noreferrer">
@@ -28,14 +26,11 @@ function CodeForm({ link }: { link: string | null }) {
           </a>
         </p>
       )}
-      <label htmlFor="code">Claude shows a code at the end. Paste it here.</label>
       <div className="across code-row">
-        <input id="code" className="field" value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" spellCheck={false} />
-        <button type="submit" className="button">
-          Finish signing in
-        </button>
+        <Field label="Claude shows a code at the end. Paste it here." value={code} onChange={setCode} />
+        <Button submit>Finish signing in</Button>
       </div>
-    </Form>
+    </form>
   );
 }
 
@@ -67,11 +62,11 @@ export function SignInForm({ signedIn }: { signedIn: boolean }) {
   if (progress.kind === "running") {
     switch (progress.now.state) {
       case "starting":
-        return <Working step="Asking Claude for its sign-in page" since={progress.since} />;
+        return <Working what="Asking Claude for its sign-in page" since={Date.parse(progress.since)} />;
       case "waiting_for_code":
         return <CodeForm link={progress.now.link} />;
       case "checking":
-        return <Working step="Checking the code with Claude" since={progress.since} />;
+        return <Working what="Checking the code with Claude" since={Date.parse(progress.since)} />;
       case "failed":
         return (
           <div className="stack">
