@@ -89,6 +89,8 @@ export interface ProductDetail {
   milestones: MilestoneRow[];
   components: Named[];
   releases: Release[];
+  /** Where its versions are to be seen outside mandalia; `github` by version. */
+  version_pages: { download: string | null; github: Record<number, string> };
   schedules: Schedule[];
   events: Event[];
   libraries: Libraries;

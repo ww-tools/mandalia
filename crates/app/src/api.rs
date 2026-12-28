@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use store::milestones::{MilestoneEdit, NewMilestone};
 use store::tickets::{Edit, Filter, NewTicket};
+use store::versions::ReleaseEdit;
 use store::{Product, Refused, Rule, Settings, Ticket};
 
 const PERSON: &str = "person";
@@ -176,11 +177,14 @@ async fn adopt(State(a): S, Json(v): In) -> Out {
 async fn product(State(a): S, Path(key): Path<String>) -> Out {
     let s = &a.engine.store;
     let p = s.product(&key).await?;
+    let releases = s.releases(p.id).await?;
     out(json!({
         "plans": s.plans(p.id).await?,
         "milestones": s.milestones(Some(p.id)).await?,
         "components": s.components(p.id).await?,
-        "releases": s.releases(p.id).await?,
+        // What cannot be read is left out: the page has more to show.
+        "version_pages": a.engine.version_pages(&p, &releases).await.inspect_err(|e| eprintln!("versions: {}: {e:#}", p.name)).unwrap_or_default(),
+        "releases": releases,
         "schedules": s.schedules(Some(p.id)).await?,
         "events": s.product_events(p.id).await?,
         "libraries": a.engine.libraries_of(&p.slug).await?,
@@ -322,16 +326,10 @@ async fn release_done(State(a): S, Path(key): Path<String>, Json(v): In) -> Out 
     a.engine.tell("state", Some(p.id), None);
     nothing()
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReleaseEdit {
-    name: Option<String>,
-    description: Option<String>,
-}
 async fn edit_release(State(a): S, Path(id): Path<i64>, Json(v): In) -> Out {
     let e: ReleaseEdit = body(v)?;
     let product = a.engine.store.release(id).await?.product_id;
-    a.engine.store.edit_release(id, e.name.as_deref(), e.description.as_deref()).await?;
+    a.engine.store.edit_release(id, &e).await?;
     a.engine.tell("state", Some(product), None);
     nothing()
 }

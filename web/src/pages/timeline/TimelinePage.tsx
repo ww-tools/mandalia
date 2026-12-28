@@ -40,6 +40,8 @@ function ProductTimeline({ product, tickets, address }: { product: ProductCard; 
             )}
             now={now}
             address={address}
+            product={product.key}
+            releases={detail.releases}
           />
         )}
       </When>

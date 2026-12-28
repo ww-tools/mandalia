@@ -414,6 +414,7 @@ async fn a_copied_tag_is_not_sent_as_a_version() {
     let new = w.commit("page.txt", "more\n").await;
     must(&w.repo, &["update-ref", "refs/tags/v0.1.0", &old]).await.unwrap();
     must(&w.repo, &["update-ref", "refs/tags/v0.2.0", &new]).await.unwrap();
-    let finished = |name: &str| Release { id: 1, product_id: 1, name: name.into(), description: String::new(), notes: String::new(), released_at: None, commit_hash: Some(new.clone()), tickets: 0 };
+    let finished =
+        |name: &str| Release { id: 1, product_id: 1, name: name.into(), description: String::new(), notes: String::new(), released_at: None, due_on: None, commit_hash: Some(new.clone()), tickets: 0 };
     assert_eq!(version_tags(&w.repo, &[finished("0.1.0"), finished("0.2.0")]).await.unwrap(), ["refs/tags/v0.2.0"]);
 }

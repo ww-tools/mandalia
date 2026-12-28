@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
-import { EditableText, Field, Select } from "../../../../vendor/petal/ui";
+import { EditableText, Field, Link, Select } from "../../../../vendor/petal/ui";
 import type { ProductDetail } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { dataOf, useQuery } from "../../data/cache.ts";
 import { move, movesFrom } from "../../data/tickets.ts";
+import { go } from "../../data/url.ts";
 import { actorName } from "../../words/events.ts";
 import { day } from "../../words/time.ts";
 import { isKey, only, PRIORITY, RESOLUTION, SIZE, STATUS, TYPE, WHO } from "../../words/words.ts";
+import { lineUp } from "../product/releaseWords.ts";
 import type { Edits } from "./useEdits.ts";
 
 /** The things the person named: milestones, areas, versions. A list knows their ids as words. */
@@ -32,6 +34,8 @@ function Row({ name, children }: { name: string; children: ReactNode }) {
 
 export function Fields({ ticket: t, product, edits }: { ticket: Ticket; product: ProductDetail | null; edits: Edits }) {
   const groups = dataOf(useQuery<Ticket[]>(`/tickets?product=${encodeURIComponent(t.key.replace(/-\d+$/, ""))}&type=epic`)) ?? [];
+  const version = product?.releases.find((r) => r.id === t.release_id);
+  const { toCome } = lineUp(product?.releases ?? []);
   const save = (change: Parameters<Edits["save"]>[0]) => void edits.save(change);
   return (
     <section className="ticket-fields unnamed" aria-label="Details">
@@ -96,12 +100,17 @@ export function Fields({ ticket: t, product, edits }: { ticket: Ticket; product:
         <Select
           quiet
           label="Version"
-          // A finished version takes no more tickets.
-          items={named((product?.releases ?? []).filter((r) => r.released_at === null || r.id === t.release_id))}
+          // Only what can still come out takes a ticket.
+          items={named((product?.releases ?? []).filter((r) => r.id === t.release_id || toCome.includes(r)))}
           value={String(t.release_id ?? "")}
           empty="None"
           onChoose={(id) => save({ release_id: chosen(id) })}
         />
+        {product !== null && version !== undefined && (
+          <Link go={go} href={`/products/${product.product.key}/releases?open=${version.id}`} className="small">
+            About {version.name}
+          </Link>
+        )}
       </Row>
       <Row name="Group">
         <Select

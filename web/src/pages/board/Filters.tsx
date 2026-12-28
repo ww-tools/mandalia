@@ -105,7 +105,7 @@ export function ProductSelect({ state, address, all = true }: { state: State; ad
       items={state.products.map((p) => ({ id: p.key, name: p.name }))}
       {...(all ? { empty: "All products" } : {})}
       value={key}
-      onChoose={(chosen) => go(withQuery(address, { product: chosen, milestone: null, ticket: null }))}
+      onChoose={(chosen) => go(withQuery(address, { product: chosen, milestone: null, release: null, ticket: null }))}
     />
   );
 }
@@ -115,6 +115,7 @@ export function Filters({ state, address, status = false, about = true }: { stat
   const product = address.query.get("product");
   const detail = dataOf(useQuery<ProductDetail>(product === null ? null : `/products/${encodeURIComponent(product)}`));
   const milestone = Number(address.query.get("milestone"));
+  const release = detail?.releases.find((r) => String(r.id) === address.query.get("release"));
   const narrowed = [...FILTERS].some((f) => f !== "product" && address.query.has(f));
   return (
     <search className="filters unnamed">
@@ -133,6 +134,20 @@ export function Filters({ state, address, status = false, about = true }: { stat
           empty="Any milestone"
           onChoose={(id) => go(withQuery(address, { milestone: id }))}
         />
+      )}
+      {product !== null && (
+        <Select
+          label="Version"
+          items={[...(detail?.releases ?? [])].map((r) => ({ id: String(r.id), name: r.name }))}
+          value={String(release?.id ?? "")}
+          empty="Any version"
+          onChoose={(id) => go(withQuery(address, { release: id }))}
+        />
+      )}
+      {product !== null && release !== undefined && (
+        <Link go={go} href={`/products/${encodeURIComponent(product)}/releases?open=${release.id}`}>
+          About {release.name}
+        </Link>
       )}
       <Views address={address} />
       {address.query.has("label") && (

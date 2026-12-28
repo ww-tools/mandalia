@@ -1,0 +1,61 @@
+/* A version's row is a milestone's (milestones.css). Here is what only versions have. */
+.release-group {
+  display: grid;
+  gap: var(--s2);
+}
+.release-group > h3 {
+  padding-bottom: var(--s1);
+  border-bottom: var(--heavy-rule);
+}
+.release-number {
+  font-size: var(--head);
+}
+.release-group :is(h4, h5, h6) {
+  margin: 0;
+}
+.release-group h5 {
+  font-size: 1.0625rem;
+}
+.release-group h6 {
+  font-size: 1rem;
+}
+.release-left {
+  text-wrap: pretty;
+}
+.release-news {
+  display: grid;
+  gap: var(--s2);
+}
+.release-news ul {
+  padding-left: var(--s4);
+  list-style: disc;
+}
+.release-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr) auto;
+  gap: var(--s2) var(--s3);
+  align-items: start;
+}
+.release-ticket {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s3);
+  min-height: var(--control);
+  cursor: pointer;
+}
+.release-ticket > a {
+  flex: 1 1 240px;
+}
+
+@media (max-width: 860px) {
+  .release-edit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 700px) {
+  /* A ticket's title takes its line, so that what follows it starts at one place in every row. */
+  .release-ticket > a:first-child {
+    flex-basis: 100%;
+  }
+}

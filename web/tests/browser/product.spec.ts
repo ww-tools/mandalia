@@ -27,7 +27,7 @@ test("A browser test goes from Home to a product, through each part, and back wi
   await expect(page.getByRole("textbox", { name: "Name of a new area" })).toBeVisible();
   await tab(page, "Releases").click();
   await expect(page).toHaveURL("/products/PDF/releases");
-  await expect(page.getByRole("list", { name: "Versions" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "In use" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Number of a new version" })).toBeVisible();
 
   await tab(page, "How it runs").click();
