@@ -14,6 +14,7 @@ import { BoardSkeleton } from "./BoardSkeleton.tsx";
 import { Column } from "./Column.tsx";
 import { Filters } from "./Filters.tsx";
 import { type DragControl, useDrag } from "./useDrag.ts";
+import { PHONE } from "./usePlace.ts";
 import "./board.css";
 
 function inColumn(tickets: readonly Ticket[], status: Status): Ticket[] {
@@ -26,7 +27,16 @@ function beingSorted(state: State, backlog: readonly Ticket[]): boolean {
   return state.products.some((p) => p.sorting && backlog.some((t) => t.product_id === p.id && !t.parked && t.assignee === "claude"));
 }
 
-const PHONE = "(max-width: 700px)";
+/** The tabs of a phone stay under the top bar, and the column's name under them: it has to know how high they are. */
+function measured(ways: HTMLElement): () => void {
+  const page = ways.parentElement;
+  const sizes = new ResizeObserver(() => page?.style.setProperty("--ways-height", `${ways.offsetHeight}px`));
+  sizes.observe(ways);
+  return () => {
+    sizes.disconnect();
+    page?.style.removeProperty("--ways-height");
+  };
+}
 
 /** Above which card the pointer is: a card counts until its middle. */
 function cardBelow(column: Element): (y: number) => string | null {
@@ -61,7 +71,7 @@ function Board({ state, address, tickets, drag }: Props) {
   return (
     <>
       {phone && (
-        <nav className="column-ways ways" aria-label="Columns">
+        <nav ref={measured} className="column-ways ways" aria-label="Columns">
           {keysOf(STATUS).map((s) => (
             <Link key={s} go={go} href={withQuery(address, { column: s })} className="way figures" aria-current={s === front ? "page" : undefined}>
               {STATUS[s]} {inColumn(tickets, s).length}
@@ -95,6 +105,7 @@ function Board({ state, address, tickets, drag }: Props) {
                 usual={state.usual}
                 address={address}
                 drag={drag}
+                place={`${ticketsPath(address.query, ["status"])} ${s}`}
                 sorting={s === "backlog" && beingSorted(state, inColumn(tickets, s))}
               />
             ),
