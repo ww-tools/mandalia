@@ -7,6 +7,7 @@ pub mod results;
 pub mod sources;
 pub mod tickets;
 pub mod uses;
+pub mod versions;
 
 pub use kinds::*;
 

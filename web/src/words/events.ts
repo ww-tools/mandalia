@@ -14,7 +14,7 @@ const FIELD: Record<string, string> = {
   due_on: "the due date",
   component_id: "the area",
   milestone_id: "the milestone",
-  release_id: "the release",
+  release_id: "the version",
   parent_id: "the group it belongs to",
 };
 

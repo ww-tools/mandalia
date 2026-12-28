@@ -41,3 +41,4 @@ No check catches these:
 - `roles/build.md` and `roles/plan.md` are within a few bytes of the limit in `every_brief_stays_short`: a new line there means shortening others, and some tests look for exact words in them.
 - A library's `design/drift.mjs` is run by three things that must call it the same way: `images/step/check.mjs`, `check` and `libraries/leftovers.rs`. The form of what it prints is in `docs/map/libraries.md`.
 - A bare `cargo test` writes the types for the browser into `crates/*/bindings/`; `sh check --sealed` sets `TS_RS_EXPORT_DIR`. Do not commit those folders.
+- Each migration needs a number of its own. Two `0008_` files passed every check (none has a database) and stopped mandalia from setting up or updating one.

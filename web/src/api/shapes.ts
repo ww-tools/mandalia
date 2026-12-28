@@ -15,6 +15,7 @@ import type { Problem } from "./types/Problem.ts";
 import type { Product } from "./types/Product.ts";
 import type { ProductCard } from "./types/ProductCard.ts";
 import type { Question } from "./types/Question.ts";
+import type { Release } from "./types/Release.ts";
 import type { Schedule } from "./types/Schedule.ts";
 import type { Settings } from "./types/Settings.ts";
 import type { Ticket } from "./types/Ticket.ts";
@@ -85,7 +86,7 @@ export interface ProductDetail {
   plans: PlanRow[];
   milestones: MilestoneRow[];
   components: Named[];
-  releases: Named[];
+  releases: Release[];
   schedules: Schedule[];
   events: Event[];
   libraries: Libraries;

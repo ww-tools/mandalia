@@ -1,0 +1,13 @@
+# Versions
+
+**What is there.** A product's releases are its versions (`releases` table, `crates/store/src/versions.rs`). Which ticket goes into which, and which version is due, is pure: `crates/domain/src/versions.rs`. `crates/engine/src/versions.rs` looks every ten seconds, writes the number (`versions/files.rs`), runs the checks as a `version` step without a ticket, tags `v0.2.0` and starts it. `github/copies.rs` sends the tags.
+
+**How to get there.** Home and Settings, Products show the number beside the name; Settings, Products, Versions lists what is new in each and takes new ones. A ticket's "Version" field. `mandalia status`.
+
+**Try it with Playwright.** `npx playwright test versions` in `web/` (mock server). The engine side needs PostgreSQL and Docker.
+
+**What easily goes wrong.**
+- Empty: no finished version, no number anywhere. A version without tickets, or with only dropped ones, holds no higher one back.
+- Error: checks that fail with the number written are said under problems; the same main is not tried again. A tag someone else made is never moved; the version is then finished without one.
+- Restart: the step decides from main, the tags and the rows, so it can run again from any point.
+- A version from before (all its work closed before `products.versions_from`) is only tagged, at its last ticket, with that ticket's closing time.

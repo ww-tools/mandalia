@@ -241,6 +241,27 @@ function github(method: string, id: string, b: Body): unknown {
   return {};
 }
 
+/** The rules of crates/store/src/versions.rs that the pages meet. */
+function addRelease(key: string, name: string): unknown {
+  const product_id = world.state.products.find((p) => p.key === key)?.id ?? 0;
+  if (!/^\d+\.\d+\.\d+$/.test(name)) throw new Refused(422, "bad_version", "A version is a number, such as 0.2.0.");
+  const id = Math.max(0, ...world.releases.map((r) => r.id)) + 1;
+  world.releases.unshift({ id, product_id, name, description: "", notes: "", released_at: null, tickets: 0 });
+  tell("state");
+  return { id };
+}
+
+function releaseCall(method: string, id: number, b: Body): unknown {
+  const version = world.releases.find((r) => r.id === id);
+  if (version === undefined) throw new Refused(404, "not_found", "That version is gone.");
+  if (method === "DELETE") {
+    if (version.tickets > 0) throw new Refused(409, "version_in_use", `${version.name} still has tickets. Move them to another version first.`);
+    world.releases = world.releases.filter((r) => r.id !== id);
+  } else Object.assign(version, b);
+  tell("state");
+  return {};
+}
+
 function answer(method: string, url: URL, b: Body): unknown {
   const [, , , area = "", id = "", what = "", last = ""] = url.pathname.split("/");
   const { state } = world;
@@ -259,6 +280,7 @@ function answer(method: string, url: URL, b: Body): unknown {
       return {};
     case "products":
       if (what === "sources") return sourceCall(method, id, last, b);
+      if (what === "releases") return addRelease(id, String(b.name));
       if (method === "GET") return productDetail(world, id) ?? new Refused(404, "not_found", "There is no such product.");
       if (what === "start" || what === "stop")
         state.products = state.products.map((p) => (p.key === id ? { ...p, run_state: what === "start" ? "running" : "stopped" } : p));
@@ -267,6 +289,8 @@ function answer(method: string, url: URL, b: Body): unknown {
       if (method === "PATCH" && typeof b.github === "boolean") keepOnGitHub(id, b.github);
       if (what === "stop") return { used_by: productDetail(world, id)?.used_by ?? [] };
       return id === "" ? state.products[2] : state.products.find((p) => p.key === id);
+    case "releases":
+      return releaseCall(method, Number(id), b);
     case "plans":
       return planCall(Number(id), what === "screens" ? "" : what, b);
     case "tickets":

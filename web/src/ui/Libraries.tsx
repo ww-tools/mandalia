@@ -15,7 +15,12 @@ const COPY: Record<CopyState, string> = {
 
 const page = (key: string) => `/settings/products?product=${encodeURIComponent(key)}`;
 
-function Row({ name, to, copy }: { name: string; to: string | null; copy: CopyState }) {
+/** What is said of a copy, with the number of the version it holds where there is one. */
+function said(words: string, version: string | null): string {
+  return version === null ? words : `${words}, ${version}`;
+}
+
+function Row({ name, to, copy, version }: { name: string; to: string | null; copy: CopyState; version: string | null }) {
   return (
     <li>
       {to === null ? (
@@ -25,7 +30,7 @@ function Row({ name, to, copy }: { name: string; to: string | null; copy: CopySt
           <strong>{name}</strong>
         </Link>
       )}
-      <span className={copy === "changed" ? "stuck" : "soft"}>{COPY[copy]}</span>
+      <span className={copy === "changed" ? "stuck" : "soft"}>{said(COPY[copy], version)}</span>
     </li>
   );
 }
@@ -54,9 +59,9 @@ function Own({ library, leftovers: { count, failed, ticket } }: { library: strin
 /** Every product, on the page of a library that looks for leftovers. */
 function Products({ library, products }: { library: string; products: readonly WatchedProduct[] }) {
   const now = useMinute();
-  const copy = ({ copy: state, since }: WatchedProduct) => {
+  const copy = ({ copy: state, since, version }: WatchedProduct) => {
     if (state === null) return "Does not use it";
-    return state === "older" && since !== null ? `Has a copy from ${ago(since, now)}` : COPY[state];
+    return said(state === "older" && since !== null ? `Has a copy from ${ago(since, now)}` : COPY[state], version);
   };
   return (
     <ul className="ruled watched" aria-label="Products">
@@ -103,7 +108,7 @@ export function Libraries({ name, libraries: { shares, uses, used_by, own, produ
           ) : (
             <ul className="ruled libraries" aria-label="Used by">
               {used_by.map((u) => (
-                <Row key={u.key} name={u.name} to={u.key} copy={u.copy} />
+                <Row key={u.key} name={u.name} to={u.key} copy={u.copy} version={u.version} />
               ))}
             </ul>
           )}
@@ -113,7 +118,7 @@ export function Libraries({ name, libraries: { shares, uses, used_by, own, produ
       {uses.length > 0 ? (
         <ul className="ruled libraries" aria-label="It uses">
           {uses.map((u) => (
-            <Row key={u.slug} name={u.name} to={u.key} copy={u.copy} />
+            <Row key={u.slug} name={u.name} to={u.key} copy={u.copy} version={u.version} />
           ))}
         </ul>
       ) : (

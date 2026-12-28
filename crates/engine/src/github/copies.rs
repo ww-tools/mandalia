@@ -88,6 +88,8 @@ pub(crate) struct About<'a> {
     account: &'a str,
     place: &'a str,
     purpose: &'a str,
+    /// The tags of its versions, such as refs/tags/v0.2.0.
+    tags: &'a [String],
 }
 
 #[derive(Debug)]
@@ -242,6 +244,9 @@ async fn send(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mut Mirror, ma
             };
         }
     }
+    if let Some(full) = &m.name {
+        send_tags(hub, repo, &hub.url(full), about.tags, main).await?;
+    }
     // A look that found nothing to do is no update.
     if m.sent.as_deref() != Some(main) || theirs.as_deref() != Some(main) {
         m.sent_at = Some(now);
@@ -250,6 +255,35 @@ async fn send(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mut Mirror, ma
     m.state.0 = store::github::Sending::default();
     hub.keep(m).await?;
     Ok(Sent::Done)
+}
+
+/// Gives GitHub the version tags it lacks. Only those on what it has been given, and never over a
+/// tag that is there.
+async fn send_tags(hub: &impl Hub, repo: &Path, url: &str, tags: &[String], main: &str) -> Result<()> {
+    if tags.is_empty() {
+        return Ok(());
+    }
+    let o = hub.git(&["ls-remote", "--tags", url]).await?;
+    if !o.ok {
+        bail!("GitHub could not be read: {}", super::said(&o.stderr));
+    }
+    let there: Vec<&str> = o.stdout.lines().filter_map(|l| l.split_once('\t')).map(|l| l.1).collect();
+    let mut missing = vec![];
+    for tag in tags.iter().filter(|t| !there.contains(&t.as_str())) {
+        if git::is_ancestor(repo, tag, main).await? {
+            missing.push(format!("{tag}:{tag}"));
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let mut push = vec!["push", url];
+    push.extend(missing.iter().map(String::as_str));
+    let o = hub.git(&push).await?;
+    if !o.ok {
+        bail!("GitHub did not take the tags: {}", super::said(&o.stderr));
+    }
+    Ok(())
 }
 
 /// One try, if one is due, with what came of it written down. Returns what has to be asked about,
@@ -484,7 +518,8 @@ impl Engine {
                 continue;
             }
             let purpose = self.store.purpose(product.id).await?;
-            let about = About { slug: &product.slug, account: &account, place: &place, purpose: &purpose };
+            let tags: Vec<String> = self.store.releases(product.id).await?.iter().filter(|r| r.commit_hash.is_some()).map(|r| format!("refs/tags/v{}", r.name.trim_start_matches('v'))).collect();
+            let about = About { slug: &product.slug, account: &account, place: &place, purpose: &purpose, tags: &tags };
             let hub = Helpers { engine: self.clone(), gh: self.gh(), product: product.clone() };
             if let Some((mut ask, why)) = tried(&hub, &repo, &about, &mut m, &main, look, Utc::now()).await? {
                 // The person knows the product by its name.

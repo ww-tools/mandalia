@@ -249,6 +249,9 @@ textarea.field {
 .page {
   padding: var(--s4) var(--edge) var(--s5);
 }
+.version {
+  padding: 0 var(--edge) var(--s3);
+}
 
 /* Nested corners: outer radius = inner radius + padding. .nest holds fields, menus and cards (3 px);
    .nest.buttons holds buttons (5 px). What is inside has that radius. */

@@ -88,11 +88,12 @@ export function Fields({ ticket: t, product, edits }: { ticket: Ticket; product:
           onChoose={(component_id) => save({ component_id })}
         />
       </Field>
-      <Field name="Release">
+      <Field name="Version">
         <NamedSelect
           quiet
-          label="Release"
-          options={product?.releases ?? []}
+          label="Version"
+          // A finished version takes no more tickets.
+          options={(product?.releases ?? []).filter((r) => r.released_at === null || r.id === t.release_id)}
           value={t.release_id}
           empty="None"
           onChoose={(release_id) => save({ release_id })}

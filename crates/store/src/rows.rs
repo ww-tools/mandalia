@@ -61,6 +61,33 @@ pub struct ProductCard {
     pub plan_state: Option<PlanState>,
     /// The backlog is being sorted right now.
     pub sorting: bool,
+    /// The number of its newest finished version, such as 0.2.0.
+    pub version: Option<String>,
+    /// Changes in use that came after that version.
+    #[ts(type = "number")]
+    pub later: i64,
+}
+
+#[derive(Clone, Debug, Serialize, FromRow, TS)]
+#[ts(export)]
+pub struct Release {
+    #[ts(type = "number")]
+    pub id: i64,
+    #[ts(type = "number")]
+    pub product_id: i64,
+    /// Its number, such as 0.2.0.
+    pub name: String,
+    /// What the person says it brings.
+    pub description: String,
+    /// What it brought, one line a ticket. Empty until it is finished.
+    pub notes: String,
+    pub released_at: Option<Time>,
+    /// Where its tag is.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub commit_hash: Option<String>,
+    #[ts(type = "number")]
+    pub tickets: i64,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, TS)]

@@ -83,6 +83,7 @@ impl Engine {
             let done = match a.plan_id {
                 Some(_) => e.plan_step(&a, adopted).await,
                 None if a.kind == StepKind::Sort => e.sort_step(&a, adopted).await,
+                None if a.kind == StepKind::Version => e.version_step(&a).await,
                 None => e.ticket_step(&a, adopted).await,
             };
             // A fault of ours is never held against the work.
@@ -413,7 +414,7 @@ impl Engine {
                 self.release(&self.to_release(newest, own).await?).await
             }
             StepKind::Diagnose => self.diagnose(a, adopted, &t, &p).await,
-            StepKind::Plan | StepKind::Tickets | StepKind::Sort => anyhow::bail!("not a step of one ticket"),
+            StepKind::Plan | StepKind::Tickets | StepKind::Sort | StepKind::Version => anyhow::bail!("not a step of one ticket"),
         }
     }
 
@@ -693,7 +694,7 @@ impl Engine {
         Ok(merged)
     }
 
-    async fn check_commit(&self, a: &Attempt, p: &Product, commit: &str, criteria: &[results::Criterion]) -> Result<(Done, Option<String>)> {
+    pub(crate) async fn check_commit(&self, a: &Attempt, p: &Product, commit: &str, criteria: &[results::Criterion]) -> Result<(Done, Option<String>)> {
         let repo = self.repo(&p.slug);
         let tree = must(&repo, &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
         let dir = self.tree_dir(&tree);

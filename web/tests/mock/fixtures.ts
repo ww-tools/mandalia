@@ -7,6 +7,7 @@ import type { Event } from "../../src/api/types/Event.ts";
 import type { MilestoneRow } from "../../src/api/types/MilestoneRow.ts";
 import type { ProductCard } from "../../src/api/types/ProductCard.ts";
 import type { Question } from "../../src/api/types/Question.ts";
+import type { Release } from "../../src/api/types/Release.ts";
 import type { RuleRow } from "../../src/api/types/RuleRow.ts";
 import type { SavedView } from "../../src/api/types/SavedView.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
@@ -42,6 +43,8 @@ function product(p: Partial<ProductCard> & Pick<ProductCard, "id" | "key" | "slu
     plan_id: null,
     plan_state: null,
     sorting: false,
+    version: null,
+    later: 0,
     ...p,
   };
 }
@@ -378,6 +381,7 @@ export interface World {
   state: State;
   tickets: Ticket[];
   details: Map<string, Pick<TicketDetail, "links" | "comments" | "attachments" | "attempts" | "events">>;
+  releases: Release[];
   plans: Map<number, PlanDetail>;
   milestones: MilestoneRow[];
   views: SavedView[];
@@ -391,6 +395,24 @@ export function milestonesOf(world: World, product_id: number): MilestoneRow[] {
       const own = world.tickets.filter((t) => t.milestone_id === m.id && t.type !== "epic");
       return { ...m, open: own.filter((t) => t.status !== "done").length, done: own.filter((t) => t.status === "done" && t.resolution === "done").length };
     });
+}
+
+/** The first product has two finished versions and one planned; the others none. */
+function versions(): Release[] {
+  const version = (id: number, name: string, ago: number | null, tickets: number, description: string, notes: string[]): Release => ({
+    id,
+    product_id: 1,
+    name,
+    description,
+    notes: notes.join("\n"),
+    released_at: ago === null ? null : daysAgo(ago),
+    tickets,
+  });
+  return [
+    version(3, "0.3.0", null, 2, "Sorting pages by hand", []),
+    version(2, "0.2.0", 3, 2, "", ["Pages can now be turned the right way up.", "A large file no longer stops the page."]),
+    version(1, "0.1.0", 20, 1, "The first one to use", ["Two PDFs can be joined into one."]),
+  ];
 }
 
 export function countProducts(world: World): void {
@@ -430,20 +452,24 @@ function librariesOf(world: World, p: ProductCard): ProductDetail["libraries"] {
     return {
       shares: true,
       uses: [],
-      used_by: users.map((x) => ({ key: x.key, name: x.name, copy: x.id === 1 ? "newest" : "older" })),
+      used_by: users.map((x) => ({ key: x.key, name: x.name, copy: x.id === 1 ? "newest" : "older", version: x.id === 1 ? "0.2.0" : null })),
       own: [],
       products: users.map((x) => ({
         key: x.key,
         name: x.name,
         copy: x.id === 1 ? "newest" : "older",
         since: x.id === 1 ? null : daysAgo(21),
+        version: x.id === 1 ? "0.2.0" : null,
         leftovers: leftovers(x.id),
         exceptions: x.id === 1 ? ["src/ui/Cover.tsx: a book cover turns like a page, which no shared part does"] : [],
       })),
     };
   return {
     shares: false,
-    uses: library === undefined ? [] : [{ slug: library.slug, name: library.name, key: library.key, copy: p.id === 1 ? "newest" : "older" }],
+    uses:
+      library === undefined
+        ? []
+        : [{ slug: library.slug, name: library.name, key: library.key, copy: p.id === 1 ? "newest" : "older", version: p.id === 1 ? "0.2.0" : null }],
     used_by: [],
     own: library === undefined ? [] : [{ library: library.name, leftovers: leftovers(p.id) }],
     products: [],
@@ -464,7 +490,7 @@ export function productDetail(world: World, key: string): ProductDetail | null {
             { id: 2, name: "Saving" },
           ]
         : [],
-    releases: p.id === 1 ? [{ id: 1, name: "First version" }] : [],
+    releases: world.releases.filter((r) => r.product_id === p.id),
     schedules:
       p.id === 2
         ? [
@@ -626,6 +652,8 @@ export function newWorld(): World {
           key: "PDF",
           slug: "pdf-binder",
           name: "PDF Binder",
+          version: "0.2.0",
+          later: 3,
           idea: "Put several PDF files together into one",
           github_url: "https://github.com/wren/pdf-binder",
           github_sent_at: ago(38),
@@ -635,6 +663,7 @@ export function newWorld(): World {
           key: "BOOK",
           slug: "book-club-votes",
           name: "Book Club Votes",
+          version: "0.1.0",
           idea: "My book club votes on the next book",
           run_state: "stopped",
           github_url: "https://github.com/wren/book-club-votes",
@@ -677,6 +706,7 @@ export function newWorld(): World {
     },
     tickets,
     details,
+    releases: versions(),
     plans: planDetails(ago),
     milestones: [
       milestone(11, "Put files together", -17, -1),
