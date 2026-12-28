@@ -231,14 +231,19 @@ impl Engine {
 
     /// As `follow`, with the time limit counted from `since`.
     pub(crate) async fn follow_from(&self, since: DateTime<Utc>, a: &Attempt, container: &str, mut line: impl FnMut(&str) -> Option<String>) -> Result<Ran> {
-        let (hard, quiet) = a.kind.limits();
-        let end = since + Span::minutes(hard);
+        self.watch(since, a, container, |l| (line(l), false)).await
+    }
+
+    /// As `follow_from`. `line` also tells whether silence is to be expected from here on.
+    async fn watch(&self, since: DateTime<Utc>, a: &Attempt, container: &str, mut line: impl FnMut(&str) -> (Option<String>, bool)) -> Result<Ran> {
+        let end = since + Span::minutes(a.kind.limits().0);
         let mut child = tokio::process::Command::new("docker").args(["logs", "-f", container]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn()?;
         let mut out = BufReader::new(child.stdout.take().context("no output")?).lines();
         let mut err = BufReader::new(child.stderr.take().context("no output")?).lines();
         let mut log = fs::File::create(self.log_path(a.id)).await?;
         let (mut heard, mut saved) = (Utc::now(), Utc::now());
         let (mut out_open, mut err_open) = (true, true);
+        let mut helping = false;
         while out_open || err_open {
             let text = tokio::select! {
                 l = out.next_line(), if out_open => match l { Ok(Some(l)) => Some(l), _ => { out_open = false; None } },
@@ -253,7 +258,8 @@ impl Engine {
                     log.write_all(l.as_bytes()).await?;
                     log.write_all(b"\n").await?;
                 }
-                let said = line(&l);
+                let (said, silent) = line(&l);
+                helping = silent;
                 if said.is_some() || now - saved > Span::seconds(5) {
                     saved = now;
                     self.store.progress(a.id, said.as_deref()).await?;
@@ -262,14 +268,7 @@ impl Engine {
                     }
                 }
             }
-            let over = if now > end {
-                Some(format!("It took longer than {hard} minutes."))
-            } else if now - heard > Span::minutes(quiet) {
-                Some(format!("Nothing happened for {quiet} minutes."))
-            } else {
-                None
-            };
-            if let Some(why) = over {
+            if let Some(why) = over(a.kind, now > end, now - heard, helping) {
                 self.docker.remove(container).await;
                 return Ok(Ran::TooLong(why));
             }
@@ -318,7 +317,7 @@ impl Engine {
             self.starting_one(self.docker.start(&s)).await?;
         }
         let mut r = Reader::default();
-        let ran = self.follow(a, &name, |l| r.line(l)).await?;
+        let ran = self.watch(a.started_at, a, &name, |l| (r.line(l), r.helpers_at_work())).await?;
         self.store.spent(a.id, r.spent).await?;
         for (window, used, resets) in &r.readings {
             self.store.save_usage(window, *used, *resets).await?;
@@ -1028,6 +1027,18 @@ fn step_cpus(spare: usize, places: usize) -> u32 {
     u32::try_from(spare / places.max(1)).unwrap_or(4).clamp(2, 4)
 }
 
+/// Why a running step is to be ended, if it is. With a helper at work only its time does.
+fn over(kind: StepKind, late: bool, silent: Span, helping: bool) -> Option<String> {
+    let (hard, quiet) = kind.limits();
+    if late {
+        Some(format!("It took longer than {hard} minutes."))
+    } else if !helping && silent > Span::minutes(quiet) {
+        Some(format!("Nothing happened for {quiet} minutes."))
+    } else {
+        None
+    }
+}
+
 /// A step without a result says so when helpers were still at work.
 fn cut_off<A>(mut said: Said<A>, r: &Reader) -> Said<A> {
     if let Said::Done(d) = &mut said
@@ -1068,6 +1079,14 @@ mod tests {
     #[test]
     fn a_step_gets_more_processors_only_when_they_are_to_spare() {
         assert_eq!([step_cpus(16, 3), step_cpus(16, 8), step_cpus(12, 4), step_cpus(8, 1), step_cpus(0, 2), step_cpus(64, 0)], [4, 2, 3, 4, 2, 4]);
+    }
+
+    #[test]
+    fn silence_does_not_end_a_step_while_a_helper_is_at_work() {
+        let long = Span::minutes(11);
+        assert_eq!(over(StepKind::Build, false, long, false).as_deref(), Some("Nothing happened for 10 minutes."));
+        assert_eq!(over(StepKind::Build, false, long, true), None);
+        assert_eq!(over(StepKind::Review, true, long, true).as_deref(), Some("It took longer than 20 minutes."));
     }
 
     #[test]

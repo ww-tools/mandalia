@@ -92,6 +92,8 @@ pub struct Reader {
     refused_until: Option<Option<DateTime<Utc>>>,
     /// Helpers that were started and have neither finished nor failed. One that was stopped stays.
     working: BTreeSet<String>,
+    /// Those of them the worker or the program stopped.
+    stopped: BTreeSet<String>,
     /// All that were started.
     helpers: BTreeSet<String>,
 }
@@ -146,6 +148,12 @@ impl Reader {
         !self.working.is_empty()
     }
 
+    /// A helper that may be writing now. Claude Code prints nothing of a background helper's answer
+    /// until it is whole, so its silence says nothing.
+    pub fn helpers_at_work(&self) -> bool {
+        !self.working.is_subset(&self.stopped)
+    }
+
     /// What the program says about a helper. It says much the same about a helper's commands.
     fn helper(&mut self, v: &Value) {
         let Some(id) = v["task_id"].as_str() else { return };
@@ -153,10 +161,14 @@ impl Reader {
             Some("task_started") if v["task_type"] == "local_agent" => {
                 self.helpers.insert(id.to_owned());
                 self.working.insert(id.to_owned());
+                self.stopped.remove(id);
                 self.spent.helpers = i32::try_from(self.helpers.len()).unwrap_or(i32::MAX);
             }
             Some("task_notification") if matches!(v["status"].as_str(), Some("completed" | "failed")) => {
                 self.working.remove(id);
+            }
+            Some("task_notification") if v["status"] == "stopped" => {
+                self.stopped.insert(id.to_owned());
             }
             _ => {}
         }
@@ -278,10 +290,11 @@ mod tests {
         for l in [started("one", "local_agent"), started("two", "local_agent"), started("cmd", "local_bash"), result(3, 0.2, 400)] {
             r.line(&l);
         }
-        assert!(r.helpers_working());
+        assert!(r.helpers_working() && r.helpers_at_work());
         r.line(&told("one", "completed"));
         r.line(&told("two", "stopped"));
         assert!(r.helpers_working(), "a helper that was stopped did not finish");
+        assert!(!r.helpers_at_work(), "and writes no more");
         r.line(&told("two", "failed"));
         r.line(&result(1, 0.5, 600));
         assert!(!r.helpers_working());
