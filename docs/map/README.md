@@ -14,3 +14,4 @@ Notes on what is where. Areas in the order a person walks through them. Only the
 
 To try any screen: `cd web && npm run build && node tests/mock/server.ts`, then open http://localhost:7799.
 `POST /test/reset` puts the made-up data back; the switches are in `web/tests/mock/server.ts`.
+The server keeps each built file from its first read (`web/tests/mock/files.ts`): after building again, start it again.
