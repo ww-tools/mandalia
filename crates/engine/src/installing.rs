@@ -1228,7 +1228,7 @@ fi
         let token = format!("sk-{}-{}", "ant", "a1".repeat(20));
         let key = format!("-----BEGIN {} KEY-----\nMC4CAQAwBQYDK2Vw\n-----END {0} KEY-----", "PRIVATE");
         let home = o.t.join("home/someone").display().to_string();
-        put(&o.t.join("broken-check"), &format!("token {token}\n{key}\nat {home}/x.rs\nFAIL rust\n"));
+        put(&o.t.join("broken-check"), &format!("token {token}\n{key}\nFAIL  an early one\n      what it said\n{}at {home}/x.rs\nFAIL rust\n", "noise\n".repeat(60)));
         let head = o.head();
         // The finished work is on GitHub before the check, as every finished change is.
         o.github(&["fetch", "-q", "../work", "+main:main"]);
@@ -1249,6 +1249,7 @@ fi
         assert_eq!([&one[0]["type"], &one[0]["priority"]], ["bug", "highest"]);
         let body = one[0]["body"].as_str().unwrap();
         assert!(body.contains("FAIL rust") && body.contains("~/x.rs"), "{body}");
+        assert!(body.contains("FAIL  an early one\n      what it said\n[…]"), "{body}");
         for secret in [token.as_str(), "MC4CAQAwBQYDK2Vw", home.as_str()] {
             assert!(!body.contains(secret) && !out.contains(secret), "{secret}: {body}\n{out}");
         }
