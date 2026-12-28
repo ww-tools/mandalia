@@ -2,7 +2,7 @@
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::{HeaderValue, StatusCode, Uri, header};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use domain::RunState;
 use engine::Engine;
 use engine::manifest::PORT;
@@ -61,6 +61,9 @@ pub async fn forward(e: &Engine, slug: &str, mut req: Request) -> Response {
         Ok(None) => return page(StatusCode::NOT_FOUND, "Nothing is here", "No product has this address.", false),
         Err(why) => return page(StatusCode::INTERNAL_SERVER_ERROR, "mandalia has a problem", &format!("{why:#}"), true),
     };
+    if let Some(to) = e.own_address(p.id) {
+        return Redirect::temporary(&to).into_response();
+    }
     match p.run_state {
         RunState::Running => {}
         RunState::Starting => return page(StatusCode::SERVICE_UNAVAILABLE, &p.name, "It is starting. This page opens it by itself.", true),

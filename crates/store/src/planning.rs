@@ -342,25 +342,7 @@ async fn add_drafts(c: &mut PgConnection, product: i64, drafts: &[DraftTicket], 
             None => match epics.get(&d.epic) {
                 Some(e) => Some(*e),
                 None => {
-                    let e = insert(
-                        c,
-                        product,
-                        &Insert {
-                            kind: TicketType::Epic,
-                            title: &d.epic,
-                            body: "",
-                            status: Status::Todo,
-                            priority: Priority::Medium,
-                            assignee: Assignee::Claude,
-                            reporter: "mandalia",
-                            estimate: None,
-                            milestone: None,
-                            parent: None,
-                            criteria: &[],
-                            reverts: None,
-                        },
-                    )
-                    .await?;
+                    let e = insert(c, product, &Insert { kind: TicketType::Epic, title: &d.epic, ..Insert::default() }).await?;
                     epics.insert(d.epic.clone(), e);
                     Some(e)
                 }
@@ -373,15 +355,12 @@ async fn add_drafts(c: &mut PgConnection, product: i64, drafts: &[DraftTicket], 
                 kind: d.kind,
                 title: &d.title,
                 body: &d.body,
-                status: Status::Todo,
                 priority: d.priority,
-                assignee: Assignee::Claude,
-                reporter: "mandalia",
                 estimate: Some(d.estimate),
                 milestone: miles.get(d.milestone).copied(),
                 parent,
                 criteria: &d.criteria,
-                reverts: None,
+                ..Insert::default()
             },
         )
         .await?;

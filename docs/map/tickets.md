@@ -8,6 +8,8 @@
 
 **Every field.** `domain::fields::missing` says what a ticket lacks (`Ticket.lacks`, `ticket list --missing`). `Store::settle` fills what code can (due date, version, milestone and area from the ticket it came from, an epic from its tickets) after every ticket event and every ten seconds; a `fill` step (`crates/engine/src/fields.rs`, `roles/fill.md`) judges size, milestone, area and a missing description. To try it: add a ticket with only a title in the mock server, it fills after a moment.
 
+**Tickets of mandalia itself.** A finished one says "Comes with the next version of mandalia" or "Came with mandalia x.y.z" (`arrival` in `pages/ticket/LoadedTicket.tsx`), and "How it was made" says it tried that the new version starts. To see it: `POST /test/itself` on the mock server, then `/ticket/MDL-2`; `PATCH /api/v1/releases/91` with `released_at` stands in for the update.
+
 **What easily goes wrong.**
 - A new way of making a ticket needs nothing for its fields, but a new field needs: `missing`, `settle` or the Claude answers, and `set_by_person` if the person can set it.
 - What the person set is named in `tickets.set_by_person`; only a write made as `"person"` adds to it, and a field that becomes empty leaves it by itself (trigger `empty_is_nobodys`): emptying a field hands it back to mandalia. mandalia's own writes of these fields raise no `version` and write no event.

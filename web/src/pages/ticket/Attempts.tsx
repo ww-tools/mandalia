@@ -23,13 +23,19 @@ function ended(a: Attempt): string | null {
   return OUTCOME[a.outcome];
 }
 
-function Step({ attempt: a, pictures }: { attempt: Attempt; pictures: readonly Attachment[] }) {
+/** Of mandalia itself, a new version is only tried: the one in use stays until the next is installed. */
+function named(a: Attempt, own: boolean): string {
+  if (own && a.kind === "release") return a.state === "running" ? "Trying that it starts" : "Tried that it starts";
+  return a.state === "running" ? STEP[a.kind] : STEP_DONE[a.kind];
+}
+
+function Step({ attempt: a, pictures, own }: { attempt: Attempt; pictures: readonly Attachment[]; own: boolean }) {
   const [log, setLog] = useState<string | null>(null);
   const show = async (): Promise<void> => setLog(log === null ? await text(`/attempts/${a.id}/log`) : null);
   return (
     <li className="step">
       <p>
-        {a.state === "running" ? STEP[a.kind] : STEP_DONE[a.kind]}
+        {named(a, own)}
         {a.model !== null && ` with ${MODEL[a.model]}`}
         {a.helpers > 0 && ` and ${count(a.helpers, "helper")}`}, {a.state === "running" ? <RunningFor since={a.started_at} /> : took(a)}
       </p>
@@ -55,7 +61,7 @@ function Step({ attempt: a, pictures }: { attempt: Attempt; pictures: readonly A
 }
 
 /** Folded: most people never need it. */
-export function Attempts({ attempts, files }: { attempts: readonly Attempt[]; files: readonly Attachment[] }) {
+export function Attempts({ attempts, files, own }: { attempts: readonly Attempt[]; files: readonly Attachment[]; own: boolean }) {
   if (attempts.length === 0) return null;
   return (
     <details className="attempts">
@@ -64,7 +70,7 @@ export function Attempts({ attempts, files }: { attempts: readonly Attempt[]; fi
       </summary>
       <ol className="ruled">
         {attempts.map((a) => (
-          <Step key={a.id} attempt={a} pictures={files.filter((f) => f.added_by === "review" && f.attempt_id === a.id)} />
+          <Step key={a.id} attempt={a} own={own} pictures={files.filter((f) => f.added_by === "review" && f.attempt_id === a.id)} />
         ))}
       </ol>
     </details>

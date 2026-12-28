@@ -364,10 +364,6 @@ impl Docker {
         let label = format!("mandalia.name={}", self.name);
         self.must(&["volume", "create", "--label", &label, name]).await.map(drop)
     }
-
-    pub async fn drop_volume(&self, name: &str) {
-        let _ = self.call(&["volume", "rm", name], SHORT).await;
-    }
 }
 
 #[cfg(test)]

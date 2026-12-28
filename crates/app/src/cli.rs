@@ -134,6 +134,12 @@ fn version_of(p: &Value) -> String {
     p["version"].as_str().map_or_else(String::new, |v| format!("  {}", domain::versions::label(v, p["later"].as_i64().unwrap_or(0))))
 }
 
+/// What is said, and the code to end with, when nothing answers.
+fn not_running() -> Result<u8> {
+    eprintln!("mandalia is not running.");
+    Ok(2)
+}
+
 pub async fn run(args: &[String]) -> Result<u8> {
     let a = parse(args)?;
     let w: Vec<&str> = a.words.iter().map(String::as_str).collect();
@@ -146,10 +152,7 @@ pub async fn run(args: &[String]) -> Result<u8> {
     let product = match of {
         Some(key) => match lists(&a, &key).await? {
             Ok(v) => v,
-            Err(Down) => {
-                eprintln!("mandalia is not running.");
-                return Ok(2);
-            }
+            Err(Down) => return not_running(),
         },
         None => Value::Null,
     };
@@ -211,13 +214,7 @@ pub async fn run(args: &[String]) -> Result<u8> {
             return Ok(1);
         }
     };
-    let mut v = match call(method, &path, body).await? {
-        Ok(v) => v,
-        Err(Down) => {
-            eprintln!("mandalia is not running.");
-            return Ok(2);
-        }
-    };
+    let Ok(mut v) = call(method, &path, body).await? else { return not_running() };
     if w == ["ticket", "list"]
         && a.flag("missing").is_some()
         && let Some(all) = v.as_array_mut()

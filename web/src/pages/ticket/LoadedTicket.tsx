@@ -16,17 +16,32 @@ import { History } from "./History.tsx";
 import { Children, Links } from "./Links.tsx";
 import { useEdits } from "./useEdits.ts";
 
-/** What the finished ticket changed, and the way back. */
-function Outcome({ ticket: t }: { ticket: Ticket }) {
+/** Of a change to mandalia itself: the version that brings it. It is in use only once that one is installed. */
+function arrival(t: Ticket, product: ProductDetail): string {
+  const version = product.releases.find((r) => r.id === t.release_id);
+  return version === undefined || version.released_at === null ? "Comes with the next version of mandalia" : `Came with mandalia ${version.name}`;
+}
+
+/** What the finished ticket changed, and the way back. `own` is a ticket of mandalia itself. */
+function Outcome({ ticket: t, product, own }: { ticket: Ticket; product: ProductDetail | null; own: boolean }) {
   const undo = async (): Promise<void> => {
     const made = await send<Ticket>("POST", `/tickets/${t.key}/undo`, undefined, ["tickets"]);
     toast(`${made.key} will take this change back.`);
   };
+  // A change that needed nothing merged, such as a newer library, is finished all the same.
+  const changed = t.merged_commit !== null || (t.resolution === "done" && t.plain_summary !== null);
   if (t.plain_summary === null && t.merged_commit === null) return null;
   return (
     <section className="outcome">
       <h2>What changed</h2>
-      <p>{t.plain_summary ?? "The change is in the product."}</p>
+      {own ? (
+        <>
+          {t.plain_summary !== null && <p>{t.plain_summary}</p>}
+          {changed && product !== null && <p className="soft">{arrival(t, product)}</p>}
+        </>
+      ) : (
+        <p>{t.plain_summary ?? "The change is in the product."}</p>
+      )}
       {t.merged_commit !== null && (
         <p>
           <Button onPress={undo}>Undo this change</Button>
@@ -48,6 +63,7 @@ interface ViewProps {
 function TicketView({ detail, product, state, layout }: ViewProps) {
   const { ticket: t } = detail;
   const edits = useEdits(t);
+  const own = state.products.some((p) => p.id === t.product_id && p.itself);
   const fields = <Fields ticket={t} product={product} edits={edits} />;
   return (
     <div className="ticket" key={edits.round}>
@@ -72,7 +88,7 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         <TicketWork ticket={t} usual={state.usual} detailed />
         {t.status !== "done" && t.waits_for.length > 0 && <p className="stuck">Waits for {listed(t.waits_for)}.</p>}
         {t.cannot_start && <p className="stuck">{CANNOT_START}</p>}
-        <Outcome ticket={t} />
+        <Outcome ticket={t} product={product} own={own} />
         <div className="ticket-body">
           <EditableText long label="Description" value={t.body} version={t.version} onSave={(body, version) => edits.save({ body }, version)} />
         </div>
@@ -85,7 +101,7 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         {layout === "page" && fields}
         <Links ticketKey={t.key} links={detail.links} />
         <Files ticketKey={t.key} files={detail.attachments} />
-        <Attempts attempts={detail.attempts} files={detail.attachments} />
+        <Attempts attempts={detail.attempts} files={detail.attachments} own={own} />
         <History events={detail.events} />
       </div>
     </div>

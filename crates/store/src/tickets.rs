@@ -34,7 +34,7 @@ pub struct Filter {
     pub q: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, TS)]
 #[ts(export, optional_fields)]
 #[serde(deny_unknown_fields)]
 pub struct NewTicket {
@@ -500,18 +500,15 @@ impl Store {
             &mut tx,
             t.product_id,
             &Insert {
-                kind: TicketType::Task,
                 title: &format!("Undo: {}", t.title),
                 body: &format!("Take back the change made by {}.", t.key),
-                status: Status::Todo,
                 priority: Priority::High,
-                assignee: Assignee::Claude,
                 reporter: actor,
                 estimate: Some(1),
                 milestone: t.milestone_id,
-                parent: None,
                 criteria: &criteria,
                 reverts: Some(id),
+                ..Insert::default()
             },
         )
         .await?;
@@ -656,20 +653,7 @@ impl Store {
     pub async fn add_update(&self, product: i64, u: &Update<'_>) -> Result<i64> {
         let criteria = [Criterion { kind: CriterionKind::Screen, text: u.works.to_owned(), run: None }];
         let mut tx = self.pool.begin().await?;
-        let new = Insert {
-            kind: TicketType::Task,
-            title: u.title,
-            body: u.body,
-            status: Status::Todo,
-            priority: Priority::Medium,
-            assignee: Assignee::Claude,
-            reporter: "mandalia",
-            estimate: Some(1),
-            milestone: None,
-            parent: None,
-            criteria: &criteria,
-            reverts: None,
-        };
+        let new = Insert { title: u.title, body: u.body, estimate: Some(1), criteria: &criteria, ..Insert::default() };
         let id = insert(&mut tx, product, &new).await?;
         sqlx::query("update tickets set takes = $2, takes_tree = $3 where id = $1").bind(id).bind(u.library).bind(u.tree).execute(&mut *tx).await?;
         event(&mut tx, Some(product), Some(id), "mandalia", "ticket.created", json!({})).await?;
@@ -799,6 +783,14 @@ pub(crate) struct Insert<'a> {
     pub parent: Option<i64>,
     pub criteria: &'a [Criterion],
     pub reverts: Option<i64>,
+}
+
+/// A task mandalia adds itself, to be built.
+impl Default for Insert<'_> {
+    fn default() -> Self {
+        let (kind, status, priority, assignee) = (TicketType::Task, Status::Todo, Priority::Medium, Assignee::Claude);
+        Insert { kind, status, priority, assignee, title: "", body: "", reporter: "mandalia", estimate: None, milestone: None, parent: None, criteria: &[], reverts: None }
+    }
 }
 
 pub(crate) async fn insert(c: &mut PgConnection, product: i64, n: &Insert<'_>) -> Result<i64> {

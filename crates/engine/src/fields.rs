@@ -15,8 +15,9 @@ use serde_json::json;
 use std::collections::HashSet;
 use std::sync::Arc;
 use store::fields::Judged;
+use store::tickets::Filter;
 use store::work::Start;
-use store::{Attempt, ProductCard, Ticket};
+use store::{Attempt, Product, ProductCard, Ticket};
 
 impl Engine {
     /// What code can fill in, for all products or those of `only`.
@@ -27,13 +28,28 @@ impl Engine {
         let share = (room / products.iter().filter(|c| c.open > 0).count().max(1)).max(1);
         for c in products.iter().filter(|c| only.is_none_or(|o| o.contains(&c.product.id))) {
             if c.product.main_commit.is_some() && is_own_way(&self.repo(&c.product.slug)).await? {
-                self.store.finished_through(c.product.id, env!("CARGO_PKG_VERSION")).await?;
+                self.finish_own(&c.product, env!("CARGO_PKG_VERSION")).await?;
             }
             if self.store.settle(c.product.id, share).await? {
                 self.tell("tickets", Some(c.product.id), None);
             }
         }
         Ok(())
+    }
+
+    /// mandalia's versions are made outside it. The running one is finished once main holds the commit
+    /// that made it, and it brings what lies before that commit: no ticket says it is in use too early.
+    pub(crate) async fn finish_own(&self, p: &Product, running: &str) -> Result<()> {
+        let repo = self.repo(&p.slug);
+        let made = must(&repo, &["log", "-1", "--format=%H", &format!("--grep=^Version {running}$"), "main"]).await?;
+        if made.is_empty() {
+            return Ok(());
+        }
+        let after = must(&repo, &["rev-list", &format!("{made}..main")]).await?;
+        let tickets = self.store.tickets(&Filter { product: Some(p.key.clone()), ..Filter::default() }).await?;
+        let commit = |t: &Ticket| t.merged_commit.clone().or_else(|| t.branch_commit.clone().filter(|_| t.status == Status::Done));
+        let later: Vec<i64> = tickets.iter().filter(|t| commit(t).is_some_and(|c| after.contains(&c))).map(|t| t.id).collect();
+        self.store.finished_through(p.id, running, &later).await
     }
 
     /// Starts one look at what only Claude can judge, for one product. It takes no place from
