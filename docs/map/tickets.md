@@ -9,6 +9,7 @@
 **What easily goes wrong.**
 - "How it was made" says how many helpers a step used (`PDF-8` in the mock server: its first step). The number is stored when the step ends, so a running step shows none.
 - Silence ends a step only while no helper is at work (`over` in `steps.rs`): of a background helper's answer nothing is printed until it is whole. A helper that never finishes ends at the step's time limit.
+- A command the worker leaves running (the product's server) keeps Claude Code from ending. 30 seconds after a last `result` line the container is removed (`rest_after`): at once for an error, for a finished one only with `out/result.json`, never with a helper unfinished. A limit that ends a step keeps such an ending too (`stands`). Stand-in word: `LEAVES-SERVER`.
 - Claude Code prints a `result` line each time the worker comes to rest, also while helpers work: an ending, cost or tokens read from one of them may not be the last (`crates/engine/src/claude.rs`).
 - Who starts next is `next_place` (`crates/domain/src/tickets.rs`), for tickets, plans and sorting alike. A place is held by a ticket under way (also between steps and on hold) or a running plan or sorting step: whatever new kind of work takes room has to be counted into `taken` in `tick.rs`, or it overfills the computer. Try the line about a small computer with `POST /test/state {"takes_turns": 2}` (Home and Board).
 - A check, a merge and a release need no Claude and go on while signed out or at the usage limit. A new step that needs none must not be caught by the `may` gate in `tick.rs`.
