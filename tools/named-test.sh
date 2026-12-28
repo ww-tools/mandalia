@@ -5,7 +5,9 @@ name=$1
 export TS_RS_EXPORT_DIR="$PWD/web/src/api/types"
 # A sentence may be a database test: its words, joined with _.
 words=$(printf %s "$name" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9' '_' | sed 's/^_//; s/_$//')
-if grep -rq "fn $words()" crates/store/tests/database.rs crates/engine/src; then exec sh tools/database-tests.sh --sealed "$words"; fi
+if grep -rhB3 "fn $words()" crates/store/tests/database.rs crates/engine/src | grep -q '#\[ignore'; then exec sh tools/database-tests.sh --sealed "$words"; fi
+# Or any other Rust test, by the same words.
+if grep -rq "fn $words()" crates; then name=$words; fi
 case $name in
 *[!A-Za-z0-9_:]*) ;;
 *) if out=$(cargo test -q -- "$name" 2>&1); then echo "$out" | grep -Eq '[1-9][0-9]* passed' && exit 0; else echo "$out"; exit 1; fi ;;

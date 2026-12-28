@@ -775,6 +775,7 @@ impl Engine {
             "commands": runs(CriterionKind::Command),
             "health": { "command": m.run.command, "path": m.run.health, "port": manifest::PORT },
             "libraries": m.libraries,
+            "pages": m.run.pages,
         })
         .to_string();
         let image = m.tools.image(&self.config.step_image);

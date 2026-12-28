@@ -15,7 +15,6 @@ pub struct ReleaseEdit {
     pub name: Option<String>,
     pub description: Option<String>,
     #[serde(deserialize_with = "given")]
-    #[ts(optional, type = "string | null")]
     pub due_on: Option<Option<NaiveDate>>,
 }
 

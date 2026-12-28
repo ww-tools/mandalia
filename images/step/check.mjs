@@ -2,6 +2,7 @@
 // Exit codes: 0 passed, 1 the product fails, 3 the computer or the registry is at fault.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const phase = process.argv[2];
 const plan = JSON.parse(readFileSync("/in/checks.json", "utf8"));
@@ -101,6 +102,13 @@ for (const library of plan.libraries ?? []) {
 for (const c of plan.checks) {
   console.log(`::Checking: ${c.name}`);
   await twice(`check:${c.name}`, c.name, c.run);
+}
+// A tab is never left empty. The script is the template's, which no product can change here.
+if (plan.pages) {
+  console.log("::Checking the picture in the browser tab");
+  const script = fileURLToPath(new URL(existsSync("/opt/mandalia/template") ? "./template/tools/icon.mjs" : "../../template/tools/icon.mjs", import.meta.url));
+  const r = await run(`'${process.execPath}' '${script}' '${plan.pages.replaceAll("'", "'\\''")}'`);
+  if (!r.ok) fail("icon", "The product has no picture of its own for the browser tab:", r.out);
 }
 for (const name of plan.tests) {
   console.log("::Checking what was asked for");

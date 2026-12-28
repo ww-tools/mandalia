@@ -15,7 +15,6 @@ pub struct Manifest {
     #[serde(default = "npm_ci")]
     pub install: String,
     /// Run with the name of a test; passes when that test exists and passes. Vitest and Playwright when left out.
-    #[serde(default)]
     pub test: Option<String>,
     /// What a developer runs before handing in.
     #[serde(default = "npm_check")]
@@ -24,7 +23,6 @@ pub struct Manifest {
     #[serde(default = "npm_build")]
     pub build: String,
     /// The folder other products receive; only a library has one.
-    #[serde(default)]
     pub shares: Option<String>,
     /// Libraries built into this product, each copied into `vendor/<slug>`.
     #[serde(default)]

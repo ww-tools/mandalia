@@ -16,6 +16,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `DELETE /products/{key}` | | `{ used_by }`. The person's folder is kept |
 | `POST /products/{key}/sources` | `{ host, purpose }` | `Product`. Adds an outside site to `sources`, or gives one that is there new words. The host is trimmed and taken in small letters; a name that is not a public site's, or an empty purpose, is refused with `bad_source`. The internet switch stays as it is |
 | `DELETE /products/{key}/sources/{host}` | | `Product`. The site is closed for running steps too |
+| `GET /products/{key}/icon` | | The product's picture, as bytes: the one its built `index.html` names, else mandalia's drawing from its name |
 | `POST /products/{key}/start` | | `{}`. Also starts the products it uses, and starts this one even when one of those does not |
 | `POST /products/{key}/stop` | | `{ used_by }`: the names of the products that use this one |
 | `POST /products/{key}/publish` | nothing, or `{ new_page? }` | `{}`. With `new_page`, for a published artifact only, it asks whether to publish it as a new page (a question of kind `publish_new`) and publishes nothing before the yes. For a product that is already published it publishes at once, and is refused with `busy` while something is being published |

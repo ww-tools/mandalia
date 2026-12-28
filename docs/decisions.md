@@ -109,3 +109,9 @@
 - **Only the day it was finished is stored.** "Not started" and "going on" follow from the first day and the work.
 - **Finishing by hand sends open tickets elsewhere**, so a finished milestone holds none, and adding one opens it again.
 - **The estimate counts the milestones before it**, in the person's order, at the product's points finished in the last 14 days (less for a younger product, none under 5 days). Tickets in no milestone are not counted, so it is on the hopeful side when there are many.
+
+## Every product has a picture for the tab
+
+- **The check is `template/tools/icon.mjs`**, not part of the design check: that one is Petal's, which a product never changes. mandalia runs its own copy of the script on every product with pages (`images/step/check.mjs`), so products made earlier are checked too, and a new one also runs it itself.
+- **A product that lacks a picture fails its own tickets' checks, not main's.** The run without the ticket's work gets no pages folder, so no second repair ticket is filed beside the one the person has.
+- **The home screen's picture is drawn by the product's build** (`tools/touch-icon.mjs`) from `public/icon.svg`, so a drawing the builder replaces changes both.
