@@ -9,8 +9,9 @@
 .gone {
   padding-block: var(--s4);
 }
-/* A choice whose name already stands beside it: Petal's Select and Radios keep theirs in sight. */
-.unnamed :is(legend, label[for]) /* petal: Select and Radios have no name for screen readers only */ {
+/* A choice whose name already stands beside it: Petal's Select and Radios keep theirs in sight.
+   The form for a new site stands among such choices and names its own boxes. */
+.unnamed :is(legend, label[for]):not(.add-site *) /* petal: Select and Radios have no name for screen readers only */ {
   position: absolute;
   width: 1px;
   height: 1px;

@@ -330,6 +330,9 @@ test("the sources of a product are added and removed in its settings", async ({ 
   const name = page.getByLabel("Name of the site");
   const purpose = page.getByLabel("What it is for");
   const add = page.getByRole("button", { name: "Add site" });
+  // In sight, not only there for a screen reader.
+  const label = page.getByText("What it is for", { exact: true });
+  expect((await label.boundingBox())?.width).toBeGreaterThan(20);
 
   await name.fill("https://open-meteo.com/");
   await purpose.fill("It reads the weather.");
