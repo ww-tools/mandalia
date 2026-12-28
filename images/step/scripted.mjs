@@ -1,11 +1,11 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
 // PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, MAKES-LIBRARY, USES-LIBRARY,
-// CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY, BRINGS-FINDER, KEEPS-OWN, HELPERS.
+// CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY, BRINGS-FINDER, KEEPS-OWN, HELPERS, LEAVES-SERVER.
 // Sorting, tickets and filling answer the fields that take judgement.
 import { execSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
+import { connect, createServer } from "node:net";
 
 /** What the relay answers, and what the stand-in source says through it. */
 const reach = (host) =>
@@ -24,8 +24,9 @@ const brief = readFileSync("/in/brief.md", "utf8");
 const has = (w) => brief.includes(w);
 const say = (o) => console.log(JSON.stringify(o));
 const give = (o) => writeFileSync("/out/result.json", JSON.stringify(o));
-const end = (more = {}) => {
-  say({ type: "result", subtype: "success", is_error: false, usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0.01, ...more });
+const result = (more = {}) => say({ type: "result", subtype: "success", is_error: false, usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0.01, ...more });
+const end = (more) => {
+  result(more);
   process.exit(0);
 };
 say({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "/in/brief.md" } }] } });
@@ -165,6 +166,13 @@ if (kind === "build") {
   execSync("git add -A && git -c user.name=t -c user.email=t@t commit -qm work", { cwd: "/workspace" });
   const summary = has("FETCH-SOURCE") ? `source ${await reach("source.stand-in.dev")}; other ${await reach("other.stand-in.dev")}` : "s";
   give({ outcome: "done", summary, plain_summary: `New words from ${key}.`, question: null, discovered });
+  // As Claude Code does with a server the worker left in the background: the result is out, and the
+  // program does not end.
+  if (has("LEAVES-SERVER")) {
+    createServer().listen(0);
+    result();
+    await new Promise(() => {});
+  }
   end();
 }
 if (kind === "sort") {

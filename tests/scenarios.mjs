@@ -81,6 +81,10 @@ const all = {
     const t = await settled(key);
     same(t.attempts.find((a) => a.kind === "build").helpers, 2, "helpers of the build");
   },
+  async "a server left running does not keep a finished step open"() {
+    const t = await settled(await add("Leaves a server", "LEAVES-SERVER"));
+    same(kinds(t), ["build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
+  },
   async "a failed check is given back and fixed"() {
     const t = await settled(await add("Fails once", "FAIL-CHECK-ONCE"));
     same(kinds(t), ["build:ok", "check:work", "build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");

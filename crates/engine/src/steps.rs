@@ -28,6 +28,10 @@ const TAKEN_BACK: &str = "The earlier change was taken back without anything new
 const CUT_OFF: &str = "Helpers were still working when it ended.";
 /// A step's memory, for the worker and all its helpers together.
 const STEP_GB: u32 = 4;
+/// Seconds of silence after which a finished step is ended, though its program has not ended by itself.
+const REST: i64 = 30;
+/// Seconds a Claude step found past its time has for its log to be read, which says how it ended.
+const CATCH_UP: i64 = 10;
 
 /// How a container ended.
 pub(crate) enum Ran {
@@ -233,12 +237,14 @@ impl Engine {
 
     /// As `follow`, with the time limit counted from `since`.
     pub(crate) async fn follow_from(&self, since: DateTime<Utc>, a: &Attempt, container: &str, mut line: impl FnMut(&str) -> Option<String>) -> Result<Ran> {
-        self.watch(since, a, container, |l| (line(l), false)).await
+        self.watch(since, Span::zero(), a, container, |l| (line(l), false, None)).await
     }
 
-    /// As `follow_from`. `line` also tells whether silence is to be expected from here on.
-    async fn watch(&self, since: DateTime<Utc>, a: &Attempt, container: &str, mut line: impl FnMut(&str) -> (Option<String>, bool)) -> Result<Ran> {
-        let end = since + Span::minutes(a.kind.limits().0);
+    /// As `follow_from`. `line` also tells whether silence is to be expected from here on, and how
+    /// much of it means that the step is done. The time limit leaves `catch_up` to read what a step
+    /// taken over had already printed.
+    async fn watch(&self, since: DateTime<Utc>, catch_up: Span, a: &Attempt, container: &str, mut line: impl FnMut(&str) -> (Option<String>, bool, Option<Span>)) -> Result<Ran> {
+        let end = (since + Span::minutes(a.kind.limits().0)).max(Utc::now() + catch_up);
         let mut child = tokio::process::Command::new("docker").args(["logs", "-f", container]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn()?;
         let mut out = BufReader::new(child.stdout.take().context("no output")?).lines();
         let mut err = BufReader::new(child.stderr.take().context("no output")?).lines();
@@ -246,6 +252,7 @@ impl Engine {
         let (mut heard, mut saved) = (Utc::now(), Utc::now());
         let (mut out_open, mut err_open) = (true, true);
         let mut helping = false;
+        let mut rest = None;
         while out_open || err_open {
             let text = tokio::select! {
                 l = out.next_line(), if out_open => match l { Ok(Some(l)) => Some(l), _ => { out_open = false; None } },
@@ -260,8 +267,8 @@ impl Engine {
                     log.write_all(l.as_bytes()).await?;
                     log.write_all(b"\n").await?;
                 }
-                let (said, silent) = line(&l);
-                helping = silent;
+                let (said, silent, done_after) = line(&l);
+                (helping, rest) = (silent, done_after);
                 if said.is_some() || now - saved > Span::seconds(5) {
                     saved = now;
                     self.store.progress(a.id, said.as_deref()).await?;
@@ -270,7 +277,14 @@ impl Engine {
                     }
                 }
             }
+            if rest.is_some_and(|r| now - heard > r) {
+                log.flush().await?;
+                self.docker.remove(container).await;
+                // As if the program had ended by itself.
+                return Ok(Ran::Exit(0));
+            }
             if let Some(why) = over(a.kind, now > end, now - heard, helping) {
+                log.flush().await?;
                 self.docker.remove(container).await;
                 return Ok(Ran::TooLong(why));
             }
@@ -319,13 +333,20 @@ impl Engine {
             self.starting_one(self.docker.start(&s)).await?;
         }
         let mut r = Reader::default();
-        let ran = self.watch(a.started_at, a, &name, |l| (r.line(l), r.helpers_at_work())).await?;
+        let answer = self.run_dir(a.id).join("out/result.json");
+        let listen = |l: &str| {
+            let said = r.line(l);
+            (said, r.helpers_at_work(), rest_after(&r, r.resting && answer.exists()))
+        };
+        let ran = self.watch(a.started_at, Span::seconds(CATCH_UP), a, &name, listen).await?;
         self.store.spent(a.id, r.spent).await?;
         for (window, used, resets) in &r.readings {
             self.store.save_usage(window, *used, *resets).await?;
         }
-        if let Ran::TooLong(why) = ran {
-            return Ok(cut_off(Said::Done(Done::work("time", why)), &r));
+        if let Ran::TooLong(why) = &ran
+            && !stands(&r, answer.exists())
+        {
+            return Ok(cut_off(Said::Done(Done::work("time", why.clone())), &r));
         }
         // With helpers at work, an ending already printed was not the last one.
         let ending = r.ending.clone().filter(|_| !(matches!(ran, Ran::NoMemory) && r.helpers_working()));
@@ -1046,6 +1067,23 @@ fn over(kind: StepKind, late: bool, silent: Span, helping: bool) -> Option<Strin
     }
 }
 
+/// Whether the ending read so far is how the step ended, should it be ended now. A finished one needs
+/// its answer and no helper left to finish.
+fn stands(r: &Reader, answered: bool) -> bool {
+    match r.ending {
+        Some(Ending::Finished) => answered && !r.helpers_working(),
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// How long a silence shows that the step is done, though its program goes on: a command the worker
+/// left running in the background keeps it. A worker that waits for such a command before it answers
+/// is woken when it ends, so without the answer nothing is done.
+fn rest_after(r: &Reader, answered: bool) -> Option<Span> {
+    (r.resting && !r.helpers_working() && stands(r, answered)).then(|| Span::seconds(REST))
+}
+
 /// A step without a result says so when helpers were still at work.
 fn cut_off<A>(mut said: Said<A>, r: &Reader) -> Said<A> {
     if let Said::Done(d) = &mut said
@@ -1094,6 +1132,46 @@ mod tests {
         assert_eq!(over(StepKind::Build, false, long, false).as_deref(), Some("Nothing happened for 10 minutes."));
         assert_eq!(over(StepKind::Build, false, long, true), None);
         assert_eq!(over(StepKind::Review, true, long, true).as_deref(), Some("It took longer than 20 minutes."));
+    }
+
+    const FINISHED: &str = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":2}"#;
+    const LIMIT: &str = r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your limit"}"#;
+    const HELPER: &str = r#"{"type":"system","subtype":"task_started","task_id":"one","task_type":"local_agent"}"#;
+    const STOPPED: &str = r#"{"type":"system","subtype":"task_notification","task_id":"one","status":"stopped"}"#;
+    /// What is printed when a command in the background ends and wakes the worker.
+    const WOKEN: &str = r#"{"type":"system","subtype":"task_notification","task_id":"cmd","status":"completed"}"#;
+
+    fn read(lines: &[&str]) -> Reader {
+        let mut r = Reader::default();
+        for l in lines {
+            r.line(l);
+        }
+        r
+    }
+
+    #[test]
+    fn a_finished_step_does_not_wait_for_what_it_left_running() {
+        let soon = Some(Span::seconds(30));
+        assert_eq!(rest_after(&read(&[FINISHED]), true), soon);
+        assert_eq!(rest_after(&read(&[LIMIT]), false), soon, "an error needs no answer");
+        assert_eq!(rest_after(&read(&[FINISHED]), false), None, "it may be waiting for its own test run");
+        assert_eq!(rest_after(&read(&[FINISHED, WOKEN]), true), None, "it is at work again");
+        assert_eq!(rest_after(&read(&[FINISHED, WOKEN, FINISHED]), true), soon);
+        assert_eq!(rest_after(&read(&[HELPER, FINISHED]), true), None);
+        assert_eq!(rest_after(&read(&[HELPER, STOPPED, FINISHED]), true), None, "a stopped helper did not finish");
+        assert_eq!(rest_after(&read(&[HELPER, LIMIT]), false), None);
+        assert_eq!(rest_after(&read(&[WOKEN]), true), None);
+    }
+
+    #[test]
+    fn an_answer_given_before_the_time_ran_out_is_kept() {
+        assert!(stands(&read(&[FINISHED]), true));
+        assert!(stands(&read(&[FINISHED, WOKEN]), true));
+        assert!(stands(&read(&[LIMIT]), false), "a usage limit is not held against the ticket");
+        assert!(stands(&read(&[HELPER, LIMIT]), false));
+        assert!(!stands(&read(&[FINISHED]), false));
+        assert!(!stands(&read(&[HELPER, FINISHED]), true));
+        assert!(!stands(&read(&[WOKEN]), true));
     }
 
     #[test]
