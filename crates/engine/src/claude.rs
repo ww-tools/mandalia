@@ -88,6 +88,8 @@ pub enum Ending {
 pub struct Reader {
     pub spent: Spent,
     pub ending: Option<Ending>,
+    /// A `result` line was the last one read.
+    pub resting: bool,
     pub readings: Vec<(String, f64, Option<DateTime<Utc>>)>,
     refused_until: Option<Option<DateTime<Utc>>>,
     /// Helpers that were started and have neither finished nor failed. One that was stopped stays.
@@ -105,6 +107,7 @@ fn time(v: &Value) -> Option<DateTime<Utc>> {
 impl Reader {
     /// What is being done, in words, when the line tells.
     pub fn line(&mut self, line: &str) -> Option<String> {
+        self.resting = false;
         let v: Value = serde_json::from_str(line).ok()?;
         match v["type"].as_str()? {
             "rate_limit_event" => {
@@ -131,6 +134,7 @@ impl Reader {
                 v["message"]["content"].as_array()?.iter().rev().find_map(doing)
             }
             "result" => {
+                self.resting = true;
                 // There is one of these each time the worker comes to rest, also while its helpers work.
                 let (tokens_in, tokens_out) = tokens(&v);
                 self.spent = Spent { tokens_in, tokens_out, cost: v["total_cost_usd"].as_f64(), helpers: self.spent.helpers };
