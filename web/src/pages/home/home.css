@@ -83,6 +83,10 @@
 .product h3 {
   font-size: var(--head);
 }
+.product h3 .product-mark {
+  margin-right: var(--s2);
+  vertical-align: middle;
+}
 .product-version {
   font-family: var(--sans);
   font-size: 0.9375rem;

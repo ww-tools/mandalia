@@ -6,6 +6,7 @@ Notes, not orders that outrank a brief.
 - `src/`: the pages. `App.tsx` is the start.
 - `vendor/petal/`: the shared library with the controls, the look and the design checks. Never change it here.
 - `server.js`: serves the built pages; saved data belongs in `DATA_DIR`.
+- `public/icon.svg`: the tab's picture. The build draws the home screen's from it. `tools/icon.mjs` checks them.
 - `vendor/petal/DESIGN.md`: how it looks and behaves.
 - `tests/`: browser tests.
 - `docs/map/README.md`: the map of what a person can do here.

@@ -5,3 +5,10 @@
 - mandalia's own product is not run beside: it is the app (`find_itself`, `own_address`, `as_it_runs` in `products.rs`). Its card has `itself`: "This is the app you are using", the installed version and Open to `/` (`parts/ProductRun.tsx`); its address redirects there (`app/src/proxy.rs`); a release tries the stand-in and closes it. In the mock server `POST /test/itself` adds it (`tests/browser/itself.spec.ts`). The engine side is tested with a stand-in for docker and a real database (`sh tools/database-tests.sh --sealed`).
 - Try with Playwright: on a scripted instance (`tests/up.sh NAME PORT scripted`), make a product, wait until it runs, stop it and start it.
 - Goes wrong: a product that could not be started is put back to stopped and the reason is shown. When Docker has no free address left for a network, the reason says to stop a product or remove unused Docker networks. A network that is there is reused as it is. A network holds its range until it is removed, so whatever gives up a product's app (stop, failed start, three crashes, removal) removes both with `close`.
+
+## The picture in the tab
+
+- What: a new product gets `public/icon.svg` (`crates/domain/src/icon.rs`: a petal with its first letter, color from the name); its build draws `icon.png` from it for a phone. `GET /products/{key}/icon` gives the one the built `index.html` names, else that drawing (`Engine::icon`). Home and a product's page show it (`web/src/parts/ProductMark.tsx`). On a product's address `/favicon.ico` is answered with it when the product has no picture, and a page naming `data:,` is made to ask for it (`crates/app/src/proxy.rs`).
+- Get there: Home; a product's name leads to its page.
+- Try with Playwright: `node tests/mock/server.ts` draws stand-ins of its own, not the engine's. The real drawings are in `docs/pictures/product-icons.png`.
+- Goes wrong: a browser keeps a tab's picture for long; look in a new private window. A stopped product shows the built picture or the drawing. A step refuses a page without a picture (`template/tools/icon.mjs`): missing, empty, not among the built files, or mandalia's own mark.

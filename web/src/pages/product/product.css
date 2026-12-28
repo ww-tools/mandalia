@@ -14,6 +14,9 @@
   gap: var(--s1) var(--s4);
 }
 .product-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
   flex: none;
   max-width: 100%;
 }
@@ -69,12 +72,11 @@
 }
 /* On a phone the choice takes the line: a list only as wide as its words cuts them off in some typefaces. */
 @media (max-width: 700px) {
-  .product-top,
-  .product-title {
+  .product-top {
     display: grid;
     width: 100%;
   }
   .product-title > div {
-    display: block;
+    flex: 1;
   }
 }

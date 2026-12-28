@@ -6,7 +6,8 @@
     { "name": "lint and types", "run": "biome lint . && tsc --noEmit" },
     { "name": "design rules", "run": "node vendor/petal/design/check.mjs" },
     { "name": "tests", "run": "vitest run" },
-    { "name": "build", "run": "vite build" },
+    { "name": "build", "run": "npm run build" },
+    { "name": "icon", "run": "node tools/icon.mjs dist" },
     { "name": "browser tests", "run": "playwright test" }
   ],
   "run": { "command": "node server.js", "health": "/api/health", "pages": "dist" },
