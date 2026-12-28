@@ -1,15 +1,16 @@
 // Stands in for the engine: the calls of docs/api.md over the fixtures, the built page, and a few switches for tests.
-import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname } from "node:path";
 import type { GitHub, StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
 import type { NewTicket } from "../../src/api/types/NewTicket.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
+import { keeper } from "./files.ts";
 import { ago, changesQuestion, countProducts, days, githubQuestion, newWorld, productDetail, publishedArtifact, publishQuestion } from "./fixtures.ts";
 import { picture } from "./pictures.ts";
 import { SCREENS, thinking } from "./plans.ts";
 
 const DIST = new URL("../../dist/", import.meta.url);
+const built = keeper();
 const KINDS: Record<string, string> = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html" };
 
 /** The engine's own, so that a page it would refuse is refused here too. */
@@ -501,8 +502,9 @@ createServer((request, response) => {
     if (url.pathname.startsWith("/test/")) return json(response, 200, test(url.pathname.slice(6), body));
     if (!url.pathname.startsWith("/api/")) {
       const asset = extname(url.pathname);
+      const bytes = await built(new URL(asset === "" ? "index.html" : url.pathname.slice(1), DIST));
       response.writeHead(200, { "Content-Type": KINDS[asset] ?? "text/html", "Content-Security-Policy": POLICY });
-      return response.end(readFileSync(new URL(asset === "" ? "index.html" : url.pathname.slice(1), DIST)));
+      return response.end(bytes);
     }
     if (mode === "down") return request.socket.destroy();
     if (mode === "no_session") return json(response, 401, { code: "no_session", message: "Open mandalia from its shortcut.", fix: "" });
