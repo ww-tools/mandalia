@@ -183,7 +183,8 @@ test("a_newer_version_is_installed_from_the_settings", async ({ page, request })
     });
   const line = page.getByRole("region", { name: "Updating" });
   const install = page.getByRole("button", { name: "Install it" });
-  const loadedAnew = () => page.evaluate(() => !("before" in window));
+  // Asked in the middle of loading, the page is gone: not yet.
+  const loadedAnew = () => page.evaluate(() => !("before" in window)).catch(() => false);
 
   /** Looks, installs with one press and takes mandalia away until it has ended as `how`. */
   const run = async (how: string, more: Record<string, unknown> = {}): Promise<void> => {

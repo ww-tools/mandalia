@@ -60,7 +60,9 @@ grep '^Left out' "$tmp/database"
 stage size size; stage direction direction; stage types types; stage markers markers; stage drift drift
 if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage pages web npm run build
-  stage browser web npx playwright test
+  # In parts, so that each says when it is done: a step that is silent for 5 minutes is ended.
+  stage browser web npx playwright test --grep-invert " design: "
+  for n in 1 2; do stage design-$n web npx playwright test --grep " design: " --shard=$n/2; done
 fi
 if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   # A failed run leaves its instances running, with folders of the last copy mounted.
