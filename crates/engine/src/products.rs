@@ -479,7 +479,6 @@ impl Engine {
     /// An update makes the engine anew, and the new one is on none of the running products' networks.
     /// The products are left running. One that fails does not keep the others, or mandalia, waiting.
     pub async fn rejoin_products(&self) -> Result<()> {
-        self.find_itself().await?;
         let engine = format!("{}-engine", self.config.name);
         for c in self.docker.list("app").await?.into_iter().filter(|c| c.running) {
             // A product's network has the name of its container.
