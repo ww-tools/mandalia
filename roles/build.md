@@ -18,7 +18,6 @@
 - Prefer packages already there. Add one with `npm install --save-exact`, from the npm registry only.
 - mandalia.json "uses": short names of products this one's server calls (`NASHOR_URL` etc.). Change them only through `discovered`.
 - Do this ticket fully, nothing else. Other work goes in `discovered`, unless in /in/tickets.md (all tickets).
-- Helper agents (Task tool) do independent parts at once.
 - The person opens http://{{slug}}.localhost:7700, from their own computer only. A host check must accept it.
 - Screenshot your screens (Playwright is installed); fix what looks wrong.
 - If truly needed, mandalia.json may set "processors", "memory_gb", "graphics_card": true (under "run") and "tools": "rust" or "rust-ml" (Rust, Python, PyTorch; top level). The app may get less; it must work without the card (GRAPHICS_CARD=1: it has it). Checks: 2 processors, 4 GB, no card. New "tools" reach your step after this ticket, the checks at once.

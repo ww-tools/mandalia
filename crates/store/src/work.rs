@@ -29,6 +29,7 @@ pub struct Spent {
     pub tokens_in: i64,
     pub tokens_out: i64,
     pub cost: Option<f64>,
+    pub helpers: i32,
 }
 
 impl Store {
@@ -87,7 +88,14 @@ impl Store {
     }
 
     pub async fn spent(&self, id: i64, s: Spent) -> Result<()> {
-        sqlx::query("update attempts set tokens_in = $2, tokens_out = $3, cost = $4 where id = $1").bind(id).bind(s.tokens_in).bind(s.tokens_out).bind(s.cost).execute(&self.pool).await?;
+        sqlx::query("update attempts set tokens_in = $2, tokens_out = $3, cost = $4, helpers = $5 where id = $1")
+            .bind(id)
+            .bind(s.tokens_in)
+            .bind(s.tokens_out)
+            .bind(s.cost)
+            .bind(s.helpers)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 

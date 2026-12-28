@@ -276,6 +276,8 @@ pub struct Attempt {
     #[ts(type = "number")]
     pub tokens_out: i64,
     pub cost: Option<f64>,
+    /// How many helpers the step started.
+    pub helpers: i32,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
