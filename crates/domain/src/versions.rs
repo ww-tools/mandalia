@@ -1,5 +1,6 @@
 //! A product's versions: the numbers, which tickets go into which, and which one is finished next.
 //! Times are microseconds; only their order counts.
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Number(pub u64, pub u64, pub u64);
@@ -47,7 +48,8 @@ pub struct Item {
     pub repair: bool,
     /// Its work is on main.
     pub merged: bool,
-    pub created: i64,
+    /// mandalia put it into its version, not the person.
+    pub auto: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,37 +72,47 @@ fn open(versions: &[Version]) -> Vec<(Number, i64)> {
     all
 }
 
-/// Which tickets go into which version. `since` is when mandalia began to keep versions for this
-/// product: what was closed before belongs to no version unless the person had planned it.
-pub fn place(versions: &[Version], items: &[Item], since: i64) -> Vec<(i64, To)> {
+/// Which tickets go into which version. Every ticket goes into one: a finished one into the version
+/// that was finished next after it, any other into the lowest open one that new work can join and
+/// that is not before the version of a ticket it waits for. `waits` pairs (ticket, waited for).
+pub fn place(versions: &[Version], items: &[Item], waits: &[(i64, i64)], since: i64) -> Vec<(i64, To)> {
     let latest = latest(versions);
     let open = open(versions);
     // New work raises the middle number, so it joins no patch of the newest version.
     let patch = |n: Number| latest.is_some_and(|l| (n.0, n.1) == (l.0.0, l.0.1));
-    let next = open.iter().find(|o| !patch(o.0)).map_or_else(|| To::New(versions.iter().filter_map(|v| v.number).max().map_or(Number::FIRST, |n| Number(n.0, n.1 + 1, 0))), |v| To::Version(v.1));
+    let after = versions.iter().filter_map(|v| v.number).max().map_or(Number::FIRST, |n| Number(n.0, n.1 + 1, 0));
+    let next = open.iter().find(|o| !patch(o.0)).map_or_else(|| To::New(after), |v| To::Version(v.1));
+    let number = |to: To| match to {
+        To::New(n) => Some(n),
+        To::Version(id) => versions.iter().find(|v| v.id == id).and_then(|v| v.number),
+    };
     let finished = |id: i64| versions.iter().any(|v| v.id == id && v.released_at.is_some());
     // Closed after the newest version, so no version holds it yet.
     let fresh = |i: &Item| i.done && i.merged && i.closed.is_some_and(|c| c >= since && latest.is_none_or(|l| c > l.1));
-    let (mut moves, mut repairs, mut other) = (vec![], vec![], false);
+    let (mut moves, mut repairs, mut other) = (BTreeMap::new(), vec![], false);
     for i in items {
         match i.version {
             // A finished version takes no more tickets, also not one that was opened again.
             Some(v) if finished(v) => {
-                if i.closed.is_none() && !i.backlog {
-                    moves.push((i.id, next));
+                if i.closed.is_none() {
+                    moves.insert(i.id, next);
                 }
             }
-            Some(v) => other |= !i.repair && fresh(i) && open.iter().any(|o| o.1 == v),
-            None if i.repair && latest.is_some() => {
-                if fresh(i) {
+            Some(v) if open.iter().any(|o| o.1 == v) => {
+                // A repair mandalia planned is planned anew once it is finished: it may stand alone.
+                if i.repair && i.auto && latest.is_some() && fresh(i) && open.iter().any(|o| o.1 == v && !patch(o.0)) {
                     repairs.push(i.id);
+                } else {
+                    other |= !i.repair && fresh(i);
                 }
             }
+            // A version with a name of the person's own.
+            Some(_) => {}
+            None if i.repair && fresh(i) && latest.is_some() => repairs.push(i.id),
             None => {
-                if (i.closed.is_none() && !i.backlog && i.created >= since) || fresh(i) {
-                    other |= fresh(i);
-                    moves.push((i.id, next));
-                }
+                other |= !i.repair && fresh(i);
+                let then = i.closed.and_then(|c| versions.iter().filter(|v| v.released_at.is_some_and(|r| r >= c)).min_by_key(|v| v.released_at));
+                moves.insert(i.id, then.map_or(next, |v| To::Version(v.id)));
             }
         }
     }
@@ -108,16 +120,41 @@ pub fn place(versions: &[Version], items: &[Item], since: i64) -> Vec<(i64, To)>
     // they come with that.
     if let Some((l, _)) = latest.filter(|_| !repairs.is_empty()) {
         let to = if other { next } else { open.first().filter(|o| patch(o.0)).map_or(To::New(Number(l.0, l.1, l.2 + 1)), |o| To::Version(o.1)) };
-        moves.extend(repairs.into_iter().map(|id| (id, to)));
+        for id in repairs {
+            if items.iter().find(|i| i.id == id).and_then(|i| i.version).map(To::Version) != Some(to) {
+                moves.insert(id, to);
+            }
+        }
     }
-    moves
+    // Never earlier than what it waits for. Once more for each link of a chain.
+    let by_id: HashMap<i64, &Item> = items.iter().map(|i| (i.id, i)).collect();
+    for _ in 0..items.len() {
+        let mut changed = false;
+        for (from, on) in waits {
+            let (Some(i), Some(dep)) = (by_id.get(from), by_id.get(on)) else { continue };
+            if i.closed.is_some() || !(i.auto || i.version.is_none()) {
+                continue;
+            }
+            let at = |x: &Item| moves.get(&x.id).copied().or(x.version.map(To::Version));
+            let (Some(mine), Some(theirs)) = (at(i), at(dep)) else { continue };
+            if number(theirs) > number(mine) && !matches!(theirs, To::Version(v) if finished(v)) {
+                moves.insert(*from, theirs);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    moves.into_iter().collect()
 }
 
 /// The version whose tickets are all closed and that no lower one waits before. Whether the product
 /// runs with the work is for the caller to see.
 pub fn due(versions: &[Version], items: &[Item]) -> Option<i64> {
     for (_, id) in open(versions) {
-        let mut own = items.iter().filter(|i| i.version == Some(id)).peekable();
+        // What waits in the backlog where mandalia put it holds no version up: it moves on.
+        let mut own = items.iter().filter(|i| i.version == Some(id) && !(i.backlog && i.closed.is_none() && i.auto)).peekable();
         if own.peek().is_none() {
             continue;
         }
@@ -150,7 +187,7 @@ mod tests {
         Version { id, number: Number::parse(name), released_at }
     }
     fn open_in(id: i64, version: Option<i64>) -> Item {
-        Item { id, version, closed: None, done: false, backlog: false, repair: false, merged: false, created: 10 }
+        Item { id, version, closed: None, done: false, backlog: false, repair: false, merged: false, auto: true }
     }
     fn done_at(id: i64, version: Option<i64>, at: i64) -> Item {
         Item { closed: Some(at), done: true, merged: true, ..open_in(id, version) }
@@ -172,39 +209,56 @@ mod tests {
         assert_eq!(label("0.2.0", 0), "0.2.0");
     }
 
+    fn placed(versions: &[Version], items: &[Item], since: i64) -> Vec<(i64, To)> {
+        place(versions, items, &[], since)
+    }
+
     #[test]
-    fn new_work_goes_into_the_next_open_version_which_is_made_when_there_is_none() {
-        assert_eq!(place(&[], &[open_in(1, None)], 0), [(1, To::New(Number(0, 1, 0)))]);
-        // Set aside or not yet planned, or from before mandalia kept versions.
-        let waiting = Item { backlog: true, ..open_in(1, None) };
-        let old = Item { created: 1, ..open_in(2, None) };
-        assert_eq!(place(&[], &[waiting, old, done_at(3, None, 2)], 5), []);
+    fn every_ticket_goes_into_a_version_which_is_made_when_there_is_none() {
+        assert_eq!(placed(&[], &[open_in(1, None)], 0), [(1, To::New(Number(0, 1, 0)))]);
+        // Also one that is set aside.
+        assert_eq!(placed(&[], &[Item { backlog: true, ..open_in(1, None) }], 5), [(1, To::New(Number(0, 1, 0)))]);
         let all = [v(1, "0.1.0", Some(20)), v(2, "0.3.0", None), v(3, "0.2.0", None), v(4, "Every card", None)];
-        assert_eq!(place(&all, &[open_in(1, None)], 0), [(1, To::Version(3))]);
+        assert_eq!(placed(&all, &[open_in(1, None)], 0), [(1, To::Version(3))]);
+        // A finished ticket went out with the version finished after it.
+        assert_eq!(placed(&all, &[done_at(1, None, 2)], 5), [(1, To::Version(1))]);
         // A finished one takes no more: what is opened again in it moves on, and the middle number goes up.
         let out = [v(1, "0.1.0", Some(20))];
-        assert_eq!(place(&out, &[open_in(1, Some(1)), done_at(2, Some(1), 5)], 0), [(1, To::New(Number(0, 2, 0)))]);
+        assert_eq!(placed(&out, &[open_in(1, Some(1)), done_at(2, Some(1), 5)], 0), [(1, To::New(Number(0, 2, 0)))]);
         // The first number is the person's.
-        assert_eq!(place(&[v(1, "1.0.0", Some(20))], &[open_in(1, None)], 0), [(1, To::New(Number(1, 1, 0)))]);
+        assert_eq!(placed(&[v(1, "1.0.0", Some(20))], &[open_in(1, None)], 0), [(1, To::New(Number(1, 1, 0)))]);
+    }
+
+    #[test]
+    fn a_ticket_is_never_in_an_earlier_version_than_one_it_waits_for() {
+        let all = [v(1, "0.2.0", None), v(2, "0.3.0", None)];
+        let items = [open_in(1, Some(2)), open_in(2, None), open_in(3, Some(1))];
+        assert_eq!(place(&all, &items, &[(2, 1), (3, 2)], 0), [(2, To::Version(2)), (3, To::Version(2))]);
+        // Where the person put it, it stays.
+        let theirs = Item { auto: false, ..open_in(3, Some(1)) };
+        assert_eq!(place(&all, &[items[0], theirs], &[(3, 1)], 0), []);
     }
 
     #[test]
     fn only_repairs_after_a_version_raise_its_last_number() {
         let out = [v(1, "0.2.0", Some(20))];
         let fix = repair(done_at(1, None, 30));
-        assert_eq!(place(&out, &[fix], 0), [(1, To::New(Number(0, 2, 1)))]);
+        assert_eq!(placed(&out, &[fix], 0), [(1, To::New(Number(0, 2, 1)))]);
         // Not before it is finished, and not what the version already holds.
-        assert_eq!(place(&out, &[repair(open_in(1, None)), repair(done_at(2, None, 15))], 0), []);
+        assert_eq!(placed(&out, &[repair(open_in(1, None)), repair(done_at(2, None, 15))], 0), [(1, To::New(Number(0, 3, 0))), (2, To::Version(1))]);
+        // Planned with the next version while open, and finished alone it gets its own number.
+        let next = [v(1, "0.2.0", Some(20)), v(2, "0.3.0", None)];
+        assert_eq!(placed(&next, &[repair(done_at(1, Some(2), 30))], 0), [(1, To::New(Number(0, 2, 1)))]);
         // Beside new work it waits for that work's version.
         let planned = [v(1, "0.2.0", Some(20)), v(2, "0.3.0", None)];
-        assert_eq!(place(&planned, &[fix, done_at(2, Some(2), 25)], 0), [(1, To::Version(2))]);
+        assert_eq!(placed(&planned, &[fix, done_at(2, Some(2), 25)], 0), [(1, To::Version(2))]);
         // Open work does not hold it back.
-        assert_eq!(place(&planned, &[fix, open_in(2, Some(2))], 0), [(1, To::New(Number(0, 2, 1)))]);
-        assert_eq!(place(&[v(1, "0.2.0", Some(20)), v(2, "0.2.1", None)], &[fix], 0), [(1, To::Version(2))]);
+        assert_eq!(placed(&planned, &[fix, open_in(2, Some(2))], 0), [(1, To::New(Number(0, 2, 1)))]);
+        assert_eq!(placed(&[v(1, "0.2.0", Some(20)), v(2, "0.2.1", None)], &[fix], 0), [(1, To::Version(2))]);
         // New work never joins a patch: its middle number goes up.
-        assert_eq!(place(&[v(1, "0.2.0", Some(20)), v(2, "0.2.1", None)], &[open_in(1, None)], 0), [(1, To::New(Number(0, 3, 0)))]);
+        assert_eq!(placed(&[v(1, "0.2.0", Some(20)), v(2, "0.2.1", None)], &[open_in(1, None)], 0), [(1, To::New(Number(0, 3, 0)))]);
         // Before the first version a repair is part of it.
-        assert_eq!(place(&[], &[repair(open_in(1, None))], 0), [(1, To::New(Number(0, 1, 0)))]);
+        assert_eq!(placed(&[], &[repair(open_in(1, None))], 0), [(1, To::New(Number(0, 1, 0)))]);
     }
 
     #[test]
@@ -213,7 +267,9 @@ mod tests {
         let dropped = Item { done: false, ..done_at(9, Some(1), 30) };
         assert_eq!(due(&all, &[done_at(1, Some(1), 30), done_at(2, Some(2), 30)]), Some(1));
         assert_eq!(due(&all, &[open_in(1, Some(1)), done_at(2, Some(2), 30)]), None);
-        assert_eq!(due(&all, &[Item { backlog: true, ..open_in(1, Some(1)) }, done_at(2, Some(2), 30)]), None);
+        let aside = Item { backlog: true, ..open_in(1, Some(1)) };
+        assert_eq!(due(&all, &[Item { auto: false, ..aside }, done_at(2, Some(2), 30)]), None);
+        assert_eq!(due(&all, &[aside, done_at(2, Some(2), 30)]), Some(2));
         // Empty, or with nothing done, it holds nobody up.
         assert_eq!(due(&all, &[done_at(2, Some(2), 30)]), Some(2));
         assert_eq!(due(&all, &[dropped, done_at(2, Some(2), 30)]), Some(2));

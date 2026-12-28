@@ -82,9 +82,20 @@
 
 ## Every product's versions
 
-- **A new ticket joins the lowest open version when it is planned (not while it is in Backlog).** Work noticed and set aside would otherwise hold a version open for ever.
-- **After a version is out, a repair (a bug, or a repair of main) is planned nowhere until it is finished.** Only then is it known whether it stands alone, and gets 0.2.1, or comes with new work.
+- **Every ticket joins the lowest open version, also one in the backlog.** A backlog ticket that mandalia put there holds no version open and moves on when it is finished; one the person put there does hold it.
+- **A repair is planned into the next version and planned anew once it is finished.** Only then is it known whether it stands alone, and gets 0.2.1, or comes with new work. One the person planned stays.
 - **A finished version keeps its number.** It is written into the product and on its tag. It can still be described.
 - **A version is written only while main is what runs**, so that nothing unchecked or not started goes out with a number.
 - **The folder a library shares is not written into.** Each change there is a new version of the library to the products that use it.
-- **mandalia itself is told by `release/auto.mjs` in its main** and is left alone entirely.
+- **mandalia's own versions are made outside it** (`release/auto.mjs`): no number is written and nothing is tagged. The running version and all before it count as finished.
+
+## Every ticket gets every field
+
+- **One look fills them, not each way of making a ticket.** Every way writes an event, and every round looks at all tickets, so none can be forgotten.
+- **Size for what is filed unsorted comes within a minute, not in the same instant.** Judging takes Claude. Milestone, area, version and date are there at once.
+- **The plan's answer carries only its milestones.** Size, version and area belong to single tickets, so they are in the tickets answer. A split's parts take version and area from the ticket they replace.
+- **Type and priority are never changed by filling in:** a ticket cannot be without them.
+- **Due dates:** the order of `ready`, the middle of hours per point of the last 20 finished tickets (4 hours while there are none; 3 points for one with no size), and the product's share of the places. What waits for something set aside counts as set aside.
+- **A date is worked out again after a day, or at once when it breaks a rule** (before what it waits for, after its milestone's date).
+- **An old finished ticket without a version** goes into the one finished next after it, and else into the next open one.
+

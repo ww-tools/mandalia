@@ -1,4 +1,5 @@
 //! PostgreSQL. The only place with SQL.
+pub mod fields;
 pub mod github;
 pub mod planning;
 pub mod repeats;

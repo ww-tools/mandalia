@@ -51,23 +51,58 @@ function product(p: Partial<ProductCard> & Pick<ProductCard, "id" | "key" | "slu
 
 type Given = Partial<Ticket> & Pick<Ticket, "number" | "title" | "status">;
 
+/** The rest of each ticket's fields: its version, its area, in how many days it is due (a finished one was due the day it closed), and its description. */
+const FIELDS: Record<string, [release: number, area: number, due: number, body: string]> = {
+  "PDF-1": [1, 1, 0, "A PDF file that is dragged onto the page is read and listed."],
+  "PDF-2": [1, 1, 0, "Each file in the list has a small picture of its first page, so it is easy to tell apart."],
+  "PDF-3": [1, 6, 0, "The files can be dragged up and down. The finished file follows that order."],
+  "PDF-4": [1, 2, 0, "One press puts all the files into one, in the order shown."],
+  "PDF-5": [2, 1, 0, "A file that cannot be read is named, with what to do about it."],
+  "PDF-6": [3, 2, 0, "The finished file goes to the Documents folder under a name that says when it was made."],
+  "PDF-7": [2, 6, 0, "The pages would turn dark in the evening. It was not wanted after all."],
+  "PDF-8": [3, 2, 2, ""],
+  "PDF-9": [3, 1, 1, "A file of more than 100 MB stops partway and nothing is saved. It should be put together like any other."],
+  "PDF-10": [3, 6, 3, "Before the files are put together, the person says which pages of each one to keep."],
+  "PDF-11": [3, 6, 5, "A page that was scanned sideways can be turned upright before saving."],
+  "PDF-12": [3, 2, 4, "Before saving, say about how large the finished file will be."],
+  "PDF-13": [3, 2, 6, "The person can give a password that is then needed to open the finished file."],
+  "PDF-14": [3, 1, -1, "Scan two pages on the office scanner and put them together here."],
+  "PDF-15": [3, 2, 9, "The next time, start in the folder where the last file was saved."],
+  "PDF-16": [3, 1, 10, "Photos can be added too, and each one becomes a page."],
+  "PDF-17": [3, 2, 10, "Everything it takes to make one file out of several."],
+  "BOOK-1": [4, 3, 0, "Every member sees the books that were suggested for next month."],
+  "BOOK-2": [4, 4, 0, "A second vote by the same member replaces the first."],
+  "BOOK-3": [5, 5, 0, "When voting ends, the book with the most votes is shown to everyone."],
+  "BOOK-4": [5, 5, 2, "Members learn which book won without having to open the page."],
+  "BOOK-5": [5, 3, 1, "A member types a title or an author and adds the book to the list."],
+  "BOOK-6": [5, 4, 4, "Whoever starts a vote says on which day it closes."],
+  "BOOK-7": [5, 3, 3, "Names that start with an accented letter end up after Z in the list."],
+  "BOOK-8": [5, 5, 5, "Earlier winners and their votes can still be looked at."],
+  "BOOK-9": [5, 3, 6, "Show the cover beside each book in the list."],
+  "BOOK-10": [5, 4, 8, "Someone who is not a member can see the books but cannot vote."],
+};
+
+// PDF-8 writes its own description, further down.
 function ticket(product_id: number, prefix: string, t: Given): Ticket {
   const done = t.status === "done";
+  const key = `${prefix}-${t.number}`;
+  const [release_id, component_id, due, body] = FIELDS[key] ?? [null, null, 0, ""];
   return {
     id: product_id * 100 + t.number,
     product_id,
-    key: `${prefix}-${t.number}`,
+    key,
     type: "task",
-    body: "",
+    body,
     resolution: done ? "done" : null,
     priority: "medium",
     assignee: "claude",
     reporter: "person",
     estimate: 2,
-    due_on: null,
-    component_id: null,
-    milestone_id: product_id * 10 + (t.number <= 9 ? 1 : 2),
-    release_id: null,
+    due_on: t.closed_at?.slice(0, 10) ?? date(due),
+    component_id,
+    // The first milestone's day is past: it holds only finished work, except in the second product.
+    milestone_id: product_id * 10 + (t.number <= (product_id === 1 ? 7 : 9) ? 1 : 2),
+    release_id,
     parent_id: null,
     rank: t.number,
     labels: [],
@@ -84,6 +119,7 @@ function ticket(product_id: number, prefix: string, t: Given): Ticket {
     closed_at: null,
     waits_for: [],
     cannot_start: false,
+    lacks: [],
     parked: t.status === "backlog",
     working_on: null,
     working_model: null,
@@ -126,7 +162,6 @@ const PDF: Given[] = [
     priority: "high",
     estimate: 3,
     started_at: ago(7),
-    due_on: date(2),
     working_on: "build",
     working_model: "claude-sonnet-5-6",
     working_since: ago(7.4),
@@ -161,11 +196,11 @@ const PDF: Given[] = [
     estimate: 5,
     started_at: daysAgo(1.2),
   },
-  { number: 11, title: "Turn pages that lie on their side", status: "todo", type: "story", priority: "high", waits_for: ["PDF-8"], due_on: date(5) },
+  { number: 11, title: "Turn pages that lie on their side", status: "todo", type: "story", priority: "high", waits_for: ["PDF-8"] },
   { number: 12, title: "Show how large the finished file will be", status: "todo", estimate: 1 },
   { number: 13, title: "Protect the finished file with a password", status: "todo", type: "story", estimate: 5, waits_for: ["PDF-8", "PDF-9"] },
-  { number: 14, title: "Try it with the scanner in the office", status: "todo", assignee: "person", due_on: date(-1), estimate: 1 },
-  { number: 15, title: "Remember the folder that was used last", status: "backlog", estimate: 1 },
+  { number: 14, title: "Try it with the scanner in the office", status: "todo", assignee: "person", estimate: 1 },
+  { number: 15, title: "Remember the folder that was used last", status: "backlog", estimate: 1, reporter: "mandalia", labels: ["found-while-building"] },
   { number: 16, title: "Join pictures as well as PDF files", status: "backlog", type: "story", priority: "low", estimate: 5 },
   { number: 17, title: "Putting files together", status: "in_progress", type: "epic", estimate: null },
 ];
@@ -186,8 +221,17 @@ const BOOK: Given[] = [
     working_since: ago(0.6),
     progress: "38 of 52 tests",
   },
-  { number: 6, title: "Close the vote on a chosen day", status: "todo", type: "story", waits_for: ["BOOK-5"], due_on: date(4) },
-  { number: 7, title: "Names with accents are sorted wrongly", status: "todo", type: "bug", priority: "low", estimate: 1 },
+  { number: 6, title: "Close the vote on a chosen day", status: "todo", type: "story", waits_for: ["BOOK-5"] },
+  {
+    number: 7,
+    title: "Names with accents are sorted wrongly",
+    status: "todo",
+    type: "bug",
+    priority: "low",
+    estimate: 1,
+    reporter: "mandalia",
+    labels: ["found-while-building"],
+  },
   { number: 8, title: "Keep the votes of earlier months", status: "backlog", type: "story" },
   { number: 9, title: "A picture of each book’s cover", status: "backlog", priority: "lowest" },
   {
@@ -385,6 +429,7 @@ export interface World {
   releases: Release[];
   plans: Map<number, PlanDetail>;
   milestones: MilestoneRow[];
+  areas: { id: number; product_id: number; name: string }[];
   views: SavedView[];
   rules: RuleRow[];
 }
@@ -398,25 +443,28 @@ export function milestonesOf(world: World, product_id: number): MilestoneRow[] {
     });
 }
 
-/** The first product has two finished versions and one planned; the others none. */
+/** The first product has two finished versions and one planned, the second one of each. */
 function versions(): Release[] {
-  const version = (id: number, name: string, ago: number | null, tickets: number, description: string, notes: string[]): Release => ({
+  const version = (id: number, product_id: number, name: string, ago: number | null, description: string, notes: string[]): Release => ({
     id,
-    product_id: 1,
+    product_id,
     name,
     description,
     notes: notes.join("\n"),
     released_at: ago === null ? null : daysAgo(ago),
-    tickets,
+    tickets: 0,
   });
   return [
-    version(3, "0.3.0", null, 2, "Sorting pages by hand", []),
-    version(2, "0.2.0", 3, 2, "", ["Pages can now be turned the right way up.", "A large file no longer stops the page."]),
-    version(1, "0.1.0", 20, 1, "The first one to use", ["Two PDFs can be joined into one."]),
+    version(3, 1, "0.3.0", null, "Sorting pages by hand", []),
+    version(2, 1, "0.2.0", 3, "", ["Pages can now be turned the right way up.", "A large file no longer stops the page."]),
+    version(1, 1, "0.1.0", 7, "The first one to use", ["Two PDFs can be joined into one."]),
+    version(5, 2, "0.2.0", null, "Telling everyone who won", []),
+    version(4, 2, "0.1.0", 4, "The first vote", ["Members can vote on the next book."]),
   ];
 }
 
 export function countProducts(world: World): void {
+  world.releases = world.releases.map((r) => ({ ...r, tickets: world.tickets.filter((t) => t.release_id === r.id && t.type !== "epic").length }));
   world.state.products = world.state.products.map((p) => {
     const own = world.tickets.filter((t) => t.product_id === p.id && t.type !== "epic");
     return {
@@ -484,13 +532,7 @@ export function productDetail(world: World, key: string): ProductDetail | null {
     product: p,
     plans: [...world.plans.values()].map((d) => d.plan).filter((d) => d.product_id === p.id),
     milestones: milestonesOf(world, p.id),
-    components:
-      p.id === 1
-        ? [
-            { id: 1, name: "Reading files" },
-            { id: 2, name: "Saving" },
-          ]
-        : [],
+    components: world.areas.filter((a) => a.product_id === p.id).map(({ id, name }) => ({ id, name })),
     releases: world.releases.filter((r) => r.product_id === p.id),
     schedules:
       p.id === 2
@@ -711,9 +753,17 @@ export function newWorld(): World {
     plans: planDetails(ago),
     milestones: [
       milestone(11, "Put files together", -17, -1),
-      milestone(12, "Shape the finished file", -2, 12),
+      milestone(12, "Finishing touches", -2, 12),
       milestone(21, "The first vote", -10, 6),
       milestone(22, "Every month", 6, 16),
+    ],
+    areas: [
+      { id: 1, product_id: 1, name: "Reading files" },
+      { id: 2, product_id: 1, name: "Saving" },
+      { id: 6, product_id: 1, name: "Pages" },
+      { id: 3, product_id: 2, name: "Books" },
+      { id: 4, product_id: 2, name: "Voting" },
+      { id: 5, product_id: 2, name: "Results" },
     ],
     views: [{ id: 1, name: "Urgent for me", query: "priority=high" }],
     rules: [

@@ -833,6 +833,8 @@ esac"#;
           const links = (ticket.waits_for ?? []).map((k) => ({ kind: "depends_on", outgoing: true, key: k }));
           const children = tickets.filter((k) => ticket.id !== undefined && k.parent_id === ticket.id);
           console.log(JSON.stringify({ ticket, links, children, attempts: [{ id: 1, kind: "review", state: "finished", outcome: "ok" }] }));
+        } else if (what === "release" && verb === "done") {
+          fs.writeFileSync(t + "/released.json", JSON.stringify(a.slice(5)));
         } else if (verb === "add") {
           tickets.push({ key: "MAND-" + (100 + tickets.length), title: value("--title"), body: value("--body"), type: value("--type"), priority: value("--priority"), status: "todo", waits_for: [] });
           fs.writeFileSync(t + "/tickets.json", JSON.stringify(tickets));
@@ -1212,6 +1214,8 @@ fi
         assert_eq!(o.git(&["ls-tree", "--name-only", &version, "roles-newer.md"]), "");
         assert_eq!(o.git(&["show", &format!("{version}:release/notes.txt")]), "- You can now do more.");
         assert_eq!(o.releases().len(), 2);
+        // The board is told which tickets went out in it.
+        assert!(read(&o.t.join("released.json")).starts_with(r#"["MAND","0.2.0","MAND-"#));
         assert!(!o.state().join("copy").exists());
         assert!(read(&o.state().join("log")).contains("Version 0.2.0 is released."));
         assert!(read(&o.state().join("record.json")).contains("\"failures\": 0"));

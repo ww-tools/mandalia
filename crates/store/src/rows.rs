@@ -1,5 +1,6 @@
 //! Rows as the rest of the program and the browser see them.
 use chrono::{DateTime, NaiveDate, Utc};
+use domain::fields::Field;
 use domain::results::{Ask, Criterion, Finding, Plan};
 use domain::sources::Source;
 use domain::*;
@@ -207,6 +208,9 @@ pub struct Ticket {
     /// In To do for Claude, with nothing under "Finished when" that can be tried.
     #[sqlx(skip)]
     pub cannot_start: bool,
+    /// The fields it lacks, which mandalia is about to fill in.
+    #[sqlx(skip)]
+    pub lacks: Vec<Field>,
     /// What is happening now, while work runs.
     pub working_on: Option<StepKind>,
     pub working_model: Option<Model>,

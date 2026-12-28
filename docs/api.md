@@ -24,6 +24,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `POST /products/{key}/releases` | `{ name, description? }`, `name` a number such as `0.2.0` | `{ id }` |
 | `PATCH /releases/{id}` | `{ name?, description? }`. A finished version keeps its number | `{}` |
 | `DELETE /releases/{id}` | refused while it has tickets | `{}` |
+| `POST /products/{key}/releases/done` | `{ version, tickets: string[] }`: a version of mandalia itself went out with these finished tickets; what else was in it moves on | `{}` |
 
 Each product in `GET /state` has `version` (its newest finished one, or null) and `later` (changes in use since).
 | `PATCH /milestones/{id}` | `{ name, starts_on, due_on }` | `{}` |
@@ -35,7 +36,7 @@ Each product in `GET /state` has `version` (its newest finished one, or null) an
 | `POST /plans/{id}/approve` | | `Product` (its key changes from the working one). The plan's `sources` are added to the product's, and then the internet is switched on |
 | `POST /plans/{id}/retry` `/cancel` | | `{}` |
 | `GET /tickets?product&status&type&priority&assignee&label&milestone&q` | | `Ticket[]`. `status`, `type`, `priority` take comma lists |
-| `POST /tickets` | `NewTicket` | `Ticket`. `status: "backlog"` sets it aside (`parked`); without a status mandalia sorts it and starts it itself |
+| `POST /tickets` | `NewTicket` | `Ticket`. Fields left out are filled in within a minute or so; `Ticket.lacks` names those still empty. `status: "backlog"` sets it aside (`parked`); without a status mandalia sorts it and starts it itself |
 | `GET /tickets/{ticket}` | | `{ ticket: Ticket, links: Link[], comments: Comment[], attachments: Attachment[], attempts: Attempt[], events: Event[], children: Ticket[], question: Question \| null }` |
 | `PATCH /tickets/{ticket}` | `Edit` | `Ticket` |
 | `POST /tickets/{ticket}/move` | `{ status, resolution?, before? }` (`before`: ticket key to sit above) | `Ticket` |

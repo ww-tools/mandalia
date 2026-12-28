@@ -7,6 +7,7 @@ pub mod brief;
 mod checks;
 pub mod claude;
 pub mod docker;
+mod fields;
 pub mod git;
 pub mod github;
 mod installing;

@@ -1,4 +1,4 @@
-//! Every product's versions: tickets are planned into them, and a finished one is written into the
+//! Every product's versions: tickets are planned into them (`Store::place_releases`), and a finished one is written into the
 //! product, tagged and described. mandalia's own releases go their own way (`release/auto.mjs`).
 use crate::Engine;
 use crate::git::{self, must};
@@ -6,7 +6,7 @@ use crate::products::is_own_way;
 use crate::steps::Done;
 use anyhow::Result;
 use chrono::{TimeDelta, Utc};
-use domain::versions::{self, Number, To};
+use domain::versions::{self, Number};
 use domain::*;
 use std::path::Path;
 use std::sync::Arc;
@@ -115,17 +115,7 @@ impl Engine {
             return Ok(());
         }
         let since = self.store.versions_from(p.id).await?;
-        let rules: Vec<_> = self.store.releases(p.id).await?.iter().map(Release::rules).collect();
-        let items: Vec<_> = self.store.planned(p.id).await?.iter().map(Planned::item).collect();
-        let moves = versions::place(&rules, &items, since.timestamp_micros());
-        for (ticket, to) in &moves {
-            let release = match to {
-                To::Version(id) => *id,
-                To::New(number) => self.store.made_release(p.id, *number).await?,
-            };
-            self.store.plan_into(*ticket, release).await?;
-        }
-        if !moves.is_empty() {
+        if self.store.place_releases(p.id).await? {
             self.tell("tickets", Some(p.id), None);
         }
         let Some(due) = due(&self.store.releases(p.id).await?, &self.store.planned(p.id).await?) else { return Ok(()) };

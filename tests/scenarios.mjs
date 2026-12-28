@@ -174,6 +174,15 @@ const all = {
     same((await settled((await find("Noticed choice")).key)).ticket.resolution, "done", "chosen");
     same((await find("Noticed choice two")).resolution, "dropped", "refused");
   },
+  async "a ticket with only a title gets every field"() {
+    const p = await ready();
+    const { key } = await post("/tickets", { product: p.key, title: "Only a title", status: "backlog" });
+    const filled = await until("every field", async () => {
+      const t = (await ticket(key)).ticket;
+      return t.lacks.length === 0 ? t : null;
+    }, 90);
+    same([filled.status, filled.estimate, filled.body], ["backlog", 2, "Only a title"], "filled and still set aside");
+  },
   async "a project made elsewhere is taken in with its history and worked on"() {
     const p = await ready();
     const g = `docker exec ${name}-engine git`;

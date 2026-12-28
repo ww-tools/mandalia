@@ -1,4 +1,5 @@
 //! What was noticed while building: which of it waits to be sorted, and what sorting decided.
+use crate::fields::Judged;
 use crate::tickets::{Insert, insert, insert_link, set_status};
 use crate::*;
 use domain::results::{Criterion, Sorted, Verdict};
@@ -56,7 +57,14 @@ pub(crate) async fn insert_found(c: &mut PgConnection, from: &Ticket, into: i64,
             .execute(&mut *c)
             .await?;
     }
-    sqlx::query("update tickets set found_depth = $2, parked = $3, labels = $4 where id = $1").bind(id).bind(depth).bind(far).bind(vec!["found-while-building"]).execute(&mut *c).await?;
+    sqlx::query("update tickets set found_depth = $2, parked = $3, labels = $4, found_from = $5 where id = $1")
+        .bind(id)
+        .bind(depth)
+        .bind(far)
+        .bind(vec!["found-while-building"])
+        .bind(from.id)
+        .execute(&mut *c)
+        .await?;
     Ok(id)
 }
 
@@ -89,6 +97,13 @@ impl Store {
                 others.push(self.ticket_by_key(k).await?.id);
             }
             found.push((i, t, others));
+        }
+        // Before the verdicts: until then the background look leaves these alone, so it cannot
+        // take a milestone or area from where they came from ahead of what Claude chose.
+        for (i, t, _) in &found {
+            if t.status == Status::Backlog && !t.parked {
+                self.assign(t.id, Judged { size: i.size, milestone: i.milestone.as_ref(), release: i.release.as_ref(), area: i.area.as_ref() }).await?;
+            }
         }
         let mut tx = self.pool.begin().await?;
         let mine = sqlx::query("update attempts set state = 'finished', outcome = 'ok', progress = null, finished_at = now() where id = $1 and state = 'running'").bind(a.id).execute(&mut *tx).await?;
