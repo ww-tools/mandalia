@@ -76,6 +76,32 @@ pub struct OwnParts {
     pub leftovers: Leftovers,
 }
 
+/// A library given out as a package, on its own page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct Package {
+    /// The person's yes to publishing it.
+    pub publish: bool,
+    /// Where its releases are, once one is out.
+    pub url: Option<String>,
+    /// The number of its newest version, and of the newest one that is published.
+    pub newest: Option<String>,
+    pub published: Option<String>,
+    /// What stopped the publishing.
+    pub note: Option<String>,
+}
+
+/// A published package a product has in a package.json.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct UsedPackage {
+    pub name: String,
+    pub version: String,
+    /// The library's newest, when that is known.
+    pub newest: Option<String>,
+    pub url: String,
+}
+
 /// What a product's page says about libraries.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
@@ -87,6 +113,9 @@ pub struct Libraries {
     pub own: Vec<OwnParts>,
     /// Every product, when this is a library that looks for leftovers.
     pub products: Vec<WatchedProduct>,
+    /// Set for a library that is given out as a package.
+    pub package: Option<Package>,
+    pub packages: Vec<UsedPackage>,
 }
 
 /// A library is named by its product's short name, which also names the folder of the copy.

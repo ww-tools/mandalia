@@ -27,7 +27,7 @@ const TAKEN_BACK: &str = "The earlier change was taken back without anything new
 /// Added to why a step ended without a result.
 const CUT_OFF: &str = "Helpers were still working when it ended.";
 /// A step's memory, for the worker and all its helpers together.
-const STEP_GB: u32 = 4;
+pub(crate) const STEP_GB: u32 = 4;
 /// Seconds of silence after which a finished step is ended, though its program has not ended by itself.
 const REST: i64 = 30;
 /// Seconds a Claude step found past its time has for its log to be read, which says how it ended.
@@ -118,6 +118,7 @@ impl Engine {
     async fn tidy_step(&self, id: i64) {
         let name = self.step_name(id);
         self.docker.remove(&name).await;
+        crate::locked(&self.packages.fetching).remove(&id);
         // Its sources go before its network does: Docker hands the address out again.
         self.reach_changed().await;
         self.docker.drop_network(&name, &[&format!("{}-relay", self.config.name), &format!("{}-engine", self.config.name)]).await;
@@ -802,6 +803,7 @@ impl Engine {
         self.put(a, "checks.json", &plan).await?;
         let rel = format!("trees/{tree}");
         // Packages are fetched first. Everything after that runs with no network at all.
+        self.let_fetch(a.id, p, commit).await?;
         for phase in ["install", "check"] {
             let name = self.step_name(a.id);
             self.docker.remove(&name).await;

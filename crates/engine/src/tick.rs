@@ -56,6 +56,7 @@ impl Engine {
             self.phase("fields", self.fill_fields(None)).await;
             self.phase("filling", self.fill_next()).await;
             self.phase("versions", self.keep_versions()).await;
+            self.tend_packages();
             // Looking takes a while, so the loop does not wait for it.
             let e = self.clone();
             tokio::spawn(async move { e.phase("leftovers", e.watch_leftovers()).await });

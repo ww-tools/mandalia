@@ -16,6 +16,26 @@
 - A library removed from the computer: waiting update tickets are closed, copies stay. One whose copy is on main and does not run yet stays, and is never renewed without a newest version.
 - The table of all cases is the test `the_sweep_goes_by_what_runs_and_what_was_refused`; add a row when a case is added. Its second part has a refused ticket beside an open one: one ticket a row cannot show that a rule is asked in one arm only.
 
+## Libraries given out as packages
+
+**What is there.** A library whose shared folder has a `package.json`. `crates/engine/src/github/packages.rs`: `number_package` (after the product's versions, every ten seconds) gives each change of that folder that runs a number: a version that was just finished gives its own, else the last number goes up, with a tag, in a row of `releases` marked `package_only`. `Store::releases` leaves those rows out, so planning, the Releases page and the number on Home go on as without a package; `Store::numbered` has them all. Publishing is the switch `products.publish_package`; `images/step/pack.mjs` runs `npm run pack` (or `npm pack`) and searches the file, `images/step/publish.mjs` searches the history, makes the repository public and puts the release there. `package_sha256` is written before the upload. Steps of products that use such a file reach GitHub through the relay (`uses_package`). The newest number of what a product uses comes from GitHub hourly.
+
+**How to get there.** The library's page, How it runs, Libraries, Publishing. A product with such a package sees it under the same heading.
+
+**Try it.** Mock: `/products/BOOK/how-it-runs`; "Publish it for everyone" is pressed and opens the question "Publish it for everyone?", where "Publish it" is the yes (`web/tests/browser/package.spec.ts`); or `PATCH /api/v1/products/BOOK {"publish_package":true}`. The engine: `sh tools/database-tests.sh --sealed tests_with_a_stand_in` and `... a_product_with_such`.
+
+**What easily goes wrong.**
+- Nothing is sent before the yes, or while the copy on GitHub is off or behind.
+- Cancel: the yes is given in Petal's `Dialog` (`web/src/parts/Package.tsx`). Cancel and Escape send nothing. It is no `Confirm`: that part is held and speaks of deleting, whatever its name says.
+- A find (history or file) is said on the page and as a problem; nothing is made public for a find in the history. Tried again after ten minutes or when main moves.
+- The notice of a font's licence (`fonts/LICENSE*` in the shared folder) may name its author, in the history and in the packed file. What the person said is no real key or address in the product passes in the packed file too (same `fingerprint` in `secrets.mjs`).
+- A planned version with the next number keeps it: the package passes over it, and that version still comes out later, without becoming the package's when a higher number is out. A number the package has cannot be planned any more (`free_number`), and mandalia's own planning passes over it (`made_release`).
+- An upload that stops leaves a draft with a half file: the next try removes it and sends the same content.
+- A file there with other content is never replaced; newer versions still go.
+- Stopping the publishing does not make the repository private, and its copy goes on being sent.
+- The same repository is the product's copy under On GitHub (`OnGitHub` in `web/src/pages/product/HowItRuns.tsx`). Once the yes is given or a version is out (`package.url`), the choice there reads "Keep a copy on GitHub" without "private", and with a version out the part says "It is public"; this stays after "Stop publishing". Every other product keeps "Keep a private copy on GitHub". Pictures: `node tests/shots.ts library-` in `web/`.
+- Offline: fetched files stay in npm's cache volume; a lock file with checksums installs from it.
+
 ## Work noticed for a library
 
 **What is there.** While building, a product notes a part that belongs in a library it uses: `discovered` with `product` (`results.rs`). The ticket lands in the library's backlog, with "... asked for this, while building KEY-1." in its text and as a comment, and is sorted like other noticed work. The briefs in `roles/` and `plugin/skills/mandalia/SKILL.md` say when work belongs in a library.

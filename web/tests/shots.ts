@@ -151,6 +151,18 @@ const SHOTS: Shot[] = [
     })),
     { name: `github-connect-${width}`, path: "/settings/github", width, act: () => post("/test/github", { state: "idle" }) },
   ]),
+  // A library and the yes to publishing it: the question, then what its page says, also after stopping.
+  ...[{ width: 1280 }, { width: 390 }, { width: 1280, settings: LAMP }].flatMap(({ width, settings }) => {
+    const shot = { path: "/products/BOOK/how-it-runs", width, settings };
+    const end = `${width}${settings ? "-lamplight" : ""}`;
+    const said = (publish_package: boolean) => (p: Page) =>
+      fetch(`${BASE}/api/v1/products/BOOK`, { method: "PATCH", body: JSON.stringify({ publish_package }) }).then(() => p.reload());
+    return [
+      { ...shot, name: `library-ask-${end}`, act: (p: Page) => p.getByRole("button", { name: "Publish it for everyone" }).click() },
+      { ...shot, name: `library-published-${end}`, full: true, act: said(true) },
+      { ...shot, name: `library-stopped-${end}`, full: true, act: (p: Page) => said(true)(p).then(() => said(false)(p)) },
+    ];
+  }),
   { name: "ticket-390", path: "/board?ticket=PDF-8", width: 390 },
   { name: "plan-390", path: "/plan/3", width: 390, full: true },
   { name: "draft-1920", path: "/plan/2", width: 1920 },

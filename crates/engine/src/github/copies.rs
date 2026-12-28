@@ -50,10 +50,10 @@ impl std::error::Error for Needs {}
 /// Something that must not be sent. The fingerprint stands for the value, which is nowhere else.
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Found {
-    kind: String,
+    pub(super) kind: String,
     /// None for the words that go with a change.
-    file: Option<String>,
-    id: String,
+    pub(super) file: Option<String>,
+    pub(super) id: String,
 }
 
 /// What GitHub says of a repository.
@@ -83,13 +83,13 @@ pub(crate) trait Hub {
 }
 
 pub(crate) struct About<'a> {
-    slug: &'a str,
+    pub(super) slug: &'a str,
     /// The account signed in, and where new repositories go.
-    account: &'a str,
-    place: &'a str,
-    purpose: &'a str,
+    pub(super) account: &'a str,
+    pub(super) place: &'a str,
+    pub(super) purpose: &'a str,
     /// The tags of its versions, such as refs/tags/v0.2.0.
-    tags: &'a [String],
+    pub(super) tags: &'a [String],
 }
 
 #[derive(Debug)]
@@ -452,15 +452,15 @@ fn question(name: &str, found: &[Found], public: bool) -> Ask {
 }
 
 /// The helpers that send one product's copy.
-struct Helpers {
-    engine: Arc<Engine>,
-    gh: Gh,
-    product: Product,
+pub(super) struct Helpers {
+    pub(super) engine: Arc<Engine>,
+    pub(super) gh: Gh,
+    pub(super) product: Product,
 }
 
 impl Helpers {
     /// A container that may only read the product's repository.
-    fn args(&self, network: &str, env: &[&str], more: &[String], command: &[&str]) -> Vec<String> {
+    pub(super) fn args(&self, network: &str, env: &[&str], more: &[String], command: &[&str]) -> Vec<String> {
         let c = &self.engine.config;
         let mut a: Vec<String> = ["run", "--rm", "--init", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", network].map(String::from).to_vec();
         a.extend(["--label".into(), format!("mandalia.name={}", c.name), "--label".into(), "mandalia.kind=helper".into()]);
@@ -483,7 +483,7 @@ impl Helpers {
         self.args("bridge", &["HOME=/tmp", "GH_CONFIG_DIR=/gh/config", "GH_PROMPT_DISABLED=1", "GIT_TERMINAL_PROMPT=0"], &mount, &command)
     }
 
-    async fn run(&self, args: Vec<String>) -> Result<Out> {
+    pub(super) async fn run(&self, args: Vec<String>) -> Result<Out> {
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         self.engine.docker.call(&refs, Duration::from_secs(600)).await
     }
@@ -564,7 +564,7 @@ impl Engine {
                 continue;
             }
             let purpose = self.store.purpose(product.id).await?;
-            let tags = version_tags(&repo, &self.store.releases(product.id).await?).await?;
+            let tags = version_tags(&repo, &self.store.numbered(product.id).await?).await?;
             let about = About { slug: &product.slug, account: &account, place: &place, purpose: &purpose, tags: &tags };
             let hub = Helpers { engine: self.clone(), gh: self.gh(), product: product.clone() };
             if let Some((mut ask, why)) = tried(&hub, &repo, &about, &mut m, &main, look, Utc::now()).await? {
@@ -676,4 +676,4 @@ fn no_fit(files: &str) -> String {
 
 #[cfg(test)]
 #[path = "copies_tests.rs"]
-mod tests;
+pub(super) mod tests;

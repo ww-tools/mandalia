@@ -3,8 +3,9 @@
 // line. With `rejected` GitHub no longer takes the sign-in, and with `offline` it cannot be reached.
 // Its repositories are bare ones on disk, in `github/<owner>/<name>.git`.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 
 const argv = process.argv.slice(2);
 const args = argv.join(" ");
@@ -37,6 +38,37 @@ function make(owner) {
   console.log(JSON.stringify(read(full)));
 }
 
+/** A repository's releases, kept beside it. */
+const listed = (full) => (existsSync(`${at(full)}/releases.json`) ? JSON.parse(readFileSync(`${at(full)}/releases.json`, "utf8")) : []);
+const keep = (full, all) => writeFileSync(`${at(full)}/releases.json`, JSON.stringify(all));
+
+function releases(full, method, [, id, asset]) {
+  const all = listed(full);
+  if (method === "POST") {
+    all.push({ id: all.length + 1, tag_name: field("tag_name"), target: field("target_commitish"), draft: field("draft") === "true", assets: [] });
+  } else if (method === "DELETE") {
+    for (const r of all) r.assets = r.assets.filter((a) => String(a.id) !== asset);
+  } else if (method === "PATCH") {
+    all.find((r) => String(r.id) === id).draft = field("draft") === "true";
+  }
+  if (method !== "GET") keep(full, all);
+  console.log(JSON.stringify(method === "POST" ? all.at(-1) : all.toReversed()));
+}
+
+/** `gh release upload TAG FILE --repo OWNER/NAME`. With `stops` beside the settings, it breaks off. */
+function upload(tag, file, full) {
+  const all = listed(full);
+  const release = all.find((r) => r.tag_name === tag);
+  if (!release) fail("release not found");
+  const name = basename(file);
+  if (release.assets.some((a) => a.name === name)) fail(`asset under the same name already exists: ${name}`);
+  const stopped = existsSync(`${here}/stops`);
+  const digest = `sha256:${createHash("sha256").update(readFileSync(file)).digest("hex")}`;
+  release.assets.push({ id: Date.now() + release.assets.length, name, state: stopped ? "starter" : "uploaded", digest: stopped ? null : digest });
+  keep(full, all);
+  if (stopped) fail("error connecting to uploads.github.com");
+}
+
 function api() {
   const method = argv[1] === "-X" ? argv[2] : "GET";
   const path = argv[1] === "-X" ? argv[3] : argv[1];
@@ -53,7 +85,11 @@ function api() {
     const full = `${second}/${third}`;
     if (!existsSync(at(full))) missing();
     if (rest.join("/") === "actions/permissions") writeFileSync(about(full), JSON.stringify({ ...read(full), actions: field("enabled") === "true" }));
-    else console.log(JSON.stringify(read(full)));
+    else if (rest[0]?.startsWith("releases")) releases(full, method, rest);
+    else {
+      if (method === "PATCH") writeFileSync(about(full), JSON.stringify({ ...read(full), private: field("private") === "true" }));
+      console.log(JSON.stringify(read(full)));
+    }
   } else missing();
 }
 
@@ -68,3 +104,4 @@ if (args.startsWith("auth login")) {
 else if (argv[0] === "api" && existsSync(`${here}/offline`)) fail("error connecting to api.github.com");
 else if (argv[0] === "api" && existsSync(`${here}/rejected`)) fail("gh: Bad credentials (HTTP 401)");
 else if (argv[0] === "api") api();
+else if (argv[0] === "release" && argv[1] === "upload") upload(argv[2], argv[3], argv[5]);

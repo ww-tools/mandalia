@@ -88,6 +88,16 @@ pub struct Release {
     #[serde(skip)]
     #[ts(skip)]
     pub commit_hash: Option<String>,
+    /// A number of the package alone, no version of the product.
+    #[serde(skip)]
+    pub package_only: bool,
+    /// The shared folder that was given out under this number, when it is a package's.
+    #[serde(skip)]
+    pub package_tree: Option<String>,
+    #[serde(skip)]
+    pub package_sha256: Option<String>,
+    #[serde(skip)]
+    pub package_sent_at: Option<Time>,
     pub tickets: i64,
 }
 

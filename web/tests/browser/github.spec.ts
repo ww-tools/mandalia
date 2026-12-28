@@ -13,7 +13,7 @@ test("connecting shows GitHub's page and the code, which can be copied", async (
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await github(request, { state: "idle" });
   await page.goto("/settings/github");
-  await expect(page.getByText("nothing is public")).toBeVisible();
+  await expect(page.getByText("Nothing is public unless you publish a library yourself.")).toBeVisible();
   await page.getByRole("button", { name: "Connect GitHub" }).click();
   await expect(page.getByText("ABCD-1234")).toBeVisible();
   await expect(page.getByRole("link", { name: "Open GitHub" })).toHaveAttribute("href", "https://github.com/login/device");

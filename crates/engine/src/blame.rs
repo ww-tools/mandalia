@@ -261,6 +261,7 @@ impl Engine {
         self.put(a, "checks.json", &plan).await?;
         let since = Utc::now();
         let mut found = vec![];
+        self.let_fetch(a.id, p, commit).await?;
         for phase in ["install", "check"] {
             self.docker.remove(&name).await;
             let mut s = self.step_spec(a, &format!("runs/{}/main", a.id), false, vec!["node".into(), "/opt/mandalia/check.mjs".into(), phase.into()]);
