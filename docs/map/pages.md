@@ -15,11 +15,12 @@
 
 ## What stays in sight
 
-**What is there.** Petal's TopBar and BackToTop; the open ticket's panel has a button of its own (`web/src/pages/ticket/PanelToTop.tsx`), which moves aside only from what is in the panel and from messages. A page puts its filters or tabs into the line under the bar with `<Under>` (`web/src/app/under.tsx`); they then stay with it and count in `--top-bar-height` and `scroll-padding-top`. Column names of the list and dates of the timeline are sticky in CSS at `top: var(--top-bar-height)`, the sections of Settings beside the page too. Below 701 px wide or 501 px high only the bar stays. The board's column tabs on a phone are the exception (board.md).
+**What is there.** Petal's TopBar and BackToTop; the open ticket's panel has a button of its own (`web/src/pages/ticket/PanelToTop.tsx`), which moves aside only from what is in the panel and from messages. On the board the button has a place kept for it, beside the cards on a phone and under each long column on a wide window (board.md). A page puts its filters or tabs into the line under the bar with `<Under>` (`web/src/app/under.tsx`); they then stay with it and count in `--top-bar-height` and `scroll-padding-top`. Column names of the list and dates of the timeline are sticky in CSS at `top: var(--top-bar-height)`, the sections of Settings beside the page too. Below 701 px wide or 501 px high only the bar stays. The board's column tabs on a phone are the exception (board.md).
 
 **Try it.** `npx playwright test sticky` in `web/`, after `npm run build`.
 
 **What easily goes wrong.**
 - What sticks below the bar covers targets that `scroll-padding-top` does not know: give what lies under it a `scroll-margin-top` (list.css, timeline.css).
+- A test that looks for the button only at a page's end proves little: the end has free room, the way down may have none. Try many places (`there()` in `sticky.spec.ts`).
 - A sticky grid item cannot leave its own row; that is why the tabs go into the line under the bar.
 - With a ticket open the page's own button is hidden, or it lies over the panel: Petal only hides it under a layer half as wide as the window (`.page-to-top` in `app.css`). Test with the page scrolled down before the panel opens, and over the board as well as the list, also 390 px wide: the board's cards behind the panel are what Petal's button would move aside from.

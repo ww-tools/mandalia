@@ -15,7 +15,8 @@
 @media (min-width: 701px) and (min-height: 501px) {
   .time-head {
     position: sticky;
-    top: var(--top-bar-height);
+    /* One pixel under the bar: Petal rounds the bar's height up, and the rows showed through the gap. */
+    top: calc(var(--top-bar-height) - 1px);
     z-index: 2;
     background: var(--ground);
   }
