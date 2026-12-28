@@ -182,6 +182,43 @@ function Name({ product: p }: { product: Product }) {
   );
 }
 
+/** The letters in front of its ticket numbers; changing them puts a field in their place. */
+function Letters({ product: p }: { product: Product }) {
+  const [letters, setLetters] = useState<string | null>(null);
+  const save = async (): Promise<void> => {
+    const to = letters?.trim().toUpperCase() ?? "";
+    if (to === "" || to === p.key) return setLetters(null);
+    if ((await attempt(send("PATCH", `/products/${p.key}`, { key: to }, ["state", "tickets"]))) !== null) setLetters(null);
+  };
+  if (letters !== null)
+    return (
+      <Form className="stack" onSend={save}>
+        <div className="across add-named">
+          <input
+            className="field"
+            autoFocus
+            maxLength={3}
+            aria-label="Letters before ticket numbers"
+            value={letters}
+            onChange={(event) => setLetters(event.target.value)}
+          />
+          <button type="submit" className="button">
+            Save letters
+          </button>
+        </div>
+        <p className="soft small">2 or 3 letters. The old ones keep working.</p>
+      </Form>
+    );
+  return (
+    <div className="across">
+      <p>
+        Tickets are numbered {p.key}-1, {p.key}-2 and so on.
+      </p>
+      <Button onPress={() => setLetters(p.key)}>Change letters</Button>
+    </div>
+  );
+}
+
 /** Everything that decides how one product runs. Removing it is last, on its own. */
 export function HowItRuns({ detail, connected, questions }: { detail: ProductDetail; connected: boolean; questions: State["questions"] }) {
   const { product: p } = detail;
@@ -193,6 +230,7 @@ export function HowItRuns({ detail, connected, questions }: { detail: ProductDet
     <>
       <Section name="Name">
         <Name product={p} />
+        <Letters product={p} />
       </Section>
       <Section name="Internet">
         <Radios name="May it use the internet?" words={INTERNET} value={p.internet ? "yes" : "no"} onChoose={(v) => void save({ internet: v === "yes" })} />

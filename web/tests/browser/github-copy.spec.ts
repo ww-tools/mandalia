@@ -31,13 +31,13 @@ test("what stopped it is said, and the switch keeps it only on this computer", a
 });
 
 test("a product that was never sent says nothing of a date while it is off", async ({ page, request }) => {
-  await page.goto("/products/NEW3/how-it-runs");
+  await page.goto("/products/KTM/how-it-runs");
   const on = section(page);
   await expect(on.getByRole("radio", { name: "Only on this computer" })).toBeChecked();
   await expect(on.getByText("updated on GitHub yet")).toHaveCount(0);
   await on.getByText("Keep a private copy on GitHub").click();
   await expect(on.getByText("It has not been updated on GitHub yet.")).toBeVisible();
-  expect(await changes(request)).toEqual([{ method: "PATCH", path: "/products/NEW3", body: { github: true } }]);
+  expect(await changes(request)).toEqual([{ method: "PATCH", path: "/products/KTM", body: { github: true } }]);
 });
 
 test("without a connection the settings say so and lead to it", async ({ page, request }) => {
@@ -62,7 +62,7 @@ test("the question about a key is answered where the product's copy is shown", a
 test("removing a product says that its copy on GitHub stays", async ({ page }) => {
   await page.goto("/products/PDF/how-it-runs");
   await expect(page.getByText("Its copy on GitHub stays too.")).toBeVisible();
-  await page.goto("/products/NEW3/how-it-runs");
+  await page.goto("/products/KTM/how-it-runs");
   await expect(page.getByText("Its folder stays on this computer.")).toBeVisible();
   await expect(page.getByText("Its copy on GitHub stays too.")).toHaveCount(0);
 });

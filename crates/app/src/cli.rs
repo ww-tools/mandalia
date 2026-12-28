@@ -283,6 +283,7 @@ pub async fn run(args: &[String]) -> Result<u8> {
                 println!("These use it and cannot reach it until it is started again: {}", users.iter().map(t).collect::<Vec<_>>().join(", "));
             }
         }
+        ["product", "adopt", _] => println!("{} was taken in with the key {}.", t(&v["name"]), t(&v["key"])),
         ["product", "new", _] => println!("{} was added. Its questions are in the browser: mandalia open", t(&v["key"])),
         _ => println!("Done."),
     }

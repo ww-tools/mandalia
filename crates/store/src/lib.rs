@@ -1,6 +1,7 @@
 //! PostgreSQL. The only place with SQL.
 pub mod fields;
 pub mod github;
+pub mod keys;
 pub mod planning;
 pub mod repeats;
 pub mod rows;
@@ -48,7 +49,9 @@ impl Store {
         let options: PgConnectOptions = url.parse()?;
         let pool = PgPoolOptions::new().max_connections(12).connect_with(options).await.context("The database did not answer")?;
         sqlx::migrate!().run(&pool).await.context("The database could not be brought up to date")?;
-        Ok(Store { pool })
+        let store = Store { pool };
+        store.short_keys().await.context("The products' keys could not be shortened")?;
+        Ok(store)
     }
 
     /// Held for the life of the engine, so that two never write at once. Keep the connection.

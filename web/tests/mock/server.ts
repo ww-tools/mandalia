@@ -47,7 +47,30 @@ function tell(topic: StreamMessage["topic"]): void {
   for (const s of streams) s.write(`data: ${JSON.stringify({ topic, product: null, id: null } satisfies StreamMessage)}\n\n`);
 }
 
-function find(key: string): Ticket {
+/** As the engine: a key a product had leads to it, and to its tickets. */
+function keyNow(key: string): string {
+  return world.state.products.find((p) => p.old_keys.includes(key))?.key ?? key;
+}
+
+/** As the engine: the tickets take the new letters, and the old ones go on working. */
+function changeKey(key: string, to: string): void {
+  if (world.state.products.some((p) => p.key !== key && (p.key === to || p.old_keys.includes(to))))
+    throw new Refused(400, "taken", `${to} is or was another product's. ZZ is free.`);
+  const id = world.state.products.find((p) => p.key === key)?.id;
+  world.state.products = world.state.products.map((p) => (p.key === key ? { ...p, key: to, old_keys: [...p.old_keys.filter((k) => k !== to), key] } : p));
+  const now = (written: string): string => written.replace(new RegExp(`^${key}(?=-)`), to);
+  world.tickets = world.tickets.map((t) => (t.product_id === id ? { ...t, key: now(t.key) } : t));
+  for (const [ticket, detail] of [...world.details]) {
+    world.details.delete(ticket);
+    world.details.set(now(ticket), detail);
+  }
+  world.state.questions = world.state.questions.map((q) => (q.ticket_key === null ? q : { ...q, ticket_key: now(q.ticket_key) }));
+  tell("tickets");
+  tell("state");
+}
+
+function find(written: string): Ticket {
+  const key = written.replace(/^\w+(?=-)/, keyNow);
   const t = world.tickets.find((x) => x.key === key);
   if (t === undefined) throw new Refused(404, "not_found", `There is no ticket ${key}.`);
   return t;
@@ -210,6 +233,8 @@ function detail(key: string): TicketDetail {
 
 function listTickets(q: URLSearchParams): Ticket[] {
   const among = (name: string, value: string): boolean => (q.get(name) ?? value).split(",").includes(value);
+  const product = q.get("product");
+  if (product !== null) q.set("product", keyNow(product));
   const words = (q.get("q") ?? "").toLowerCase();
   return world.tickets
     .filter(
@@ -282,7 +307,8 @@ function planCall(id: number, what: string, b: Body): unknown {
   return what === "approve" ? world.state.products.find((x) => x.id === p.plan.product_id) : {};
 }
 
-function ticketCall(method: string, key: string, what: string, b: Body): unknown {
+function ticketCall(method: string, written: string, what: string, b: Body): unknown {
+  const key = find(written).key;
   if (method === "GET") return detail(key);
   if (method === "PATCH") return editTicket(key, b);
   if (what === "move") return moveTicket(key, b);
@@ -385,7 +411,8 @@ function removeProduct(key: string): unknown {
 }
 
 function answer(method: string, url: URL, b: Body): unknown {
-  const [, , , area = "", id = "", what = "", last = ""] = url.pathname.split("/");
+  const [, , , area = "", given = "", what = "", last = ""] = url.pathname.split("/");
+  let id = given;
   const { state } = world;
   switch (area) {
     case "state":
@@ -401,6 +428,11 @@ function answer(method: string, url: URL, b: Body): unknown {
       state.settings = { ...state.settings, paused: area === "pause" };
       return {};
     case "products":
+      id = keyNow(id);
+      if (method === "PATCH" && typeof b.key === "string") {
+        changeKey(id, b.key);
+        return state.products.find((p) => p.key === b.key);
+      }
       if (what === "sources") return sourceCall(method, id, last, b);
       if (what === "releases") return addRelease(id, String(b.name));
       if (method === "GET") {

@@ -121,7 +121,7 @@ const SHOTS: Shot[] = [
   { name: "list-390", path: "/list", width: 390 },
   ...[1280, 390].flatMap((width) => [
     { name: `github-note-${width}`, path: "/products/BOOK/how-it-runs", width, full: true },
-    { name: `github-off-${width}`, path: "/products/NEW3/how-it-runs", width, full: true },
+    { name: `github-off-${width}`, path: "/products/KTM/how-it-runs", width, full: true },
     {
       name: `github-question-${width}`,
       path: "/products/PDF/how-it-runs",

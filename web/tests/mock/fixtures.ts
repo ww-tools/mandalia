@@ -21,6 +21,7 @@ const date = (inDays: number): string => new Date(Date.now() + inDays * DAY).toI
 
 function product(p: Partial<ProductCard> & Pick<ProductCard, "id" | "key" | "slug" | "name" | "idea">): ProductCard {
   return {
+    old_keys: [],
     kind: "app",
     run_state: "running",
     internet: false,
@@ -693,6 +694,7 @@ export function newWorld(): World {
         product({
           id: 1,
           key: "PDF",
+          old_keys: ["PDFB"],
           slug: "pdf-binder",
           name: "PDF Binder",
           version: "0.2.0",
@@ -719,7 +721,7 @@ export function newWorld(): World {
         }),
         product({
           id: 3,
-          key: "NEW3",
+          key: "KTM",
           slug: "new-3",
           name: "Keep track of my plants",
           idea: "Keep track of my plants and tell me which ones need water today",

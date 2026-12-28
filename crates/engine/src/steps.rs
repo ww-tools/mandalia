@@ -465,7 +465,8 @@ impl Engine {
     }
 
     fn work(&self, p: &Product, t: &Ticket) -> (String, PathBuf) {
-        let rel = format!("work/{}/{}", p.slug, t.key);
+        let name = begun(&self.config.data.join("work").join(&p.slug), &names(p, t));
+        let rel = format!("work/{}/{name}", p.slug);
         (rel.clone(), self.config.data.join(rel))
     }
 
@@ -526,7 +527,13 @@ impl Engine {
                 let _ = fs::remove_dir_all(&work).await;
                 fs::create_dir_all(work.parent().context("odd path")?).await?;
                 must(&self.config.data, &["clone", "-q", "--no-hardlinks", "-b", "main", path(&repo)?, path(&work)?]).await?;
-                let start = git::rev(&repo, &format!("refs/heads/{branch}")).await?.unwrap_or_else(|| "main".into());
+                let mut start = t.branch_commit.clone();
+                for name in names(p, t) {
+                    if start.is_none() {
+                        start = git::rev(&repo, &format!("refs/heads/t/{name}")).await?;
+                    }
+                }
+                let start = start.unwrap_or_else(|| "main".into());
                 must(&work, &["checkout", "-q", "-B", &branch, &start]).await?;
             } else {
                 git::disarm(&work).await?;
@@ -1117,9 +1124,30 @@ pub(crate) fn held(usage: &[store::Usage], s: &store::Settings, now: DateTime<Ut
     usage.iter().filter(|u| u.used >= line && u.used > 0.0).filter_map(|u| u.resets_at).filter(|t| *t > now).max()
 }
 
+/// What a ticket is called, and was: its key now first, then with every key its product had.
+pub(crate) fn names(p: &Product, t: &Ticket) -> Vec<String> {
+    std::iter::once(t.key.clone()).chain(p.old_keys.iter().map(|k| format!("{k}-{}", t.number))).collect()
+}
+
+/// The name under which a ticket's work folder lies in `at`, or is to be made. One begun under an
+/// earlier key stays where it is: a running step holds that path.
+fn begun(at: &Path, names: &[String]) -> String {
+    names.iter().find(|n| at.join(n).exists()).unwrap_or(&names[0]).clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn work_begun_under_an_old_key_is_gone_on_with() {
+        let at = std::env::temp_dir().join(format!("mandalia-begun-{}", std::process::id()));
+        let names = ["MDL-7".to_owned(), "MAND-7".to_owned()];
+        assert_eq!(super::begun(&at, &names), "MDL-7");
+        std::fs::create_dir_all(at.join("MAND-7")).unwrap();
+        assert_eq!(super::begun(&at, &names), "MAND-7");
+        std::fs::remove_dir_all(&at).unwrap();
+    }
 
     #[test]
     fn a_step_gets_more_processors_only_when_they_are_to_spare() {

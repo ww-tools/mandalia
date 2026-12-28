@@ -342,7 +342,10 @@ esac"#;
                 fs::copy(repository().join(f), t.join("work").join(f)).unwrap();
             }
             put(&t.join("gh.js"), GH);
-            let docker = r#"[ "$1 $2 $3 $4 $5 $7" = "exec mandalia-engine mandalia ticket show --json" ] && cat "$TICKETS/$6.json" || { echo "No such container" >&2; exit 1; }"#;
+            let own = serde_json::json!({ "products": [{ "slug": "pdf", "key": "PDF" }, { "slug": "mandalia", "key": "MDL", "old_keys": ["MAND"] }] });
+            put(&t.join("tickets/status.json"), &own.to_string());
+            let docker = r#"[ "$*" = "exec mandalia-engine mandalia status --json" ] && exec cat "$TICKETS/status.json"
+[ "$1 $2 $3 $4 $5 $7" = "exec mandalia-engine mandalia ticket show --json" ] && cat "$TICKETS/$6.json" || { echo "No such container" >&2; exit 1; }"#;
             let path = stand_ins(&t.join("bin"), &[("gh", "exec node \"$GH_DIR/../gh.js\" \"$@\""), ("docker", docker)]);
             let w = World { t, path };
             put(&w.work().join("mandalia.json"), r#"{ "checks": [{ "name": "all the checks", "run": "true" }] }"#);
@@ -462,10 +465,10 @@ esac"#;
     #[test]
     fn three_changes_become_three_merged_pull_requests() {
         let w = World::new("three");
-        w.good("MAND-3");
-        let first = w.finished("MAND-3: Say hello", "hello.txt", "hello\n");
+        w.good("MDL-3");
+        let first = w.finished("MDL-3: Say hello", "hello.txt", "hello\n");
         let second = w.commit("Version 0.2.0", "version.txt", "0.2.0\n");
-        let third = w.finished("MAND-3: Say hello again", "hello.txt", "hello again\n");
+        let third = w.finished("MDL-3: Say hello again", "hello.txt", "hello again\n");
         put(&w.t.join("gh/not-yet"), "");
         let before = w.git(&["rev-parse", "main"]);
 
@@ -473,10 +476,10 @@ esac"#;
         assert_eq!(code, 0, "{out}");
         let pulls = w.pulls();
         let of = |f: &str| pulls.iter().map(|p| p[f].as_str().unwrap().to_owned()).collect::<Vec<_>>();
-        assert_eq!(of("title"), ["MAND-3: Say hello", "Version 0.2.0", "MAND-3: Say hello again"]);
+        assert_eq!(of("title"), ["MDL-3: Say hello", "Version 0.2.0", "MDL-3: Say hello again"]);
         assert_eq!(of("headRefOid"), [first, second, third.clone()]);
         // The ticket was finished twice, so the second time its name is taken.
-        assert_eq!(of("head"), ["mand-3".to_owned(), "version-0.2.0".to_owned(), format!("mand-3-{}", &third[..8])]);
+        assert_eq!(of("head"), ["mdl-3".to_owned(), "version-0.2.0".to_owned(), format!("mdl-3-{}", &third[..8])]);
         assert_eq!(of("state"), ["MERGED"; 3]);
         assert!(w.same_files());
         assert_eq!(w.refs().lines().count(), 1, "{}", w.refs());
@@ -499,17 +502,17 @@ esac"#;
     fn a_broken_off_run_goes_on_where_it_stopped() {
         for at in ["pushed", "opened", "merged"] {
             let w = World::new(at);
-            w.good("MAND-1");
-            w.good("MAND-2");
-            w.finished("MAND-1: One", "one.txt", "one\n");
-            w.finished("MAND-2: Two", "two.txt", "two\n");
+            w.good("MDL-1");
+            w.good("MDL-2");
+            w.finished("MDL-1: One", "one.txt", "one\n");
+            w.finished("MDL-2: Two", "two.txt", "two\n");
             let (code, out) = w.send_with(&[], &[("GH_BREAK", at)]);
             assert_eq!(code, -1, "{at}: {out}");
-            assert!(w.github(&["for-each-ref", "refs/heads/mand-1"]).contains("mand-1"), "{at}");
+            assert!(w.github(&["for-each-ref", "refs/heads/mdl-1"]).contains("mdl-1"), "{at}");
 
             let (code, out) = w.send();
             assert_eq!(code, 0, "{at}: {out}");
-            assert_eq!(read(&w.t.join("gh/log")), "create mand-1\nmerge mand-1\ncreate mand-2\nmerge mand-2\n", "{at}");
+            assert_eq!(read(&w.t.join("gh/log")), "create mdl-1\nmerge mdl-1\ncreate mdl-2\nmerge mdl-2\n", "{at}");
             assert_eq!(w.refs().lines().count(), 1, "{at}: {}", w.refs());
             assert!(w.same_files(), "{at}");
         }
@@ -518,8 +521,8 @@ esac"#;
     #[test]
     fn a_secret_stops_everything_before_the_push() {
         let w = World::new("secret");
-        w.good("MAND-1");
-        w.finished("MAND-1: One", "one.txt", "one\n");
+        w.good("MDL-1");
+        w.finished("MDL-1: One", "one.txt", "one\n");
         let clean = w.git(&["rev-parse", "main"]);
         let refs = w.refs();
         // Put together here, so that this file holds none of them.
@@ -590,8 +593,8 @@ esac"#;
         w.git(&["add", "-A"]);
         w.git(&["commit", "-q", "-m", "By hand", &format!("--author=Jane <{email}>")]);
         stopped("the author's address", &email);
-        w.ticket("MAND-2", &format!("Write to {email}"), &[("review", "ok")]);
-        w.finished("MAND-2: Two", "two.txt", "two\n");
+        w.ticket("MDL-2", &format!("Write to {email}"), &[("review", "ok")]);
+        w.finished("MDL-2: Two", "two.txt", "two\n");
         stopped("the pull request text", &email);
     }
 
@@ -633,8 +636,8 @@ esac"#;
     #[test]
     fn a_foreign_change_on_github_stops_the_run() {
         let w = World::new("foreign");
-        w.good("MAND-1");
-        w.finished("MAND-1: One", "one.txt", "one\n");
+        w.good("MDL-1");
+        w.finished("MDL-1: One", "one.txt", "one\n");
         let elsewhere = w.t.join("elsewhere");
         w.git(&["clone", "-q", "../github.git", "../elsewhere"]);
         put(&elsewhere.join("theirs.txt"), "theirs\n");
@@ -653,7 +656,7 @@ esac"#;
         assert_eq!(code, 0, "{out}");
         let pulls = w.pulls();
         assert_eq!(pulls.len(), 1, "{out}");
-        assert!(pulls[0]["text"].as_str().unwrap().contains("MAND-1: One"));
+        assert!(pulls[0]["text"].as_str().unwrap().contains("MDL-1: One"));
         assert!(w.same_files());
 
         // A main that has nothing to do with this one.
@@ -669,17 +672,33 @@ esac"#;
     #[test]
     fn a_ticket_without_a_good_review_is_not_sent() {
         let w = World::new("review");
-        w.ticket("MAND-1", "One.", &[("review", "work"), ("review", "ok"), ("review", "environment")]);
-        w.finished("MAND-1: One", "one.txt", "one\n");
-        w.finished("MAND-2: Two", "two.txt", "two\n");
+        w.ticket("MDL-1", "One.", &[("review", "work"), ("review", "ok"), ("review", "environment")]);
+        w.finished("MDL-1: One", "one.txt", "one\n");
+        w.finished("MDL-2: Two", "two.txt", "two\n");
         for attempts in [&[("review", "ok"), ("review", "work"), ("review", "stopped")][..], &[("check", "ok"), ("review", "usage")]] {
-            w.ticket("MAND-2", "Two.", attempts);
+            w.ticket("MDL-2", "Two.", attempts);
             let (code, out) = w.send();
-            assert!(code == 1 && out.contains("MAND-2 was not sent"), "{out}");
+            assert!(code == 1 && out.contains("MDL-2 was not sent"), "{out}");
             // What came before it went; it did not.
             assert_eq!(w.pulls().len(), 1, "{out}");
             assert_eq!(w.refs().lines().count(), 1);
         }
+    }
+
+    #[test]
+    fn a_history_with_both_keys_is_sent_to_github() {
+        let w = World::new("keys");
+        // From before the key changed, and after. Each is asked about by the name in its title.
+        w.good("MAND-3");
+        w.good("MDL-4");
+        w.finished("MAND-3: Say hello", "hello.txt", "hello\n");
+        w.finished("MDL-4: Say goodbye", "bye.txt", "bye\n");
+        let (code, out) = w.send();
+        assert_eq!(code, 0, "{out}");
+        let of = |field: &str| w.pulls().iter().map(|p| p[field].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(of("title"), ["MAND-3: Say hello", "MDL-4: Say goodbye"]);
+        assert_eq!(of("head"), ["mand-3", "mdl-4"]);
+        assert!(w.pulls().iter().all(|p| p["text"].as_str().unwrap().contains("Something is different now.")));
     }
 
     #[test]
@@ -690,17 +709,17 @@ esac"#;
             let at = w.t.join(format!("tickets/{key}.json"));
             put(&at, &read(&at).replace(r#""plain_summary":"#, r#""takes":"petal","plain_summary":"#));
         };
-        update("MAND-1", &[("check", "ok"), ("merge", "ok")]);
-        w.finished("MAND-1: Take in the newest Petal", "vendor/petal/a.ts", "two\n");
+        update("MDL-1", &[("check", "ok"), ("merge", "ok")]);
+        w.finished("MDL-1: Take in the newest Petal", "vendor/petal/a.ts", "two\n");
         let (code, out) = w.send();
         assert_eq!(code, 0, "{out}");
         assert!(w.pulls()[0]["text"].as_str().unwrap().contains("Only the copy of a library moved"));
 
         // Anything beside the copy was written by someone, and needs its review.
-        update("MAND-2", &[("check", "ok"), ("merge", "ok")]);
-        w.finished("MAND-2: Take in the newest Petal", "adapted.ts", "fitted\n");
+        update("MDL-2", &[("check", "ok"), ("merge", "ok")]);
+        w.finished("MDL-2: Take in the newest Petal", "adapted.ts", "fitted\n");
         let (code, out) = w.send();
-        assert!(code == 1 && out.contains("MAND-2 was not sent"), "{out}");
+        assert!(code == 1 && out.contains("MDL-2 was not sent"), "{out}");
         assert_eq!(w.pulls().len(), 1);
     }
 
@@ -719,17 +738,17 @@ esac"#;
         ];
         let one = |(name, before, after, sent): (&str, Steps, Steps, bool), recorded: bool| {
             let w = World::new(&format!("counts-{name}-{recorded}"));
-            w.ticket("MAND-1", "Newest Petal.", &[before, &[("merge", "ok")], after].concat());
-            let commit = w.finished("MAND-1: Take in the newest Petal", "vendor/petal/a.ts", "two\n");
-            let at = w.t.join("tickets/MAND-1.json");
+            w.ticket("MDL-1", "Newest Petal.", &[before, &[("merge", "ok")], after].concat());
+            let commit = w.finished("MDL-1: Take in the newest Petal", "vendor/petal/a.ts", "two\n");
+            let at = w.t.join("tickets/MDL-1.json");
             let mut answer: serde_json::Value = serde_json::from_str(&read(&at)).unwrap();
             answer["ticket"]["takes"] = "petal".into();
             if recorded {
                 answer["attempts"][before.len()]["output_commit"] = commit.into();
             }
             put(&at, &answer.to_string());
-            w.good("MAND-2");
-            w.finished("MAND-2: Something else", "two.txt", "two\n");
+            w.good("MDL-2");
+            w.finished("MDL-2: Something else", "two.txt", "two\n");
             let (code, out) = w.send();
             assert_eq!((code, w.pulls().len()), if sent { (0, 2) } else { (1, 0) }, "{name}: {out}");
             assert!(!sent || w.pulls()[0]["text"].as_str().unwrap().contains("Only the copy of a library moved"), "{name}");
@@ -750,29 +769,29 @@ esac"#;
     #[test]
     fn without_a_sign_in_or_in_a_dry_run_nothing_is_sent() {
         let w = World::new("dry");
-        w.finished("MAND-1: One", "one.txt", "one\n");
+        w.finished("MDL-1: One", "one.txt", "one\n");
         let refs = w.refs();
         let two = |(code, out): (i32, String), words: &str| {
             assert!(code == 2 && out.contains(words) && out.trim().lines().count() == 1, "{code}: {out}");
             w.untouched(&refs);
         };
-        two(w.send(), "mandalia did not answer about MAND-1");
-        w.good("MAND-1");
+        two(w.send(), "mandalia did not answer about MDL-1");
+        w.good("MDL-1");
         two(w.send_with(&[], &[("MANDALIA_GITHUB_REMOTE", "/nowhere/at/all")]), "GitHub could not be reached");
         put(&w.t.join("gh/signed-out"), "");
         two(w.send(), "not signed in");
         fs::remove_file(w.t.join("gh/signed-out")).unwrap();
 
         let (code, out) = w.send_with(&["--dry-run"], &[]);
-        assert!(code == 0 && out.contains("Would send") && out.contains("mand-1") && out.contains("Something is different now."), "{out}");
+        assert!(code == 0 && out.contains("Would send") && out.contains("mdl-1") && out.contains("Something is different now."), "{out}");
         w.untouched(&refs);
     }
 
     #[test]
     fn two_runs_at_once_do_not_collide() {
         let w = World::new("lock");
-        w.good("MAND-1");
-        w.finished("MAND-1: One", "one.txt", "one\n");
+        w.good("MDL-1");
+        w.finished("MDL-1: One", "one.txt", "one\n");
         put(&w.t.join("gh/hold"), "");
         let mut first = w.command(&[]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         for _ in 0..1000 {
@@ -788,8 +807,8 @@ esac"#;
         assert!(code == 1 && out.contains("Another run"), "{out}");
         assert!(done.success() && w.pulls().len() == 1);
 
-        w.good("MAND-2");
-        w.finished("MAND-2: Two", "two.txt", "two\n");
+        w.good("MDL-2");
+        w.finished("MDL-2: Two", "two.txt", "two\n");
         assert_eq!(w.send_with(&[], &[("GH_BREAK", "pushed")]).0, -1);
         assert_eq!(fs::read_dir(w.t.join("tmp")).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with("mandalia-github-")).count(), 1);
         let (code, out) = w.send();
@@ -823,20 +842,22 @@ esac"#;
           // What a test says of the product "pdf" for this version: its state, or "gone".
           const state = read("state-" + running(), "running");
           const pdf = state === "gone" ? [] : [{ slug: "pdf", run_state: state }];
-          console.log(JSON.stringify({ version: running(), products: [...pdf, { slug: "old", run_state: "stopped" }] }));
+          const own = { slug: "mandalia", key: "MDL", old_keys: ["MAND"], run_state: "stopped" };
+          console.log(JSON.stringify({ version: running(), products: [...pdf, { slug: "old", run_state: "stopped" }, own] }));
         } else if (verb === "list") {
           // As mandalia does, the list names only the unfinished tickets one waits for.
           const open = (key) => tickets.find((o) => o.key === key)?.status !== "done";
           console.log(JSON.stringify(tickets.filter((k) => value("--status").split(",").includes(k.status)).map((k) => ({ ...k, waits_for: k.waits_for.filter(open) }))));
         } else if (verb === "show") {
-          const ticket = tickets.find((k) => k.key === key);
+          // As mandalia does, a key it had leads to the same ticket.
+          const ticket = tickets.find((k) => k.key === key.replace(/^MAND-/, "MDL-"));
           const links = (ticket.waits_for ?? []).map((k) => ({ kind: "depends_on", outgoing: true, key: k }));
           const children = tickets.filter((k) => ticket.id !== undefined && k.parent_id === ticket.id);
           console.log(JSON.stringify({ ticket, links, children, attempts: [{ id: 1, kind: "review", state: "finished", outcome: "ok" }] }));
         } else if (what === "release" && verb === "done") {
           fs.writeFileSync(t + "/released.json", JSON.stringify(a.slice(5)));
         } else if (verb === "add") {
-          tickets.push({ key: "MAND-" + (100 + tickets.length), title: value("--title"), body: value("--body"), type: value("--type"), priority: value("--priority"), status: "todo", waits_for: [] });
+          tickets.push({ key: "MDL-" + (100 + tickets.length), title: value("--title"), body: value("--body"), type: value("--type"), priority: value("--priority"), status: "todo", waits_for: [] });
           fs.writeFileSync(t + "/tickets.json", JSON.stringify(tickets));
         } else process.exit(1);
     "#;
@@ -875,7 +896,7 @@ if [ -e "$T/broken-install" ]; then cat "$T/broken-install"; exit 1; fi
 # Work that is finished while the installer runs.
 if [ -e "$T/newer" ]; then
   rm "$T/newer"
-  cd "$T/work" && echo newer > roles-newer.md && git add roles-newer.md && git commit -q -m "MAND-9: Newer work"
+  cd "$T/work" && echo newer > roles-newer.md && git add roles-newer.md && git commit -q -m "MDL-9: Newer work"
 fi
 [ ! -e "$T/sign-out" ] || { rm "$T/sign-out"; touch "$GH_DIR/signed-out"; }
 [ -e "$T/stays-old" ] || { v=${here##*-}; echo "$v" > "$T/installed"; }
@@ -980,7 +1001,7 @@ fi
 
         /// Puts a ticket on the list, in place of one with the same number.
         fn set_ticket(&self, n: u32, change: serde_json::Value) {
-            let key = format!("MAND-{n}");
+            let key = format!("MDL-{n}");
             let mut ticket = serde_json::json!({ "key": key, "title": format!("Ticket {n}"), "type": "feature", "priority": "medium", "labels": [], "status": "done", "waits_for": [], "plain_summary": format!("Thing {n} is new. More about it.") });
             ticket.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
             let mut all = self.tickets();
@@ -992,7 +1013,7 @@ fi
         /// A ticket that is done, with its work on main.
         fn done(&self, n: u32, file: &str, change: serde_json::Value) {
             self.set_ticket(n, change);
-            self.finished(&format!("MAND-{n}: Change {n}"), file, &format!("{n}\n"));
+            self.finished(&format!("MDL-{n}: Change {n}"), file, &format!("{n}\n"));
         }
 
         fn auto_with(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, String) {
@@ -1047,7 +1068,7 @@ fi
         for (n, file) in (1..).zip(own) {
             if file == "check" {
                 o.set_ticket(n, serde_json::json!({}));
-                o.finished(&format!("MAND-{n}: Check"), file, &format!("{CHECK}# more\n"));
+                o.finished(&format!("MDL-{n}: Check"), file, &format!("{CHECK}# more\n"));
             } else {
                 o.done(n, file, serde_json::json!({}));
             }
@@ -1090,15 +1111,15 @@ fi
         o.done(1, "roles/a.md", serde_json::json!({}));
         for aside in ["backlog", "needs_you"] {
             o.set_ticket(2, serde_json::json!({ "status": aside }));
-            o.set_ticket(3, serde_json::json!({ "status": "todo", "waits_for": ["MAND-2"] }));
+            o.set_ticket(3, serde_json::json!({ "status": "todo", "waits_for": ["MDL-2"] }));
             o.would("Would release");
             // Through another one.
-            o.set_ticket(4, serde_json::json!({ "status": "todo", "waits_for": ["MAND-3"] }));
+            o.set_ticket(4, serde_json::json!({ "status": "todo", "waits_for": ["MDL-3"] }));
             o.would("Would release");
         }
         // One that will be built and waits for finished work holds it up, also in a circle.
-        o.set_ticket(2, serde_json::json!({ "status": "todo", "waits_for": ["MAND-4", "MAND-1"] }));
-        o.would("No release: waiting for MAND-3, MAND-4, MAND-2,");
+        o.set_ticket(2, serde_json::json!({ "status": "todo", "waits_for": ["MDL-4", "MDL-1"] }));
+        o.would("No release: waiting for MDL-3, MDL-4, MDL-2,");
 
         // A plan's tickets are inside an epic, which stays open as long as one of them does.
         for (aside, epic) in [("backlog", "in_progress"), ("needs_you", "todo")] {
@@ -1108,12 +1129,12 @@ fi
             o.set_ticket(5, serde_json::json!({ "id": 5, "type": "epic", "status": epic }));
             o.would("Would release");
             // Nor does one that waits for the whole epic.
-            o.set_ticket(4, serde_json::json!({ "status": "todo", "waits_for": ["MAND-5"] }));
+            o.set_ticket(4, serde_json::json!({ "status": "todo", "waits_for": ["MDL-5"] }));
             o.would("Would release");
         }
         // Work inside an epic still holds it up, and the line names that work, not the epic.
-        o.set_ticket(2, serde_json::json!({ "status": "todo", "parent_id": 5, "waits_for": ["MAND-1"] }));
-        o.would("No release: waiting for MAND-4, MAND-2,");
+        o.set_ticket(2, serde_json::json!({ "status": "todo", "parent_id": 5, "waits_for": ["MDL-1"] }));
+        o.would("No release: waiting for MDL-4, MDL-2,");
     }
 
     #[test]
@@ -1125,40 +1146,40 @@ fi
         o.done(1, "roles/a.md", serde_json::json!({}));
         o.released(30);
         for status in ["in_progress", "in_review", "todo"] {
-            o.set_ticket(2, serde_json::json!({ "status": status, "waits_for": ["MAND-9"] }));
-            o.would("MAND-1 is new, and it does not wait for MAND-2: no finished, unreleased work is needed there.");
-            o.set_ticket(2, serde_json::json!({ "status": status, "waits_for": ["MAND-1"] }));
-            o.would("No release: waiting for MAND-2, which goes on from finished work");
+            o.set_ticket(2, serde_json::json!({ "status": status, "waits_for": ["MDL-9"] }));
+            o.would("MDL-1 is new, and it does not wait for MDL-2: no finished, unreleased work is needed there.");
+            o.set_ticket(2, serde_json::json!({ "status": status, "waits_for": ["MDL-1"] }));
+            o.would("No release: waiting for MDL-2, which goes on from finished work");
         }
         // Through one in between.
-        o.set_ticket(2, serde_json::json!({ "status": "todo", "waits_for": ["MAND-3"] }));
-        o.set_ticket(3, serde_json::json!({ "status": "todo", "waits_for": ["MAND-1"] }));
-        o.would("No release: waiting for MAND-2, MAND-3, which go on");
+        o.set_ticket(2, serde_json::json!({ "status": "todo", "waits_for": ["MDL-3"] }));
+        o.set_ticket(3, serde_json::json!({ "status": "todo", "waits_for": ["MDL-1"] }));
+        o.would("No release: waiting for MDL-2, MDL-3, which go on");
         // Finished work that nobody notices counts too.
         o.done(4, "docs/d.md", serde_json::json!({}));
         o.set_ticket(3, serde_json::json!({ "status": "done" }));
-        o.set_ticket(2, serde_json::json!({ "status": "in_progress", "waits_for": ["MAND-4"] }));
-        o.would("No release: waiting for MAND-2,");
+        o.set_ticket(2, serde_json::json!({ "status": "in_progress", "waits_for": ["MDL-4"] }));
+        o.would("No release: waiting for MDL-2,");
         // A whole epic that is finished.
         o.set_ticket(5, serde_json::json!({ "id": 5, "type": "epic" }));
         o.set_ticket(1, serde_json::json!({ "parent_id": 5 }));
-        o.set_ticket(2, serde_json::json!({ "status": "in_progress", "waits_for": ["MAND-5"] }));
-        o.would("No release: waiting for MAND-2,");
+        o.set_ticket(2, serde_json::json!({ "status": "in_progress", "waits_for": ["MDL-5"] }));
+        o.would("No release: waiting for MDL-2,");
         // Set aside or waiting for the owner, it holds nothing up.
         for status in ["backlog", "needs_you"] {
-            o.set_ticket(2, serde_json::json!({ "status": status, "waits_for": ["MAND-1"] }));
+            o.set_ticket(2, serde_json::json!({ "status": status, "waits_for": ["MDL-1"] }));
             o.would("and no work is going on.");
         }
 
-        o.set_ticket(2, serde_json::json!({ "status": "in_progress", "waits_for": ["MAND-1"] }));
+        o.set_ticket(2, serde_json::json!({ "status": "in_progress", "waits_for": ["MDL-1"] }));
         o.released(47);
-        o.would("No release: waiting for MAND-2,");
+        o.would("No release: waiting for MDL-2,");
         o.released(49);
-        o.would("the last release is more than 48 hours old, so it no longer waits for MAND-2.");
+        o.would("the last release is more than 48 hours old, so it no longer waits for MDL-2.");
         // An urgent repair waits neither for it nor for the 20 hours.
         o.released(1);
         o.done(6, "roles/e.md", serde_json::json!({ "type": "bug", "priority": "highest" }));
-        o.would("with an urgent repair, and an urgent repair does not wait for MAND-2.");
+        o.would("with an urgent repair, and an urgent repair does not wait for MDL-2.");
     }
 
     #[test]
@@ -1185,10 +1206,29 @@ fi
     }
 
     #[test]
+    fn a_release_is_made_from_a_history_with_both_keys() {
+        let o = Owner::new("bothkeys");
+        // Finished before the key changed: the commit names the old one, the board the new one.
+        o.set_ticket(1, serde_json::json!({ "plain_summary": "Old news (MAND-1)." }));
+        o.finished("MAND-1: Change 1", "roles/a.md", "1\n");
+        o.done(2, "roles/b.md", serde_json::json!({ "plain_summary": "New news." }));
+        // It goes on from work the history still calls MAND-1.
+        o.set_ticket(3, serde_json::json!({ "status": "in_progress", "waits_for": ["MDL-1"] }));
+        o.released(30);
+        o.would("No release: waiting for MDL-3, which goes on from finished work");
+        o.set_ticket(3, serde_json::json!({ "status": "todo", "waits_for": [] }));
+        let (code, out) = o.auto();
+        assert_eq!(code, 0, "{out}");
+        let version = o.git(&["log", "--all", "--format=%H", "--grep", "^Version 0.2.0$"]);
+        assert_eq!(o.git(&["show", &format!("{version}:release/notes.txt")]), "- Old news.\n- New news.");
+        assert_eq!(read(&o.t.join("released.json")), r#"["MDL","0.2.0","MDL-1","MDL-2"]"#);
+    }
+
+    #[test]
     fn a_release_is_installed_then_sent_then_published() {
         let o = Owner::new("order");
         let email = format!("jane.doe{}{}.com", '@', "acme-works");
-        o.done(1, "roles/a.md", serde_json::json!({ "plain_summary": "You can now do more (MAND-1). Press the button to see it." }));
+        o.done(1, "roles/a.md", serde_json::json!({ "plain_summary": "You can now do more (MDL-1). Press the button to see it." }));
         o.done(2, "roles/b.md", serde_json::json!({ "type": "bug", "plain_summary": format!("Mail {email} about it.") }));
         // Sent already, so that only the look at the notes is left to find the address.
         o.github(&["fetch", "-q", "../work", "+main:main"]);
@@ -1199,7 +1239,7 @@ fi
 
         let version = o.git(&["log", "--all", "--format=%H", "--grep", "^Version 0.2.0$"]);
         let log = o.log();
-        let steps: Vec<&str> = log.lines().filter(|l| !l.starts_with("create mand-") && !l.starts_with("merge mand-")).collect();
+        let steps: Vec<&str> = log.lines().filter(|l| !l.starts_with("create mdl-") && !l.starts_with("merge mdl-")).collect();
         let installed = "install mandalia-0.2.0 YES=1 NO_OPEN=1 NAME=unset";
         assert_eq!(steps[..3], ["check", "build", installed], "{log}");
         assert_eq!(*steps.last().unwrap(), format!("publish v0.2.0 {version}"), "{log}");
@@ -1215,7 +1255,7 @@ fi
         assert_eq!(o.git(&["show", &format!("{version}:release/notes.txt")]), "- You can now do more.");
         assert_eq!(o.releases().len(), 2);
         // The board is told which tickets went out in it.
-        assert!(read(&o.t.join("released.json")).starts_with(r#"["MAND","0.2.0","MAND-"#));
+        assert!(read(&o.t.join("released.json")).starts_with(r#"["MDL","0.2.0","MDL-"#));
         assert!(!o.state().join("copy").exists());
         assert!(read(&o.state().join("log")).contains("Version 0.2.0 is released."));
         assert!(read(&o.state().join("record.json")).contains("\"failures\": 0"));

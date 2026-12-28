@@ -3,7 +3,11 @@ import type { ProductKind } from "./ProductKind";
 import type { RunState } from "./RunState";
 import type { Source } from "./Source";
 
-export type Product = { id: number, key: string, slug: string, name: string, kind: ProductKind, run_state: RunState, idea: string, internet: boolean, 
+export type Product = { id: number, key: string, 
+/**
+ * Keys it had before, which lead to it still.
+ */
+old_keys: Array<string>, slug: string, name: string, kind: ProductKind, run_state: RunState, idea: string, internet: boolean, 
 /**
  * The outside sites the steps that build it may reach.
  */
