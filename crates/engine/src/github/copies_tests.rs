@@ -406,3 +406,14 @@ async fn github_changes_that_do_not_fit_are_kept() {
     w.round(&mut m).await;
     assert_eq!((w.their_main("tips").await, m.note.as_deref()), (Some(w.main().await), None));
 }
+
+#[tokio::test]
+async fn a_copied_tag_is_not_sent_as_a_version() {
+    let w = World::new("copied-tags").await;
+    let old = w.main().await;
+    let new = w.commit("page.txt", "more\n").await;
+    must(&w.repo, &["update-ref", "refs/tags/v0.1.0", &old]).await.unwrap();
+    must(&w.repo, &["update-ref", "refs/tags/v0.2.0", &new]).await.unwrap();
+    let finished = |name: &str| Release { id: 1, product_id: 1, name: name.into(), description: String::new(), notes: String::new(), released_at: None, commit_hash: Some(new.clone()), tickets: 0 };
+    assert_eq!(version_tags(&w.repo, &[finished("0.1.0"), finished("0.2.0")]).await.unwrap(), ["refs/tags/v0.2.0"]);
+}

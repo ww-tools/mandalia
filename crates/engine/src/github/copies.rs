@@ -15,10 +15,10 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use store::Product;
 use store::github::Mirror;
 use store::rows::Time;
 use store::tickets::NewTicket;
+use store::{Product, Release};
 
 /// What stopped a copy. The settings show these, so they are in plain words.
 pub const GONE: &str = "mandalia cannot find the repository on GitHub any more. If you deleted it, choose “Only on this computer” and then keep a copy again to get a new one.";
@@ -255,6 +255,19 @@ async fn send(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mut Mirror, ma
     m.state.0 = store::github::Sending::default();
     hub.keep(m).await?;
     Ok(Sent::Done)
+}
+
+/// The tags of finished versions: those on the version's own commit. A copied product has others
+/// with the same numbers.
+async fn version_tags(repo: &Path, versions: &[Release]) -> Result<Vec<String>> {
+    let mut tags = vec![];
+    for (name, commit) in versions.iter().filter_map(|r| Some((&r.name, r.commit_hash.as_ref()?))) {
+        let tag = format!("refs/tags/v{}", name.trim_start_matches('v'));
+        if git::rev(repo, &format!("{tag}^{{commit}}")).await?.as_ref() == Some(commit) {
+            tags.push(tag);
+        }
+    }
+    Ok(tags)
 }
 
 /// Gives GitHub the version tags it lacks. Only those on what it has been given, and never over a
@@ -518,7 +531,7 @@ impl Engine {
                 continue;
             }
             let purpose = self.store.purpose(product.id).await?;
-            let tags: Vec<String> = self.store.releases(product.id).await?.iter().filter(|r| r.commit_hash.is_some()).map(|r| format!("refs/tags/v{}", r.name.trim_start_matches('v'))).collect();
+            let tags = version_tags(&repo, &self.store.releases(product.id).await?).await?;
             let about = About { slug: &product.slug, account: &account, place: &place, purpose: &purpose, tags: &tags };
             let hub = Helpers { engine: self.clone(), gh: self.gh(), product: product.clone() };
             if let Some((mut ask, why)) = tried(&hub, &repo, &about, &mut m, &main, look, Utc::now()).await? {
