@@ -14,6 +14,10 @@
     gap: var(--s2); /* petal: the same */
   }
 }
+/* A column's name ends in how many tickets it holds. */
+.board > .columns > .column > h3 /* petal: ScrollColumns takes its name as text only */ {
+  font-variant-numeric: tabular-nums;
+}
 /* A whole column takes what is dropped on it, so it is shown so. */
 .board > .columns > :has(.accepts) /* petal: ScrollColumns has no place to drop on */ {
   background: var(--tab-hover);
@@ -24,8 +28,61 @@
 .lane {
   min-height: 8rem;
 }
-.show-more {
-  padding-block: var(--s1);
+/* The board takes what is left of the window, at least half of it, and each column scrolls its own cards. The columns
+   lie in the board without adding to its height, or the longest one would make the page long. */
+@media (min-width: 701px) {
+  .board {
+    position: relative;
+    flex: 1 0 50dvh;
+  }
+  .board > .columns /* petal: ScrollColumns cannot be told to fill a height */ {
+    position: absolute;
+    inset: 0;
+    grid-template-rows: minmax(0, 1fr); /* petal: the same */
+    align-items: stretch;
+  }
+  .board > .columns > .column /* petal: the same */ {
+    max-height: none;
+  }
+  .board .column-body /* petal: ScrollColumns does not fill the height it is given */ {
+    flex: 1;
+    scrollbar-width: thin;
+    scrollbar-color: var(--rule-2) transparent;
+  }
+}
+/* A soft edge on the side where more cards are. A column that cannot scroll has none. A browser that cannot tell shows
+   only its thin scrollbar. */
+@supports (animation-timeline: scroll()) {
+  @media (min-width: 701px) {
+    .board .column-body /* petal: ScrollColumns shows no edge where there is more */ {
+      border-block: 3px solid transparent;
+      /* One by one: the build writes the short form out with no duration, which ends it at once. */
+      animation-name: more-above, more-below;
+      animation-duration: auto;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: scroll(self);
+      animation-range:
+        0 1px,
+        calc(100% - 1px) 100%;
+    }
+  }
+}
+@keyframes more-above {
+  from {
+    border-top-color: transparent;
+  }
+  to {
+    border-top-color: var(--rule);
+  }
+}
+@keyframes more-below {
+  from {
+    border-bottom-color: var(--rule);
+  }
+  to {
+    border-bottom-color: transparent;
+  }
 }
 .drop-here {
   height: 3px;
@@ -89,6 +146,21 @@
   justify-content: center;
   padding: 0;
   font-size: var(--small);
+}
+/* On a phone the page scrolls, and the tabs and the column's name stay under the top bar. */
+.column-ways {
+  position: sticky;
+  top: var(--top-bar-height);
+  z-index: 2;
+  background: var(--ground);
+}
+@media (max-width: 700px) {
+  .board > .columns > .column > h3 /* petal: ScrollColumns knows nothing of the tabs above it */ {
+    top: calc(var(--top-bar-height) + var(--ways-height, 0px));
+  }
+  .board .column-body * /* petal: the same, for what the keyboard goes to */ {
+    scroll-margin-top: calc(3.5rem + var(--ways-height, 0px));
+  }
 }
 
 /* As high as the usual line whatever it says, so that the cards below stay where they are. */

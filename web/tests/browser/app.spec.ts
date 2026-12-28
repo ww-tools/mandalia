@@ -7,7 +7,8 @@ interface Seen {
 }
 
 const seen = async (request: APIRequestContext): Promise<Seen[]> => (await (await request.get("/test/seen")).json()) as Seen[];
-const column = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+/** A column by its name, which on a wide screen ends in how many tickets it holds. */
+const column = (page: Page, name: string) => page.getByRole("region", { name: new RegExp(`^${name}( \\d+)?$`) });
 
 test("too small a computer for every product is said where the work is seen", async ({ page, request }) => {
   const words = "This computer can carry only 2 tickets at once, fewer than one for each of your 3 products, so they take turns.";
