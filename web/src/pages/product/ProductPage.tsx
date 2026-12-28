@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Link, Select, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
+import { Under } from "../../app/under.tsx";
 import { fetched, useQuery } from "../../data/cache.ts";
 import { type Address, go } from "../../data/url.ts";
 import { isKey, keysOf } from "../../words/words.ts";
@@ -65,22 +66,26 @@ function OneProduct({ card, part, state }: { card: ProductCard; part: Part; stat
   return (
     <main className="page product-page">
       <h1 className="unseen">{card.name}</h1>
-      <div className="product-title unnamed">
-        <Select
-          quiet
-          label="Product"
-          items={state.products.map((p) => ({ id: p.key, name: p.name }))}
-          value={card.key}
-          onChoose={(key) => go(pageOf(key, part))}
-        />
-      </div>
-      <nav className="ways parts" aria-label={`Parts of ${card.name}`}>
-        {keysOf(PARTS).map((key) => (
-          <Link key={key} go={go} href={pageOf(card.key, key)} className="way" aria-current={key === part ? "page" : undefined}>
-            {PARTS[key]}
-          </Link>
-        ))}
-      </nav>
+      <Under>
+        <div className="product-top">
+          <div className="product-title unnamed">
+            <Select
+              quiet
+              label="Product"
+              items={state.products.map((p) => ({ id: p.key, name: p.name }))}
+              value={card.key}
+              onChoose={(key) => go(pageOf(key, part))}
+            />
+          </div>
+          <nav className="ways parts" aria-label={`Parts of ${card.name}`}>
+            {keysOf(PARTS).map((key) => (
+              <Link key={key} go={go} href={pageOf(card.key, key)} className="way" aria-current={key === part ? "page" : undefined}>
+                {PARTS[key]}
+              </Link>
+            ))}
+          </nav>
+        </div>
+      </Under>
       <h2 className="unseen">{PARTS[part]}</h2>
       <div className="stack">
         <When {...fetched(loaded)} rows={8} height={64}>

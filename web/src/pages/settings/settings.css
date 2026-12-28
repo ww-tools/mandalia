@@ -10,6 +10,14 @@
   align-content: start;
   margin-left: calc(-1 * var(--s3));
 }
+/* Beside a long page the sections stay in sight, in a window high enough for them. */
+@media (min-width: 861px) and (min-height: 501px) {
+  .settings > .sections {
+    position: sticky;
+    top: calc(var(--top-bar-height) + var(--s2));
+    align-self: start;
+  }
+}
 .backup-file {
   flex: 1;
   overflow-wrap: anywhere;
@@ -49,9 +57,7 @@
     grid-template-columns: minmax(0, 1fr);
     gap: var(--s3);
   }
-  .settings > nav {
-    display: flex;
-    flex-wrap: wrap;
+  .sections {
     margin-inline: calc(-1 * var(--s3));
   }
 }

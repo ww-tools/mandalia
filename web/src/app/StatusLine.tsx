@@ -35,6 +35,8 @@ export function StatusLine({ state }: { state: State }) {
   const words = pauseWords(state);
   return (
     <footer className="status-line small">
+      {/* Petal's BackToTop moves aside from what has a tip: so it stays above this whole line, not only its buttons. */}
+      <span className="keep-clear" data-tip="" aria-hidden="true" />
       {words !== null && <p className="stuck">{words}</p>}
       <Button kind="bare" onPress={() => send("POST", paused ? "/resume" : "/pause", undefined, ["state"])}>
         {paused ? "Go on with the work" : "Pause all work"}

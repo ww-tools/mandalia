@@ -150,16 +150,39 @@
 /* On a phone the page scrolls, and the tabs and the column's name stay under the top bar. */
 .column-ways {
   position: sticky;
-  top: var(--top-bar-height);
+  /* One pixel under the bar: Petal rounds the bar's height up, and the cards showed through the gap. */
+  top: calc(var(--top-bar-height) - 1px);
   z-index: 2;
   background: var(--ground);
 }
 @media (max-width: 700px) {
   .board > .columns > .column > h3 /* petal: ScrollColumns knows nothing of the tabs above it */ {
-    top: calc(var(--top-bar-height) + var(--ways-height, 0px));
+    top: calc(var(--top-bar-height) + var(--ways-height, 0px) - 1px);
   }
   .board .column-body * /* petal: the same, for what the keyboard goes to */ {
     scroll-margin-top: calc(3.5rem + var(--ways-height, 0px));
+  }
+  /* The place of the way back to the top: Petal's button is one control wide and stands 16 px from the window's edge.
+     Cards fill the width and follow one another without a gap, so beside them is the only place that is always free.
+     Whoever changes the cards' width keeps it free. */
+  .board .column-body /* petal: BackToTop finds no free place among cards */ {
+    padding-right: calc(var(--control) + var(--s3) + var(--s1) - var(--edge));
+  }
+}
+/* Wide, a long column has its way back to the top on a line of its own under its cards (ColumnToTop.tsx). */
+.column-to-top {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding: var(--s1);
+  border-top: var(--light-rule);
+}
+.column-to-top > .to-top /* petal: BackToTop cannot be given a place */ {
+  position: static;
+}
+@media (min-width: 701px) {
+  .board .column-body > .to-top-room /* petal: or a long column would end in two ways back */ {
+    display: none;
   }
 }
 

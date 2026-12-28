@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { Link, TopBar } from "../../../vendor/petal/ui";
 import { type Address, go, pageFor } from "../data/url.ts";
 import { Peony } from "../mark/Peony.tsx";
+import { useUnderLine } from "./under.tsx";
 
 const PAGES = [
   ["/", "Home"],
@@ -20,11 +21,13 @@ export function Top({ address, waiting }: { address: Address; waiting: number })
   // TopBar takes the product's name as words only, so the mark is put beside them.
   const [name, setName] = useState<Element | null>(null);
   useLayoutEffect(() => setName(document.querySelector(".top-name")), []);
+  const under = useUnderLine();
   return (
     <>
       <TopBar
         name="mandalia"
         go={go}
+        under={under}
         pages={PAGES.map(([path, words]) => ({ href: path === "/" ? path : pageFor(address, path), name: words, current: here === path }))}>
         {waiting > 0 && here !== "/" && (
           <Link go={go} href="/" className="needs waiting figures">

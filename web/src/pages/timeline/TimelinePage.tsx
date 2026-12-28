@@ -2,6 +2,7 @@ import { Link, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
+import { Under } from "../../app/under.tsx";
 import { fetched, useQuery, useSteadyQuery } from "../../data/cache.ts";
 import { ticketsPath } from "../../data/tickets.ts";
 import type { Address } from "../../data/url.ts";
@@ -52,7 +53,9 @@ export function TimelinePage({ state, address }: { state: State; address: Addres
     <main className="with-panel">
       <div className="page">
         <h1 className="unseen">Timeline</h1>
-        <Filters state={state} address={address} about={false} />
+        <Under>
+          <Filters state={state} address={address} about={false} />
+        </Under>
         <When {...fetched(loaded)} rows={14} height={36}>
           {(tickets) => {
             const shown = state.products.filter((p) => tickets.some((t) => t.product_id === p.id));

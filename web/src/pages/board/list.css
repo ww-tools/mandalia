@@ -26,8 +26,24 @@
 
 .tickets {
   width: 100%;
-  border-collapse: collapse;
+  /* Not collapsed: collapsed lines stay behind when the column names stick. */
+  border-collapse: separate;
+  border-spacing: 0;
   table-layout: fixed;
+}
+/* The names of the columns stay under the top bar, and nothing the keyboard goes to hides under them. */
+@media (min-width: 701px) and (min-height: 501px) {
+  .tickets thead {
+    position: sticky;
+    /* One pixel under the bar: Petal rounds the bar's height up, and the rows showed through the gap. */
+    top: calc(var(--top-bar-height) - 1px);
+    z-index: 2;
+    background: var(--ground);
+  }
+  .tickets tbody,
+  .tickets tbody * {
+    scroll-margin-top: 3.5rem;
+  }
 }
 .tickets th,
 .tickets td {

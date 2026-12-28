@@ -102,7 +102,9 @@ export function App() {
       <PublishLine now={state.publishing} />
       <UpdateLine now={state.updating} />
       {moved === null && <Page state={state} address={address} />}
-      <BackToTop />
+      <div className="page-to-top">
+        <BackToTop />
+      </div>
       <StatusLine state={state} />
       <Tips />
     </div>
