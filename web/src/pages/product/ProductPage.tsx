@@ -11,7 +11,7 @@ import { HowItRuns } from "./HowItRuns.tsx";
 import { Milestones } from "./Milestones.tsx";
 import { NamedThings } from "./NamedThings.tsx";
 import { Overview } from "./Overview.tsx";
-import { Versions } from "./Versions.tsx";
+import { Releases } from "./Releases.tsx";
 import "./product.css";
 
 const PARTS = {
@@ -56,7 +56,7 @@ function Body({ part, card, detail, state, address }: { part: Part; card: Produc
     case "areas":
       return <NamedThings path={`${path}/components`} things={detail.components} what="area" />;
     case "releases":
-      return <Versions path={`${path}/releases`} versions={detail.releases} />;
+      return <Releases detail={detail} address={address} />;
     case "how-it-runs":
       return <HowItRuns detail={detail} connected={state.github.connected} questions={state.questions} />;
   }
@@ -96,7 +96,7 @@ function OneProduct({ card, part, state, address }: { card: ProductCard; part: P
           </When>
         </div>
       </div>
-      {part === "milestones" && <TicketPanel state={state} address={address} />}
+      {(part === "milestones" || part === "releases") && <TicketPanel state={state} address={address} />}
     </main>
   );
 }

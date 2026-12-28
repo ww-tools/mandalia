@@ -2,7 +2,7 @@
 //! own, which only the helpers started here are given. mandalia never reads it, and whatever `gh`
 //! says is cleaned of anything like a token before it goes anywhere.
 mod copies;
-pub use copies::GONE;
+pub use copies::{GONE, VersionPages};
 
 use crate::docker::Docker;
 use crate::run::{Out, tail};

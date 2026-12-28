@@ -4,9 +4,9 @@
 
 Every ticket but an epic is put into a version by `Store::place_releases`, also a set-aside or finished one. mandalia's own versions are finished by the running version number (`finished_through`) and `release/auto.mjs` says what went out (`mandalia release done`).
 
-**How to get there.** Home and a product's page show the number; the page's Releases lists what is new in each version and takes new ones. A ticket's "Version" field. `mandalia status`.
+**How to get there.** Home and a product's page show the number; the page's Releases shows the versions and what is new in each (product-page.md). A ticket's "Version" field. `mandalia status`.
 
-**Try it with Playwright.** `npx playwright test versions` in `web/` (mock server). The engine side needs PostgreSQL and Docker.
+**Try it with Playwright.** `npx playwright test versions` in `web/` (mock server). Petal's `Select` is a native one: `selectOption`, not a click on an option. The engine side needs PostgreSQL and Docker.
 
 **What easily goes wrong.**
 - Empty: no finished version, no number anywhere. A version without tickets, or with only dropped ones, holds no higher one back.

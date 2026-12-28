@@ -12,4 +12,8 @@ description: string,
 /**
  * What it brought, one line a ticket. Empty until it is finished.
  */
-notes: string, released_at: string | null, tickets: number, };
+notes: string, released_at: string | null, 
+/**
+ * The day the person expects it.
+ */
+due_on: string | null, tickets: number, };

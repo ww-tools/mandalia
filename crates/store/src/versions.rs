@@ -1,7 +1,23 @@
 //! A product's releases: its versions, and what mandalia needs to place tickets in them.
+use crate::tickets::given;
 use crate::*;
+use chrono::NaiveDate;
 use domain::versions::{Item, Number};
 use domain::*;
+use serde::Deserialize;
+use ts_rs::TS;
+
+/// What is left out stays; a day given as null is cleared.
+#[derive(Clone, Debug, Default, Deserialize, TS)]
+#[ts(export, optional_fields)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReleaseEdit {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    #[serde(deserialize_with = "given")]
+    #[ts(optional, type = "string | null")]
+    pub due_on: Option<Option<NaiveDate>>,
+}
 
 /// The longest a description may be.
 const WORDS: usize = 200;
@@ -83,21 +99,33 @@ impl Store {
         Ok(sqlx::query_scalar("insert into releases (product_id, name, description) values ($1,$2,$3) returning id").bind(product).bind(name).bind(description).fetch_one(&self.pool).await?)
     }
 
-    pub async fn edit_release(&self, id: i64, name: Option<&str>, description: Option<&str>) -> Result<()> {
+    pub async fn edit_release(&self, id: i64, e: &ReleaseEdit) -> Result<()> {
         let r = self.release(id).await?;
-        let name = match name.filter(|n| n.trim() != r.name) {
+        if e.due_on.is_some() && r.released_at.is_some() {
+            return refuse("version_finished", format!("{} is out, so its day stays.", r.name));
+        }
+        let name = match e.name.as_deref().filter(|n| n.trim() != r.name) {
             // The number is in the product and on its tag.
-            Some(_) if r.released_at.is_some() => return refuse("version_finished", format!("{} is finished, so its number stays.", r.name)),
+            Some(_) if r.released_at.is_some() => return refuse("version_finished", format!("{} is out, so its number stays.", r.name)),
             Some(n) => Some(self.free_number(r.product_id, n, Some(id)).await?),
             None => None,
         };
-        let description = description.map(described).transpose()?;
-        sqlx::query("update releases set name = coalesce($2, name), description = coalesce($3, description) where id = $1").bind(id).bind(name).bind(description).execute(&self.pool).await?;
+        let description = e.description.as_deref().map(described).transpose()?;
+        sqlx::query("update releases set name = coalesce($2, name), description = coalesce($3, description), due_on = $4 where id = $1")
+            .bind(id)
+            .bind(name)
+            .bind(description)
+            .bind(e.due_on.unwrap_or(r.due_on))
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
     pub async fn remove_release(&self, id: i64) -> Result<()> {
         let r = self.release(id).await?;
+        if r.released_at.is_some() {
+            return refuse("version_finished", format!("{} is out, so it stays.", r.name));
+        }
         // In one statement, so that no ticket slips in between.
         let n = sqlx::query("delete from releases where id = $1 and not exists (select 1 from tickets where release_id = $1)").bind(id).execute(&self.pool).await?;
         if n.rows_affected() == 0 {

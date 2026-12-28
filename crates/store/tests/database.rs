@@ -15,6 +15,7 @@ use store::fields::Judged;
 use store::milestones::{MilestoneEdit, NewMilestone};
 use store::planning::slug;
 use store::tickets::{Edit, Filter, GiveUp, NewTicket, Shown, Update};
+use store::versions::ReleaseEdit;
 use store::work::{End, Spent, Start};
 use store::{Action, Rule, Settings, Store, Trigger};
 
@@ -253,6 +254,7 @@ async fn the_commands_of_tickets() {
         assignee: Some(Assignee::Claude),
         label: Some("one".into()),
         milestone: None,
+        release: None,
         q: Some("apple".into()),
     };
     assert_eq!(s.tickets(&every).await.unwrap().len(), 1);
@@ -545,7 +547,10 @@ async fn the_commands_of_versions() {
     let ten = s.made_release(p.id, Number(0, 10, 0)).await.unwrap();
     assert_eq!(s.made_release(p.id, Number(0, 10, 0)).await.unwrap(), ten);
     assert_eq!(s.releases(p.id).await.unwrap().iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["0.10.0", "0.2.0"]);
-    s.edit_release(two, Some("0.3.0"), Some("more")).await.unwrap();
+    let day = chrono::NaiveDate::from_ymd_opt(2030, 1, 2);
+    s.edit_release(two, &ReleaseEdit { name: Some("0.3.0".into()), description: Some("more".into()), due_on: Some(day) }).await.unwrap();
+    s.edit_release(two, &ReleaseEdit::default()).await.unwrap();
+    assert_eq!(s.release(two).await.unwrap().due_on, day);
     let r = s.release(two).await.unwrap();
     assert_eq!((r.name.as_str(), r.description.as_str(), r.tickets), ("0.3.0", "more", 0));
     let empty = s.add_release(p.id, "0.4.0", "").await.unwrap();
@@ -557,6 +562,12 @@ async fn the_commands_of_versions() {
     s.finish_release(two, "notes", Some("tag"), None).await.unwrap();
     let r = s.release(two).await.unwrap();
     assert_eq!((r.notes.as_str(), r.commit_hash.as_deref(), r.tickets, r.released_at.is_some()), ("notes", Some("tag"), 1, true));
+    // One that is out keeps its day, takes no ticket and stays.
+    assert!(s.edit_release(two, &ReleaseEdit { due_on: Some(None), ..ReleaseEdit::default() }).await.is_err());
+    let another = ticket(&s, "Too late").await;
+    let refused = s.edit_ticket(another.id, &store::tickets::Edit { release_id: Some(Some(two)), ..Default::default() }, "person").await.unwrap_err();
+    assert!(refused.to_string().contains("takes no more tickets"), "{refused}");
+    assert_eq!(s.tickets(&store::tickets::Filter { release: Some(two), ..Default::default() }).await.unwrap().len(), 1);
     // A change in use after the newest finished version.
     let after = ticket(&s, "After it").await;
     s.merged(after.id, p.id, "m").await.unwrap();
@@ -604,6 +615,8 @@ async fn a_field_the_person_empties_is_mandalias_again() {
     let (mine, theirs) = (s.ticket(emptied).await.unwrap(), s.ticket(kept).await.unwrap());
     assert!(mine.due_on.is_some_and(|d| d >= today), "{:?}", mine.due_on);
     assert_eq!((mine.release_id, theirs.release_id), (Some(two), Some(one)));
+    // The page of a version tells the two apart: only the person's own holds it up.
+    assert!(!mine.release_by_person && theirs.release_by_person);
     assert!(theirs.due_on.is_some_and(|d| d < today));
     assert_eq!(s.overdue().await.unwrap(), [kept]);
 }

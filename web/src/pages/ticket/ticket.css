@@ -54,7 +54,6 @@
 .ticket-body,
 .criterion > span,
 .criterion-run,
-.version-brings,
 .ticket-labels {
   min-width: 0;
   margin-inline: -12px;
@@ -69,10 +68,10 @@
   margin-bottom: calc(-1 * var(--s2));
 }
 /* Said while there are no words: Petal's EditableText has no placeholder. */
-:is(.ticket-body, .ticket-labels, .version-brings) [data-words=""] {
+:is(.ticket-body, .ticket-labels) [data-words=""] {
   position: relative;
 }
-:is(.ticket-body, .ticket-labels, .version-brings) [data-words=""]:not(:focus-within)::before {
+:is(.ticket-body, .ticket-labels) [data-words=""]:not(:focus-within)::before {
   position: absolute;
   top: var(--s2);
   left: 12px;
@@ -84,9 +83,6 @@
 }
 .ticket-labels [data-words=""]:not(:focus-within)::before {
   content: "None";
-}
-.version-brings [data-words=""]:not(:focus-within)::before {
-  content: "Say in a few words what it brings";
 }
 .ticket-question,
 .conflict {

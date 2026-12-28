@@ -1,7 +1,7 @@
 // Stands in for the engine: the calls of docs/api.md over the fixtures, the built page, and a few switches for tests.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname } from "node:path";
-import type { GitHub, StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
+import type { GitHub, ProductDetail, StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
 import type { NewTicket } from "../../src/api/types/NewTicket.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
 import { keeper } from "./files.ts";
@@ -104,10 +104,14 @@ function moveTicket(key: string, b: Body): Ticket {
 function editTicket(key: string, b: Body): Ticket {
   const { version, ...rest } = b;
   if (version !== undefined && version !== find(key).version) throw new Refused(409, "stale", "This ticket changed while you were editing it.");
+  const into = world.releases.find((r) => r.id === rest.release_id);
+  if (into !== undefined && into.released_at !== null && into.id !== find(key).release_id)
+    throw new Refused(409, "version_finished", `${into.name} is out, so it takes no more tickets. A change for it goes into a version to come.`);
   // What the person takes out stays out.
   if (rest.milestone_id === null) world.leftOut.add(key);
   else if (rest.milestone_id !== undefined) world.leftOut.delete(key);
-  return change(key, rest as Partial<Ticket>);
+  const placed = rest.release_id === undefined ? {} : { release_by_person: rest.release_id !== null };
+  return change(key, { ...(rest as Partial<Ticket>), ...placed });
 }
 
 /** As the engine: an epic has no size, and what is there stays. */
@@ -227,6 +231,7 @@ function addTicket(b: NewTicket): Ticket {
     component_id: b.component_id ?? null,
     milestone_id: b.milestone_id ?? null,
     release_id: b.release_id ?? null,
+    release_by_person: b.release_id != null,
     parent_id: b.parent === undefined ? null : find(b.parent).id,
     rank: Math.max(0, ...own.map((x) => x.rank)) + 1,
     labels: b.labels ?? [],
@@ -298,6 +303,7 @@ function listTickets(q: URLSearchParams): Ticket[] {
         among("assignee", t.assignee),
     )
     .filter((t) => !q.has("milestone") || String(t.milestone_id) === q.get("milestone"))
+    .filter((t) => !q.has("release") || String(t.release_id) === q.get("release"))
     .filter((t) => `${t.key} ${t.title} ${t.body}`.toLowerCase().includes(words))
     .sort((a, b) => a.rank - b.rank || a.id - b.id);
 }
@@ -439,7 +445,7 @@ function addRelease(key: string, name: string): unknown {
   const product_id = world.state.products.find((p) => p.key === key)?.id ?? 0;
   if (!/^\d+\.\d+\.\d+$/.test(name)) throw new Refused(422, "bad_version", "A version is a number, such as 0.2.0.");
   const id = Math.max(0, ...world.releases.map((r) => r.id)) + 1;
-  world.releases.unshift({ id, product_id, name, description: "", notes: "", released_at: null, tickets: 0 });
+  world.releases.unshift({ id, product_id, name, description: "", notes: "", released_at: null, due_on: null, tickets: 0 });
   tell("state");
   return { id };
 }
@@ -448,6 +454,7 @@ function releaseCall(method: string, id: number, b: Body): unknown {
   const version = world.releases.find((r) => r.id === id);
   if (version === undefined) throw new Refused(404, "not_found", "That version is gone.");
   if (method === "DELETE") {
+    if (version.released_at !== null) throw new Refused(409, "version_finished", `${version.name} is out, so it stays.`);
     if (version.tickets > 0) throw new Refused(409, "version_in_use", `${version.name} still has tickets. Move them to another version first.`);
     world.releases = world.releases.filter((r) => r.id !== id);
   } else Object.assign(version, b);
@@ -514,11 +521,17 @@ function answer(method: string, url: URL, b: Body): unknown {
       return planCall(Number(id), what === "screens" ? "" : what, b);
     case "tickets":
       if (id === "bulk") {
+        const failed: { ticket: string; message: string }[] = [];
         for (const key of b.tickets as string[]) {
-          if (b.edit !== undefined) editTicket(key, b.edit as Body);
-          if (b.move !== undefined) moveTicket(key, { status: b.move });
+          try {
+            if (b.edit !== undefined) editTicket(key, b.edit as Body);
+            if (b.move !== undefined) moveTicket(key, { status: b.move });
+          } catch (error) {
+            if (!(error instanceof Refused)) throw error;
+            failed.push({ ticket: key, message: error.message });
+          }
         }
-        return { failed: [] };
+        return { failed };
       }
       if (id !== "") return ticketCall(method, id, what, b);
       return method === "GET" ? listTickets(url.searchParams) : addTicket(b as unknown as NewTicket);
@@ -595,6 +608,7 @@ function test(what: string, b: Body): unknown {
   if (what === "github-changes") changedOnGitHub(String(b.key), String(b.note), b.ask === true);
   if (what === "artifact") publishedArtifact(world, String(b.key));
   if (what === "ticket") change(String(b.key), b.part as Partial<Ticket>);
+  if (what === "detail") world.said[String(b.key)] = b.part as Partial<ProductDetail>;
   return what === "seen" ? seen : {};
 }
 
