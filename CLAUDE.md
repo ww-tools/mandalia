@@ -72,3 +72,4 @@ No check catches these:
 - Logic that only talks to GitHub or reads files is cheaper in a script under `images/step` than in Rust, which the `size` stage limits (`pack.mjs`, `publish.mjs`). A file of tests only counts as product code there unless a `#[cfg(test)]` line stands at its top.
 - A library with a `package.json` gets a version row for every change that runs (`number_package`), with no tickets. Whatever reads versions must not expect every one to hold some.
 - `tools/named-test.sh` runs a test whose name is found as a Rust function only among the database tests: such a test needs `#[ignore]`.
+- Playwright's `click` on something that sticks (the board's tabs on a phone) may first scroll the page by a pixel. A test that compares scroll places clicks with `dispatchEvent("click")`. One flaky browser test makes the check run all of itself again, which is more than a step has time for.
