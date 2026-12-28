@@ -6,6 +6,17 @@
   max-width: 1100px;
 }
 /* The name is the choice of product. */
+/* The choice of product and its parts, one line where there is room: it stays under the top bar. */
+.product-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s4);
+}
+.product-title {
+  flex: none;
+  max-width: 100%;
+}
 .product-title > div {
   display: inline-block;
   max-width: 100%;
@@ -14,17 +25,14 @@
 .product-title select {
   min-height: var(--control);
   padding-right: 48px;
-  field-sizing: content;
   font-family: var(--serif);
-  font-size: var(--title);
+  font-size: var(--head);
   font-weight: 700;
 }
 .parts {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s1);
-  padding-bottom: var(--s2);
-  border-bottom: var(--heavy-rule);
 }
 .product-lead {
   display: grid;
@@ -61,6 +69,11 @@
 }
 /* On a phone the choice takes the line: a list only as wide as its words cuts them off in some typefaces. */
 @media (max-width: 700px) {
+  .product-top,
+  .product-title {
+    display: grid;
+    width: 100%;
+  }
   .product-title > div {
     display: block;
   }

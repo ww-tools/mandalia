@@ -11,6 +11,18 @@
   margin-left: var(--name-width); /* design: the drawing starts after the column of names */
   border-bottom: 1px solid var(--rule-2);
 }
+/* The dates stay under the top bar as far as their product reaches. */
+@media (min-width: 701px) and (min-height: 501px) {
+  .time-head {
+    position: sticky;
+    top: var(--top-bar-height);
+    z-index: 2;
+    background: var(--ground);
+  }
+  .time-rows * {
+    scroll-margin-top: 3rem;
+  }
+}
 .time-head span {
   position: absolute;
   bottom: 4px;

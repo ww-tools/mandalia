@@ -2,6 +2,7 @@ import { useState } from "react";
 import { When } from "../../../../vendor/petal/ui";
 import type { State } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
+import { Under } from "../../app/under.tsx";
 import { fetched, useSteadyQuery } from "../../data/cache.ts";
 import { ticketsPath } from "../../data/tickets.ts";
 import type { Address } from "../../data/url.ts";
@@ -39,7 +40,9 @@ export function ListPage({ state, address }: { state: State; address: Address })
     <main className="with-panel">
       <div className="page list-page">
         <h1 className="unseen">List</h1>
-        <Filters state={state} address={address} status />
+        <Under>
+          <Filters state={state} address={address} status />
+        </Under>
         <When {...fetched(loaded)} rows={14} height={40}>
           {(tickets) => <Rows tickets={tickets} address={address} />}
         </When>

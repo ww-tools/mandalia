@@ -132,6 +132,11 @@ a > .mark {
   border-top: var(--heavy-rule);
   background: var(--ground);
 }
+.keep-clear {
+  position: absolute;
+  inset: 0 calc(-1 * var(--edge));
+  pointer-events: none;
+}
 /* Its words line up with the edge of the page. */
 .status-line > button:first-child {
   margin-left: calc(-1 * var(--s3));
@@ -202,7 +207,7 @@ a > .mark {
 
 @media (max-width: 860px) {
   .status-line {
-    position: static;
+    position: relative;
     padding-block: var(--s1);
   }
   .usage {

@@ -9,6 +9,8 @@
   width: min(38.75rem, 100vw);
   padding: 0 var(--s4) var(--s5);
   overflow-y: auto;
+  /* Its head stays: nothing the keyboard goes to hides under it. */
+  scroll-padding-top: 5rem;
   border-left: var(--heavy-rule);
   background: var(--aside);
 }
@@ -23,6 +25,10 @@
   margin-bottom: var(--s2);
   border-bottom: var(--heavy-rule);
   background: var(--aside);
+}
+/* What is always in sight must not scroll when it gets the focus. */
+.panel-head * {
+  scroll-margin-top: -5rem;
 }
 .panel-head .across {
   gap: 0;

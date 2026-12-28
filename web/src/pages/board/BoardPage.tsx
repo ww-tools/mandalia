@@ -5,6 +5,7 @@ import type { State } from "../../api/shapes.ts";
 import type { Status } from "../../api/types/Status.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { Turns } from "../../app/Turns.tsx";
+import { Under } from "../../app/under.tsx";
 import { fetched, useSteadyQuery } from "../../data/cache.ts";
 import { ticketsPath } from "../../data/tickets.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
@@ -125,7 +126,9 @@ export function BoardPage({ state, address }: { state: State; address: Address }
     <main className="with-panel">
       <div className="page board-page">
         <h1 className="unseen">Board</h1>
-        <Filters state={state} address={address} />
+        <Under>
+          <Filters state={state} address={address} />
+        </Under>
         <Turns state={state} />
         {data !== undefined ? <Board state={state} address={address} tickets={data} drag={drag} /> : null}
         {data === undefined && error === null && <BoardSkeleton />}

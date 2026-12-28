@@ -12,3 +12,14 @@
 - Board: six columns come from a rule of our own on Petal's ScrollColumns; keep it to wide windows, or a phone's one column is a sixth wide.
 - Reload: the look is taken from `localStorage` before mandalia answers, in Petal's names; `look.ts` rewrites what was kept before.
 - Escape closes the ticket panel unless a menu, help text or dialog is open.
+
+## What stays in sight
+
+**What is there.** Petal's TopBar and BackToTop. A page puts its filters or tabs into the line under the bar with `<Under>` (`web/src/app/under.tsx`); they then stay with it and count in `--top-bar-height` and `scroll-padding-top`. Column names of the list and dates of the timeline are sticky in CSS at `top: var(--top-bar-height)`, the sections of Settings beside the page too. Below 701 px wide or 501 px high only the bar stays. The board's column tabs on a phone are the exception (board.md).
+
+**Try it.** `npx playwright test sticky` in `web/`, after `npm run build`.
+
+**What easily goes wrong.**
+- What sticks below the bar covers targets that `scroll-padding-top` does not know: give what lies under it a `scroll-margin-top` (list.css, timeline.css).
+- A sticky grid item cannot leave its own row; that is why the tabs go into the line under the bar.
+- With a ticket open the page has no button of its own, or two would show (`App.tsx`).
