@@ -110,7 +110,8 @@ function editTicket(key: string, b: Body): Ticket {
   // What the person takes out stays out.
   if (rest.milestone_id === null) world.leftOut.add(key);
   else if (rest.milestone_id !== undefined) world.leftOut.delete(key);
-  return change(key, rest as Partial<Ticket>);
+  const placed = rest.release_id === undefined ? {} : { release_by_person: rest.release_id !== null };
+  return change(key, { ...(rest as Partial<Ticket>), ...placed });
 }
 
 /** As the engine: an epic has no size, and what is there stays. */
@@ -230,6 +231,7 @@ function addTicket(b: NewTicket): Ticket {
     component_id: b.component_id ?? null,
     milestone_id: b.milestone_id ?? null,
     release_id: b.release_id ?? null,
+    release_by_person: b.release_id != null,
     parent_id: b.parent === undefined ? null : find(b.parent).id,
     rank: Math.max(0, ...own.map((x) => x.rank)) + 1,
     labels: b.labels ?? [],

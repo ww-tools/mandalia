@@ -57,6 +57,9 @@ export function brings(v: Release, own: readonly Ticket[]): string {
   return v.description || first || notesOf(v)[0] || (v.released_at === null ? "Not described yet." : "Nothing is written down for it.");
 }
 
+/** As `due` in the engine: what waits in the backlog where mandalia put it holds no version up. */
+export const holds = (t: Ticket): boolean => t.status !== "backlog" || t.release_by_person;
+
 /** What keeps a version to come from coming out, a line each. `own` are its counted tickets. */
 export function holdUps(
   v: Release,
@@ -65,21 +68,22 @@ export function holdUps(
   tickets: readonly Ticket[],
   ownWay: boolean,
 ): { key: string | null; words: string }[] {
-  const earlier = toCome.filter((other) => byNumber(other, v) < 0 && counted(tickets, other.id).some((t) => t.status !== "done"));
+  // A lower one comes out first also when all it needs is finished: it only lacks its number.
+  const earlier = toCome.filter((other) => byNumber(other, v) < 0 && counted(tickets, other.id).some(holds));
+  const needed = own.filter(holds);
   const all: { key: string | null; words: string }[] = earlier.slice(0, 1).map((other) => ({ key: null, words: `${other.name} comes out first.` }));
-  for (const t of own.filter((t) => t.status !== "done")) {
+  for (const t of needed.filter((t) => t.status !== "done")) {
     if (t.status === "needs_you") all.push({ key: t.key, words: "needs you" });
     else if (t.waits_for.length > 0) all.push({ key: t.key, words: `waits for ${t.waits_for.join(", ")}` });
     else if (t.status === "backlog") all.push({ key: t.key, words: "is in the backlog, not started" });
     else if (t.assignee === "person") all.push({ key: t.key, words: "is yours to do" });
   }
   if (own.length === 0) all.push({ key: null, words: "It has no tickets yet." });
-  else if (own.every((t) => t.status === "done"))
-    all.push({
-      key: null,
-      words: ownWay
-        ? "All its tickets are finished. It goes out with mandalia’s next release."
-        : "All its tickets are finished. mandalia gives the product this number once it runs with them.",
-    });
+  else if (needed.length === 0) all.push({ key: null, words: "Its tickets wait in the backlog, so there is nothing to bring out yet." });
+  else if (needed.every((t) => t.status === "done")) {
+    const finished = needed.length === own.length ? "All its tickets are finished." : "Everything it needs is finished.";
+    const then = ownWay ? "It goes out with mandalia’s next release." : "mandalia gives the product this number once it runs with them.";
+    all.push({ key: null, words: `${finished} ${then}` });
+  }
   return all;
 }

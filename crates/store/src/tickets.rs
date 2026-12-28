@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer};
 use std::collections::HashMap;
 use ts_rs::TS;
 
-const SELECT: &str = "select t.*, p.key || '-' || t.number as key,
+const SELECT: &str = "select t.*, p.key || '-' || t.number as key, 'release_id' = any(t.set_by_person) as release_by_person,
   coalesce((select array_agg(dp.key || '-' || d.number order by dp.key, d.number) from ticket_links l join tickets d on d.id = l.to_ticket
      join products dp on dp.id = d.product_id where l.from_ticket = t.id and l.kind = 'depends_on' and d.status <> 'done'), '{}') as waits_for,
   a.kind as working_on, a.model as working_model, a.started_at as working_since, a.progress as progress

@@ -204,6 +204,8 @@ pub struct Ticket {
     pub milestone_id: Option<i64>,
     #[ts(type = "number | null")]
     pub release_id: Option<i64>,
+    /// The person put it into that version, not mandalia.
+    pub release_by_person: bool,
     #[ts(type = "number | null")]
     pub parent_id: Option<i64>,
     pub rank: f64,

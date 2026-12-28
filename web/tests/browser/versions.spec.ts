@@ -140,3 +140,32 @@ test("a version leads to where it is seen outside, and mandalia's list to its do
   await expect(page.getByRole("link", { name: "0.2.0 on GitHub" })).toHaveAttribute("href", /tree\/v0\.2\.0$/);
   await expect(page.getByRole("link", { name: "Published page" })).toHaveAttribute("href", /^https:/);
 });
+
+test("what mandalia left in the backlog holds no version up, and what the person put there does", async ({ page, request }) => {
+  const edit = (key: string, data: object) => request.patch(`/api/v1/tickets/${key}`, { data });
+  // 0.3.0 keeps only finished work and two tickets mandalia put into the backlog there.
+  for (const n of [8, 9, 10, 11, 13, 14]) await request.post(`/api/v1/tickets/PDF-${n}/move`, { data: { status: "done", resolution: "done" } });
+  await edit("PDF-12", { release_id: 6 });
+  await page.goto("/products/PDF/releases");
+  const next = page.getByRole("listitem", { name: "Version 0.3.0" });
+  const later = page.getByRole("listitem", { name: "Version 0.4.0" });
+  await expect(next).toContainText("2 in the backlog");
+  await expect(next).not.toContainText("Left:");
+  await next.getByRole("link", { name: "0.3.0", exact: true }).click();
+  const holds = next.getByRole("list", { name: "What holds it up" });
+  await expect(holds.getByRole("listitem")).toHaveText(["Everything it needs is finished. mandalia gives the product this number once it runs with them."]);
+  await expect(next).toContainText("PDF-15 and PDF-16 wait in the backlog and do not hold it up.");
+  // With all it needs finished, it still comes out before the next one.
+  await later.getByRole("link", { name: "0.4.0", exact: true }).click();
+  await expect(later.getByRole("list", { name: "What holds it up" })).toContainText("0.3.0 comes out first.");
+
+  // With only backlog tickets mandalia placed left in it, it holds the later one up no longer.
+  for (const n of [6, 8, 9, 10, 11, 13, 14]) await edit(`PDF-${n}`, { release_id: 6 });
+  await expect(later).toContainText("Nothing stands in the way.");
+
+  await edit("PDF-15", { release_id: 3 });
+  await expect(later.getByRole("list", { name: "What holds it up" })).toContainText("0.3.0 comes out first.");
+  await next.getByRole("link", { name: "0.3.0", exact: true }).click();
+  await expect(holds).toContainText("PDF-15 is in the backlog, not started");
+  await expect(holds).not.toContainText("PDF-16");
+});

@@ -615,6 +615,8 @@ async fn a_field_the_person_empties_is_mandalias_again() {
     let (mine, theirs) = (s.ticket(emptied).await.unwrap(), s.ticket(kept).await.unwrap());
     assert!(mine.due_on.is_some_and(|d| d >= today), "{:?}", mine.due_on);
     assert_eq!((mine.release_id, theirs.release_id), (Some(two), Some(one)));
+    // The page of a version tells the two apart: only the person's own holds it up.
+    assert!(!mine.release_by_person && theirs.release_by_person);
     assert!(theirs.due_on.is_some_and(|d| d < today));
     assert_eq!(s.overdue().await.unwrap(), [kept]);
 }

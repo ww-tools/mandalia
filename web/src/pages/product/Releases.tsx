@@ -11,7 +11,7 @@ import { type Address, go, withQuery } from "../../data/url.ts";
 import { DateField } from "../../parts/DateField.tsx";
 import { openRow } from "../../parts/openRow.ts";
 import { count, listed, STATUS } from "../../words/words.ts";
-import { BUILDING, brings, byNumber, counted, holdUps, news, notesOf, stateOf, VERSION_STATE, when } from "./releaseWords.ts";
+import { BUILDING, brings, byNumber, counted, holds, holdUps, news, notesOf, stateOf, VERSION_STATE, when } from "./releaseWords.ts";
 import "./milestones.css";
 import "./releases.css";
 
@@ -160,6 +160,7 @@ function About({ version: v }: { version: Release }) {
 
 function HoldUps({ version: v, own, shared }: { version: Release; own: readonly Ticket[]; shared: Shared }) {
   const all = holdUps(v, own, shared.toCome, shared.tickets, shared.detail.version_pages.download !== null);
+  const aside = own.filter((t) => !holds(t)).map((t) => t.key);
   return (
     <section>
       <h5>What holds it up</h5>
@@ -180,6 +181,11 @@ function HoldUps({ version: v, own, shared }: { version: Release; own: readonly 
             </li>
           ))}
         </ul>
+      )}
+      {aside.length > 0 && (
+        <p className="small soft">
+          {listed(aside)} {aside.length === 1 ? "waits in the backlog and does" : "wait in the backlog and do"} not hold it up.
+        </p>
       )}
     </section>
   );
@@ -240,6 +246,9 @@ function Row({ version: v, mark, shared, inUse = false }: { version: Release; ma
   const done = own.filter((t) => t.status === "done").length;
   const left = own.filter((t) => t.status !== "done");
   const building = left.filter((t) => BUILDING.includes(t.status)).length;
+  // What is left to do before it can come out; the rest only waits in the backlog.
+  const needed = v.released_at === null ? left.filter(holds) : left;
+  const aside = left.length - needed.length;
   const share = (part: number) => ({ width: `${own.length === 0 ? 0 : (part / own.length) * 100}%` });
   return (
     <li className="milestone" aria-label={`Version ${v.name}`}>
@@ -265,20 +274,21 @@ function Row({ version: v, mark, shared, inUse = false }: { version: Release; ma
                 <span className="building" style={share(building)} />
               </div>
               <p className="small figures">
-                {done} of {count(own.length, "ticket")} finished{left.length > 0 && `, ${left.length} left`}
+                {done} of {count(own.length, "ticket")} finished{needed.length > 0 && `, ${needed.length} left`}
+                {aside > 0 && `, ${aside} in the backlog`}
               </p>
             </>
           )}
         </div>
       </div>
-      {!open && mark === "Next" && left.length > 0 && (
+      {!open && mark === "Next" && needed.length > 0 && (
         <p className="small release-left">
           Left:{" "}
-          {left
+          {needed
             .slice(0, NAMED)
             .map((t) => t.title)
             .join(" · ")}
-          {left.length > NAMED && ` · and ${left.length - NAMED} more`}
+          {needed.length > NAMED && ` · and ${needed.length - NAMED} more`}
         </p>
       )}
       {open && <Opened version={v} own={own} shared={shared} inUse={inUse} />}

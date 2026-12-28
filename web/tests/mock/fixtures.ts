@@ -114,6 +114,7 @@ function ticket(product_id: number, prefix: string, t: Given): Ticket {
     // The first milestone's day is past: it holds only finished work, except in the second product.
     milestone_id: product_id * 10 + (t.number <= (product_id === 1 ? 7 : 9) ? 1 : 2),
     release_id,
+    release_by_person: false,
     parent_id: null,
     rank: t.number,
     labels: [],
