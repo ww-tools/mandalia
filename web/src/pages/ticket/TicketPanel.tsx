@@ -1,9 +1,10 @@
 import { type ReactNode, useEffect } from "react";
-import { BackToTop, Link } from "../../../../vendor/petal/ui";
+import { Link } from "../../../../vendor/petal/ui";
 import type { State } from "../../api/shapes.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
 import { LoadedTicket } from "./LoadedTicket.tsx";
 import { NewTicket } from "./NewTicket.tsx";
+import { PanelToTop } from "./PanelToTop.tsx";
 import "./ticket.css";
 
 function Panel({ name, close, more, children }: { name: string; close: string; more?: ReactNode; children: ReactNode }) {
@@ -28,7 +29,7 @@ function Panel({ name, close, more, children }: { name: string; close: string; m
         </span>
       </div>
       {children}
-      <BackToTop />
+      <PanelToTop />
     </aside>
   );
 }

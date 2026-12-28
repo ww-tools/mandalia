@@ -153,3 +153,42 @@ test('"Back to top" appears after one window height, goes to the top, moves the 
     await expect(button).toBeVisible();
   }
 });
+
+// Cards that lie unseen behind the panel do not move its button aside, nor leave it no place on a phone.
+test("The open ticket's way back to the top is at the same place over the board as over the list.", async ({ page, request }) => {
+  await fill(request);
+  for (let n = 1; n <= 40; n++) await request.post("/api/v1/tickets/PDF-4/comments", { data: { body: `Comment number ${n}` } });
+  const panel = page.getByRole("complementary");
+  const own = panel.getByRole("button", { name: "Back to top" });
+  for (const size of [
+    { width: 390, height: 844 },
+    { width: 700, height: 800 },
+    { width: 1024, height: 800 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(size);
+    const seen: { x: number; y: number }[][] = [];
+    for (const [address, rows] of [
+      ["/list?product=PDF", ".tickets tbody tr"],
+      ["/board?product=PDF&column=todo", ".ticket-card"],
+    ] as const) {
+      await page.goto(`${address}&ticket=PDF-4`);
+      await expect(panel.getByText("Comment number 40")).toBeAttached();
+      await expect(page.locator(rows).nth(30)).toBeAttached();
+      await expect(own).toBeHidden();
+      const places: { x: number; y: number }[] = [];
+      for (const part of [0.6, 0.8, 1]) {
+        await panel.evaluate((e, to) => e.scrollTo({ top: (e.scrollHeight - e.clientHeight) * to, behavior: "instant" }), part);
+        await expect(own, `${address} ${size.width} ${part}`).toBeVisible();
+        await expect.poll(() => onTop(own)).toBe(true);
+        const { x, y } = await box(own);
+        places.push({ x, y });
+      }
+      seen.push(places);
+      await own.click();
+      await expect.poll(() => panel.evaluate((e) => e.scrollTop)).toBe(0);
+      await expect(own).toBeHidden();
+    }
+    expect(seen[1], String(size.width)).toEqual(seen[0]);
+  }
+});
