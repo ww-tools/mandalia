@@ -1,7 +1,7 @@
+import { Link } from "../../../../vendor/petal/ui";
 import type { State } from "../../api/shapes.ts";
-import { type Address, pageFor } from "../../data/url.ts";
-import { Link } from "../../ui/Link.tsx";
-import { Section } from "../../ui/Section.tsx";
+import { type Address, go, pageFor } from "../../data/url.ts";
+import { Section } from "../../parts/Section.tsx";
 import { isKey, keysOf } from "../../words/words.ts";
 import { BackupSettings } from "./BackupSettings.tsx";
 import { ClaudeSettings } from "./ClaudeSettings.tsx";
@@ -48,9 +48,9 @@ export function SettingsPage({ section, state, address }: { section: string; sta
   const open = isKey(SECTIONS, section) ? section : "look";
   return (
     <main className="page settings">
-      <nav className="tabs" aria-label="Settings">
+      <nav className="ways" aria-label="Settings">
         {keysOf(SECTIONS).map((key) => (
-          <Link key={key} to={pageFor(address, `/settings/${key}`)} className="tab" current={key === open}>
+          <Link key={key} go={go} href={pageFor(address, `/settings/${key}`)} className="way" aria-current={key === open ? "page" : undefined}>
             {SECTIONS[key]}
           </Link>
         ))}

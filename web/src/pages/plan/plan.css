@@ -4,10 +4,10 @@
   gap: var(--s5);
 }
 .asked {
-  font-size: 2rem;
+  font-size: var(--title);
   font-weight: 400;
 }
-.plan-columns .choices .choice {
+.plan-columns fieldset > button {
   min-height: 60px;
   align-content: center;
   font-size: 1.0625rem;
@@ -25,7 +25,7 @@
   margin: calc(-1 * var(--s4)) calc(-1 * var(--edge)) calc(-1 * var(--s5)) 0;
   padding: var(--s4) var(--edge) var(--s5) var(--s4);
   background: var(--aside);
-  min-height: calc(100vh - 113px);
+  min-height: calc(100vh - var(--top-bar-height) - 47px);
 }
 .said li {
   padding-block: 12px;
@@ -37,10 +37,10 @@
   align-items: start;
 }
 .thinking h1 {
-  font-size: 2rem;
+  font-size: var(--title);
   font-weight: 400;
 }
-.thinking .working {
+.thinking > * {
   font-size: 1.0625rem;
 }
 
@@ -55,14 +55,14 @@
   align-content: start;
 }
 .purpose {
-  font-size: 1.125rem;
+  font-size: 1.0625rem;
 }
 .outside-note {
-  padding-block: 10px;
+  padding-block: 12px;
   border-bottom: var(--light-rule);
 }
 .plain-list li {
-  padding-block: 10px;
+  padding-block: 12px;
 }
 .draft h2 {
   padding-bottom: var(--s2);
@@ -70,12 +70,12 @@
 }
 .screens {
   position: sticky;
-  top: var(--s3);
+  top: calc(var(--top-bar-height) + var(--s3));
   display: grid;
   grid-template-rows: auto auto 1fr;
   gap: var(--s2);
   align-self: start;
-  height: calc(100vh - 86px);
+  height: calc(100vh - var(--top-bar-height) - var(--s5));
 }
 .screens iframe {
   width: 100%;

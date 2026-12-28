@@ -1,11 +1,10 @@
 import { useState } from "react";
+import { Button, Choices, Link } from "../../../../vendor/petal/ui";
 import type { PlanDetail } from "../../api/shapes.ts";
 import type { InterviewItem } from "../../api/types/InterviewItem.ts";
-import { attempt } from "../../data/cache.ts";
+import { attempt, sends } from "../../data/cache.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
-import { Choices } from "../../ui/Choices.tsx";
-import { Form } from "../../ui/Form.tsx";
-import { Link } from "../../ui/Link.tsx";
+import { Added } from "../../parts/Sites.tsx";
 import { answerItem } from "./actions.ts";
 import { Said } from "./Said.tsx";
 
@@ -16,13 +15,18 @@ function OwnAnswer({ item, onAnswer }: { item: InterviewItem; onAnswer: (answer:
     if (words.trim() !== "") onAnswer(words.trim());
   };
   return (
-    <Form className="own-answer" onSend={submit}>
+    <form className="own-answer" onSubmit={sends(submit)}>
       <label htmlFor="own">Something else</label>
-      <input id="own" className="field" value={words} onChange={(event) => setWords(event.target.value)} placeholder="In your own words" autoComplete="off" />
-      <button type="submit" className="button">
-        Answer with this
-      </button>
-    </Form>
+      <input /* petal: Field has no placeholder */
+        id="own"
+        className="field"
+        value={words}
+        onChange={(event) => setWords(event.target.value)}
+        placeholder="In your own words"
+        autoComplete="off"
+      />
+      <Button submit>Answer with this</Button>
+    </form>
   );
 }
 
@@ -51,9 +55,23 @@ export function Interview({ detail, address }: { detail: PlanDetail; address: Ad
           Question {at + 1} of {items.length}
         </p>
         <h1 className="asked">{item.ask.text}</h1>
-        <Choices ask={item.ask} chosen={item.answer} busy={busy} onChoose={(_, label) => void answer(label)} />
+        <Choices
+          label={item.ask.text}
+          choices={item.ask.options}
+          recommended={item.ask.recommended}
+          chosen={item.ask.options.findIndex((o) => o.label === item.answer)}
+          busy={busy}
+          onChoose={(position) => answer(item.ask.options[position]?.label ?? "")}
+        />
+        <Added ask={item.ask} />
         <OwnAnswer key={item.id} item={item} onAnswer={(words) => void answer(words)} />
-        <p className="back">{before !== undefined && <Link to={withQuery(address, { question: String(before.id) })}>Back to the question before</Link>}</p>
+        <p className="back">
+          {before !== undefined && (
+            <Link go={go} href={withQuery(address, { question: String(before.id) })}>
+              Back to the question before
+            </Link>
+          )}
+        </p>
       </section>
       <Said detail={detail} openRound={round} />
     </div>

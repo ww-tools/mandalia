@@ -4,11 +4,12 @@
 .panel {
   position: fixed;
   inset: 0 0 0 auto;
-  z-index: 4;
-  width: min(620px, 100vw);
+  /* Over the top bar. */
+  z-index: 11;
+  width: min(38.75rem, 100vw);
   padding: 0 var(--s4) var(--s5);
   overflow-y: auto;
-  border-left: 1.5px solid var(--ink);
+  border-left: var(--heavy-rule);
   background: var(--aside);
 }
 .panel-head {
@@ -40,38 +41,46 @@
   min-width: 0;
 }
 .ticket h2 {
-  font-size: 1.125rem;
+  font-size: 1.0625rem;
 }
-.editable {
-  field-sizing: content;
-  display: block;
-  width: calc(100% + 16px);
-  min-height: var(--row);
-  margin-inline: -8px;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 3px;
-  background: none;
-  resize: none;
-}
-.editable:hover {
-  background: var(--tab-hover);
-}
-.editable:focus {
-  background: var(--field);
-}
-.editable::placeholder {
-  color: var(--soft);
-  opacity: 1;
+/* Words changed where they stand line up with the words around them: Petal's box has room of its own. */
+.ticket-title,
+.ticket-body,
+.criterion > span,
+.criterion-run,
+.version-brings,
+.ticket-labels {
+  min-width: 0;
+  margin-inline: -12px;
 }
 .ticket-title {
   font-family: var(--serif);
-  font-size: 1.625rem;
+  font-size: var(--title);
   font-weight: 700;
   line-height: 1.2;
 }
 .ticket-main > .ticket-title {
   margin-bottom: calc(-1 * var(--s2));
+}
+/* Said while there are no words: Petal's EditableText has no placeholder. */
+:is(.ticket-body, .ticket-labels, .version-brings) [data-words=""] {
+  position: relative;
+}
+:is(.ticket-body, .ticket-labels, .version-brings) [data-words=""]:not(:focus-within)::before {
+  position: absolute;
+  top: var(--s2);
+  left: 12px;
+  color: var(--soft);
+  pointer-events: none;
+}
+.ticket-body [data-words=""]:not(:focus-within)::before {
+  content: "Describe it in your own words";
+}
+.ticket-labels [data-words=""]:not(:focus-within)::before {
+  content: "None";
+}
+.version-brings [data-words=""]:not(:focus-within)::before {
+  content: "Say in a few words what it brings";
 }
 .ticket-question,
 .conflict {
@@ -89,37 +98,32 @@
 
 .ticket-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
   gap: 0 var(--s4);
 }
 .ticket-field {
   display: grid;
   grid-template-columns: 6rem minmax(0, 1fr);
   align-items: center;
-  min-height: 42px;
+  min-height: var(--control);
 }
-.ticket-fields .field.quiet {
-  min-height: var(--row);
-  padding: 0 var(--s2);
+.ticket-fields input[type="date"] {
+  padding-inline: var(--s2);
   border-color: transparent;
   background: none;
 }
-.ticket-fields .editable {
-  width: 100%;
+.ticket-field .ticket-labels {
   margin: 0;
 }
 .ticket-plain {
-  padding-left: 9px;
+  padding-left: 12px;
 }
 .criterion {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
 }
-.criterion .editable {
-  width: calc(100% + 8px);
-}
-.criterion .button {
+.criterion > button {
   margin-right: calc(-1 * var(--s3));
   color: var(--soft);
 }
@@ -132,17 +136,18 @@
   gap: var(--s2);
   padding-top: var(--s2);
 }
-.add-row > .field {
+.add-row > input {
   flex: 1 1 220px;
   width: auto;
 }
-.add-row > .field.short {
+.add-row > .short {
   flex: 1 1 90px;
 }
-.add-row > .select-box {
+.add-row > div {
   flex: 1 1 150px;
 }
-.head .button.bare {
+.head > button,
+.head > span > button {
   margin-right: calc(-1 * var(--s3));
 }
 .linked {
@@ -151,14 +156,14 @@
   justify-content: space-between;
   gap: var(--s3);
   min-height: var(--control);
-  padding-block: 6px;
+  padding-block: var(--s2);
 }
-.linked .button {
+.linked button {
   margin-right: calc(-1 * var(--s3));
   color: var(--soft);
 }
 .comment {
-  padding-block: 10px;
+  padding-block: 12px;
 }
 .as-written {
   white-space: pre-wrap;
@@ -172,7 +177,7 @@
 .history li {
   display: grid;
   grid-template-columns: 6.5rem minmax(0, 1fr);
-  padding-block: 7px;
+  padding-block: var(--s2);
   border-bottom: var(--light-rule);
 }
 .attempts summary {
@@ -194,7 +199,7 @@
   content: "− ";
 }
 .step {
-  padding-block: 10px;
+  padding-block: 12px;
 }
 .findings {
   padding-left: var(--s3);
@@ -231,28 +236,8 @@
   height: 96px;
   object-fit: contain;
 }
-.large-picture {
+.large-picture dialog {
   width: min(1100px, 100vw - 2 * var(--s3));
-  max-width: none;
-  max-height: calc(100dvh - 2 * var(--s3));
-  padding: 0 var(--s3) var(--s3);
-  border: 1.5px solid var(--ink);
-  border-radius: 5px;
-  background: var(--ground);
-  color: var(--ink);
-}
-.large-picture::backdrop {
-  background: color-mix(in srgb, var(--ground) 80%, transparent);
-}
-.large-picture form {
-  position: sticky;
-  top: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s3);
-  padding-block: var(--s2);
-  background: var(--ground);
 }
 .large-picture img {
   display: block;

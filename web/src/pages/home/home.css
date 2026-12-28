@@ -1,21 +1,22 @@
 .ask-box {
   display: grid;
   gap: 12px;
-  padding-block: 20px;
+  padding-block: var(--s4);
 }
 .ask-row {
   display: flex;
   gap: var(--s2);
 }
-.ask-row .field {
+.ask-row textarea {
   flex: 1;
   min-width: 0;
 }
-.ask-box .field {
+.ask-box .idea {
+  resize: none;
   min-height: 52px;
-  font-size: 1.125rem;
+  font-size: 1.0625rem;
 }
-.ask-box .button {
+.ask-box button {
   min-height: 52px;
   padding-inline: var(--s4);
 }
@@ -38,8 +39,8 @@
   gap: var(--s3);
   width: calc(100% + 16px);
   min-height: var(--control);
-  margin-inline: -8px;
-  padding: 10px 8px;
+  margin-inline: calc(-1 * var(--s2));
+  padding: 12px var(--s2);
   border: 0;
   border-radius: 5px;
   background: none;
@@ -80,7 +81,7 @@
   align-items: start;
 }
 .product h3 {
-  font-size: 1.375rem;
+  font-size: var(--head);
 }
 .product-version {
   font-family: var(--sans);
@@ -129,10 +130,10 @@
   .ask-row {
     flex-wrap: wrap;
   }
-  .ask-row .field {
+  .ask-row textarea {
     flex-basis: 100%;
   }
-  .ask-row .main {
+  .ask-row button[type="submit"] {
     flex: 1;
   }
 }

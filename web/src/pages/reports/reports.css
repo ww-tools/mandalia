@@ -9,12 +9,12 @@
   align-items: center;
   gap: var(--s2) var(--s3);
 }
-.report-choices .select-box {
+.report-choices > div {
   width: 240px;
 }
 .report-summary {
   font-family: var(--serif);
-  font-size: 1.375rem;
+  font-size: var(--head);
   text-wrap: pretty;
 }
 .charts {
@@ -68,7 +68,7 @@
   border-collapse: collapse;
 }
 .figures-table :is(th, td) {
-  padding: 6px 0;
+  padding: var(--s2) 0;
   border-bottom: var(--light-rule);
   text-align: left;
   font-weight: 400;

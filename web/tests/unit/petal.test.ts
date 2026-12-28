@@ -1,0 +1,18 @@
+// @vitest-environment node
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+
+const root = join(import.meta.dirname, "../../..");
+
+test("mandalia has no copies of the shared parts", { timeout: 60_000 }, () => {
+  // Folder by folder: where only some of the product is at hand, as in a container, the rest is not looked for.
+  const folders = ["web", "crates", "images", "template", "roles", "tools", "release", "tests"].filter((f) => existsSync(join(root, f)));
+  const found = spawnSync(process.execPath, ["vendor/petal/design/drift.mjs", ...folders], { cwd: root, encoding: "utf8" });
+  expect(found.stdout).toMatch(/^0 findings, /m);
+  expect(found.status).toBe(0);
+  // Also what the finder may not see: the old places are gone, not only unused.
+  for (const old of ["web/src/ui", "web/src/theme", "web/src/fonts", "web/scripts/check-colors.mjs", "tools/even-digits.mjs"]) // petal: old places, named to show they are gone
+    expect(existsSync(join(root, old)), old).toBe(false);
+});

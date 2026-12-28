@@ -1,14 +1,11 @@
+import { Link, Select, Skeleton, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { Day } from "../../api/types/Day.ts";
 import type { MilestoneRow } from "../../api/types/MilestoneRow.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
-import { dataOf, useQuery, useSteadyQuery } from "../../data/cache.ts";
+import { dataOf, fetched, useQuery, useSteadyQuery } from "../../data/cache.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
-import { AboutProduct } from "../../ui/AboutProduct.tsx";
-import { Link } from "../../ui/Link.tsx";
-import { NamedSelect } from "../../ui/Select.tsx";
-import { SelectBox } from "../../ui/SelectBox.tsx";
-import { Skeleton, When } from "../../ui/Waiting.tsx";
+import { AboutProduct } from "../../parts/AboutProduct.tsx";
 import { day } from "../../words/time.ts";
 import { count } from "../../words/words.ts";
 import { ProductSelect } from "../board/Filters.tsx";
@@ -45,7 +42,9 @@ function Progress({ milestones, address }: { milestones: readonly MilestoneRow[]
           const all = m.done + m.open;
           return (
             <li key={m.id} className="progress-row row-link">
-              <Link to={`/list?product=${address.query.get("product") ?? ""}&milestone=${m.id}`}>{m.name}</Link>
+              <Link go={go} href={`/list?product=${address.query.get("product") ?? ""}&milestone=${m.id}`}>
+                {m.name}
+              </Link>
               <span className="progress-line" aria-hidden="true">
                 <span style={{ width: `${all === 0 ? 0 : (m.done / all) * 100}%` }} />
               </span>
@@ -69,45 +68,44 @@ function Report({ state, product, address }: { state: State; product: ProductCar
   const milestones = dataOf(useQuery<ProductDetail>(`/products/${product.key}`))?.milestones ?? [];
   return (
     <>
-      <div className="report-choices">
+      <div className="report-choices unnamed">
         <ProductSelect state={state} address={address} all={false} />
         <AboutProduct products={state.products} chosen={product.key} />
-        <NamedSelect
+        <Select
           label="Milestone"
-          options={milestones}
-          value={milestone === 0 ? null : milestone}
+          items={milestones.map((m) => ({ id: String(m.id), name: m.name }))}
+          value={milestone === 0 ? "" : String(milestone)}
           empty="Any milestone"
-          onChoose={(id) => go(withQuery(address, { milestone: id === null ? null : String(id) }))}
+          onChoose={(id) => go(withQuery(address, { milestone: id }))}
         />
-        <SelectBox label="Period" quiet={false} value={days} onPick={(d) => go(withQuery(address, { days: d }))}>
-          {PERIODS.map(([d, name]) => (
-            <option key={d} value={d}>
-              {name}
-            </option>
-          ))}
-        </SelectBox>
-        <Link to={`/list?product=${product.key}`} className="button main">
+        <Select
+          label="Period"
+          items={PERIODS.map(([n, words]) => ({ id: String(n), name: words }))}
+          value={String(days)}
+          onChoose={(d) => go(withQuery(address, { days: d }))}
+        />
+        <Link go={go} href={`/list?product=${product.key}`} className="button main">
           See the tickets
         </Link>
       </div>
-      <When
-        of={loaded}
-        meanwhile={
-          <div className="charts">
-            <Skeleton rows={6} height={48} />
-            <Skeleton rows={6} height={48} />
-          </div>
-        }>
-        {(list) => (
-          <>
-            <Summary product={product} days={list} />
-            <div className="charts">
-              <LineChart title="What is left, in points" days={list} />
-              <BarChart title="Finished each week, in points" weeks={weeksOf(list)} />
-            </div>
-          </>
-        )}
-      </When>
+      {loaded.kind === "loading" ? (
+        <div className="charts">
+          <Skeleton rows={6} height={48} />
+          <Skeleton rows={6} height={48} />
+        </div>
+      ) : (
+        <When {...fetched(loaded)} rows={6}>
+          {(list) => (
+            <>
+              <Summary product={product} days={list} />
+              <div className="charts">
+                <LineChart title="What is left, in points" days={list} />
+                <BarChart title="Finished each week, in points" weeks={weeksOf(list)} />
+              </div>
+            </>
+          )}
+        </When>
+      )}
       <Progress milestones={milestones} address={address} />
     </>
   );

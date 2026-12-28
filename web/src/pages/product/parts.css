@@ -5,12 +5,12 @@
   align-items: center;
   padding-block: var(--s1);
 }
-.milestone-line label {
+.milestone-line .when > div {
   display: flex;
   align-items: center;
   gap: var(--s2);
 }
-.milestone-line .field {
+.milestone-line input {
   width: 160px;
 }
 .add-site {
@@ -19,7 +19,7 @@
   gap: var(--s2) var(--s3);
   align-items: end;
 }
-.add-site label {
+.add-site > label {
   display: grid;
   gap: var(--s1);
 }
@@ -29,7 +29,7 @@
 .version {
   display: grid;
   gap: var(--s1);
-  padding-block: 10px;
+  padding-block: 12px;
   overflow-wrap: anywhere;
 }
 .version-head {
@@ -58,7 +58,7 @@
   .add-site button {
     justify-self: start;
   }
-  .milestone-line label span {
+  .milestone-line .when > div > :first-child {
     width: 2.5rem;
   }
 }

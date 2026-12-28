@@ -106,8 +106,9 @@ test("with no products the tab says so and leads to Home, and an unknown product
 
 test("removing a product goes on to one that is left, and to the plain tab after the last", async ({ page, request }) => {
   const remove = async (name: string): Promise<void> => {
-    await page.getByRole("button", { name: "Remove this product" }).click();
-    await page.getByRole("button", { name: `Yes, remove ${name}` }).click();
+    await expect(page.getByRole("combobox", { name: "Product" }).locator("option:checked")).toHaveText(name);
+    // Removing cannot be undone, so the button has to be held.
+    await page.getByRole("button", { name: "Remove this product" }).click({ delay: 1300 });
   };
   await page.goto("/products/BOOK/how-it-runs");
   await remove("Book Club Votes");

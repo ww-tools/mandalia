@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { Button } from "../../../../vendor/petal/ui";
 import { API } from "../../api/client.ts";
 import type { Attachment } from "../../api/types/Attachment.ts";
 import { attempt, send } from "../../data/cache.ts";
@@ -23,9 +24,9 @@ export function Files({ ticketKey, files }: { ticketKey: string; files: readonly
     <section>
       <div className="head">
         <h2>Files</h2>
-        <button type="button" className="button bare" onClick={() => input.current?.click()}>
+        <Button kind="bare" onPress={() => input.current?.click()}>
           Add a file
-        </button>
+        </Button>
         <input ref={input} type="file" hidden aria-label="Add a file" onChange={(event) => void add(event.target.files?.[0])} />
       </div>
       <ul className="ruled">

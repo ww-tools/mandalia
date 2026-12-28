@@ -151,7 +151,7 @@ test("setup goes from terms to sign-in to the first idea", async ({ page, reques
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Start using mandalia" }).click();
-  await expect(page.getByRole("status")).toContainText("Agree to Anthropic’s terms first.");
+  await expect(page.locator(".toast")).toContainText("Agree to Anthropic’s terms first.");
   await page.getByRole("button", { name: "I agree" }).click();
   await page.getByRole("button", { name: "Sign in to Claude" }).click();
   await page.getByLabel(/Paste it here/).fill("abc");
@@ -183,7 +183,8 @@ test("a_newer_version_is_installed_from_the_settings", async ({ page, request })
     });
   const line = page.getByRole("region", { name: "Updating" });
   const install = page.getByRole("button", { name: "Install it" });
-  const loadedAnew = () => page.evaluate(() => !("before" in window));
+  // Asked in the middle of loading, the page is gone: not yet.
+  const loadedAnew = () => page.evaluate(() => !("before" in window)).catch(() => false);
 
   /** Looks, installs with one press and takes mandalia away until it has ended as `how`. */
   const run = async (how: string, more: Record<string, unknown> = {}): Promise<void> => {
@@ -288,7 +289,7 @@ test("a ticket that can never start says so", async ({ page, request }) => {
 test("the column tabs of a narrow screen keep the space before their number", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto("/board?product=PDF");
-  const tabs = page.locator(".column-tabs .tab");
+  const tabs = page.locator(".column-ways .way");
   await expect(tabs.first()).toBeVisible();
   for (const text of await tabs.allInnerTexts()) expect(text).toMatch(/^\D+ \d+$/);
 });
@@ -322,7 +323,7 @@ test("stopping or removing a product that others use says which", async ({ page 
   await expect(page.getByText("Book Club Votes uses PDF Binder and will not reach it any more.")).toBeVisible();
   await page.goto("/");
   await page.getByRole("button", { name: "Stop" }).click();
-  await expect(page.getByRole("status")).toContainText("Book Club Votes uses PDF Binder and cannot reach it until PDF Binder is started again.");
+  await expect(page.locator(".toast")).toContainText("Book Club Votes uses PDF Binder and cannot reach it until PDF Binder is started again.");
 });
 
 test("the sources of a product are added and removed in its settings", async ({ page, request }) => {
@@ -330,11 +331,14 @@ test("the sources of a product are added and removed in its settings", async ({ 
   const name = page.getByLabel("Name of the site");
   const purpose = page.getByLabel("What it is for");
   const add = page.getByRole("button", { name: "Add site" });
+  // In sight, not only there for a screen reader.
+  const label = page.getByText("What it is for", { exact: true });
+  expect((await label.boundingBox())?.width).toBeGreaterThan(20);
 
   await name.fill("https://open-meteo.com/");
   await purpose.fill("It reads the weather.");
   await add.click();
-  await expect(page.locator(".notice")).toContainText(
+  await expect(page.locator(".toast")).toContainText(
     '"https://open-meteo.com/" is not a site\'s name. Write only the name, in small letters, such as example.com',
   );
   await expect(name).toHaveValue("https://open-meteo.com/");

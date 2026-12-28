@@ -1,8 +1,7 @@
 import { useEffect, useRef } from "react";
+import { Button, Working } from "../../../vendor/petal/ui";
 import type { Updating } from "../api/shapes.ts";
 import { send } from "../data/cache.ts";
-import { Button } from "../ui/Button.tsx";
-import { Working } from "../ui/Working.tsx";
 
 /** How installing a new version goes, on every page. */
 export function UpdateLine({ now }: { now: Updating | null }) {
@@ -17,11 +16,11 @@ export function UpdateLine({ now }: { now: Updating | null }) {
   const putAway = <Button onPress={() => send("DELETE", "/update", undefined, ["state"])}>Close</Button>;
   return (
     <section className="publish-line" aria-label="Updating" aria-live="polite">
-      {now.state === "downloading" && <Working step={`Downloading version ${now.version}`} since={now.since} />}
-      {now.state === "backing_up" && <Working step="Making a backup first" since={now.since} />}
+      {now.state === "downloading" && <Working what={`Downloading version ${now.version}`} since={Date.parse(now.since)} />}
+      {now.state === "backing_up" && <Working what="Making a backup first" since={Date.parse(now.since)} />}
       {now.state === "installing" && (
         <>
-          <Working step={`Installing version ${now.version}`} since={now.since} />
+          <Working what={`Installing version ${now.version}`} since={Date.parse(now.since)} />
           <p className="whole">
             mandalia is away for about a minute. This page comes back by itself.
             {now.backup !== null && (

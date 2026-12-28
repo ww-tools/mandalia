@@ -11,7 +11,7 @@ sealed=; [ "$1" = --sealed ] && sealed=1 && export TS_RS_EXPORT_DIR="$root/web/s
 cargo() { if [ -n "$sealed" ]; then command cargo "$@"; else ./cargo.sh "$@"; fi; }
 web() {
   if [ -n "$sealed" ]; then while [ "$1" != npm ] && [ "$1" != npx ]; do shift; done; (cd web && "$@"); return; fi
-  docker run --rm -v "$root/web:/web" -v "$root/images:/images:ro" -v "$root/template:/template:ro" -v mandalia-web-modules:/web/node_modules -w /web "$@";
+  docker run --rm -v "$root/web:/web" -v "$root/images:/images:ro" -v "$root/template:/template:ro" -v "$root/vendor:/vendor:ro" -v mandalia-web-modules:/web/node_modules -w /web "$@";
 }
 # Each stage writes to its own file, which is shown whole only when the stage fails.
 stage() { n=$1; shift; s=$(date +%s); if "$@" > "$tmp/$n" 2>&1; then echo "ok    $n ($(($(date +%s) - s)) s)"; else echo "FAIL  $n"; cat "$tmp/$n"; : > "$tmp/failed"; return 1; fi; }
@@ -60,7 +60,9 @@ grep '^Left out' "$tmp/database"
 stage size size; stage direction direction; stage types types; stage markers markers; stage drift drift
 if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage pages web npm run build
-  stage browser web npx playwright test
+  # In parts, so that each says when it is done: a step that is silent for 5 minutes is ended.
+  stage browser web npx playwright test --grep-invert " design: "
+  for n in 1 2; do stage design-$n web npx playwright test --grep " design: " --shard=$n/2; done
 fi
 if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   # A failed run leaves its instances running, with folders of the last copy mounted.

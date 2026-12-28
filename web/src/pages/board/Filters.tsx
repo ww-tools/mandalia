@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { Button, Link, Select } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { SavedView } from "../../api/types/SavedView.ts";
-import { attempt, dataOf, send, useQuery } from "../../data/cache.ts";
+import { attempt, dataOf, send, sends, useQuery } from "../../data/cache.ts";
 import { FILTERS } from "../../data/tickets.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
-import { AboutProduct } from "../../ui/AboutProduct.tsx";
-import { Link } from "../../ui/Link.tsx";
-import { NamedSelect, Select } from "../../ui/Select.tsx";
-import { SelectBox } from "../../ui/SelectBox.tsx";
+import { AboutProduct } from "../../parts/AboutProduct.tsx";
 import { isKey, PRIORITY, STATUS, TYPE, WHO, type Words } from "../../words/words.ts";
 import "./filters.css";
 
@@ -26,22 +24,20 @@ function Search({ address }: { address: Address }) {
     return () => clearTimeout(timer);
   }, [words]);
   return (
-    <input type="search" className="field search" aria-label="Search" placeholder="Search" value={words} onChange={(event) => setWords(event.target.value)} />
+    <input /* petal: Field has no placeholder, and this box has no name in sight */
+      type="search"
+      className="field search"
+      aria-label="Search"
+      placeholder="Search"
+      value={words}
+      onChange={(event) => setWords(event.target.value)}
+    />
   );
 }
 
 function OneOf<K extends string>({ address, name, label, empty, words }: { address: Address; name: string; label: string; empty: string; words: Words<K> }) {
   const value = address.query.get(name) ?? "";
-  return (
-    <Select
-      label={label}
-      words={words}
-      value={isKey(words, value) ? value : ""}
-      empty={empty}
-      onChoose={(v) => go(withQuery(address, { [name]: v }))}
-      onClear={() => go(withQuery(address, { [name]: null }))}
-    />
-  );
+  return <Select label={label} words={words} value={isKey(words, value) ? value : ""} empty={empty} onChoose={(v) => go(withQuery(address, { [name]: v }))} />;
 }
 
 /** What a saved view keeps: the filters and the order, not the open ticket. */
@@ -65,11 +61,11 @@ function Views({ address }: { address: Address }) {
     return (
       <form
         className="across"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void attempt(send("POST", "/views", { name, query }, ["state"])).then((saved) => saved !== null && setNaming(false));
-        }}>
-        <input
+        onSubmit={sends(async () => {
+          await send("POST", "/views", { name, query }, ["state"]);
+          setNaming(false);
+        })}>
+        <input /* petal: Field has no placeholder, and cannot take the focus as it appears */
           className="field view-name"
           autoFocus
           aria-label="Name of this view"
@@ -77,9 +73,7 @@ function Views({ address }: { address: Address }) {
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
-        <button type="submit" className="button">
-          Keep view
-        </button>
+        <Button submit>Keep view</Button>
       </form>
     );
   const pick = (chosen: string): void => {
@@ -89,30 +83,30 @@ function Views({ address }: { address: Address }) {
     else go(view === undefined ? address.path : `${address.path}?${view.query}`);
   };
   return (
-    <SelectBox label="Saved views" value={current?.id ?? ""} quiet={false} onPick={pick}>
-      <option value="">Saved views</option>
-      {views.map((v) => (
-        <option key={v.id} value={v.id}>
-          {v.name}
-        </option>
-      ))}
-      {current === undefined && query !== "" && <option value="keep">Keep this view…</option>}
-      {current !== undefined && <option value="drop">Forget “{current.name}”</option>}
-    </SelectBox>
+    <Select
+      label="Saved views"
+      empty="Saved views"
+      items={[
+        ...views.map((v) => ({ id: String(v.id), name: v.name })),
+        ...(current === undefined && query !== "" ? [{ id: "keep", name: "Keep this view…" }] : []),
+        ...(current === undefined ? [] : [{ id: "drop", name: `Forget “${current.name}”` }]),
+      ]}
+      value={current === undefined ? "" : String(current.id)}
+      onChoose={pick}
+    />
   );
 }
 
 export function ProductSelect({ state, address, all = true }: { state: State; address: Address; all?: boolean }) {
   const key = address.query.get("product") ?? "";
   return (
-    <SelectBox label="Product" value={key} quiet={false} onPick={(chosen) => go(withQuery(address, { product: chosen, milestone: null, ticket: null }))}>
-      {all && <option value="">All products</option>}
-      {state.products.map((p) => (
-        <option key={p.id} value={p.key}>
-          {p.name}
-        </option>
-      ))}
-    </SelectBox>
+    <Select
+      label="Product"
+      items={state.products.map((p) => ({ id: p.key, name: p.name }))}
+      {...(all ? { empty: "All products" } : {})}
+      value={key}
+      onChoose={(chosen) => go(withQuery(address, { product: chosen, milestone: null, ticket: null }))}
+    />
   );
 }
 
@@ -123,7 +117,7 @@ export function Filters({ state, address, status = false, about = true }: { stat
   const milestone = Number(address.query.get("milestone"));
   const narrowed = [...FILTERS].some((f) => f !== "product" && address.query.has(f));
   return (
-    <search className="filters">
+    <search className="filters unnamed">
       <ProductSelect state={state} address={address} />
       {about && <AboutProduct products={state.products} chosen={product} />}
       <Search address={address} />
@@ -132,26 +126,26 @@ export function Filters({ state, address, status = false, about = true }: { stat
       <OneOf address={address} name="type" label="Kind" empty="Any kind" words={TYPE} />
       <OneOf address={address} name="assignee" label="Who does it" empty="Anyone" words={WHO} />
       {product !== null && (
-        <NamedSelect
+        <Select
           label="Milestone"
-          options={detail?.milestones ?? []}
-          value={milestone === 0 ? null : milestone}
+          items={(detail?.milestones ?? []).map((m) => ({ id: String(m.id), name: m.name }))}
+          value={milestone === 0 ? "" : String(milestone)}
           empty="Any milestone"
-          onChoose={(id) => go(withQuery(address, { milestone: id === null ? null : String(id) }))}
+          onChoose={(id) => go(withQuery(address, { milestone: id }))}
         />
       )}
       <Views address={address} />
       {address.query.has("label") && (
-        <Link to={withQuery(address, { label: null })} className="button">
+        <Link go={go} href={withQuery(address, { label: null })} className="button">
           Label {address.query.get("label")}, show all
         </Link>
       )}
       {narrowed && (
-        <Link to={product === null ? address.path : `${address.path}?product=${encodeURIComponent(product)}`} className="button bare">
+        <Link go={go} href={product === null ? address.path : `${address.path}?product=${encodeURIComponent(product)}`} className="button bare">
           Show all
         </Link>
       )}
-      <Link to={withQuery(address, { ticket: "new" })} className={address.query.has("ticket") ? "button new-ticket" : "button main new-ticket"}>
+      <Link go={go} href={withQuery(address, { ticket: "new" })} className={address.query.has("ticket") ? "button new-ticket" : "button main new-ticket"}>
         New ticket
       </Link>
     </search>

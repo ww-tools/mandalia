@@ -1,7 +1,8 @@
+import { Link } from "../../../vendor/petal/ui";
 import type { State } from "../api/shapes.ts";
 import { connection } from "../data/connection.ts";
 import { useStore } from "../data/store.ts";
-import { Link } from "../ui/Link.tsx";
+import { go } from "../data/url.ts";
 import { clockTime } from "../words/time.ts";
 
 /** What is wrong, and what to do about it, on every page. */
@@ -20,7 +21,10 @@ export function Banner({ state }: { state: State | null }) {
       )}
       {signedOut && (
         <p>
-          <strong>Claude is signed out, so nothing can be built.</strong> <Link to="/settings/claude">Sign in again</Link>
+          <strong>Claude is signed out, so nothing can be built.</strong>{" "}
+          <Link go={go} href="/settings/claude">
+            Sign in again
+          </Link>
         </p>
       )}
       {state?.problems.map((p) => (

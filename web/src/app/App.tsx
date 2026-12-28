@@ -1,10 +1,12 @@
 import { useEffect } from "react";
+import { BackToTop, Link, Skeleton, Tips } from "../../../vendor/petal/ui";
 import type { State } from "../api/shapes.ts";
 import { dataOf, useQuery } from "../data/cache.ts";
 import { connection } from "../data/connection.ts";
 import { useStore } from "../data/store.ts";
 import { listen } from "../data/stream.ts";
 import { type Address, go, renamed, useAddress } from "../data/url.ts";
+import { knownHere, useChosenLook } from "../look.ts";
 import { Peony } from "../mark/Peony.tsx";
 import { BoardPage } from "../pages/board/BoardPage.tsx";
 import { ListPage } from "../pages/board/ListPage.tsx";
@@ -16,15 +18,10 @@ import { SettingsPage } from "../pages/settings/SettingsPage.tsx";
 import { SetupPage } from "../pages/setup/SetupPage.tsx";
 import { TicketPage } from "../pages/ticket/TicketPage.tsx";
 import { TimelinePage } from "../pages/timeline/TimelinePage.tsx";
-import { knownHere, useLook } from "../theme/look.ts";
-import { Link } from "../ui/Link.tsx";
-import { Tips } from "../ui/Tips.tsx";
-import { Skeleton } from "../ui/Waiting.tsx";
 import { Banner } from "./Banner.tsx";
-import { NoticeLine } from "./NoticeLine.tsx";
 import { PublishLine } from "./PublishLine.tsx";
 import { StatusLine } from "./StatusLine.tsx";
-import { TopBar } from "./TopBar.tsx";
+import { Top } from "./Top.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import "./app.css";
 
@@ -55,7 +52,7 @@ function Page({ state, address }: { state: State; address: Address }) {
         <main className="page">
           <h1>There is no page here.</h1>
           <p className="gone">
-            <Link to="/" className="button main">
+            <Link go={go} href="/" className="button main">
               Go to Home
             </Link>
           </p>
@@ -78,7 +75,7 @@ export function App() {
   const link = useStore(connection);
   const loaded = useQuery<State>("/state");
   const state = dataOf(loaded);
-  useLook(state?.settings ?? null);
+  useChosenLook(state?.settings ?? null);
   useEffect(listen, []);
   const moved = state === null ? null : renamed(address, state.products);
   // In place of the old one, or Back would come straight here again.
@@ -90,7 +87,7 @@ export function App() {
   if (state === null)
     return (
       <>
-        {knownHere() && <TopBar address={address} waiting={0} />}
+        {knownHere() && <Top address={address} waiting={0} />}
         <Banner state={null} />
         <main className="page">
           <Skeleton rows={9} height={56} />
@@ -100,12 +97,12 @@ export function App() {
   if (!state.settings.setup_done) return <SetupPage state={state} />;
   return (
     <div className="app">
-      <TopBar address={address} waiting={state.questions.length} />
+      <Top address={address} waiting={state.questions.length} />
       <Banner state={state} />
       <PublishLine now={state.publishing} />
       <UpdateLine now={state.updating} />
       {moved === null && <Page state={state} address={address} />}
-      <NoticeLine />
+      <BackToTop />
       <StatusLine state={state} />
       <Tips />
     </div>

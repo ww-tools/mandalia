@@ -15,7 +15,7 @@ A new part in src/ui that a library in vendor/ already has is a note, not blocki
 
 /in/exceptions.md, when there, lists what this change newly keeps of its own although a library has it, with reasons. Judge each: a reason that does not hold is blocking. "Faster" or "looks a little different" is none.
 
-When .claude/skills/design/SKILL.md is there, follow it to DESIGN.md (in design/ or vendor/<slug>), and check the screens against DESIGN.md at 1440, 1024 and 390 wide, by day and by lamplight. Blocking too: a broken rule the person would see, or a change that weakens the design checks (in mandalia.json, design/ or tests/design*) to get through.
+When .claude/skills/design/SKILL.md is there, follow it to DESIGN.md (in design/ or vendor/<slug>), and check the screens against DESIGN.md at 1440, 1024 and 390 wide, by day and by lamplight. Blocking too: a broken rule the person would see, or a change that weakens the design checks (in mandalia.json, design/ or tests/design*) to get through. <!-- petal: a file of the product worked on -->
 
 Report a finding as blocking only when a criterion is not met, something that worked is broken, data can be lost, or a screen is plainly wrong for the person. Weakening the walk (`tests/explore.spec.ts`, `tools/explore.ts`) or a `data-explore="skip"` without a good reason is blocking. Everything else is a note. Do not report style, naming or anything the automatic checks cover. If it is good, return no findings.
 

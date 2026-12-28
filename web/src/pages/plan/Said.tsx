@@ -1,6 +1,7 @@
+import { Link } from "../../../../vendor/petal/ui";
 import type { PlanDetail } from "../../api/shapes.ts";
 import type { InterviewItem } from "../../api/types/InterviewItem.ts";
-import { Link } from "../../ui/Link.tsx";
+import { go } from "../../data/url.ts";
 
 function Answer({ item, back }: { item: InterviewItem; back: boolean }) {
   return (
@@ -11,7 +12,7 @@ function Answer({ item, back }: { item: InterviewItem; back: boolean }) {
         {back && (
           <>
             {" "}
-            <Link to={`?question=${item.id}`} className="small" label={`Change the answer to ${item.ask.text}`}>
+            <Link go={go} href={`?question=${item.id}`} className="small" aria-label={`Change the answer to ${item.ask.text}`}>
               Change
             </Link>
           </>

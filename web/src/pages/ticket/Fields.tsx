@@ -1,21 +1,27 @@
 import type { ReactNode } from "react";
+import { EditableText, Field, Select } from "../../../../vendor/petal/ui";
 import type { ProductDetail } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { dataOf, useQuery } from "../../data/cache.ts";
 import { move, movesFrom } from "../../data/tickets.ts";
-import { EditableText } from "../../ui/EditableText.tsx";
-import { NamedSelect, Select } from "../../ui/Select.tsx";
 import { actorName } from "../../words/events.ts";
 import { day } from "../../words/time.ts";
-import { isKey, PRIORITY, RESOLUTION, SIZE, STATUS, TYPE, WHO } from "../../words/words.ts";
+import { isKey, only, PRIORITY, RESOLUTION, SIZE, STATUS, TYPE, WHO } from "../../words/words.ts";
 import type { Edits } from "./useEdits.ts";
+
+/** The things the person named: milestones, areas, versions. A list knows their ids as words. */
+function named(things: readonly { id: number; name: string }[]): { id: string; name: string }[] {
+  return things.map((thing) => ({ id: String(thing.id), name: thing.name }));
+}
+
+const chosen = (id: string): number | null => (id === "" ? null : Number(id));
 
 function sizeOf(points: number | null): keyof typeof SIZE | "" {
   const text = String(points);
   return isKey(SIZE, text) ? text : "";
 }
 
-function Field({ name, children }: { name: string; children: ReactNode }) {
+function Row({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="ticket-field">
       <span className="soft small">{name}</span>
@@ -28,114 +34,107 @@ export function Fields({ ticket: t, product, edits }: { ticket: Ticket; product:
   const groups = dataOf(useQuery<Ticket[]>(`/tickets?product=${encodeURIComponent(t.key.replace(/-\d+$/, ""))}&type=epic`)) ?? [];
   const save = (change: Parameters<Edits["save"]>[0]) => void edits.save(change);
   return (
-    <section className="ticket-fields" aria-label="Details">
-      <Field name="Status">
+    <section className="ticket-fields unnamed" aria-label="Details">
+      <Row name="Status">
         <Select
           quiet
           label="Status"
-          words={STATUS}
+          words={only(STATUS, [t.status, ...movesFrom(t.status, t.assignee)])}
           value={t.status}
-          only={[t.status, ...movesFrom(t.status, t.assignee)]}
           onChoose={(to) => void move({ ticket: t, to, ...(to === "done" ? { resolution: "done" as const } : {}) })}
         />
-      </Field>
-      <Field name="Priority">
+      </Row>
+      <Row name="Priority">
         <Select quiet label="Priority" words={PRIORITY} value={t.priority} onChoose={(priority) => save({ priority })} />
-      </Field>
-      <Field name="Who does it">
+      </Row>
+      <Row name="Who does it">
         <Select quiet label="Who does it" words={WHO} value={t.assignee} onChoose={(assignee) => save({ assignee })} />
-      </Field>
-      <Field name="Kind">
+      </Row>
+      <Row name="Kind">
         <Select quiet label="Kind" words={TYPE} value={t.type} onChoose={(type) => save({ type })} />
-      </Field>
-      <Field name="Size">
+      </Row>
+      <Row name="Size">
         <Select
           quiet
           label="Size"
           words={SIZE}
           value={sizeOf(t.estimate)}
           empty="Not said"
-          onChoose={(points) => save({ estimate: Number(points) })}
-          onClear={() => save({ estimate: null })}
+          onChoose={(points) => save({ estimate: points === "" ? null : Number(points) })}
         />
-      </Field>
-      <Field name="Due">
-        <input
-          type="date"
-          className={t.due_on === null ? "field quiet soft" : "field quiet"}
-          aria-label="Due"
-          value={t.due_on ?? ""}
-          onChange={(event) => save({ due_on: event.target.value === "" ? null : event.target.value })}
-        />
-      </Field>
-      <Field name="Milestone">
-        <NamedSelect
+      </Row>
+      <Row name="Due">
+        <span className={t.due_on === null ? "soft" : undefined}>
+          <Field type="date" label="Due" value={t.due_on ?? ""} onChange={(due) => save({ due_on: due === "" ? null : due })} />
+        </span>
+      </Row>
+      <Row name="Milestone">
+        <Select
           quiet
           label="Milestone"
-          options={product?.milestones ?? []}
-          value={t.milestone_id}
+          items={named(product?.milestones ?? [])}
+          value={String(t.milestone_id ?? "")}
           empty="None"
-          onChoose={(milestone_id) => save({ milestone_id })}
+          onChoose={(id) => save({ milestone_id: chosen(id) })}
         />
-      </Field>
-      <Field name="Area">
-        <NamedSelect
+      </Row>
+      <Row name="Area">
+        <Select
           quiet
           label="Area"
-          options={product?.components ?? []}
-          value={t.component_id}
+          items={named(product?.components ?? [])}
+          value={String(t.component_id ?? "")}
           empty="None"
-          onChoose={(component_id) => save({ component_id })}
+          onChoose={(id) => save({ component_id: chosen(id) })}
         />
-      </Field>
-      <Field name="Version">
-        <NamedSelect
+      </Row>
+      <Row name="Version">
+        <Select
           quiet
           label="Version"
           // A finished version takes no more tickets.
-          options={(product?.releases ?? []).filter((r) => r.released_at === null || r.id === t.release_id)}
-          value={t.release_id}
+          items={named((product?.releases ?? []).filter((r) => r.released_at === null || r.id === t.release_id))}
+          value={String(t.release_id ?? "")}
           empty="None"
-          onChoose={(release_id) => save({ release_id })}
+          onChoose={(id) => save({ release_id: chosen(id) })}
         />
-      </Field>
-      <Field name="Group">
-        <NamedSelect
+      </Row>
+      <Row name="Group">
+        <Select
           quiet
           label="Group"
-          options={groups.filter((g) => g.id !== t.id).map((g) => ({ id: g.id, name: g.title }))}
-          value={t.parent_id}
+          items={named(groups.filter((g) => g.id !== t.id).map((g) => ({ id: g.id, name: g.title })))}
+          value={String(t.parent_id ?? "")}
           empty="None"
-          onChoose={(parent_id) => save({ parent_id })}
+          onChoose={(id) => save({ parent_id: chosen(id) })}
         />
-      </Field>
-      <Field name="Labels">
-        <EditableText
-          single
-          className="quiet-text"
-          label="Labels, with commas between"
-          placeholder="None"
-          value={t.labels.join(", ")}
-          version={t.version}
-          onSave={(text, version) =>
-            edits.save(
-              {
-                labels: text
-                  .split(",")
-                  .map((l) => l.trim())
-                  .filter((l) => l !== ""),
-              },
-              version,
-            )
-          }
-        />
-      </Field>
-      <Field name="Asked by">
+      </Row>
+      <Row name="Labels">
+        <div className="ticket-labels">
+          <EditableText
+            label="Labels, with commas between"
+            value={t.labels.join(", ")}
+            version={t.version}
+            onSave={(text, version) =>
+              edits.save(
+                {
+                  labels: text
+                    .split(",")
+                    .map((l) => l.trim())
+                    .filter((l) => l !== ""),
+                },
+                version,
+              )
+            }
+          />
+        </div>
+      </Row>
+      <Row name="Asked by">
         <span className="ticket-plain">
           {actorName(t.reporter)}, {day(t.created_at)}
           {t.resolution !== null && t.resolution !== "done" && `. ${RESOLUTION[t.resolution]}`}
         </span>
-      </Field>
+      </Row>
     </section>
   );
 }

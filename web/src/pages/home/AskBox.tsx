@@ -1,11 +1,10 @@
 import { useState } from "react";
+import { Button } from "../../../../vendor/petal/ui";
 import { call } from "../../api/client.ts";
 import type { State } from "../../api/shapes.ts";
 import type { Product } from "../../api/types/Product.ts";
 import { attempt, send } from "../../data/cache.ts";
 import { go } from "../../data/url.ts";
-import { Busy } from "../../ui/Busy.tsx";
-import { Form } from "../../ui/Form.tsx";
 
 /** The new product's plan is found through the state, because making a product answers with the product only. */
 async function planOf(product: Product): Promise<string> {
@@ -25,23 +24,35 @@ export function AskBox({ name }: { name: string }) {
     if (product !== null) go(product);
   };
   return (
-    <Form className="page ask-box" onSend={ask}>
+    <form
+      className="page ask-box"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void ask();
+      }}>
       <h1>
         <label htmlFor="idea">{name === "" ? "What do you want to make?" : `What do you want to make, ${name}?`}</label>
       </h1>
       <div className="ask-row">
-        <input
+        <textarea /* petal: Field has no placeholder, and its name is the page's heading */
           id="idea"
-          className="field"
+          rows={1}
+          className="field idea"
           value={idea}
           onChange={(event) => setIdea(event.target.value)}
           placeholder="A page where my book club votes on the next book"
           autoComplete="off"
+          // Words that do not fit go on to a next line; Enter still sends.
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }}
         />
-        <button type="submit" className="button main" aria-busy={busy}>
-          {busy ? <Busy>Start with this idea</Busy> : "Start with this idea"}
-        </button>
+        <Button submit kind="main" busy={busy}>
+          Start with this idea
+        </Button>
       </div>
-    </Form>
+    </form>
   );
 }

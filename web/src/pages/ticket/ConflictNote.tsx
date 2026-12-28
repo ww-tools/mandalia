@@ -1,6 +1,6 @@
+import { Button } from "../../../../vendor/petal/ui";
 import type { Change } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
-import { Button } from "../../ui/Button.tsx";
 import type { Edits } from "./useEdits.ts";
 
 const TEXTS = [
@@ -20,7 +20,7 @@ function Differences({ mine, now }: { mine: Change; now: Ticket }) {
 export function ConflictNote({ ticket, edits }: { ticket: Ticket; edits: Edits }) {
   if (edits.conflict.kind === "none") return null;
   return (
-    <div className="need-box on-need conflict" role="alert">
+    <div className="need-box conflict" role="alert">
       <p>
         <strong>This ticket changed while you were editing it, so your change is not saved yet.</strong>
       </p>
