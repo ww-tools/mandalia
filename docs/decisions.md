@@ -111,6 +111,6 @@
 
 ## Every product has a picture for the tab
 
-- **The check is `template/tools/icon.mjs`**, not a `design/check.mjs`: the template's design check is Petal's copy. mandalia runs its own copy of the script on every product with pages (`images/step/check.mjs`), so products made earlier are checked too, and a new one also runs it itself.
+- **The check is `template/tools/icon.mjs`**, not part of the design check: that one is Petal's, which a product never changes. mandalia runs its own copy of the script on every product with pages (`images/step/check.mjs`), so products made earlier are checked too, and a new one also runs it itself.
 - **A product that lacks a picture fails its own tickets' checks, not main's.** The run without the ticket's work gets no pages folder, so no second repair ticket is filed beside the one the person has.
 - **The home screen's picture is drawn by the product's build** (`tools/touch-icon.mjs`) from `public/icon.svg`, so a drawing the builder replaces changes both.
