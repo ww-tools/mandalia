@@ -78,6 +78,8 @@ export interface State {
   paused_until: string | null;
   /** The tickets built at once, only when that is fewer than one for each product. */
   takes_turns: number | null;
+  /** The products whose apps are the reason a ready ticket is not being built. Often empty. */
+  apps_in_the_way: string[];
   usual: Usual;
 }
 

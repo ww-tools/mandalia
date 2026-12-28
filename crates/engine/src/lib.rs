@@ -18,6 +18,7 @@ pub mod products;
 pub mod publish;
 pub mod relay;
 mod repeats;
+mod room;
 pub mod rules;
 pub mod run;
 pub mod schedule;
@@ -85,8 +86,10 @@ pub struct Engine {
     turns: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
     /// Tickets this computer can carry at once.
     room: AtomicUsize,
-    /// Processors that no running app holds above the ordinary.
+    /// Processors that no running app is using above the ordinary.
     spare_cpus: AtomicUsize,
+    /// What running apps were measured to use.
+    pub(crate) gauge: Mutex<room::Gauge>,
     /// Whether `room` was last counted with something held by apps.
     pub(crate) held_room: AtomicBool,
     /// One app is given its share at a time, so that two do not both take what is left.
@@ -126,6 +129,7 @@ impl Engine {
             turns: Mutex::default(),
             room: AtomicUsize::new(2),
             spare_cpus: AtomicUsize::new(0),
+            gauge: Mutex::default(),
             held_room: AtomicBool::new(false),
             starting: tokio::sync::Mutex::default(),
             files: tokio::sync::Mutex::default(),
@@ -161,19 +165,6 @@ impl Engine {
         domain::tickets::places(s.tickets_at_once.max(0) as usize, self.room(), products)
     }
 
-    /// `held` is the processors and gigabytes that running apps were given above the ordinary.
-    pub(crate) async fn count_room(&self, held: (u64, u64)) {
-        if let Some((cpus, memory)) = self.docker.size().await {
-            let spare = cpus.saturating_sub(held.0);
-            self.spare_cpus.store(usize::try_from(spare).unwrap_or(usize::MAX), Ordering::Relaxed);
-            let now = room(spare, memory.saturating_sub(held.1 << 30));
-            // Open pages say when this is too little for every product.
-            if self.room.swap(now, Ordering::Relaxed) != now {
-                self.tell("state", None, None);
-            }
-        }
-    }
-
     /// Look again now instead of at the next beat.
     pub fn nudge(&self) {
         self.wake.notify_one();
@@ -203,7 +194,7 @@ impl Engine {
     /// Folders, volumes and the relay. Safe to repeat.
     pub async fn prepare(&self) -> Result<()> {
         git::prepare().await?;
-        self.count_room((0, 0)).await;
+        self.count_room(&[]).await;
         for d in ["repos", "work", "runs", "trees", "logs", "attachments", "backups", "secrets", "update"] {
             tokio::fs::create_dir_all(self.config.data.join(d)).await?;
         }
@@ -213,12 +204,6 @@ impl Engine {
         }
         Ok(())
     }
-}
-
-/// A building ticket takes about 2 GB and two processors, and the rest of mandalia about 1.5 GB.
-fn room(cpus: u64, memory: u64) -> usize {
-    let by_memory = memory.saturating_sub(1_500_000_000) / 2_000_000_000;
-    by_memory.min(cpus / 2).clamp(1, 8) as usize
 }
 
 /// The processors and gigabytes for an app that asks: what it asks for, cut so that 2 processors and
@@ -235,7 +220,7 @@ fn share(asked: (Option<u32>, Option<u32>), size: Option<(u64, u64)>, held: (u64
 
 #[cfg(test)]
 mod tests {
-    use super::{room, share};
+    use super::share;
 
     #[test]
     fn an_app_gets_no_more_than_the_computer_can_give() {
@@ -249,15 +234,5 @@ mod tests {
         // Docker reports a little less than the computer has; a small computer keeps the ordinary.
         assert_eq!(share((Some(8), Some(16)), Some((2, 3_900_000_000)), (0, 0)), (1, 1));
         assert_eq!(share((Some(8), Some(16)), None, (0, 0)), (1, 1));
-    }
-
-    #[test]
-    fn what_running_apps_hold_leaves_less_room_for_tickets() {
-        assert_eq!([room(16, 32 << 30), room(16 - 14, (32 << 30) - (28 << 30)), room(16 - 8, (32 << 30) - (16 << 30))], [8, 1, 4]);
-    }
-
-    #[test]
-    fn a_small_computer_is_not_overloaded_and_a_large_one_is_used() {
-        assert_eq!([room(4, 4_000_000_000), room(8, 8_000_000_000), room(24, 14_653_816_832), room(64, 128_000_000_000)], [1, 3, 6, 8]);
     }
 }

@@ -11,7 +11,6 @@ use domain::uses::{refusal, variable};
 use domain::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{Attempt, Product};
@@ -395,20 +394,6 @@ impl Engine {
 
     pub(crate) async fn remove_beside(&self, name: &str) {
         self.docker.close(name, &format!("{}-engine", self.config.name)).await;
-    }
-
-    /// Counts again how many tickets there is room for, with what apps and used products hold.
-    pub(crate) async fn recount(&self) -> Result<()> {
-        let mut held = (0, 0);
-        for kind in ["app", "beside"] {
-            held = self.docker.list(kind).await?.iter().filter(|c| c.running).fold(held, |h, c| (h.0 + c.holds.0, h.1 + c.holds.1));
-        }
-        // Asking Docker its size is only needed while something holds more, and once after.
-        if held != (0, 0) || self.held_room.swap(false, Ordering::Relaxed) {
-            self.held_room.store(held != (0, 0), Ordering::Relaxed);
-            self.count_room(held).await;
-        }
-        Ok(())
     }
 
     // ---- what a role is told ---------------------------------------------------------------
