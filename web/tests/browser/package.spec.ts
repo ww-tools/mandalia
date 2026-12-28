@@ -1,0 +1,46 @@
+import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
+
+const changes = async (request: APIRequestContext): Promise<unknown> => (await request.get("/test/seen")).json();
+/** Only this part: "Remove this product", further down the page, rightly speaks of deleting. */
+const libraries = (page: Page) => page.locator(".setting", { has: page.getByRole("heading", { name: "Libraries", exact: true }) });
+
+test.beforeEach(async ({ request }) => {
+  await request.post("/test/reset", { data: {} });
+});
+
+test("publishing a library is confirmed in a dialog that says what becomes public", async ({ page, request }) => {
+  await page.goto("/products/BOOK/how-it-runs");
+  const part = libraries(page);
+  const open = part.getByRole("button", { name: "Publish it for everyone" });
+  const dialog = page.getByRole("dialog", { name: "Publish it for everyone?" });
+
+  // The button is pressed, by mouse and by keyboard, as any other: it is not held, and nothing here speaks of deleting.
+  await expect(open).toBeVisible();
+  await expect(part).not.toContainText(/to delete/i);
+  await open.click();
+  await expect(dialog).toBeVisible();
+  await expect(part).not.toContainText(/delet/i);
+  await expect(dialog).toContainText("repository on GitHub becomes public, with its whole history");
+  await expect(dialog).toContainText("Anyone can read and copy it");
+  await expect(dialog).toContainText("every new version is put there by itself");
+  await expect(dialog).toContainText("first searches it for keys and personal data");
+
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await open.focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeVisible();
+  expect(await changes(request)).toEqual([]);
+
+  await open.click();
+  await dialog.getByRole("button", { name: "Publish it", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(part.getByRole("button", { name: "Stop publishing" })).toBeVisible();
+  await expect(part.getByRole("link", { name: "github.com/example/book-club-votes/releases" })).toBeVisible();
+  await expect(part.getByText("Newest version: 0.2.1.")).toBeVisible();
+  await expect(part).not.toContainText(/delet/i);
+  expect(await changes(request)).toEqual([{ method: "PATCH", path: "/products/BOOK", body: { publish_package: true } }]);
+});

@@ -1,9 +1,11 @@
-import { Button, Confirm } from "../../../vendor/petal/ui";
+import { useState } from "react";
+import { Button, Dialog } from "../../../vendor/petal/ui";
 import type { Package as Shown } from "../api/types/Package.ts";
 
 /** A library given out as a package: where it is published, its newest version, and the switch. */
 export function Package({ pack, ready, onPublish }: { pack: Shown; ready: boolean; onPublish: (on: boolean) => unknown }) {
   const { publish, url, newest, published, note } = pack;
+  const [asking, setAsking] = useState(false);
   return (
     <>
       <h3>Publishing</h3>
@@ -44,7 +46,7 @@ export function Package({ pack, ready, onPublish }: { pack: Shown; ready: boolea
                 mandalia first searches it for keys and personal data.
               </p>
               <div>
-                <Confirm name="Publish it for everyone" onYes={() => onPublish(true)} />
+                <Button onPress={() => setAsking(true)}>Publish it for everyone</Button>
               </div>
             </>
           ) : (
@@ -52,6 +54,25 @@ export function Package({ pack, ready, onPublish }: { pack: Shown; ready: boolea
           )}
         </>
       )}
+      {/* The yes to making it public. Outside the branches above, so that it can leave after the answer changed them. */}
+      <Dialog title="Publish it for everyone?" open={asking} onClose={() => setAsking(false)}>
+        <p>Its repository on GitHub becomes public, with its whole history. Anyone can read and copy it.</p>
+        <p>From then on, every new version is put there by itself.</p>
+        <p>mandalia first searches it for keys and personal data. If it finds any, nothing becomes public and you are told.</p>
+        <div className="across">
+          <Button
+            kind="main"
+            onPress={() => {
+              setAsking(false);
+              return onPublish(true);
+            }}>
+            Publish it
+          </Button>
+          <Button kind="bare" onPress={() => setAsking(false)}>
+            Cancel
+          </Button>
+        </div>
+      </Dialog>
     </>
   );
 }

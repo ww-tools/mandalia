@@ -22,10 +22,11 @@
 
 **How to get there.** The library's page, How it runs, Libraries, Publishing. A product with such a package sees it under the same heading.
 
-**Try it.** Mock: `/products/BOOK/how-it-runs`; "Publish it for everyone" is held, or `PATCH /api/v1/products/BOOK {"publish_package":true}`. The engine: `sh tools/database-tests.sh --sealed tests_with_a_stand_in` and `... a_product_with_such`.
+**Try it.** Mock: `/products/BOOK/how-it-runs`; "Publish it for everyone" is pressed and opens the question "Publish it for everyone?", where "Publish it" is the yes (`web/tests/browser/package.spec.ts`); or `PATCH /api/v1/products/BOOK {"publish_package":true}`. The engine: `sh tools/database-tests.sh --sealed tests_with_a_stand_in` and `... a_product_with_such`.
 
 **What easily goes wrong.**
 - Nothing is sent before the yes, or while the copy on GitHub is off or behind.
+- Cancel: the yes is given in Petal's `Dialog` (`web/src/parts/Package.tsx`). Cancel and Escape send nothing. It is no `Confirm`: that part is held and speaks of deleting, whatever its name says.
 - A find (history or file) is said on the page and as a problem; nothing is made public for a find in the history. Tried again after ten minutes or when main moves.
 - The notice of a font's licence (`fonts/LICENSE*` in the shared folder) may name its author, in the history and in the packed file. What the person said is no real key or address in the product passes in the packed file too (same `fingerprint` in `secrets.mjs`).
 - A planned version with the next number keeps it: the package passes over it, and that version still comes out later, without becoming the package's when a higher number is out. A number the package has cannot be planned any more (`free_number`), and mandalia's own planning passes over it (`made_release`).
