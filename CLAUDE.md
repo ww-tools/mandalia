@@ -63,3 +63,5 @@ No check catches these:
 - A milestone is finished and opened again by a trigger (migration 0014), so every way of writing a ticket counts, and only a change acts. "Every field is filled in" has one exception: a ticket the person took out of its milestone (`no_milestone`) stays out. A new way of filling in `milestone_id` must pass over those and over finished milestones, or it opens them again.
 - A date input reads as empty while half typed, and as the year 0002 while its year is being typed: never save it on change. Use `web/src/parts/DateField.tsx` (the ticket's Due does not yet).
 - `--btn` and `--line` are one color by lamplight: never tell two things apart by them. A screenshot by lamplight needs the setting (`/test/state`, `settings.light`), not the browser's color scheme.
+- `sh check` holds the Rust code (tests and comments aside) to 15000 lines, and it is at the edge of that: a change that adds Rust usually has to tighten some too. The stage is `size`.
+- A new filter over the board narrows the others: with a ticket open at 768 px their words were cut off, which only the design tests of `/board?product=PDF&ticket=PDF-8` show (`pages/board/filters.css`).

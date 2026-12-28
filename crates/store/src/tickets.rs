@@ -29,6 +29,8 @@ pub struct Filter {
     pub label: Option<String>,
     #[ts(optional, type = "number")]
     pub milestone: Option<i64>,
+    #[ts(optional, type = "number")]
+    pub release: Option<i64>,
     pub q: Option<String>,
 }
 
@@ -167,7 +169,7 @@ impl Store {
         let sql = format!(
             "{SELECT} and ($1::text is null or p.id = product_of($1)) and ($2::text[] is null or t.status = any($2)) and ($3::text[] is null or t.type = any($3))
              and ($4::text[] is null or t.priority = any($4)) and ($5::text is null or t.assignee = $5) and ($6::text is null or $6 = any(t.labels))
-             and ($7::bigint is null or t.milestone_id = $7)
+             and ($7::bigint is null or t.milestone_id = $7) and ($9::bigint is null or t.release_id = $9)
              and ($8::text is null or t.search @@ websearch_to_tsquery('english', $8) or t.title ilike '%' || $8 || '%' or (p.id = product_of(split_part($8, '-', 1)) and t.number::text = split_part($8, '-', 2)))
              order by t.rank, t.id limit 2000"
         );
@@ -180,6 +182,7 @@ impl Store {
             .bind(&f.label)
             .bind(f.milestone)
             .bind(f.q.as_ref().filter(|q| !q.trim().is_empty()))
+            .bind(f.release)
             .fetch_all(&self.pool)
             .await?;
         Ok(found.into_iter().map(told).collect())
@@ -414,7 +417,7 @@ impl Store {
             return refuse("not_found", "That version is gone.");
         }
         if r.released_at.is_some() {
-            return refuse("version_finished", format!("{} is finished and takes no more tickets.", r.name));
+            return refuse("version_finished", format!("{} is out, so it takes no more tickets. A change for it goes into a version to come.", r.name));
         }
         Ok(())
     }

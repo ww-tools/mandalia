@@ -87,6 +87,9 @@
   padding-right: var(--s3);
   overflow-wrap: anywhere;
 }
+.time-version {
+  margin-left: var(--s2);
+}
 .pressable .time-name {
   padding-left: var(--s3);
 }

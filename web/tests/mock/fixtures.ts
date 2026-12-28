@@ -83,6 +83,16 @@ const FIELDS: Record<string, [release: number, area: number, due: number, body: 
   "BOOK-10": [5, 4, 8, "Someone who is not a member can see the books but cannot vote."],
 };
 
+/** What a finished ticket brought, in plain words. */
+const NEW: Record<string, string> = {
+  "PDF-1": "PDF files can be dragged onto the page.",
+  "PDF-2": "Each file shows a small picture of its first page.",
+  "PDF-3": "The files can be put in any order.",
+  "PDF-4": "Two PDFs can be joined into one.",
+  "PDF-5": "A file that cannot be read is named, with what to do.",
+  "PDF-6": "The finished file is saved to Documents, named by the day.",
+};
+
 // PDF-8 writes its own description, further down.
 function ticket(product_id: number, prefix: string, t: Given): Ticket {
   const done = t.status === "done";
@@ -109,7 +119,7 @@ function ticket(product_id: number, prefix: string, t: Given): Ticket {
     labels: [],
     takes: null,
     criteria: [{ kind: "screen", text: t.title, run: null }],
-    plain_summary: done ? "It is in the product now." : null,
+    plain_summary: done ? (NEW[key] ?? "It is in the product now.") : null,
     hold_until: null,
     hold_reason: null,
     merged_commit: done ? "c0ffee" : null,
@@ -428,6 +438,8 @@ export interface World {
   tickets: Ticket[];
   details: Map<string, Pick<TicketDetail, "links" | "comments" | "attachments" | "attempts" | "events">>;
   releases: Release[];
+  /** What a test says of a product beside the rest, by its key: its pages outside mandalia. */
+  said: Record<string, Partial<ProductDetail>>;
   plans: Map<number, PlanDetail>;
   milestones: Milestone[];
   /** Keys of the tickets the person took out of their milestone. */
@@ -496,10 +508,12 @@ function versions(): Release[] {
     description,
     notes: notes.join("\n"),
     released_at: ago === null ? null : daysAgo(ago),
+    due_on: null,
     tickets: 0,
   });
   return [
-    version(3, 1, "0.3.0", null, "Sorting pages by hand", []),
+    version(6, 1, "0.4.0", null, "", []),
+    { ...version(3, 1, "0.3.0", null, "Sorting pages by hand", []), due_on: date(6) },
     version(2, 1, "0.2.0", 3, "", ["Pages can now be turned the right way up.", "A large file no longer stops the page."]),
     version(1, 1, "0.1.0", 7, "The first one to use", ["Two PDFs can be joined into one."]),
     version(5, 2, "0.2.0", null, "Telling everyone who won", []),
@@ -597,10 +611,12 @@ export function productDetail(world: World, key: string): ProductDetail | null {
           ]
         : [],
     events: [],
+    version_pages: { download: null, github: {} },
     // The second product is a library that the other two build in.
     libraries: librariesOf(world, p),
     address: `http://${p.slug}.localhost:7700`,
     used_by: p.id === 1 ? ["Book Club Votes"] : [],
+    ...world.said[p.key],
   };
 }
 
@@ -796,6 +812,7 @@ export function newWorld(): World {
     tickets,
     details,
     releases: versions(),
+    said: {},
     plans: planDetails(ago),
     milestones: [
       {

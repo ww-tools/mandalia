@@ -8,7 +8,7 @@ import type { Ticket } from "../api/types/Ticket.ts";
 import { attempt, putEach, send } from "./cache.ts";
 
 /** The parts of the address that narrow the tickets shown. */
-export const FILTERS = ["product", "status", "type", "priority", "assignee", "label", "milestone", "q"] as const satisfies readonly (keyof Filter)[];
+export const FILTERS = ["product", "status", "type", "priority", "assignee", "label", "milestone", "release", "q"] as const satisfies readonly (keyof Filter)[];
 
 export function ticketsPath(query: URLSearchParams, without: readonly string[] = []): string {
   const asked = new URLSearchParams();

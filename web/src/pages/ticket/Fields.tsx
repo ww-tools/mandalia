@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { EditableText, Field, Select } from "../../../../vendor/petal/ui";
+import { EditableText, Field, Link, Select } from "../../../../vendor/petal/ui";
 import type { ProductDetail } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { dataOf, useQuery } from "../../data/cache.ts";
 import { move, movesFrom } from "../../data/tickets.ts";
+import { go } from "../../data/url.ts";
 import { actorName } from "../../words/events.ts";
 import { day } from "../../words/time.ts";
 import { isKey, only, PRIORITY, RESOLUTION, SIZE, STATUS, TYPE, WHO } from "../../words/words.ts";
@@ -32,6 +33,7 @@ function Row({ name, children }: { name: string; children: ReactNode }) {
 
 export function Fields({ ticket: t, product, edits }: { ticket: Ticket; product: ProductDetail | null; edits: Edits }) {
   const groups = dataOf(useQuery<Ticket[]>(`/tickets?product=${encodeURIComponent(t.key.replace(/-\d+$/, ""))}&type=epic`)) ?? [];
+  const version = product?.releases.find((r) => r.id === t.release_id);
   const save = (change: Parameters<Edits["save"]>[0]) => void edits.save(change);
   return (
     <section className="ticket-fields unnamed" aria-label="Details">
@@ -102,6 +104,11 @@ export function Fields({ ticket: t, product, edits }: { ticket: Ticket; product:
           empty="None"
           onChoose={(id) => save({ release_id: chosen(id) })}
         />
+        {product !== null && version !== undefined && (
+          <Link go={go} href={`/products/${product.product.key}/releases?open=${version.id}`} className="small">
+            About {version.name}
+          </Link>
+        )}
       </Row>
       <Row name="Group">
         <Select

@@ -1,4 +1,5 @@
 import { Link } from "../../../../vendor/petal/ui";
+import type { Release } from "../../api/types/Release.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
 import { day } from "../../words/time.ts";
@@ -83,18 +84,37 @@ function Track({ row, place, now }: { row: Row; place: Place; now: number }) {
   );
 }
 
-function Name({ row, address }: { row: Row; address: Address }) {
-  if (row.kind === "ticket")
+/** Where the versions of the chart's product are told of. */
+interface Versions {
+  product: string;
+  releases: readonly Release[];
+}
+
+function Name({ row, address, product, releases }: { row: Row; address: Address } & Versions) {
+  if (row.kind === "ticket") {
+    const version = releases.find((r) => r.id === row.ticket.release_id);
     return (
-      <Link go={go} href={withQuery(address, { ticket: row.key })} className="time-name">
-        {row.ticket.title}
-      </Link>
+      <span className="time-name">
+        <Link go={go} href={withQuery(address, { ticket: row.key })}>
+          {row.ticket.title}
+        </Link>
+        {version !== undefined && (
+          <Link
+            go={go}
+            href={`/products/${product}/releases?open=${version.id}`}
+            className="small soft figures time-version"
+            aria-label={`Version ${version.name}`}>
+            {version.name}
+          </Link>
+        )}
+      </span>
     );
+  }
   const m = row.milestone;
   return <h3 className="time-name">{m === null ? "In no milestone" : m.name}</h3>;
 }
 
-export function Chart({ rows, now, address }: { rows: readonly Row[]; now: number; address: Address }) {
+export function Chart({ rows, now, address, product, releases }: { rows: readonly Row[]; now: number; address: Address } & Versions) {
   const range = rangeOf(rows, now);
   const place: Place = (at) => ((at - range.from) / (range.to - range.from)) * 100;
   const chosen = address.query.get("ticket");
@@ -127,7 +147,7 @@ export function Chart({ rows, now, address }: { rows: readonly Row[]; now: numbe
             onClick={(event) =>
               row.kind === "ticket" && event.target instanceof Element && event.target.closest("a") === null && go(withQuery(address, { ticket: row.key }))
             }>
-            <Name row={row} address={address} />
+            <Name row={row} address={address} product={product} releases={releases} />
             <Track row={row} place={place} now={now} />
           </li>
         ))}

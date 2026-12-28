@@ -2,7 +2,7 @@
 //! never into a repository mandalia did not make, and never with something that looks like a key.
 //! What someone changed there comes into the product only after the person's yes.
 use super::{Gh, Record};
-use crate::products::{TakenIn, bring_in};
+use crate::products::{TakenIn, bring_in, is_own_way};
 use crate::run::Out;
 use crate::steps::{own, path};
 use crate::{Engine, git, locked};
@@ -262,12 +262,48 @@ async fn send(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mut Mirror, ma
 async fn version_tags(repo: &Path, versions: &[Release]) -> Result<Vec<String>> {
     let mut tags = vec![];
     for (name, commit) in versions.iter().filter_map(|r| Some((&r.name, r.commit_hash.as_ref()?))) {
-        let tag = format!("refs/tags/v{}", name.trim_start_matches('v'));
+        let tag = tag_of(name);
         if git::rev(repo, &format!("{tag}^{{commit}}")).await?.as_ref() == Some(commit) {
             tags.push(tag);
         }
     }
     Ok(tags)
+}
+
+/// Where a product's versions are to be seen outside mandalia.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct VersionPages {
+    /// Where mandalia is downloaded. Only mandalia itself has one.
+    pub download: Option<String>,
+    /// By version: its files in the copy on GitHub, where that has its tag.
+    pub github: std::collections::BTreeMap<i64, String>,
+}
+
+impl Engine {
+    pub async fn version_pages(&self, p: &Product, versions: &[Release]) -> Result<VersionPages> {
+        let mut pages = VersionPages::default();
+        let repo = self.repo(&p.slug);
+        if p.main_commit.is_none() {
+            return Ok(pages);
+        }
+        if is_own_way(&repo).await? {
+            let o = git::git(&repo, &["cat-file", "blob", "main:release/repository"]).await?;
+            pages.download = o.ok.then(|| format!("https://github.com/{}/releases/latest", o.stdout.trim()));
+        }
+        let (Some(url), Some(sent)) = (&p.github_url, self.store.mirror(p.id).await?.sent) else { return Ok(pages) };
+        let tags = version_tags(&repo, versions).await?;
+        for r in versions {
+            let tag = tag_of(&r.name);
+            if tags.contains(&tag) && git::is_ancestor(&repo, &tag, &sent).await? {
+                pages.github.insert(r.id, format!("{url}/tree/{}", tag.trim_start_matches("refs/tags/")));
+            }
+        }
+        Ok(pages)
+    }
+}
+
+fn tag_of(version: &str) -> String {
+    format!("refs/tags/v{}", version.trim_start_matches('v'))
 }
 
 /// Gives GitHub the version tags it lacks. Only those on what it has been given, and never over a

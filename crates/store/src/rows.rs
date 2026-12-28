@@ -87,6 +87,8 @@ pub struct Release {
     /// What it brought, one line a ticket. Empty until it is finished.
     pub notes: String,
     pub released_at: Option<Time>,
+    /// The day the person expects it.
+    pub due_on: Option<NaiveDate>,
     /// The commit of the version. Its tag is there, unless someone else's has the number.
     #[serde(skip)]
     #[ts(skip)]

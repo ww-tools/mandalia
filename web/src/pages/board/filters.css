@@ -5,7 +5,7 @@
   gap: var(--s2);
 }
 .filters > div {
-  flex: 1 1 8rem;
+  flex: 1 1 9.5rem; /* "Any milestone" whole, also where a row is full */
   max-width: 14rem;
 }
 .filters > .search {
