@@ -449,6 +449,8 @@ export interface World {
   areas: { id: number; product_id: number; name: string }[];
   views: SavedView[];
   rules: RuleRow[];
+  /** The libraries the person said yes to publishing, by key. */
+  publishing: Record<string, boolean>;
 }
 
 /** What the engine stores of a milestone. */
@@ -552,6 +554,14 @@ export function days(world: World, product_id: number, n: number): Day[] {
   return list;
 }
 
+function packageOf(world: World, p: ProductCard): ProductDetail["libraries"]["package"] {
+  const publish = world.publishing[p.key] ?? false;
+  // As the engine: once a version is out, the address stays, also after "Stop publishing".
+  const out = p.key in world.publishing;
+  const url = out ? `${p.github_url ?? `https://github.com/example/${p.slug}`}/releases` : null;
+  return { publish, url, newest: "0.2.1", published: out ? "0.2.1" : null, note: null };
+}
+
 /** The second product looks for what the others keep of their own: one has leftovers, one is clean. */
 function librariesOf(world: World, p: ProductCard): ProductDetail["libraries"] {
   const library = world.state.products.find((x) => x.id === 2);
@@ -564,6 +574,8 @@ function librariesOf(world: World, p: ProductCard): ProductDetail["libraries"] {
       uses: [],
       used_by: users.map((x) => ({ key: x.key, name: x.name, copy: x.id === 1 ? "newest" : "older", version: x.id === 1 ? "0.2.0" : null })),
       own: [],
+      package: packageOf(world, p),
+      packages: [],
       products: users.map((x) => ({
         key: x.key,
         name: x.name,
@@ -583,6 +595,8 @@ function librariesOf(world: World, p: ProductCard): ProductDetail["libraries"] {
     used_by: [],
     own: library === undefined ? [] : [{ library: library.name, leftovers: leftovers(p.id) }],
     products: [],
+    package: null,
+    packages: [],
   };
 }
 
@@ -859,6 +873,7 @@ export function newWorld(): World {
       { id: 5, product_id: 2, name: "Results" },
     ],
     views: [{ id: 1, name: "Urgent for me", query: "priority=high" }],
+    publishing: {},
     rules: [
       {
         id: 1,

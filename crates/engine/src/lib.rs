@@ -109,6 +109,7 @@ pub struct Engine {
     pub(crate) updating: tokio::sync::Mutex<()>,
     /// One look for leftovers at a time.
     pub(crate) looking: tokio::sync::Mutex<()>,
+    pub(crate) packages: github::Packages,
 }
 
 pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -142,6 +143,7 @@ impl Engine {
             landing: tokio::sync::Mutex::default(),
             updating: tokio::sync::Mutex::default(),
             looking: tokio::sync::Mutex::default(),
+            packages: github::Packages::default(),
             config,
         })
     }

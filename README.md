@@ -57,7 +57,7 @@ Your apps run on your computer and are kept there. Their files are in the folder
 
 Claude works in a sealed space on your computer. It can reach the project it's working on, but not the rest of your files.
 
-If you connect your GitHub account in Settings, every product also gets a private repository of its own there (GitHub's name for the place that holds a project's files and their history), and mandalia keeps it up to date. Nobody else can see it. Before anything is sent, mandalia looks for keys such as sign-in codes for other services, and asks you if it finds one. A product you brought in yourself gets none unless you switch it on, and removing a product or disconnecting leaves what is on GitHub.
+If you connect your GitHub account in Settings, every product also gets a private repository of its own there (GitHub's name for the place that holds a project's files and their history), and mandalia keeps it up to date. Nobody else can see it, unless it is a library you chose to publish for everyone (on its page, under How it runs). Before anything is sent, mandalia looks for keys such as sign-in codes for other services, and asks you if it finds one. A product you brought in yourself gets none unless you switch it on, and removing a product or disconnecting leaves what is on GitHub.
 
 ## Use it from Claude Code
 

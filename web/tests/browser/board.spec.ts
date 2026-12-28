@@ -130,10 +130,11 @@ test("on a phone the tabs and the column's name stay in sight, and each column k
   await expect(heading).toBeInViewport({ ratio: 1 });
 
   const was = await page.evaluate(() => scrollY);
-  await tab("Backlog").click();
+  // Not click(): that first scrolls to a tab that sticks, at times by a pixel, and `was` would no longer be the place.
+  await tab("Backlog").dispatchEvent("click");
   // Never read, so it begins at its start.
   await expect(column(page, "Backlog").locator("[data-key]").first()).toBeInViewport();
-  await tab("To do").click();
+  await tab("To do").dispatchEvent("click");
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(was);
 });
 

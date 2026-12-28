@@ -120,6 +120,8 @@ impl Engine {
         }
         for c in self.store.products().await?.into_iter().filter(|c| c.product.main_commit.is_some()) {
             self.phase(&format!("the version of {}", c.product.name), self.keep_version(&c.product)).await;
+            // After it: a finished version's number is its package's too.
+            self.phase(&format!("the package of {}", c.product.name), self.number_package(&c.product)).await;
         }
         Ok(())
     }

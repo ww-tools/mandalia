@@ -5,6 +5,7 @@ import type { Libraries as Uses } from "../api/types/Libraries.ts";
 import type { WatchedProduct } from "../api/types/WatchedProduct.ts";
 import { go } from "../data/url.ts";
 import { ago, useMinute } from "../words/time.ts";
+import { Package } from "./Package.tsx";
 import "./libraries.css";
 
 const COPY: Record<CopyState, string> = {
@@ -34,6 +35,12 @@ function Row({ name, to, copy, version }: { name: string; to: string | null; cop
       <span className={copy === "changed" ? "stuck" : "soft"}>{said(COPY[copy], version)}</span>
     </li>
   );
+}
+
+/** What is said of a package: its number, and the newest where that is known. */
+function packaged(version: string, newest: string | null): string {
+  if (newest === null) return `Has ${version}`;
+  return newest === version ? `Has the newest, ${version}` : `Has ${version}. The newest is ${newest}`;
 }
 
 /** What it keeps of its own that the library has, and the ticket that removes it. */
@@ -96,13 +103,26 @@ function Products({ library, products }: { library: string; products: readonly W
 }
 
 /** What a product builds in, and, for a library, who builds it in. */
-export function Libraries({ name, libraries: { shares, uses, used_by, own, products } }: { name: string; libraries: Uses }) {
+export function Libraries({
+  name,
+  libraries: { shares, uses, used_by, own, products, package: pack, packages },
+  ready,
+  onPublish,
+}: {
+  name: string;
+  libraries: Uses;
+  /** A copy of it can be sent to GitHub. */
+  ready: boolean;
+  onPublish: (on: boolean) => unknown;
+}) {
   const library = shares || used_by.length > 0;
+  const builds = uses.length > 0 || packages.length > 0;
   return (
     <>
       {library && (
         <>
           <p>This is a library: other products can build its parts in.</p>
+          {pack !== null && <Package pack={pack} ready={ready} onPublish={onPublish} />}
           <h3>{products.length > 0 ? "Products" : "Used by"}</h3>
           {products.length > 0 ? (
             <Products library={name} products={products} />
@@ -117,11 +137,19 @@ export function Libraries({ name, libraries: { shares, uses, used_by, own, produ
           )}
         </>
       )}
-      {library && uses.length > 0 && <h3>It uses</h3>}
-      {uses.length > 0 ? (
+      {library && builds && <h3>It uses</h3>}
+      {builds ? (
         <ul className="ruled libraries" aria-label="It uses">
           {uses.map((u) => (
             <Row key={u.slug} name={u.name} to={u.key} copy={u.copy} version={u.version} />
+          ))}
+          {packages.map((u) => (
+            <li key={`${u.name} ${u.version}`}>
+              <a href={u.url} target="_blank" rel="noreferrer">
+                <strong>{u.name}</strong>
+              </a>
+              <span className="soft figures">{packaged(u.version, u.newest)}</span>
+            </li>
           ))}
         </ul>
       ) : (

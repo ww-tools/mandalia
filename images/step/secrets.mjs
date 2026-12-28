@@ -1,5 +1,6 @@
 // The look for what must not leave this computer, or become public: one list for mandalia's own
 // release (release/common.mjs) and for the products' copies on GitHub (scan.mjs).
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 
 // ---- secrets and personal data -------------------------------------------------------------
@@ -95,14 +96,21 @@ const holdsHome = (text) => {
   });
 };
 
-// A font's licence has to travel with it, and names its author. Only such a notice, in a library's copy.
+// A font's licence has to travel with it, and names its author. Only such a notice, in a library:
+// its copies, and the folders it shares (`shared`), which are what its package holds.
 const NOTICE_FILE = /(^|\/)vendor\/[^/]+\/fonts\/LICENSE[^/]*$/;
+const isNotice = (file, shared) => NOTICE_FILE.test(file) || shared.some((folder) => file.startsWith(`${folder}/fonts/LICENSE`) && !file.slice(folder.length + 7).includes('/'));
+
+/** A file of tests, where made-up passwords stand. */
+export const isTest = (file) => /(^|\/)tests?\//.test(file) || /\.test\.\w+$/.test(file);
+/** Stands for a finding, so that the person's word on it is known again. The value is nowhere else. */
+export const fingerprint = (kind, file, line) => createHash('sha256').update(`${kind}\0${file}\0${line.trim()}`).digest('hex');
 
 /** What a line holds that must not become public, or nothing. */
-export function secretIn(line, file = '', inTest = false) {
+export function secretIn(line, file = '', inTest = false, shared = []) {
   for (const [what, pattern] of KEYS) if (pattern.test(line)) return what;
   if (holdsHome(line)) return "this computer's home folder";
-  const notice = NOTICE_FILE.test(file) && /^Copyright \(c\) /.test(line);
+  const notice = isNotice(file, shared) && /^Copyright \(c\) /.test(line);
   if (!notice && (line.match(EMAIL) ?? []).some((a) => !harmless(a))) return 'an email address';
   const program = PROGRAM.test(file);
   for (const pattern of [...PASSWORDS, ...(program ? [IN_A_TEXT] : ELSEWHERE)]) {

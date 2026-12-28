@@ -40,4 +40,8 @@ test("only a font's own notice in a library's copy may name its author", () => {
   expect(secretIn(line, "template/vendor/petal/fonts/LICENSE-x")).toBeNull();
   for (const file of ["notes.txt", "src/fonts/LICENSE", "vendor/petal/ui/LICENSE"]) expect(secretIn(line, file), file).toBe("an email address"); // petal: old places, named to show what happens to them
   expect(secretIn(`Write to ${address}`, "vendor/petal/fonts/LICENSE-x")).toBe("an email address");
+  // The same in the folder a library shares, and only there.
+  expect(secretIn(line, "lib/fonts/LICENSE-x", false, ["lib"])).toBeNull();
+  for (const file of ["lib/LICENSE", "lib/fonts/more/LICENSE", "lib/fonts/notes.txt"])
+    expect(secretIn(line, file, false, ["lib"]), file).toBe("an email address");
 });
