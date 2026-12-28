@@ -128,3 +128,74 @@ test("an open milestone leads to the board, the list, the timeline and the repor
     await expect(page.getByRole("combobox", { name: "Milestone" })).toHaveValue("12");
   }
 });
+
+test("a day typed into a milestone is saved when the field is left, and half a date keeps the day before", async ({ page }) => {
+  await page.goto(`${PAGE}?open=12`);
+  const last = row(page, "Finishing touches").getByLabel("Last day");
+  const sent: unknown[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PATCH") sent.push(r.postDataJSON());
+  });
+  await last.fill("2027-01-20");
+  await expect.poll(() => sent).toEqual([{ due_on: "2027-01-20" }]);
+
+  // A new month: incomplete after the first key.
+  await last.focus();
+  await page.keyboard.type("05", { delay: 100 });
+  await last.blur();
+  await expect(last).toHaveValue("2027-05-20");
+  await expect.poll(() => sent.slice(1)).toEqual([{ due_on: "2027-05-20" }]);
+
+  // A whole date, key by key: no year on the way is sent.
+  await page.getByRole("textbox", { name: "Name of a new milestone" }).focus();
+  await last.focus();
+  await page.keyboard.type("02032027", { delay: 100 });
+  await page.keyboard.press("Enter");
+  await expect.poll(() => sent.slice(2)).toEqual([{ due_on: "2027-02-03" }]);
+
+  // Half a date, then away.
+  await last.blur();
+  await last.focus();
+  await page.keyboard.press("Delete");
+  await last.blur();
+  await expect(last).toHaveValue("2027-02-03");
+  await expect(row(page, "Finishing touches")).toContainText("Not a whole date");
+  expect(sent).toHaveLength(3);
+
+  // Emptied, every part of it.
+  await last.focus();
+  for (const key of ["Delete", "Tab", "Delete", "Tab", "Delete"]) await page.keyboard.press(key);
+  await last.blur();
+  await expect.poll(() => sent.slice(3)).toEqual([{ due_on: null }]);
+  await expect(last).toHaveValue("");
+});
+
+test("in every color set, by day and by lamplight, done stands out more in the bar than being built", async ({ page }) => {
+  await page.goto(PAGE);
+  await expect(row(page, "Finishing touches")).toBeVisible();
+  const faint = await page.evaluate(() => {
+    const root = document.documentElement;
+    const light = (color: string): number => {
+      const [r = 0, g = 0, b = 0] = (color.match(/\d+/g) ?? []).map((v) => (Number(v) / 255) ** 2.2);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+    };
+    const apart = (a: number, b: number) => Math.max(a, b) / Math.min(a, b);
+    const of = (selector: string) => light(getComputedStyle(document.querySelector(selector) as Element).backgroundColor);
+    const bad: string[] = [];
+    for (const colors of ["pink-and-cream", "gold-and-rose", "strawberries", "sage", "plum", "linen"])
+      for (const day of ["day", "lamplight"]) {
+        root.dataset.colors = colors;
+        root.dataset.light = day;
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.background = "var(--ground)";
+        const ground = light(getComputedStyle(probe).backgroundColor);
+        probe.remove();
+        const done = of(".milestone-bar .done");
+        const building = of(".milestone-bar .building");
+        const track = of(".milestone-bar");
+        if (apart(done, building) < 2 || apart(building, track) < 1.5 || apart(done, ground) <= apart(building, ground)) bad.push(`${colors} ${day}`);
+      }
+    return bad;
+  });
+  expect(faint).toEqual([]);
+});

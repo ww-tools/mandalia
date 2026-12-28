@@ -12,6 +12,8 @@
 - Empty: no products, the tab says so and leads Home. A new product has no version, tickets or milestone, and a link to its plan.
 - Error: an address with a key that is not there says so. A refused site name or version number stays typed.
 - Key: under Name, "Change letters". A key another product has or had is refused, naming a free one, and what was typed stays. An address with an old key is replaced by the new one (`renamed` in `web/src/data/url.ts`, `tests/browser/keys.spec.ts`).
+- Milestone days (`parts/DateField.tsx`): typed, they are saved on leaving the field or Enter; picked in the calendar, at once. Half a date keeps the day before and says so.
+- The bar: done is `--ink`, being built `--rule-2`, the rest `--rule`; a test goes through every color set.
 - Milestones: the database finishes and reopens them (trigger in migration 0014), and the mock server copies it (`follow` in `fixtures.ts`). A new milestone has no days and no tickets: every line about it has to stand that. What mandalia places by itself never goes into a finished one. A drag from far down relies on the browser scrolling; Playwright's `dragTo` does not, so a test makes the window tall.
 - Removing: the product is taken out of the cached `/state` first, then the page goes to `/products` in place of the removed one's address, which leads to a product that is left.
 - Reload and Back: the part is in the address. Addresses that only send on (`/products`, the old one) replace themselves, or Back would come straight again.

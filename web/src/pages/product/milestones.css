@@ -21,11 +21,12 @@
   height: 10px;
   background: var(--rule);
 }
+/* Ink and the darker rule are apart in every color set, by day and by lamplight; --btn and --line are not. */
 .milestone-bar .done {
-  background: var(--btn);
+  background: var(--ink);
 }
 .milestone-bar .building {
-  background: var(--line);
+  background: var(--rule-2);
 }
 .milestone-outlook {
   display: flex;

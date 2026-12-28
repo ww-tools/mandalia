@@ -1,5 +1,5 @@
 import { type DragEvent, useRef, useState } from "react";
-import { Button, Check, Confirm, Dialog, EditableText, Field, Labeled, Link, Menu, type MenuItem, Select, When } from "../../../../vendor/petal/ui";
+import { Button, Check, Confirm, Dialog, EditableText, Labeled, Link, Menu, type MenuItem, Select, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail } from "../../api/shapes.ts";
 import type { MilestoneEdit } from "../../api/types/MilestoneEdit.ts";
 import type { MilestoneRow } from "../../api/types/MilestoneRow.ts";
@@ -10,6 +10,7 @@ import type { Ticket } from "../../api/types/Ticket.ts";
 import { attempt, fetched, send, sends, useQuery } from "../../data/cache.ts";
 import { bulk } from "../../data/tickets.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
+import { DateField } from "../../parts/DateField.tsx";
 import { openRow } from "../../parts/openRow.ts";
 import { day } from "../../words/time.ts";
 import { count, listed, STATUS } from "../../words/words.ts";
@@ -121,7 +122,6 @@ function Opened({
   loose: number;
 }) {
   const save = async (body: MilestoneEdit): Promise<boolean> => (await attempt(change(m, body))) !== null;
-  const date = (value: string): string | null => (value === "" ? null : value);
   const filtered = (page: string): string => `/${page}?product=${encodeURIComponent(address.path.split("/")[2] ?? "")}&milestone=${m.id}`;
   return (
     <div className="milestone-inside">
@@ -132,8 +132,8 @@ function Opened({
         <Labeled name="What it brings">
           <EditableText label={`What ${m.name} brings`} value={m.description} version={0} onSave={(description) => save({ description })} />
         </Labeled>
-        <Field type="date" label="First day" value={m.starts_on ?? ""} onChange={(value) => void save({ starts_on: date(value) })} />
-        <Field type="date" label="Last day" value={m.due_on ?? ""} onChange={(value) => void save({ due_on: date(value) })} />
+        <DateField label="First day" value={m.starts_on ?? ""} onSave={(starts_on) => save({ starts_on })} />
+        <DateField label="Last day" value={m.due_on ?? ""} onSave={(due_on) => save({ due_on })} />
       </div>
       {m.try_it !== "" && <p>To try when it is done: {m.try_it}</p>}
       <InTheWay tickets={tickets} address={address} />
