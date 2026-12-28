@@ -29,6 +29,9 @@ pub struct Manifest {
     /// Libraries built into this product, each copied into `vendor/<slug>`.
     #[serde(default)]
     pub libraries: Vec<String>,
+    /// The product is mandalia itself: for the person it is the running app.
+    #[serde(default)]
+    pub mandalia: bool,
     pub checks: Vec<Check>,
     pub run: Run,
     #[serde(default)]

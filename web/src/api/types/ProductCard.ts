@@ -23,7 +23,11 @@ version: string | null,
 /**
  * Changes in use that came after that version.
  */
-later: number, id: number, key: string, 
+later: number, 
+/**
+ * It is mandalia itself, the app that shows this.
+ */
+itself: boolean, id: number, key: string, 
 /**
  * Keys it had before, which lead to it still.
  */
