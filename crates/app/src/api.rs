@@ -12,7 +12,6 @@ use domain::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use store::planning::Names;
 use store::tickets::{Edit, Filter, NewTicket};
 use store::{Product, Refused, Rule, Settings, Ticket};
 
@@ -31,7 +30,7 @@ impl IntoResponse for Fail {
             Some(r) => {
                 let s = match r.code {
                     "not_found" => StatusCode::NOT_FOUND,
-                    "stale" | "answered" | "plan_open" | "not_draft" | "already_undone" => StatusCode::CONFLICT,
+                    "stale" | "version_taken" | "version_in_use" | "version_finished" | "answered" | "plan_open" | "not_draft" | "already_undone" => StatusCode::CONFLICT,
                     _ => StatusCode::UNPROCESSABLE_ENTITY,
                 };
                 (s, r.code, r.message.clone())
@@ -75,6 +74,7 @@ pub fn routes() -> Router<App> {
         .route("/products/{key}/milestones", post(add_milestone))
         .route("/products/{key}/components", post(add_component))
         .route("/products/{key}/releases", post(add_release))
+        .route("/releases/{id}", patch(edit_release).delete(remove_release))
         .route("/milestones/{id}", patch(edit_milestone))
         .route("/schedules/{id}", patch(edit_schedule))
         .route("/plans/{id}", get(plan))
@@ -175,8 +175,8 @@ async fn product(State(a): S, Path(key): Path<String>) -> Out {
     out(json!({
         "plans": s.plans(p.id).await?,
         "milestones": s.milestones(Some(p.id)).await?,
-        "components": s.named(Names::Components, p.id).await?,
-        "releases": s.named(Names::Releases, p.id).await?,
+        "components": s.components(p.id).await?,
+        "releases": s.releases(p.id).await?,
         "schedules": s.schedules(Some(p.id)).await?,
         "events": s.product_events(p.id).await?,
         "libraries": a.engine.libraries_of(&p.slug).await?,
@@ -279,11 +279,40 @@ async fn add_milestone(State(a): S, Path(key): Path<String>, Json(v): In) -> Out
 }
 async fn add_component(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
     let p = a.engine.store.product(&key).await?;
-    out(json!({ "id": a.engine.store.add_named(Names::Components, p.id, &body::<Name>(v)?.name).await? }))
+    out(json!({ "id": a.engine.store.add_component(p.id, &body::<Name>(v)?.name).await? }))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewRelease {
+    name: String,
+    #[serde(default)]
+    description: String,
 }
 async fn add_release(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let n: NewRelease = body(v)?;
     let p = a.engine.store.product(&key).await?;
-    out(json!({ "id": a.engine.store.add_named(Names::Releases, p.id, &body::<Name>(v)?.name).await? }))
+    let id = a.engine.store.add_release(p.id, &n.name, &n.description).await?;
+    a.engine.tell("state", Some(p.id), None);
+    out(json!({ "id": id }))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReleaseEdit {
+    name: Option<String>,
+    description: Option<String>,
+}
+async fn edit_release(State(a): S, Path(id): Path<i64>, Json(v): In) -> Out {
+    let e: ReleaseEdit = body(v)?;
+    let product = a.engine.store.release(id).await?.product_id;
+    a.engine.store.edit_release(id, e.name.as_deref(), e.description.as_deref()).await?;
+    a.engine.tell("state", Some(product), None);
+    nothing()
+}
+async fn remove_release(State(a): S, Path(id): Path<i64>) -> Out {
+    let product = a.engine.store.release(id).await?.product_id;
+    a.engine.store.remove_release(id).await?;
+    a.engine.tell("state", Some(product), None);
+    nothing()
 }
 #[derive(Deserialize)]
 struct Dates {

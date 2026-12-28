@@ -1,0 +1,165 @@
+//! A product's releases: its versions, and what mandalia needs to place tickets in them.
+use crate::*;
+use domain::versions::{Item, Number};
+use domain::*;
+
+/// The longest a description may be.
+const WORDS: usize = 200;
+
+/// One ticket, with what a finished version says about it.
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct Planned {
+    pub id: i64,
+    pub release_id: Option<i64>,
+    pub closed_at: Option<Time>,
+    pub done: bool,
+    pub backlog: bool,
+    pub repair: bool,
+    pub merged_commit: Option<String>,
+    pub created_at: Time,
+    /// `plain_summary`, or the title when there is none.
+    pub says: String,
+}
+
+impl Planned {
+    pub fn item(&self) -> Item {
+        Item {
+            id: self.id,
+            version: self.release_id,
+            closed: self.closed_at.map(|t| t.timestamp_micros()),
+            done: self.done,
+            backlog: self.backlog,
+            repair: self.repair,
+            merged: self.merged_commit.is_some(),
+            created: self.created_at.timestamp_micros(),
+        }
+    }
+}
+
+impl Release {
+    pub fn rules(&self) -> domain::versions::Version {
+        domain::versions::Version { id: self.id, number: Number::parse(&self.name), released_at: self.released_at.map(|t| t.timestamp_micros()) }
+    }
+}
+
+const RELEASE: &str = "select r.*, (select count(*) from tickets t where t.release_id = r.id) as tickets from releases r where ";
+
+impl Store {
+    /// The highest number first; names that are no number last.
+    pub async fn releases(&self, product: i64) -> Result<Vec<Release>> {
+        let mut all: Vec<Release> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{RELEASE} r.product_id = $1 order by r.name"))).bind(product).fetch_all(&self.pool).await?;
+        all.sort_by_key(|r| std::cmp::Reverse(Number::parse(&r.name)));
+        Ok(all)
+    }
+
+    pub async fn release(&self, id: i64) -> Result<Release> {
+        match sqlx::query_as(sqlx::AssertSqlSafe(format!("{RELEASE} r.id = $1"))).bind(id).fetch_optional(&self.pool).await? {
+            Some(r) => Ok(r),
+            None => refuse("not_found", "That version is gone."),
+        }
+    }
+
+    /// The number as it is kept, unless another version has it or a finished one comes after it.
+    async fn free_number(&self, product: i64, name: &str, but: Option<i64>) -> Result<String> {
+        let Some(number) = Number::parse(name) else { return refuse("bad_version", "A version is a number, such as 0.2.0.") };
+        for r in self.releases(product).await?.iter().filter(|r| Some(r.id) != but) {
+            let other = Number::parse(&r.name);
+            if other == Some(number) {
+                return refuse("version_taken", format!("There is already a version {number}."));
+            }
+            if let Some(other) = other.filter(|o| r.released_at.is_some() && *o > number) {
+                return refuse("version_passed", format!("{number} comes before {other}, which is finished."));
+            }
+        }
+        Ok(number.to_string())
+    }
+
+    pub async fn add_release(&self, product: i64, name: &str, description: &str) -> Result<i64> {
+        let name = self.free_number(product, name, None).await?;
+        let description = described(description)?;
+        Ok(sqlx::query_scalar("insert into releases (product_id, name, description) values ($1,$2,$3) returning id").bind(product).bind(name).bind(description).fetch_one(&self.pool).await?)
+    }
+
+    pub async fn edit_release(&self, id: i64, name: Option<&str>, description: Option<&str>) -> Result<()> {
+        let r = self.release(id).await?;
+        let name = match name.filter(|n| n.trim() != r.name) {
+            // The number is in the product and on its tag.
+            Some(_) if r.released_at.is_some() => return refuse("version_finished", format!("{} is finished, so its number stays.", r.name)),
+            Some(n) => Some(self.free_number(r.product_id, n, Some(id)).await?),
+            None => None,
+        };
+        let description = description.map(described).transpose()?;
+        sqlx::query("update releases set name = coalesce($2, name), description = coalesce($3, description) where id = $1").bind(id).bind(name).bind(description).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn remove_release(&self, id: i64) -> Result<()> {
+        let r = self.release(id).await?;
+        // In one statement, so that no ticket slips in between.
+        let n = sqlx::query("delete from releases where id = $1 and not exists (select 1 from tickets where release_id = $1)").bind(id).execute(&self.pool).await?;
+        if n.rows_affected() == 0 {
+            return refuse("version_in_use", format!("{} still has tickets. Move them to another version first.", r.name));
+        }
+        Ok(())
+    }
+
+    /// Every ticket of a product that is not an epic.
+    pub async fn planned(&self, product: i64) -> Result<Vec<Planned>> {
+        Ok(sqlx::query_as(
+            "select id, release_id, closed_at, coalesce(status = 'done' and resolution = 'done', false) as done, status = 'backlog' as backlog,
+               type = 'bug' or $2 = any(labels) as repair, merged_commit, created_at, coalesce(nullif(trim(plain_summary), ''), title) as says
+             from tickets where product_id = $1 and type <> 'epic' order by closed_at, id",
+        )
+        .bind(product)
+        .bind(domain::ladder::REPAIRS_MAIN)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn versions_from(&self, product: i64) -> Result<Time> {
+        Ok(sqlx::query_scalar("select versions_from from products where id = $1").bind(product).fetch_one(&self.pool).await?)
+    }
+
+    /// The version of this number, made when there is none.
+    pub async fn made_release(&self, product: i64, number: Number) -> Result<i64> {
+        Ok(sqlx::query_scalar("insert into releases (product_id, name) values ($1,$2) on conflict (product_id, name) do update set name = excluded.name returning id")
+            .bind(product)
+            .bind(number.to_string())
+            .fetch_one(&self.pool)
+            .await?)
+    }
+
+    /// mandalia's own planning: no new version of the ticket, so nothing someone is typing is refused.
+    pub async fn plan_into(&self, ticket: i64, release: i64) -> Result<()> {
+        sqlx::query("update tickets set release_id = $2 where id = $1").bind(ticket).bind(release).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// `commit` is where the tag is; none when it could not be placed.
+    pub async fn finish_release(&self, id: i64, notes: &str, commit: Option<&str>, at: Option<Time>) -> Result<()> {
+        sqlx::query("update releases set released_at = coalesce($4, now()), notes = $2, commit_hash = $3 where id = $1 and released_at is null")
+            .bind(id)
+            .bind(notes)
+            .bind(commit)
+            .bind(at)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// How the last try to write a version ended: the outcome, the main it started from, and when.
+    pub async fn last_version_try(&self, product: i64) -> Result<Option<(Option<Outcome>, Option<String>, Option<Time>)>> {
+        Ok(sqlx::query_as("select outcome, input_commit, finished_at from attempts where product_id = $1 and kind = 'version' order by id desc limit 1")
+            .bind(product)
+            .fetch_optional(&self.pool)
+            .await?)
+    }
+}
+
+fn described(text: &str) -> Result<&str> {
+    let text = text.trim();
+    if text.chars().count() > WORDS {
+        return refuse("long_description", format!("Say it in {WORDS} characters or fewer."));
+    }
+    Ok(text)
+}

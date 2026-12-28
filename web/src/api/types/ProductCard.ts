@@ -15,7 +15,15 @@ plan_id: number | null, plan_state: PlanState | null,
 /**
  * The backlog is being sorted right now.
  */
-sorting: boolean, id: number, key: string, slug: string, name: string, kind: ProductKind, run_state: RunState, idea: string, internet: boolean, 
+sorting: boolean, 
+/**
+ * The number of its newest finished version, such as 0.2.0.
+ */
+version: string | null, 
+/**
+ * Changes in use that came after that version.
+ */
+later: number, id: number, key: string, slug: string, name: string, kind: ProductKind, run_state: RunState, idea: string, internet: boolean, 
 /**
  * The outside sites the steps that build it may reach.
  */

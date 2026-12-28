@@ -13,7 +13,11 @@ copy: CopyState | null,
 /**
  * When the older copy it has was released.
  */
-since: string | null, leftovers: Leftovers, 
+since: string | null, 
+/**
+ * The number of the version it holds, when it is one.
+ */
+version: string | null, leftovers: Leftovers, 
 /**
  * What it keeps on purpose, each with its reason.
  */

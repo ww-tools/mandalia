@@ -52,6 +52,7 @@ impl Engine {
             self.phase("products", self.watch_products()).await;
             // Also for a release that was missed, and for what an update of mandalia brought.
             self.phase("libraries", self.update_libraries()).await;
+            self.phase("versions", self.keep_versions()).await;
             // Looking takes a while, so the loop does not wait for it.
             let e = self.clone();
             tokio::spawn(async move { e.phase("leftovers", e.watch_leftovers()).await });

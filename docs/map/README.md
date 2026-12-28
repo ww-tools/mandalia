@@ -10,6 +10,7 @@ Notes on what is where. Areas in the order a person walks through them. Only the
 6. [Libraries](libraries.md)
 7. [Settings: Products](settings-products.md)
 8. [Copies on GitHub](github-copies.md) (no screen: what runs behind the Settings pages and the product's row)
+9. [Versions](versions.md)
 
 To try any screen: `cd web && npm run build && node tests/mock/server.ts`, then open http://localhost:7799.
 `POST /test/reset` puts the made-up data back; the switches are in `web/tests/mock/server.ts`.

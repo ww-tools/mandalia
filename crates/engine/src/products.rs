@@ -80,6 +80,11 @@ fn no_fit(files: &str) -> String {
     format!("{NO_FIT} the finished work: both changed the same lines in {files}. Neither is copied to the other, and both are kept. To join them, undo your change in those lines and save that.")
 }
 
+/// mandalia itself, which releases its own way: no version of it is planned, written or tagged here.
+pub(crate) async fn is_own_way(repo: &Path) -> Result<bool> {
+    Ok(git::git(repo, &["cat-file", "-e", "main:release/auto.mjs"]).await?.ok)
+}
+
 /// The files a new product starts with, put into the folder `work`.
 pub(crate) async fn from_template(template: &Path, work: &Path, slug: &str, name: &str) -> Result<()> {
     let from = format!("{}/.", path(template)?);
@@ -449,7 +454,7 @@ impl Engine {
     pub(crate) async fn watch_products(self: &Arc<Self>) -> Result<()> {
         let seen = self.docker.list("app").await?;
         self.recount().await?;
-        let busy: std::collections::HashSet<i64> = self.store.running().await?.iter().filter(|a| a.kind == StepKind::Release).map(|a| a.product_id).collect();
+        let busy: std::collections::HashSet<i64> = self.store.running().await?.iter().filter(|a| matches!(a.kind, StepKind::Release | StepKind::Version)).map(|a| a.product_id).collect();
         for c in self.store.products().await? {
             let p = c.product;
             let name = self.app_name(&p);

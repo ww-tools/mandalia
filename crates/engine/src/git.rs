@@ -87,6 +87,23 @@ pub async fn with_folder(repo: &Path, tree: &str, at: &str, inside: &str) -> Res
         .await
 }
 
+/// `commit`'s tree with these files, each with its mode and new text.
+pub async fn with_files(repo: &Path, commit: &str, files: &[(String, String, String)]) -> Result<String> {
+    let scratch = std::env::temp_dir().join(format!("mandalia-file-{}-{commit}", std::process::id()));
+    let at = scratch.to_str().context("odd path")?;
+    let mut entries = vec![];
+    for (mode, file, text) in files {
+        tokio::fs::write(&scratch, text).await?;
+        entries.push(format!("{mode},{},{file}", must(repo, &["hash-object", "-w", "--no-filters", at]).await?));
+    }
+    let _ = tokio::fs::remove_file(&scratch).await;
+    let mut add = vec!["update-index", "--add"];
+    for e in &entries {
+        add.extend(["--cacheinfo", e]);
+    }
+    with_index(repo, &[&["read-tree", commit], &add, &["write-tree"]]).await
+}
+
 /// The tree a plain folder would be in a repository.
 pub async fn tree_of(folder: &Path) -> Result<String> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);

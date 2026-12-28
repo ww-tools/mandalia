@@ -38,6 +38,7 @@ export const STEP: Words<StepKind> = {
   review: "Reading it over",
   merge: "Adding it to the product",
   release: "Starting the new version",
+  version: "Giving it a version number",
   diagnose: "Finding out what went wrong",
   sort: "Sorting the backlog",
 };
@@ -50,6 +51,7 @@ export const STEP_DONE: Words<StepKind> = {
   review: "Read it over",
   merge: "Added it to the product",
   release: "Started the new version",
+  version: "Gave it a version number",
   diagnose: "Looked for what went wrong",
   sort: "Sorted the backlog",
 };
@@ -146,3 +148,8 @@ export function listed(items: readonly string[]): string {
 /** The notes on a copy that come from changes someone made on GitHub, by how the engine begins them. */
 export const noFitThere = (note: string | null): boolean => note?.startsWith("The changes on GitHub do not fit") === true;
 export const changedThere = (note: string | null): boolean => noFitThere(note) || note?.startsWith("Something was changed on GitHub") === true;
+
+/** "0.2.0", or "0.2.0 and 3 later changes" while work after it is already in use. */
+export function versionLabel(version: string, later: number): string {
+  return later === 0 ? version : `${version} and ${count(later, "later change")}`;
+}

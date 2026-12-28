@@ -131,3 +131,26 @@
     width: 2.5rem;
   }
 }
+.version {
+  display: grid;
+  gap: var(--s1);
+  padding-block: 10px;
+  overflow-wrap: anywhere;
+}
+.version-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+}
+.version-head > button {
+  margin-left: auto;
+}
+.version-number {
+  width: 4.5rem;
+  font-weight: 700;
+}
+.version-notes {
+  margin: 0;
+  padding-inline-start: var(--s3);
+}

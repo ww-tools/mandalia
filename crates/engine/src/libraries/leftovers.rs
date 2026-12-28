@@ -435,21 +435,22 @@ impl Engine {
             if p.slug == slug || shelf.reaches(slug, &p.slug).await {
                 continue;
             }
-            let (mut copy, mut since) = (None, None);
+            let (mut copy, mut since, mut version) = (None, None, None);
             if m.libraries.iter().any(|l| l == slug) {
                 let from = shelf.find(slug).await;
                 let had = folder_in(&p.repo, main, &format!("vendor/{slug}")).await?;
                 let state = shelf.compare(from.as_ref(), had.as_deref()).await?;
+                version = shelf.number_of(slug, had.as_deref()).await?;
                 if let (CopyState::Older, Some(From::Product(l, released, folder)), Some(had)) = (state, &from, &had)
-                    && let Some(version) = updates::version(l, released, folder, had).await?
+                    && let Some(commit) = updates::version(l, released, folder, had).await?
                 {
-                    since = Some(must(&l.repo, &["show", "-s", "--format=%cI", &version]).await?);
+                    since = Some(must(&l.repo, &["show", "-s", "--format=%cI", &commit]).await?);
                 }
                 copy = Some(state);
             }
             let seen = records.get(&record(&p.slug, slug));
             let exceptions = seen.and_then(|s| s.found.as_ref()).map(|f| f.exceptions.clone()).unwrap_or_default();
-            page.products.push(WatchedProduct { key: p.key.clone(), name: p.name.clone(), copy, since, leftovers: self.leftovers(seen, &p.key, slug).await?, exceptions });
+            page.products.push(WatchedProduct { key: p.key.clone(), name: p.name.clone(), copy, since, version, leftovers: self.leftovers(seen, &p.key, slug).await?, exceptions });
         }
         Ok(())
     }

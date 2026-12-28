@@ -28,6 +28,7 @@ pub mod steps;
 pub mod tick;
 pub mod update;
 mod uses;
+mod versions;
 
 pub use uses::{Closed, Way};
 

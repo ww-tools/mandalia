@@ -6,6 +6,7 @@ pub mod rows;
 pub mod sorting;
 pub mod system;
 pub mod tickets;
+pub mod versions;
 pub mod work;
 
 use anyhow::{Context, Result, bail};
@@ -68,4 +69,15 @@ pub async fn event(c: &mut PgConnection, product: Option<i64>, ticket: Option<i6
 
 pub(crate) fn changed(field: &str, from: Value, to: Value) -> Value {
     json!({ "field": field, "from": from, "to": to })
+}
+
+#[cfg(test)]
+mod tests {
+    /// Two with one number stop the database from being set up.
+    #[test]
+    fn every_migration_has_its_own_number() {
+        let all = sqlx::migrate!();
+        let numbers: std::collections::BTreeSet<i64> = all.iter().map(|m| m.version).collect();
+        assert_eq!(numbers.len(), all.iter().count());
+    }
 }
