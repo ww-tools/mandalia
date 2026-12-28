@@ -139,6 +139,7 @@ export function thinking(ago: (minutes: number) => string, plan: number, product
       tokens_in: 0,
       tokens_out: 0,
       cost: null,
+      helpers: 0,
     },
   ];
 }

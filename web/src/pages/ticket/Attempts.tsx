@@ -4,7 +4,7 @@ import type { Attachment } from "../../api/types/Attachment.ts";
 import type { Attempt } from "../../api/types/Attempt.ts";
 import { attempt } from "../../data/cache.ts";
 import { duration, stopwatch, useNow } from "../../words/time.ts";
-import { MODEL, OUTCOME, STEP, STEP_DONE } from "../../words/words.ts";
+import { count, MODEL, OUTCOME, STEP, STEP_DONE } from "../../words/words.ts";
 import { Pictures } from "./Pictures.tsx";
 
 function RunningFor({ since }: { since: string }) {
@@ -30,7 +30,8 @@ function Step({ attempt: a, pictures }: { attempt: Attempt; pictures: readonly A
     <li className="step">
       <p>
         {a.state === "running" ? STEP[a.kind] : STEP_DONE[a.kind]}
-        {a.model !== null && ` with ${MODEL[a.model]}`}, {a.state === "running" ? <RunningFor since={a.started_at} /> : took(a)}
+        {a.model !== null && ` with ${MODEL[a.model]}`}
+        {a.helpers > 0 && ` and ${count(a.helpers, "helper")}`}, {a.state === "running" ? <RunningFor since={a.started_at} /> : took(a)}
       </p>
       {ended(a) !== null && <p className="small stuck">{ended(a)}</p>}
       {a.detail !== null && a.outcome !== "ok" && <p className="small soft">{a.detail}</p>}

@@ -5,4 +5,8 @@ import type { Model } from "./Model";
 import type { Outcome } from "./Outcome";
 import type { StepKind } from "./StepKind";
 
-export type Attempt = { id: number, product_id: number, plan_id: number | null, ticket_id: number | null, kind: StepKind, state: AttemptState, outcome: Outcome | null, model: Model | null, fresh: boolean, returned: boolean, detail: string | null, fingerprint: string | null, progress: string | null, findings: Array<Finding> | null, input_commit: string | null, output_commit: string | null, started_at: string, last_progress_at: string, finished_at: string | null, tokens_in: number, tokens_out: number, cost: number | null, };
+export type Attempt = { id: number, product_id: number, plan_id: number | null, ticket_id: number | null, kind: StepKind, state: AttemptState, outcome: Outcome | null, model: Model | null, fresh: boolean, returned: boolean, detail: string | null, fingerprint: string | null, progress: string | null, findings: Array<Finding> | null, input_commit: string | null, output_commit: string | null, started_at: string, last_progress_at: string, finished_at: string | null, tokens_in: number, tokens_out: number, cost: number | null, 
+/**
+ * How many helpers the step started.
+ */
+helpers: number, };

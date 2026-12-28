@@ -1,7 +1,7 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
 // PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, MAKES-LIBRARY, USES-LIBRARY,
-// CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY, BRINGS-FINDER, KEEPS-OWN.
+// CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY, BRINGS-FINDER, KEEPS-OWN, HELPERS.
 import { execSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -29,6 +29,12 @@ const end = (more = {}) => {
 };
 say({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "/in/brief.md" } }] } });
 
+if (has("HELPERS") && kind === "build") {
+  for (const task_id of ["one", "two"]) {
+    say({ type: "system", subtype: "task_started", task_id, task_type: "local_agent" });
+    say({ type: "system", subtype: "task_notification", task_id, status: "completed" });
+  }
+}
 if (has("HANG")) await new Promise((r) => setTimeout(r, 3_600_000));
 if (has("LIMIT") && !has("Their answer")) {
   say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 15 } });
