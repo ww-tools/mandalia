@@ -497,8 +497,8 @@ impl Answer for PlanAnswer {
                 p.text("purpose", &plan.purpose, PLAIN);
                 p.text("audience", &plan.audience, PLAIN);
                 p.text("saves", &plan.saves, PLAIN);
-                if !(2..=5).contains(&plan.key.len()) || !plan.key.chars().all(|c| c.is_ascii_uppercase()) {
-                    p.0.push("key must be 2 to 5 capital letters.".into());
+                if !crate::keys::is_key(&plan.key) {
+                    p.0.push("key must be 2 or 3 capital letters.".into());
                 }
                 if plan.features.is_empty() || plan.features.len() > 20 {
                     p.0.push("Give 1 to 20 features.".into());
@@ -533,7 +533,7 @@ impl Answer for PlanAnswer {
         ask_rules(&mut o, sources, false);
         let _ = writeln!(
             o,
-            "- A plan: {{ \"name\" (at most 40 characters), \"key\" (2 to 5 capital letters), \"kind\" (app, artifact or website), \"purpose\", \"audience\", \"features\" (1 to 20 strings), \"left_out\" (strings), \"screens\" (1 to 8 of {{ \"id\", \"name\", \"shows\" }}), \"saves\", \"internet\" (true or false), \"sources\" (0 to {SOURCES} of {{ \"host\", \"purpose\" }}), \"uses\" (short names of other products it uses, from /in/products.md; usually none), \"milestones\" (1 to 6 of {{ \"name\", \"try_it\" }}), \"assumptions\" (strings) }}."
+            "- A plan: {{ \"name\" (at most 40 characters), \"key\" (2 or 3 capital letters), \"kind\" (app, artifact or website), \"purpose\", \"audience\", \"features\" (1 to 20 strings), \"left_out\" (strings), \"screens\" (1 to 8 of {{ \"id\", \"name\", \"shows\" }}), \"saves\", \"internet\" (true or false), \"sources\" (0 to {SOURCES} of {{ \"host\", \"purpose\" }}), \"uses\" (short names of other products it uses, from /in/products.md; usually none), \"milestones\" (1 to 6 of {{ \"name\", \"try_it\" }}), \"assumptions\" (strings) }}."
         );
         let _ = writeln!(o, "- `purpose`, `audience`, `saves` and `try_it` at most {PLAIN} characters each and never empty. A screen `id` holds only a-z, 0-9 and -.");
         let _ = writeln!(
@@ -758,7 +758,7 @@ mod tests {
         for word in ["highest", "story, task or bug", "earlier tickets only", "[1, 2, 3, 5, 8]", "every milestone has a ticket"] {
             assert!(all[1].contains(word), "{word}");
         }
-        assert!(all[0].contains("2 to 5 capital letters") && all[0].contains("a-z, 0-9"));
+        assert!(all[0].contains("2 or 3 capital letters") && all[0].contains("a-z, 0-9"));
     }
 
     fn rules_of_those_who_ask() -> [String; 4] {

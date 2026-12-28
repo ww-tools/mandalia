@@ -393,10 +393,15 @@ impl Store {
     pub async fn release_done(&self, product: i64, version: &str, keys: &[String]) -> Result<()> {
         let Some(number) = Number::parse(version) else { return refuse("bad_version", "A version is a number, such as 0.2.0.") };
         // A title in the history may name a ticket that is not here, so none is missed for it.
+        // It may also write the key the way it was then.
+        let mut now = vec![];
+        for k in keys {
+            now.push(self.current_key(k).await);
+        }
         let went: Vec<i64> =
             sqlx::query_scalar("select t.id from tickets t join products p on p.id = t.product_id where t.product_id = $1 and t.status = 'done' and p.key || '-' || t.number = any($2)")
                 .bind(product)
-                .bind(keys)
+                .bind(&now)
                 .fetch_all(&self.pool)
                 .await?;
         let id = self.made_release(product, number).await?;

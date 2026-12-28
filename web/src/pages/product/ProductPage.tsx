@@ -30,7 +30,7 @@ const pageOf = (key: string, part: Part = "overview"): string => `/products/${en
 /** The product last looked at here, or else the first. */
 function lastKey(state: State): string | null {
   const last = localStorage.getItem(LAST);
-  return (state.products.find((p) => p.key === last) ?? state.products[0])?.key ?? null;
+  return (state.products.find((p) => p.key === last || p.old_keys.includes(last ?? "")) ?? state.products[0])?.key ?? null;
 }
 
 /** Goes on to another address without leaving this one behind for the Back button. */

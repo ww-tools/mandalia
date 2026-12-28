@@ -125,8 +125,8 @@ impl Engine {
     /// Takes in a project that already lies in the products folder, with its history.
     pub async fn adopt(&self, folder: &str, key: &str, name: &str) -> Result<Product> {
         let plain = |s: &str| !s.is_empty() && s.len() <= 40 && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-        if !plain(folder) || !(2..=5).contains(&key.len()) || !key.chars().all(|c| c.is_ascii_uppercase()) || name.trim().is_empty() {
-            return store::refuse("bad_name", "Give the folder's name (a-z, 0-9 and -), a key of 2 to 5 capital letters and a name.");
+        if !plain(folder) || !domain::keys::is_key(key) || name.trim().is_empty() {
+            return store::refuse("bad_name", "Give the folder's name (a-z, 0-9 and -), a key of 2 or 3 capital letters and a name.");
         }
         let dir = self.config.products.join(folder);
         let Some(commit) = (if dir.join(".git").exists() { git::rev(&dir, "refs/heads/main").await? } else { None }) else {

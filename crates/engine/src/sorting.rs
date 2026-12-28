@@ -59,11 +59,22 @@ impl Engine {
             self.put(a, "brief.md", &(text + &used + &Self::handed_back(&earlier, StepKind::Sort))).await?;
         }
         let asked: Vec<serde_json::Value> = serde_json::from_str(&tokio::fs::read_to_string(&list).await?)?;
-        let asked: Vec<&str> = asked.iter().filter_map(|x| x["ticket"].as_str()).collect();
-        let items = match self.ask_claude::<SortAnswer>(a, adopted, &format!("runs/{}/product", a.id), true, asked.len()).await? {
+        let mut names = vec![];
+        for k in asked.iter().filter_map(|x| x["ticket"].as_str()) {
+            names.push(self.store.current_key(k).await);
+        }
+        let asked: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut items = match self.ask_claude::<SortAnswer>(a, adopted, &format!("runs/{}/product", a.id), true, asked.len()).await? {
             Said::Done(d) => return Ok(d),
             Said::Answer(r) => r.items,
         };
+        // A key written the way it was before means the same ticket.
+        for i in &mut items {
+            i.ticket = self.store.current_key(&i.ticket).await;
+            for k in i.into.iter_mut().chain(&mut i.depends_on) {
+                *k = self.store.current_key(k).await;
+            }
+        }
         let known = self.store.tickets(&store::tickets::Filter { product: Some(p.key.clone()), ..Default::default() }).await?;
         let wrong = misfits(&items, &asked, &known);
         if !wrong.is_empty() {

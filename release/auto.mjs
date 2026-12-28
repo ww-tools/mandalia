@@ -15,7 +15,7 @@ import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { homes, lock, secretIn } from './common.mjs';
+import { homes, lock, ownKeys, secretIn, titled } from './common.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const repo = readFileSync(new URL('repository', import.meta.url), 'utf8').trim();
@@ -116,7 +116,17 @@ function ask(...list) {
     throw new Stop('mandalia gave an answer that could not be read.', 2);
   }
 }
-const openTickets = () => ask('ticket', 'list', '--product', 'MAND', '--status', 'backlog,todo,in_progress,in_review,needs_you');
+let keys;
+/** The key of mandalia's own product, and those it had. */
+function keyNames() {
+  if (!keys) {
+    const found = ownKeys(ask('status'));
+    if (!found.length) throw new Stop('mandalia has no product of its own, so there is nothing to release for.', 2);
+    keys = found;
+  }
+  return keys;
+}
+const openTickets = () => ask('ticket', 'list', '--product', keyNames()[0], '--status', 'backlog,todo,in_progress,in_review,needs_you');
 
 // ---- what must not be shown ----------------------------------------------------------------
 
@@ -212,8 +222,10 @@ function news(since, base) {
   const range = since ? [base, `^${since}`] : [base];
   for (const line of git(['log', '--first-parent', '--reverse', '--format=%H%x09%P%x09%s', ...range]).split('\n').filter(Boolean)) {
     const [id, parents, ...title] = line.split('\t');
-    const key = /^(MAND-\d+):/.exec(title.join('\t'))?.[1];
-    if (!key) continue;
+    // Under the key it has now, as mandalia names it in what waits for what.
+    const found = titled(title.join('\t'), keyNames());
+    if (!found) continue;
+    const key = `${keyNames()[0]}-${found.number}`;
     all.add(key);
     const [first] = parents.split(' ');
     const files = git(['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--no-commit-id', ...(first ? [first, id] : ['--root', id])]).split('\0').filter(Boolean);
@@ -267,10 +279,11 @@ const repair = (t) => t.type === 'bug' || (t.labels ?? []).includes('found-while
 
 /** What people read about a version: the first sentence of each summary, what is new first. */
 function notesOf(tickets) {
+  const keyed = new RegExp(`\\s*\\(?\\b(${keyNames().join('|')})-\\d+\\b\\)?:?`, 'g');
   const lines = [...tickets]
     .sort((a, b) => Number(repair(a)) - Number(repair(b)))
     .map((t) => {
-      const text = String(t.plain_summary ?? '').replace(/\s*\(?\bMAND-\d+\b\)?:?/g, '').replace(/\s+/g, ' ').trim();
+      const text = String(t.plain_summary ?? '').replace(keyed, '').replace(/\s+/g, ' ').trim();
       // The look is at the whole summary, since a cut could hide half of what it looks for.
       if (!text || secretIn(text)) return '';
       let first = text.split(/(?<=[.!?]) (?=\p{Lu})/u)[0];
@@ -316,8 +329,8 @@ function report() {
   if (!record.report) return;
   try {
     if (!openTickets().some((t) => t.title === TICKET)) {
-      mandalia('ticket', 'add', '--product', 'MAND', '--title', TICKET, '--body', record.report, '--type', 'bug', '--priority', 'highest');
-      say('A ticket about it was added to MAND.');
+      mandalia('ticket', 'add', '--product', keyNames()[0], '--title', TICKET, '--body', record.report, '--type', 'bug', '--priority', 'highest');
+      say(`A ticket about it was added to ${keyNames()[0]}.`);
     }
     delete record.report;
     save();
@@ -574,7 +587,7 @@ function finish() {
     if (!o.ok) throw new Stop(`Version ${version} is installed but could not be published: ${lastLine(o.stderr || o.stdout)} The next run goes on from here.`, 2);
   }
   // mandalia's board says which version each finished ticket went out in.
-  if (finished) mandalia('release', 'done', 'MAND', version, ...finished);
+  if (finished) mandalia('release', 'done', keyNames()[0], version, ...finished);
   delete record.pending;
   delete record.tried;
   record.failures = 0;

@@ -493,7 +493,9 @@ impl Engine {
         let had = had.context("the copy is not there")?;
         must(&repo, &["update-ref", &format!("refs/heads/t/{}", t.key), &head]).await?;
         // A working copy of an earlier try holds the old branch.
-        let _ = fs::remove_dir_all(self.config.data.join("work").join(&p.slug).join(&t.key)).await;
+        for name in crate::steps::names(p, t) {
+            let _ = fs::remove_dir_all(self.config.data.join("work").join(&p.slug).join(name)).await;
+        }
         self.store.branch(t.id, &head).await?;
         let name = shelf.product(library).map_or(library, |l| &l.name);
         let newest = folder_in(&repo, &head, &at).await?.context("the copy is not there")?;

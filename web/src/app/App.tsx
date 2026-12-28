@@ -4,7 +4,7 @@ import { dataOf, useQuery } from "../data/cache.ts";
 import { connection } from "../data/connection.ts";
 import { useStore } from "../data/store.ts";
 import { listen } from "../data/stream.ts";
-import { type Address, useAddress } from "../data/url.ts";
+import { type Address, go, renamed, useAddress } from "../data/url.ts";
 import { Peony } from "../mark/Peony.tsx";
 import { BoardPage } from "../pages/board/BoardPage.tsx";
 import { ListPage } from "../pages/board/ListPage.tsx";
@@ -80,6 +80,11 @@ export function App() {
   const state = dataOf(loaded);
   useLook(state?.settings ?? null);
   useEffect(listen, []);
+  const moved = state === null ? null : renamed(address, state.products);
+  // In place of the old one, or Back would come straight here again.
+  useEffect(() => {
+    if (moved !== null) go(moved, "replace");
+  }, [moved]);
 
   if (link.kind === "no_session") return <NoSession />;
   if (state === null)
@@ -99,7 +104,7 @@ export function App() {
       <Banner state={state} />
       <PublishLine now={state.publishing} />
       <UpdateLine now={state.updating} />
-      <Page state={state} address={address} />
+      {moved === null && <Page state={state} address={address} />}
       <NoticeLine />
       <StatusLine state={state} />
       <Tips />

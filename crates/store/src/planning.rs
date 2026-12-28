@@ -1,13 +1,15 @@
 //! Products, plans and the interview.
 use crate::fields::Judged;
+use crate::keys::{rename, taken};
 use crate::tickets::{Insert, insert};
 use crate::*;
+use domain::keys::choose;
 use domain::results::{Ask, DraftTicket, PLAIN, Plan};
 use domain::sources::{Source, check_host};
 use domain::*;
 use std::collections::HashMap;
 
-const PRODUCT: &str = "select * from products where removed_at is null ";
+const PRODUCT: &str = "select p.*, array(select o.key from old_keys o where o.product_id = p.id order by o.key) as old_keys from products p where removed_at is null ";
 
 pub fn slug(name: &str) -> String {
     let s: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
@@ -18,7 +20,7 @@ pub fn slug(name: &str) -> String {
 impl Store {
     pub async fn products(&self) -> Result<Vec<ProductCard>> {
         Ok(sqlx::query_as(
-            "select p.*,
+            "select p.*, array(select o.key from old_keys o where o.product_id = p.id order by o.key) as old_keys,
               (select count(*) from tickets t where t.product_id = p.id and t.status <> 'done' and t.type <> 'epic') as open,
               (select count(*) from tickets t where t.product_id = p.id and t.status = 'done' and t.resolution = 'done' and t.type <> 'epic') as done,
               (select count(*) from questions q where q.product_id = p.id and q.answered_at is null) as needs_you,
@@ -38,7 +40,7 @@ impl Store {
     }
 
     pub async fn product(&self, key: &str) -> Result<Product> {
-        match sqlx::query_as(sqlx::AssertSqlSafe(format!("{PRODUCT} and key = upper($1)"))).bind(key).fetch_optional(&self.pool).await? {
+        match sqlx::query_as(sqlx::AssertSqlSafe(format!("{PRODUCT} and id = product_of($1)"))).bind(key).fetch_optional(&self.pool).await? {
             Some(p) => Ok(p),
             None => refuse("not_found", format!("There is no product {key}.")),
         }
@@ -60,14 +62,9 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let n: i64 = sqlx::query_scalar("select nextval('products_id_seq')").fetch_one(&mut *tx).await?;
         let words: String = idea.split_whitespace().take(5).collect::<Vec<_>>().join(" ").chars().take(40).collect();
-        sqlx::query("insert into products (id, key, slug, name, idea) values ($1,$2,$3,$4,$5)")
-            .bind(n)
-            .bind(format!("NEW{n}"))
-            .bind(format!("new-{n}"))
-            .bind(words)
-            .bind(idea.trim())
-            .execute(&mut *tx)
-            .await?;
+        let used = taken(&mut tx, n).await?;
+        let working = choose("", &words, |k| used.contains(k));
+        sqlx::query("insert into products (id, key, slug, name, idea) values ($1,$2,$3,$4,$5)").bind(n).bind(working).bind(format!("new-{n}")).bind(words).bind(idea.trim()).execute(&mut *tx).await?;
         sqlx::query("insert into plans (product_id, request, state) values ($1,$2,'interview')").bind(n).bind(idea.trim()).execute(&mut *tx).await?;
         event(&mut tx, Some(n), None, actor, "product.created", json!({ "idea": idea.trim() })).await?;
         tx.commit().await?;
@@ -75,12 +72,15 @@ impl Store {
     }
 
     /// A product that was made elsewhere. It has no plan and has not been started here yet.
-    pub async fn adopt_product(&self, key: &str, folder: &str, name: &str, commit: &str) -> Result<Product> {
-        let taken: bool = sqlx::query_scalar("select exists (select 1 from products where key = $1 or slug = $2)").bind(key).bind(folder).fetch_one(&self.pool).await?;
-        if taken {
-            return refuse("taken", "There is already a product with this key or folder.");
+    pub async fn adopt_product(&self, wanted: &str, folder: &str, name: &str, commit: &str) -> Result<Product> {
+        let there: bool = sqlx::query_scalar("select exists (select 1 from products where slug = $1)").bind(folder).fetch_one(&self.pool).await?;
+        if there {
+            return refuse("taken", "There is already a product with this folder.");
         }
         let mut tx = self.pool.begin().await?;
+        // Another is chosen when the wanted key is, or was, a product's.
+        let used = taken(&mut tx, 0).await?;
+        let key = choose(wanted, name, |k| used.contains(k));
         let id: i64 = sqlx::query_scalar("insert into products (key, slug, name, idea, main_commit, github) values ($1,$2,$3,'',$4,$5) returning id")
             .bind(key)
             .bind(folder)
@@ -185,19 +185,19 @@ impl Store {
         let p = self.product_by_id(plan.product_id).await?;
         let mut tx = self.pool.begin().await?;
         if p.run_state == RunState::New && p.main_commit.is_none() {
-            let mut key = doc.key.clone();
             let mut name = slug(&doc.name);
             for n in 2.. {
-                let taken: bool = sqlx::query_scalar("select exists (select 1 from products where (key = $1 or slug = $2) and id <> $3)").bind(&key).bind(&name).bind(p.id).fetch_one(&mut *tx).await?;
-                if !taken {
+                let there: bool = sqlx::query_scalar("select exists (select 1 from products where slug = $1 and id <> $2)").bind(&name).bind(p.id).fetch_one(&mut *tx).await?;
+                if !there {
                     break;
                 }
-                key = format!("{}{n}", doc.key);
                 name = format!("{}-{n}", slug(&doc.name));
             }
-            sqlx::query("update products set key = $2, slug = $3, name = $4, kind = $5, internet = $6, updated_at = now() where id = $1")
+            let used = taken(&mut tx, p.id).await?;
+            let key = choose(&doc.key, &doc.name, |k| used.contains(k));
+            rename(&mut tx, p.id, &key, "mandalia").await?;
+            sqlx::query("update products set slug = $2, name = $3, kind = $4, internet = $5, updated_at = now() where id = $1")
                 .bind(p.id)
-                .bind(key)
                 .bind(name)
                 .bind(&doc.name)
                 .bind(doc.kind)
@@ -288,7 +288,11 @@ impl Store {
     }
 
     pub async fn remove_product(&self, id: i64) -> Result<()> {
-        sqlx::query("update products set removed_at = now(), key = key || '~' || id, slug = slug || '~' || id where id = $1").bind(id).execute(&self.pool).await?;
+        let mut tx = self.pool.begin().await?;
+        // Its key stays used.
+        sqlx::query("insert into old_keys (key, product_id) select key, id from products where id = $1 on conflict do nothing").bind(id).execute(&mut *tx).await?;
+        sqlx::query("update products set removed_at = now(), key = key || '~' || id, slug = slug || '~' || id where id = $1").bind(id).execute(&mut *tx).await?;
+        tx.commit().await?;
         Ok(())
     }
 

@@ -18,6 +18,9 @@ pub struct Product {
     #[ts(type = "number")]
     pub id: i64,
     pub key: String,
+    /// Keys it had before, which lead to it still.
+    #[sqlx(default)]
+    pub old_keys: Vec<String>,
     pub slug: String,
     pub name: String,
     pub kind: ProductKind,
