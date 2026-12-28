@@ -3,49 +3,21 @@ import type { Usual } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { attempt, send } from "../../data/cache.ts";
-import { say } from "../../data/notice.ts";
 import { go } from "../../data/url.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Form } from "../../ui/Form.tsx";
 import { Link } from "../../ui/Link.tsx";
 import { openRow } from "../../ui/openRow.ts";
+import { RunButtons, RunLine } from "../../ui/ProductRun.tsx";
 import { TicketWork } from "../../ui/TicketWork.tsx";
 import { ago, useMinute } from "../../words/time.ts";
-import { count, noFitThere, runSentence, versionLabel, whoUses } from "../../words/words.ts";
-
-export function addressOf(slug: string): string {
-  return `http://${slug}.localhost:${location.port}`;
-}
-
-function State({ product: p }: { product: ProductCard }) {
-  if (p.run_state === "running")
-    return (
-      <p>
-        <span className="good">Running</span>{" "}
-        <a href={addressOf(p.slug)} target="_blank" rel="noreferrer" className="soft">
-          {addressOf(p.slug).slice("http://".length)}
-        </a>
-      </p>
-    );
-  return <p className={p.run_state === "broken" || p.plan_state === "failed" ? "stuck" : "soft"}>{runSentence(p)}</p>;
-}
+import { count, noFitThere, versionLabel } from "../../words/words.ts";
 
 function Actions({ product: p, onAsk }: { product: ProductCard; onAsk: () => void }) {
-  const start = () => send("POST", `/products/${p.key}/start`, undefined, ["state"]);
-  const stop = async (): Promise<void> => {
-    const { used_by } = await send<{ used_by: string[] }>("POST", `/products/${p.key}/stop`, undefined, ["state"]);
-    if (used_by.length > 0) say(`${whoUses(used_by, p.name)} and cannot reach it until ${p.name} is started again.`);
-  };
   const planning = p.plan_id !== null;
   return (
     <div className="product-actions">
-      {p.run_state === "running" && (
-        <a className="button" href={addressOf(p.slug)} target="_blank" rel="noreferrer">
-          Open
-        </a>
-      )}
-      {p.run_state === "running" && <Button onPress={stop}>Stop</Button>}
-      {(p.run_state === "stopped" || p.run_state === "broken") && <Button onPress={start}>Start</Button>}
+      <RunButtons product={p} />
       {planning ? (
         <Link to={`/plan/${p.plan_id}`} className="button">
           {p.plan_state === "draft" ? "Read the plan" : "See the plan"}
@@ -87,7 +59,7 @@ export function ProductRow({ product: p, work, usual }: { product: ProductCard; 
   const [asking, setAsking] = useState(false);
   const now = useMinute();
   const isNew = p.run_state === "new" && p.plan_id !== null;
-  const to = isNew ? `/plan/${p.plan_id}` : `/board?product=${p.key}`;
+  const to = `/products/${p.key}`;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the name inside is the same link for the keyboard
     <li className="product" onClick={openRow(to)}>
@@ -97,7 +69,7 @@ export function ProductRow({ product: p, work, usual }: { product: ProductCard; 
             <Link to={to}>{p.name}</Link>
             {p.version !== null && <span className="product-version soft figures"> {versionLabel(p.version, p.later)}</span>}
           </h3>
-          <State product={p} />
+          <RunLine product={p} />
           {!isNew && p.plan_state !== null && (
             <p className="needs">{p.plan_state === "draft" ? "A change is ready for you to read" : "A change is being planned"}</p>
           )}

@@ -9,6 +9,7 @@
 }
 .top-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s4);
   min-height: 66px;
@@ -26,6 +27,7 @@
 }
 .top-bar nav {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--s1);
 }
 .tab {
@@ -186,18 +188,19 @@
 
 @media (max-width: 860px) {
   .top-bar {
-    flex-wrap: wrap;
     gap: 0 var(--s3);
     padding-block: var(--s2);
   }
   .top-bar nav {
     order: 3;
-    width: 100%;
+    /* As wide as the page and its own pull to both sides. */
+    width: calc(100% + 12px);
     justify-content: space-between;
+    gap: 0;
     margin-inline: -6px;
   }
   .top-bar .tab {
-    padding: 0 min(6px, 1vw);
+    padding: 0 min(3px, 0.8vw);
     font-size: var(--small);
   }
   .status-line {

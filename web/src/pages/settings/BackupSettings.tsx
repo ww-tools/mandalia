@@ -4,10 +4,10 @@ import type { Backup, State, Update } from "../../api/shapes.ts";
 import { attempt, dataOf, refreshAll, send, useQuery } from "../../data/cache.ts";
 import { say } from "../../data/notice.ts";
 import { Button } from "../../ui/Button.tsx";
+import { Section } from "../../ui/Section.tsx";
 import { Skeleton, When } from "../../ui/Waiting.tsx";
 import { clockTime, day } from "../../words/time.ts";
 import { fileSize } from "../ticket/Files.tsx";
-import { Section } from "./Section.tsx";
 
 /** Version numbers are compared as numbers: 0.10.0 is newer than 0.9.0. */
 const newer = (a: string, b: string): boolean => a.localeCompare(b, "en", { numeric: true }) > 0;

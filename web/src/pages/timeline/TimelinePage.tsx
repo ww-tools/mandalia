@@ -20,8 +20,10 @@ function ProductTimeline({ product, tickets, address }: { product: ProductCard; 
   return (
     <section className="timeline" aria-label={product.name}>
       <div className="head">
-        <h2>{product.name}</h2>
-        <Link to={`/settings/products?product=${product.key}`} className="small">
+        <h2>
+          <Link to={`/products/${product.key}`}>{product.name}</Link>
+        </h2>
+        <Link to={`/products/${product.key}/milestones`} className="small">
           Change the milestones
         </Link>
       </div>
@@ -48,7 +50,7 @@ export function TimelinePage({ state, address }: { state: State; address: Addres
     <main className="with-panel">
       <div className="page">
         <h1 className="unseen">Timeline</h1>
-        <Filters state={state} address={address} />
+        <Filters state={state} address={address} about={false} />
         <When of={loaded} meanwhile={<Skeleton rows={14} height={36} />}>
           {(tickets) => {
             const shown = state.products.filter((p) => tickets.some((t) => t.product_id === p.id));

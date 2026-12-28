@@ -4,6 +4,7 @@ import type { SavedView } from "../../api/types/SavedView.ts";
 import { attempt, dataOf, send, useQuery } from "../../data/cache.ts";
 import { FILTERS } from "../../data/tickets.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
+import { AboutProduct } from "../../ui/AboutProduct.tsx";
 import { Link } from "../../ui/Link.tsx";
 import { NamedSelect, Select } from "../../ui/Select.tsx";
 import { SelectBox } from "../../ui/SelectBox.tsx";
@@ -116,7 +117,7 @@ export function ProductSelect({ state, address, all = true }: { state: State; ad
 }
 
 /** One row over the board, the list and the timeline. Every choice is in the address. */
-export function Filters({ state, address, status = false }: { state: State; address: Address; status?: boolean }) {
+export function Filters({ state, address, status = false, about = true }: { state: State; address: Address; status?: boolean; about?: boolean }) {
   const product = address.query.get("product");
   const detail = dataOf(useQuery<ProductDetail>(product === null ? null : `/products/${encodeURIComponent(product)}`));
   const milestone = Number(address.query.get("milestone"));
@@ -124,6 +125,7 @@ export function Filters({ state, address, status = false }: { state: State; addr
   return (
     <search className="filters">
       <ProductSelect state={state} address={address} />
+      {about && <AboutProduct products={state.products} chosen={product} />}
       <Search address={address} />
       {status && <OneOf address={address} name="status" label="Status" empty="Any status" words={STATUS} />}
       <OneOf address={address} name="priority" label="Priority" empty="Any priority" words={PRIORITY} />

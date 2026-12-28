@@ -8,7 +8,7 @@ Notes on what is where. Areas in the order a person walks through them. Only the
 4. [Opening and stopping a product](products.md)
 5. [Tickets and their steps](tickets.md)
 6. [Libraries](libraries.md)
-7. [Settings: Products](settings-products.md)
+7. [A product's page](product-page.md)
 8. [Copies on GitHub](github-copies.md) (no screen: what runs behind the Settings pages and the product's row)
 9. [Versions](versions.md)
 

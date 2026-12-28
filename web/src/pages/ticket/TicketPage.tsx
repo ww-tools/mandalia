@@ -11,7 +11,7 @@ export function TicketPage({ ticketKey, state }: { ticketKey: string; state: Sta
         {ticketKey}
         {product !== undefined && (
           <>
-            , in <Link to={`/board?product=${product.key}`}>{product.name}</Link>
+            , in <Link to={`/products/${product.key}`}>{product.name}</Link>
           </>
         )}
       </p>

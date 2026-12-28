@@ -1,12 +1,15 @@
 import { useState } from "react";
+import type { State } from "../api/shapes.ts";
 import type { Question } from "../api/types/Question.ts";
-import { attempt, send } from "../data/cache.ts";
+import { attempt, dataOf, send, useQuery } from "../data/cache.ts";
 import { until } from "../words/time.ts";
 import { Choices } from "./Choices.tsx";
 import { Link } from "./Link.tsx";
 import "./question.css";
 
 function Source({ question }: { question: Question }) {
+  const state = dataOf(useQuery<State>("/state"));
+  const product = state?.products.find((p) => p.id === question.product_id);
   if (question.ticket_key !== null)
     return (
       <p className="small">
@@ -15,7 +18,8 @@ function Source({ question }: { question: Question }) {
         </Link>
       </p>
     );
-  return question.product_name === null ? null : <p className="small">{question.product_name}</p>;
+  if (question.product_name === null) return null;
+  return <p className="small">{product === undefined ? question.product_name : <Link to={`/products/${product.key}`}>{question.product_name}</Link>}</p>;
 }
 
 /** Something only the person can decide, with the buttons that decide it. */

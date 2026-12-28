@@ -4,6 +4,7 @@ import type { MilestoneRow } from "../../api/types/MilestoneRow.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import { dataOf, useQuery, useSteadyQuery } from "../../data/cache.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
+import { AboutProduct } from "../../ui/AboutProduct.tsx";
 import { Link } from "../../ui/Link.tsx";
 import { NamedSelect } from "../../ui/Select.tsx";
 import { SelectBox } from "../../ui/SelectBox.tsx";
@@ -70,6 +71,7 @@ function Report({ state, product, address }: { state: State; product: ProductCar
     <>
       <div className="report-choices">
         <ProductSelect state={state} address={address} all={false} />
+        <AboutProduct products={state.products} chosen={product.key} />
         <NamedSelect
           label="Milestone"
           options={milestones}

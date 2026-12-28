@@ -6,7 +6,7 @@
 
 **Try:** `cargo test github` (bare repositories on disk, `images/step/scripted-gh.mjs` as GitHub), or the scenario "private repository" with Docker. In a test instance the repositories are in the `<name>-github` volume under `github/`; a file `offline` or `rejected` there stands for no network or a refused sign-in.
 
-**Changes made there:** when GitHub's main has commits the product lacks, sending stops and `copies.rs` asks "Bring the changes from GitHub into the product?" (under Needs you and in the product's settings; the home row shows the note when they do not fit). "Bring them in" runs `agreed`, then the ticket "Check the changes from GitHub" (label `from-github`), which starts at the checks. "Not now" asks again when there is more there, or with "Ask me about the changes again" in the settings.
+**Changes made there:** when GitHub's main has commits the product lacks, sending stops and `copies.rs` asks "Bring the changes from GitHub into the product?" (under Needs you and under How it runs on the product's page; the home row shows the note when they do not fit). "Bring them in" runs `agreed`, then the ticket "Check the changes from GitHub" (label `from-github`), which starts at the checks. "Not now" asks again when there is more there, or with "Ask me about the changes again" there.
 
 **Try the screens:** on the mock, `POST /test/github-changes {"key":"PDF","note":"Something was changed on GitHub…","ask":true}`, or `node tests/shots.ts github-changes`. For real: the scenario "made on GitHub".
 

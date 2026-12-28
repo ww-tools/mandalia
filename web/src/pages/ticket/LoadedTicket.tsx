@@ -4,6 +4,7 @@ import { dataOf, send, useQuery } from "../../data/cache.ts";
 import { say } from "../../data/notice.ts";
 import { Button } from "../../ui/Button.tsx";
 import { EditableText } from "../../ui/EditableText.tsx";
+import { Link } from "../../ui/Link.tsx";
 import { QuestionView } from "../../ui/QuestionView.tsx";
 import { TicketWork } from "../../ui/TicketWork.tsx";
 import { Skeleton, When } from "../../ui/Waiting.tsx";
@@ -54,6 +55,11 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
   return (
     <div className="ticket" key={edits.round}>
       <div className="ticket-main">
+        {layout === "panel" && product !== null && (
+          <p className="soft small">
+            In <Link to={`/products/${product.product.key}`}>{product.product.name}</Link>
+          </p>
+        )}
         <EditableText
           single
           className="ticket-title"
