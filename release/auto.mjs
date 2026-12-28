@@ -141,7 +141,13 @@ function scrub(text) {
   return t.split(/\r?\n|\r/).map((line) => (secretIn(line) ? '(a line with a secret or personal data was left out)' : line)).join('\n');
 }
 
-const tail = (output) => scrub(output).split('\n').filter((l) => l.trim()).slice(-40).map((l) => l.slice(0, 300)).join('\n').slice(-6000);
+/** The last lines, and before them what failed earlier: checks run side by side, so that is often far up. */
+function tail(output) {
+  const text = scrub(output).split('\n').filter((l) => l.trim()).map((l) => l.slice(0, 300)).join('\n');
+  const last = text.split('\n').slice(-40).join('\n').slice(-4000);
+  const failed = text.slice(0, -last.length).match(/^FAIL .*(\n {6}.*){0,5}/gm)?.join('\n').slice(0, 2000);
+  return failed ? `${failed}\n[…]\n${last}` : last;
+}
 
 // ---- the key -------------------------------------------------------------------------------
 
