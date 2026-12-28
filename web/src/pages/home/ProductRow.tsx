@@ -11,7 +11,7 @@ import { Link } from "../../ui/Link.tsx";
 import { openRow } from "../../ui/openRow.ts";
 import { TicketWork } from "../../ui/TicketWork.tsx";
 import { ago, useMinute } from "../../words/time.ts";
-import { count, noFitThere, runSentence, whoUses } from "../../words/words.ts";
+import { count, noFitThere, runSentence, versionLabel, whoUses } from "../../words/words.ts";
 
 export function addressOf(slug: string): string {
   return `http://${slug}.localhost:${location.port}`;
@@ -95,6 +95,7 @@ export function ProductRow({ product: p, work, usual }: { product: ProductCard; 
         <div className="product-name">
           <h3>
             <Link to={to}>{p.name}</Link>
+            {p.version !== null && <span className="product-version soft figures"> {versionLabel(p.version, p.later)}</span>}
           </h3>
           <State product={p} />
           {!isNew && p.plan_state !== null && (

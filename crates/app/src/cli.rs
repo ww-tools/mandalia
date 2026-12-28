@@ -94,6 +94,11 @@ fn ticket_line(k: &Value) -> String {
     format!("{:<9} {:<12} {:<8} {}{more}", t(&k["key"]), t(&k["status"]), t(&k["priority"]), t(&k["title"]))
 }
 
+/// Its number after the name, once it has one.
+fn version_of(p: &Value) -> String {
+    p["version"].as_str().map_or_else(String::new, |v| format!("  {}", domain::versions::label(v, p["later"].as_i64().unwrap_or(0))))
+}
+
 pub async fn run(args: &[String]) -> Result<u8> {
     let a = parse(args)?;
     let w: Vec<&str> = a.words.iter().map(String::as_str).collect();
@@ -167,7 +172,7 @@ pub async fn run(args: &[String]) -> Result<u8> {
             println!("mandalia {}{}", t(&v["version"]), if v["settings"]["paused"] == true { ", paused" } else { "" });
             println!("Claude: {}", if v["claude"]["signed_in"] == true { "signed in" } else { "not signed in" });
             for p in list("products") {
-                println!("{:<7} {:<9} {} open, {} done  {}", t(&p["key"]), t(&p["run_state"]), p["open"], p["done"], t(&p["name"]));
+                println!("{:<7} {:<9} {} open, {} done  {}{}", t(&p["key"]), t(&p["run_state"]), p["open"], p["done"], t(&p["name"]), version_of(&p));
             }
             for p in list("problems") {
                 println!("Problem: {} {}", t(&p["message"]), t(&p["fix"]));
@@ -176,7 +181,7 @@ pub async fn run(args: &[String]) -> Result<u8> {
         }
         ["product", "list"] => {
             for p in list("products") {
-                println!("{:<7} {:<9} {}", t(&p["key"]), t(&p["run_state"]), t(&p["name"]));
+                println!("{:<7} {:<9} {}{}", t(&p["key"]), t(&p["run_state"]), t(&p["name"]), version_of(&p));
             }
         }
         ["questions"] => {

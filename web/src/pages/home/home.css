@@ -82,6 +82,11 @@
 .product h3 {
   font-size: 1.375rem;
 }
+.product-version {
+  font-family: var(--sans);
+  font-size: 0.9375rem;
+  font-weight: 400;
+}
 .product:hover h3 a {
   text-decoration-color: var(--line);
 }

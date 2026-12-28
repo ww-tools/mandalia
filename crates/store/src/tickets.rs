@@ -309,6 +309,15 @@ impl Store {
                 up = sqlx::query_scalar("select parent_id from tickets where id = $1").bind(x).fetch_one(&self.pool).await?;
             }
         }
+        if let Some(Some(into)) = e.release_id.filter(|into| *into != t.release_id) {
+            let r = self.release(into).await?;
+            if r.product_id != t.product_id {
+                return refuse("not_found", "That version is gone.");
+            }
+            if r.released_at.is_some() {
+                return refuse("version_finished", format!("{} is finished and takes no more tickets.", r.name));
+            }
+        }
         let mut tx = self.pool.begin().await?;
         let mut log = vec![];
         macro_rules! set {

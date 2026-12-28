@@ -288,6 +288,13 @@ pub struct GitHub {
     looked_at: Mutex<HashSet<i64>>,
 }
 
+impl GitHub {
+    /// Looks at this product's copy again, also when main did not move.
+    pub(crate) fn look_again(&self, product: i64) {
+        crate::locked(&self.looked_at).remove(&product);
+    }
+}
+
 impl Default for GitHub {
     fn default() -> Self {
         GitHub {

@@ -25,6 +25,8 @@ pub struct UsedLibrary {
     /// None when the library is not a product here.
     pub key: Option<String>,
     pub copy: CopyState,
+    /// The number of the library's version the copy holds, when it is one.
+    pub version: Option<String>,
 }
 
 /// A product that uses a library.
@@ -34,6 +36,7 @@ pub struct LibraryUser {
     pub key: String,
     pub name: String,
     pub copy: CopyState,
+    pub version: Option<String>,
 }
 
 /// What one product keeps of its own although a library has it.
@@ -57,6 +60,8 @@ pub struct WatchedProduct {
     pub copy: Option<CopyState>,
     /// When the older copy it has was released.
     pub since: Option<String>,
+    /// The number of the version it holds, when it is one.
+    pub version: Option<String>,
     pub leftovers: Leftovers,
     /// What it keeps on purpose, each with its reason.
     pub exceptions: Vec<String>,

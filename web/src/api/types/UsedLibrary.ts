@@ -8,4 +8,8 @@ export type UsedLibrary = { slug: string, name: string,
 /**
  * None when the library is not a product here.
  */
-key: string | null, copy: CopyState, };
+key: string | null, copy: CopyState, 
+/**
+ * The number of the library's version the copy holds, when it is one.
+ */
+version: string | null, };

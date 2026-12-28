@@ -50,6 +50,11 @@ impl World {
         self.commit(file, text).await
     }
 
+    fn tags(&self) -> Vec<String> {
+        let o = std::process::Command::new("git").arg("-C").arg(&self.repo).args(["for-each-ref", "--format=%(refname)", "refs/tags"]).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).lines().map(str::to_owned).collect()
+    }
+
     async fn main(&self) -> String {
         must(&self.repo, &["rev-parse", "main"]).await.unwrap()
     }
@@ -60,7 +65,7 @@ impl World {
     }
 
     async fn tried(&self, m: &mut Mirror, look: bool, later: TimeDelta) -> Option<(Ask, String)> {
-        let about = About { slug: "tips", account: "test-person", place: "test-person", purpose: "Splits a tip" };
+        let about = About { slug: "tips", account: "test-person", place: "test-person", purpose: "Splits a tip", tags: &self.tags() };
         tried(self, &self.repo, &about, m, &self.main().await, look, Utc::now() + later).await.unwrap()
     }
 
@@ -174,6 +179,27 @@ async fn github_makes_one_private_repository_per_product() {
     w.round(&mut again).await;
     assert_eq!((w.there(), again.id), (vec!["tips".to_owned()], m.id));
     assert_eq!(w.their_main("tips").await, Some(w.main().await));
+}
+
+#[tokio::test]
+async fn github_gets_the_version_tags() {
+    let w = World::new("tags").await;
+    let mut m = on();
+    w.round(&mut m).await;
+    let first = w.main().await;
+    let next = w.commit("page.txt", "more\n").await;
+    must(&w.repo, &["update-ref", "refs/tags/v0.2.0", &next]).await.unwrap();
+    w.round(&mut m).await;
+    let there = w.at("test-person/tips");
+    assert_eq!(git::rev(&there, "refs/tags/v0.2.0").await.unwrap(), Some(next.clone()));
+    // A tag on a version that was sent long ago, with nothing new on main.
+    must(&w.repo, &["update-ref", "refs/tags/v0.1.0", &first]).await.unwrap();
+    assert!(w.tried(&mut m, true, TimeDelta::zero()).await.is_none());
+    assert_eq!(git::rev(&there, "refs/tags/v0.1.0").await.unwrap(), Some(first.clone()));
+    // One that is there is never moved.
+    must(&w.repo, &["update-ref", "refs/tags/v0.1.0", &next]).await.unwrap();
+    w.tried(&mut m, true, TimeDelta::zero()).await;
+    assert_eq!((git::rev(&there, "refs/tags/v0.1.0").await.unwrap(), m.note), (Some(first), None));
 }
 
 #[tokio::test]

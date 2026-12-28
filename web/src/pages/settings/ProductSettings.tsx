@@ -16,10 +16,11 @@ import { Radios } from "../../ui/Radios.tsx";
 import { Sites } from "../../ui/Sites.tsx";
 import { Skeleton, When } from "../../ui/Waiting.tsx";
 import { ago, until, useMinute } from "../../words/time.ts";
-import { changedThere, whoUses } from "../../words/words.ts";
+import { changedThere, versionLabel, whoUses } from "../../words/words.ts";
 import { ProductSelect } from "../board/Filters.tsx";
 import { Milestones, NamedThings } from "./NamedThings.tsx";
 import { Section } from "./Section.tsx";
+import { Versions } from "./Versions.tsx";
 
 const INTERNET = { no: "It cannot reach the internet", yes: "It may use the internet" } as const;
 const PUBLISH = { ask: "Ask me before publishing it", auto: "Publish it by itself" } as const;
@@ -184,6 +185,7 @@ function Which({ state, chosen, path }: { state: State; chosen: ProductCard; pat
         <ProductSelect state={state} address={{ path, query }} all={false} />
       </div>
       <Button onPress={() => setName(chosen.name)}>Rename</Button>
+      {chosen.version !== null && <span className="soft figures">{versionLabel(chosen.version, chosen.later)}</span>}
     </div>
   );
 }
@@ -244,8 +246,8 @@ function OneProduct({ detail, connected, questions }: { detail: ProductDetail; c
       <Section name="Areas">
         <NamedThings path={`${path}/components`} things={detail.components} what="area" />
       </Section>
-      <Section name="Releases">
-        <NamedThings path={`${path}/releases`} things={detail.releases} what="release" />
+      <Section name="Versions">
+        <Versions path={`${path}/releases`} versions={detail.releases} />
       </Section>
       <Section name="Things it does by the clock">
         {detail.schedules.length === 0 ? (

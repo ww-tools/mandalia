@@ -22,8 +22,14 @@ impl Store {
               (select count(*) from tickets t where t.product_id = p.id and t.status = 'done' and t.resolution = 'done' and t.type <> 'epic') as done,
               (select count(*) from questions q where q.product_id = p.id and q.answered_at is null) as needs_you,
               l.id as plan_id, l.state as plan_state,
-              exists (select 1 from attempts a where a.product_id = p.id and a.kind = 'sort' and a.state = 'running') as sorting
+              exists (select 1 from attempts a where a.product_id = p.id and a.kind = 'sort' and a.state = 'running') as sorting,
+              v.name as version,
+              (select count(*) from tickets t left join releases r on r.id = t.release_id
+                 where t.product_id = p.id and t.type <> 'epic' and t.status = 'done' and t.resolution = 'done' and t.merged_commit is not null
+                 and t.closed_at > v.released_at and r.released_at is null) as later
              from products p left join lateral (select id, state from plans where product_id = p.id and state not in ('approved','replaced') order by id desc limit 1) l on true
+               left join lateral (select name, released_at from releases where product_id = p.id and released_at is not null and name ~ '^[0-9]{1,9}(\\.[0-9]{1,9}){2}$'
+                 order by string_to_array(name, '.')::bigint[] desc limit 1) v on true
              where p.removed_at is null order by p.id",
         )
         .fetch_all(&self.pool)
@@ -252,6 +258,7 @@ impl Store {
         let miles: Vec<i64> = t.milestone_id.into_iter().collect();
         let new = add_drafts(&mut tx, t.product_id, drafts, &miles, Some(&t)).await?;
         for n in &new {
+            sqlx::query("update tickets set release_id = $2 where id = $1").bind(n).bind(t.release_id).execute(&mut *tx).await?;
             // Parts of a ticket that was made simpler are not made simpler again.
             sqlx::query("update tickets set found_depth = $2, simplified = (select simplified from tickets where id = $3) where id = $1")
                 .bind(n)
@@ -291,22 +298,19 @@ impl Store {
         .await?)
     }
 
-    pub async fn named(&self, table: Names, product: i64) -> Result<Vec<Named>> {
-        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("select id, name from {} where product_id = $1 order by name", table.sql()))).bind(product).fetch_all(&self.pool).await?)
+    pub async fn components(&self, product: i64) -> Result<Vec<Named>> {
+        Ok(sqlx::query_as("select id, name from components where product_id = $1 order by name").bind(product).fetch_all(&self.pool).await?)
     }
 
-    pub async fn add_named(&self, table: Names, product: i64, name: &str) -> Result<i64> {
+    pub async fn add_component(&self, product: i64, name: &str) -> Result<i64> {
         if name.trim().is_empty() {
             return refuse("empty_name", "Give it a name.");
         }
-        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "insert into {} (product_id, name) values ($1,$2) on conflict (product_id, name) do update set name = excluded.name returning id",
-            table.sql()
-        )))
-        .bind(product)
-        .bind(name.trim())
-        .fetch_one(&self.pool)
-        .await?)
+        Ok(sqlx::query_scalar("insert into components (product_id, name) values ($1,$2) on conflict (product_id, name) do update set name = excluded.name returning id")
+            .bind(product)
+            .bind(name.trim())
+            .fetch_one(&self.pool)
+            .await?)
     }
 
     pub async fn add_milestone(&self, product: i64, name: &str) -> Result<i64> {
@@ -345,20 +349,6 @@ pub(crate) async fn add_sources(c: &mut PgConnection, product: i64, new: &[Sourc
     }
     sqlx::query("update products set sources = $2, internet = internet or $3, updated_at = now() where id = $1").bind(product).bind(Json(all)).bind(internet).execute(c).await?;
     Ok(())
-}
-
-#[derive(Clone, Copy)]
-pub enum Names {
-    Components,
-    Releases,
-}
-impl Names {
-    fn sql(self) -> &'static str {
-        match self {
-            Names::Components => "components",
-            Names::Releases => "releases",
-        }
-    }
 }
 
 async fn add_drafts(c: &mut PgConnection, product: i64, drafts: &[DraftTicket], miles: &[i64], replaces: Option<&Ticket>) -> Result<Vec<i64>> {

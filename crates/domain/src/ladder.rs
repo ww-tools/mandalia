@@ -134,7 +134,7 @@ fn decide(past: &[Past], start: usize, troubleshooter: bool) -> Next {
             StepKind::Review => Next::Merge,
             StepKind::Merge => Next::Release,
             StepKind::Release => Next::Finished,
-            StepKind::Diagnose | StepKind::Plan | StepKind::Tickets | StepKind::Sort => build(at, true),
+            StepKind::Diagnose | StepKind::Plan | StepKind::Tickets | StepKind::Sort | StepKind::Version => build(at, true),
         };
     }
     if at >= RUNGS {

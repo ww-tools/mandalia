@@ -22,6 +22,8 @@ struct Known {
     repo: PathBuf,
     main: Option<String>,
     released: Option<String>,
+    /// Its tagged versions, the highest first: each number and its commit.
+    versions: Vec<(String, String)>,
 }
 
 /// Where the released versions of one library come from.
@@ -148,6 +150,19 @@ impl Shelf {
         })
     }
 
+    /// The number of the library's version whose shared folder is the tree `copy`.
+    async fn number_of(&self, library: &str, copy: Option<&str>) -> Result<Option<String>> {
+        let (Some(l), Some(copy)) = (self.product(library), copy) else { return Ok(None) };
+        for (number, commit) in &l.versions {
+            if let Some(folder) = shared_at(&l.repo, commit).await
+                && folder_in(&l.repo, commit, &folder).await?.as_deref() == Some(copy)
+            {
+                return Ok(Some(number.clone()));
+            }
+        }
+        Ok(None)
+    }
+
     /// Whether `from` uses `to`, itself or through other libraries.
     async fn reaches(&self, from: &str, to: &str) -> bool {
         let (mut next, mut seen) = (vec![from.to_owned()], BTreeSet::new());
@@ -220,12 +235,14 @@ impl Shelf {
                     continue;
                 }
                 let from = self.find(name).await;
-                let copy = self.compare(from.as_ref(), folder_in(&p.repo, main, &format!("vendor/{name}")).await?.as_deref()).await?;
+                let tree = folder_in(&p.repo, main, &format!("vendor/{name}")).await?;
+                let copy = self.compare(from.as_ref(), tree.as_deref()).await?;
+                let version = self.number_of(name, tree.as_deref()).await?;
                 if p.slug == this.slug {
                     let library = self.product(name);
-                    page.uses.push(UsedLibrary { slug: name.clone(), name: library.map_or_else(|| name.clone(), |l| l.name.clone()), key: library.map(|l| l.key.clone()), copy });
+                    page.uses.push(UsedLibrary { slug: name.clone(), name: library.map_or_else(|| name.clone(), |l| l.name.clone()), key: library.map(|l| l.key.clone()), copy, version });
                 } else {
-                    page.used_by.push(LibraryUser { key: p.key.clone(), name: p.name.clone(), copy });
+                    page.used_by.push(LibraryUser { key: p.key.clone(), name: p.name.clone(), copy, version });
                 }
             }
         }
@@ -279,8 +296,12 @@ impl Shelf {
 
 impl Engine {
     async fn shelf(&self) -> Result<Shelf> {
-        let known = |p: store::Product| Known { repo: self.repo(&p.slug), slug: p.slug, key: p.key, name: p.name, main: p.main_commit, released: p.released_commit };
-        Ok(Shelf { products: self.store.products().await?.into_iter().map(|c| known(c.product)).collect(), template: self.config.template.clone() })
+        let mut products = vec![];
+        for p in self.store.products().await?.into_iter().map(|c| c.product) {
+            let versions = self.store.releases(p.id).await?.into_iter().filter_map(|r| Some((r.name, r.commit_hash?))).collect();
+            products.push(Known { repo: self.repo(&p.slug), slug: p.slug, key: p.key, name: p.name, main: p.main_commit, released: p.released_commit, versions });
+        }
+        Ok(Shelf { products, template: self.config.template.clone() })
     }
 
     /// The libraries with a backlog here that a ticket's work uses, on main or in `work`.
@@ -352,7 +373,7 @@ pub(super) mod tests {
         keep_released(&repo, &head).await.unwrap();
         let key = slug.to_uppercase();
         let name = format!("{}{}", &key[..1], &slug[1..]);
-        shelf.products.push(Known { slug: slug.into(), key, name, repo, main: Some(head.clone()), released: Some(head) });
+        shelf.products.push(Known { slug: slug.into(), key, name, repo, main: Some(head.clone()), released: Some(head), versions: vec![] });
     }
 
     /// Releases `commit` of a product, as a release does.
@@ -478,6 +499,13 @@ pub(super) mod tests {
         let page = shelf.page("petal").await.unwrap();
         assert!(page.shares && page.uses.is_empty());
         assert_eq!(page.used_by.iter().map(|u| (u.name.as_str(), u.copy)).collect::<Vec<_>>(), [("Shop", CopyState::Older)]);
+
+        // By number where the copy is that of a tagged version.
+        assert_eq!((uses[0].version.as_deref(), page.used_by[0].version.as_deref()), (None, None));
+        let petal = shelf.products.iter_mut().find(|p| p.slug == "petal").unwrap();
+        petal.versions = vec![("0.2.0".into(), released.clone()), ("0.1.0".into(), must(&repo, &["rev-parse", &format!("{released}~1")]).await.unwrap())];
+        assert_eq!(shelf.page("shop").await.unwrap().uses[0].version.as_deref(), Some("0.1.0"));
+        assert_eq!(shelf.page("petal").await.unwrap().used_by[0].version.as_deref(), Some("0.1.0"));
 
         // The library is removed: the copy it left goes on working, and may still not be changed.
         shelf.products.retain(|p| p.slug != "petal");

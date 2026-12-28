@@ -4,4 +4,4 @@ import type { CopyState } from "./CopyState";
 /**
  * A product that uses a library.
  */
-export type LibraryUser = { key: string, name: string, copy: CopyState, };
+export type LibraryUser = { key: string, name: string, copy: CopyState, version: string | null, };
