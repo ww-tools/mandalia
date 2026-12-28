@@ -160,6 +160,12 @@ pub fn pace(finished: &[(i64, i32)]) -> i64 {
     each.get(each.len() / 2).map_or(FIRST_PACE, |p| (*p).max(60))
 }
 
+/// A date mandalia worked out that has passed is worked out again at once, unless its milestone's
+/// date has passed too: then the ticket really is late.
+pub fn passed(due: i64, today: i64, not_after: Option<i64>) -> bool {
+    due < today && not_after.is_none_or(|m| m >= today)
+}
+
 /// The day each ticket is due, from the order in which they will be built: what waits comes after
 /// what it waits for, then priority, how many it unblocks and rank, as `tickets::ready` chooses.
 /// What is set aside comes after all the rest. `earliest` holds the days of tickets that are
@@ -259,6 +265,14 @@ mod tests {
         let third = Plan { not_after: Some(0), size: Some(8), ..plan(3) };
         let got = due(&[first, second, third], &HashMap::new(), 0, DAY, 1);
         assert_eq!([got[&1], got[&2], got[&3]], [9, 9, 0]);
+    }
+
+    #[test]
+    fn a_date_of_its_own_that_passed_is_worked_out_again() {
+        assert!(passed(4, 5, None));
+        assert!(passed(4, 5, Some(5)));
+        assert!(!passed(5, 5, None));
+        assert!(!passed(4, 5, Some(4)));
     }
 
     #[test]

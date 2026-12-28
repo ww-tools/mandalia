@@ -160,9 +160,10 @@ impl Store {
         Ok(sqlx::query_as("select * from events where product_id = $1 order by id desc limit 200").bind(product).fetch_all(&self.pool).await?)
     }
 
-    /// Unclosed tickets whose due date has passed and that were not yet noticed.
+    /// Unclosed tickets whose due date, set by the person, has passed and that were not yet noticed.
+    /// A date mandalia worked out is no promise: it neither fills the history nor fires a rule.
     pub async fn overdue(&self) -> Result<Vec<i64>> {
-        Ok(sqlx::query_scalar("select id from tickets t where due_on < current_date and status <> 'done' and not exists (select 1 from events e where e.ticket_id = t.id and e.kind = 'ticket.overdue' and e.at > t.due_on)").fetch_all(&self.pool).await?)
+        Ok(sqlx::query_scalar("select id from tickets t where due_on < current_date and 'due_on' = any(set_by_person) and status <> 'done' and not exists (select 1 from events e where e.ticket_id = t.id and e.kind = 'ticket.overdue' and e.at > t.due_on)").fetch_all(&self.pool).await?)
     }
 
     pub async fn note(&self, product: Option<i64>, ticket: Option<i64>, actor: &str, kind: &str, payload: Value) -> Result<()> {

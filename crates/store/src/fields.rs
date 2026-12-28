@@ -3,7 +3,7 @@
 //! refused. Nothing here starts, stops, moves or reorders a ticket.
 use crate::*;
 use chrono::{NaiveDate, TimeDelta, Utc};
-use domain::fields::{Field, Known, Pick, Plan, due, pace};
+use domain::fields::{Field, Known, Pick, Plan, due, pace, passed};
 use domain::results::Criterion;
 use domain::versions::{Item, Number, To, Version};
 use domain::*;
@@ -164,7 +164,7 @@ impl Store {
     }
 
     /// A date that is missing is worked out at once. One mandalia worked out is worked out again
-    /// after a day, or as soon as it breaks a rule. One the person set stays.
+    /// after a day, or as soon as it has passed or breaks a rule. One the person set stays.
     async fn work_out_dates(&self, product: i64, places: usize) -> Result<bool> {
         let rows = self.rows(product).await?;
         let links: Vec<(i64, i64, Option<NaiveDate>)> = sqlx::query_as(
@@ -188,7 +188,8 @@ impl Store {
             let theirs = t.due_on.is_some() && t.set_by_person.iter().any(|f| f == "due_on");
             let waited = waits_for.iter().filter_map(|d| earliest.get(d).copied()).max();
             let broken = t.due_on.map(day).is_some_and(|d| waited.is_some_and(|w| d < w) || not_after.is_some_and(|m| d > m && waited.is_none_or(|w| w <= m)));
-            let work = t.due_on.is_none() || (!theirs && (broken || t.due_worked_at.is_none_or(|w| now - w >= TimeDelta::days(1))));
+            let over = t.due_on.is_some_and(|d| passed(day(d), day(now.date_naive()), not_after));
+            let work = t.due_on.is_none() || (!theirs && (over || broken || t.due_worked_at.is_none_or(|w| now - w >= TimeDelta::days(1))));
             if work {
                 again.push(t);
             }

@@ -11,6 +11,7 @@
 **What easily goes wrong.**
 - A new way of making a ticket needs nothing for its fields, but a new field needs: `missing`, `settle` or the Claude answers, and `set_by_person` if the person can set it.
 - What the person set is named in `tickets.set_by_person`; only a write made as `"person"` adds to it. mandalia's own writes of these fields raise no `version` and write no event.
+- A due date mandalia worked out is never left in the past (`domain::fields::passed`, except after its milestone's date), and only one the person set writes `ticket.overdue`, which the "due date passes" rules act on. Dates are UTC days: the Timeline says "late" only once the day is over in UTC too.
 - Noticed work that waits to be sorted is left empty on purpose (`UNSORTED` in `store/src/fields.rs`).
 - "How it was made" says how many helpers a step used (`PDF-8` in the mock server: its first step). The number is stored when the step ends, so a running step shows none.
 - Silence ends a step only while no helper is at work (`over` in `steps.rs`): of a background helper's answer nothing is printed until it is whole. A helper that never finishes ends at the step's time limit.
