@@ -73,6 +73,12 @@ const all = {
     const files = sh(`docker exec ${name}-engine git -C /products/${p.slug} log --oneline`);
     if (files.split("\n").length < 5) throw new Error("the person's folder is behind");
   },
+  async "a step's helpers are counted"() {
+    await ready();
+    const key = await add("Built with helpers", "HELPERS");
+    const t = await settled(key);
+    same(t.attempts.find((a) => a.kind === "build").helpers, 2, "helpers of the build");
+  },
   async "a failed check is given back and fixed"() {
     const t = await settled(await add("Fails once", "FAIL-CHECK-ONCE"));
     same(kinds(t), ["build:ok", "check:work", "build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");

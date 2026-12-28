@@ -224,9 +224,10 @@ const steps = (id: number): [Attempt, Attempt, Attempt] => {
     tokens_in: 80_000,
     tokens_out: 9000,
     cost: null,
+    helpers: 0,
   };
   return [
-    base,
+    { ...base, helpers: 3 },
     {
       ...base,
       id: id * 10 + 1,

@@ -219,6 +219,7 @@ test("a review shows its pictures with what they prove", async ({ page }) => {
 
   await panel.getByRole("heading", { name: "How it was made" }).click();
   const steps = panel.locator(".step");
+  await expect(steps.first()).toContainText("with Sonnet 5.6 and 3 helpers");
   await expect(steps.filter({ hasText: "It did not show what it saw." }).getByRole("img")).toHaveCount(0);
   const review = steps.filter({ hasText: "sits on top of the text" });
   await expect(review.getByRole("figure")).toHaveText(proven);

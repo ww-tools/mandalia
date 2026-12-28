@@ -24,6 +24,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 /// Marks a build that only took back an earlier change.
 const TAKEN_BACK: &str = "The earlier change was taken back without anything new being written.";
+/// Added to why a step ended without a result.
+const CUT_OFF: &str = "Helpers were still working when it ended.";
+/// A step's memory, for the worker and all its helpers together.
+const STEP_GB: u32 = 4;
 
 /// How a container ended.
 pub(crate) enum Ran {
@@ -184,7 +188,7 @@ impl Engine {
             ],
             env: [("HOME", "/tmp"), ("CI", "1"), ("npm_config_cache", "/cache/npm"), ("npm_config_update_notifier", "false")].map(|(a, b)| (a.into(), b.into())).to_vec(),
             cpus: 2,
-            memory_gb: 4,
+            memory_gb: STEP_GB,
             graphics_card: false,
             workdir: "/workspace".into(),
             command,
@@ -303,6 +307,9 @@ impl Engine {
             s.env.extend(claude::env());
             s.mounts.push((self.volume("programs"), "/opt/claude".into(), true));
             s.mounts.push((self.volume("claude"), "/claude".into(), false));
+            let places = self.places(&self.store.settings().await?, self.store.products().await?.len());
+            s.cpus = step_cpus(self.spare_cpus(), places);
+            self.say_size(a, s.cpus).await?;
             self.join_relay(&mut s).await?;
             self.put_libraries(a).await?;
             if let Some(why) = self.start_beside(a, &mut s, uses).await? {
@@ -317,9 +324,11 @@ impl Engine {
             self.store.save_usage(window, *used, *resets).await?;
         }
         if let Ran::TooLong(why) = ran {
-            return Ok(Said::Done(Done::work("time", why)));
+            return Ok(cut_off(Said::Done(Done::work("time", why)), &r));
         }
-        let ended = match r.ending {
+        // With helpers at work, an ending already printed was not the last one.
+        let ending = r.ending.clone().filter(|_| !(matches!(ran, Ran::NoMemory) && r.helpers_working()));
+        let ended = match ending {
             Some(e) => e,
             None => match ran {
                 Ran::NoMemory => Ending::Trouble("The computer ran out of memory for this step.".into()),
@@ -329,7 +338,7 @@ impl Engine {
                 }
             },
         };
-        Ok(match ended {
+        let said = match ended {
             Ending::Finished => self.read_answer(a, work, n).await?,
             Ending::Usage(until) => {
                 self.store.save_usage("limit", 1.0, Some(until.unwrap_or_else(|| Utc::now() + Span::minutes(30)))).await?;
@@ -342,7 +351,18 @@ impl Engine {
             }
             Ending::Trouble(why) => Said::Done(Done::trouble(why)),
             Ending::GaveUp(why) => Said::Done(Done::work("claude", why)),
-        })
+        };
+        Ok(cut_off(said, &r))
+    }
+
+    /// Tells the worker what it and its helpers have to work with.
+    async fn say_size(&self, a: &Attempt, cpus: u32) -> Result<()> {
+        let mut f = fs::OpenOptions::new().append(true).open(self.run_dir(a.id).join("in/brief.md")).await?;
+        let text = format!(
+            "\n## Your step\nIt has {cpus} processors and {STEP_GB} GB of memory, for you and your helpers together. When compiling or full test runs side by side would not fit, run them one after another.\n"
+        );
+        f.write_all(text.as_bytes()).await?;
+        Ok(f.flush().await?)
     }
 
     /// An answer that breaks a rule is handed back once, with every reason.
@@ -521,6 +541,7 @@ impl Engine {
             if p.kind == ProductKind::Artifact {
                 trouble.push_str(brief::ARTIFACT);
             }
+            trouble.push_str(brief::HELPERS);
             trouble.push_str(&brief::sources(&p.sources));
             trouble.push_str(brief::LIBRARIES);
             if let Some(library) = &t.takes {
@@ -831,7 +852,7 @@ impl Engine {
                     ("rules", &ReviewAnswer::rules(&[])),
                 ],
             );
-            self.put(a, "brief.md", &(text + &brief::data(&p.sources))).await?;
+            self.put(a, "brief.md", &(text + brief::HELPERS + &brief::data(&p.sources))).await?;
             // The numbers in `seen` are those of the brief, whatever is edited meanwhile.
             self.put(a, "criteria.json", &serde_json::to_string(&t.criteria.0)?).await?;
         }
@@ -953,7 +974,7 @@ impl Engine {
                     ("rules", &DiagnoseAnswer::rules(&brief::names(&p.sources))),
                 ],
             );
-            self.put(a, "brief.md", &(text + &brief::data(&p.sources))).await?;
+            self.put(a, "brief.md", &(text + brief::HELPERS + &brief::data(&p.sources))).await?;
         }
         let r = match self.ask_claude::<DiagnoseAnswer>(a, adopted, &rel, true, 0).await? {
             Said::Done(d) => return Ok(d),
@@ -1002,6 +1023,21 @@ pub(crate) fn written(attempts: &[Attempt], t: &Ticket) -> bool {
     attempts.iter().any(|x| x.id > t.tried_since && x.kind == StepKind::Build && x.model.is_some())
 }
 
+/// Up to 4 processors when every place could have as many, else the ordinary 2.
+fn step_cpus(spare: usize, places: usize) -> u32 {
+    u32::try_from(spare / places.max(1)).unwrap_or(4).clamp(2, 4)
+}
+
+/// A step without a result says so when helpers were still at work.
+fn cut_off<A>(mut said: Said<A>, r: &Reader) -> Said<A> {
+    if let Said::Done(d) = &mut said
+        && r.helpers_working()
+    {
+        d.end.detail = Some(d.end.detail.take().map_or_else(|| CUT_OFF.into(), |why| format!("{why} {CUT_OFF}")));
+    }
+    said
+}
+
 /// Two sides changed the same lines.
 fn clash(files: String) -> Done {
     Done { outcome: Outcome::Conflict, end: End { detail: Some(files), ..End::default() }, pictures: None }
@@ -1023,4 +1059,26 @@ pub(crate) fn held(usage: &[store::Usage], s: &store::Settings, now: DateTime<Ut
     let free = s.use_reserve_until.is_some_and(|t| t > now);
     let line = if free { 1.0 } else { 1.0 - f64::from(s.reserve_percent) / 100.0 };
     usage.iter().filter(|u| u.used >= line && u.used > 0.0).filter_map(|u| u.resets_at).filter(|t| *t > now).max()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_gets_more_processors_only_when_they_are_to_spare() {
+        assert_eq!([step_cpus(16, 3), step_cpus(16, 8), step_cpus(12, 4), step_cpus(8, 1), step_cpus(0, 2), step_cpus(64, 0)], [4, 2, 3, 4, 2, 4]);
+    }
+
+    #[test]
+    fn a_step_cut_off_with_helpers_at_work_says_so() {
+        let mut r = Reader::default();
+        let why = |r: &Reader| match cut_off::<()>(Said::Done(Done::work("time", "It took longer than 60 minutes.")), r) {
+            Said::Done(d) => d.end.detail.unwrap_or_default(),
+            Said::Answer(()) => String::new(),
+        };
+        assert_eq!(why(&r), "It took longer than 60 minutes.");
+        r.line(r#"{"type":"system","subtype":"task_started","task_id":"one","task_type":"local_agent"}"#);
+        assert_eq!(why(&r), format!("It took longer than 60 minutes. {CUT_OFF}"));
+    }
 }
