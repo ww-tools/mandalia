@@ -95,7 +95,9 @@ if (kind === "build") {
   // The repair of a break made by hand mends the file that was broken.
   if (/^# \S+: Changes made by hand broke a check/.test(brief)) writeFileSync("/workspace/src/broken.ts", "export const mended: number = 1;\n");
   if (has("CLASH")) writeFileSync("/workspace/src/shared.ts", `export const from_${key.replace("-", "_")} = 1;\n`);
-  const forLibrary = () => [{ title: "Noticed for the parts", body: "Plain", product: readdirSync("/in/libraries")[0] }];
+  // The ticket names the library it means: /in/libraries holds what every product here shares.
+  const meant = () => /\bLIBRARY=([a-z0-9-]+)/.exec(brief)[1];
+  const forLibrary = () => [{ title: "Noticed for the parts", body: "Plain", product: meant() }];
   const discovered = has("FOR-LIBRARY") ? forLibrary() : has("NOTICES") ? ["plain", "again", "choice", "choice two", "untrue"].map((x) => ({ title: `Noticed ${x}`, body: "Plain" })) : has("DIGS") ? [{ title: "Deeper", body: "DIGS" }] : [];
   const tried = has("The last try did not pass");
   const bad = (has("FAIL-CHECK-ONCE") && !tried) || has("NEVER");
@@ -129,17 +131,17 @@ if (kind === "build") {
   }
   if (has("NEW-PARTS")) writeFileSync("/workspace/petal/word.ts", 'export const shared = "newer petal";\n');
   if (has("USES-LIBRARY")) {
-    const [library] = readdirSync("/in/libraries");
+    const library = meant();
     cpSync(`/in/libraries/${library}`, `/workspace/vendor/${library}`, { recursive: true });
     manifest(`"libraries": ["${library}"]`);
     // Passes every check, and does not start with the newer parts while its data says "stop".
     if (has("STOPS-WITH-NEW-PARTS")) {
-      const stop = `import { existsSync as there, readFileSync as read } from "node:fs";\nif (there(\`\${process.env.DATA_DIR}/stop\`) && read(new URL("./vendor/${library}/word.ts", import.meta.url), "utf8").includes("newer")) process.exit(1);\n`;
+      const stop = `import { existsSync as there, readFileSync as read } from "node:fs";\nconst word = new URL("./vendor/${library}/word.ts", import.meta.url);\nif (there(\`\${process.env.DATA_DIR}/stop\`) && read(word, "utf8").includes("newer")) process.exit(1);\n`;
       writeFileSync("/workspace/server.js", stop + readFileSync("/workspace/server.js", "utf8"));
     }
   }
   if (has("CHANGES-LIBRARY-ONCE")) {
-    const [library] = readdirSync("/in/libraries");
+    const library = meant();
     if (tried) cpSync(`/in/libraries/${library}/word.ts`, `/workspace/vendor/${library}/word.ts`);
     else appendFileSync(`/workspace/vendor/${library}/word.ts`, "export const mine = 1;\n");
   }
