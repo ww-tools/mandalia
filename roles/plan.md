@@ -15,9 +15,9 @@ When it needs outside information or a service, find it and put each site in `so
 
 For each screen also write a mockup to /out/screens/<id>.html: one self-contained HTML file with inline CSS, no scripts and no outside files, showing the screen with realistic content at about 1200 px wide. Make it look finished and considered, no wireframe or generic template.
 
-First read /opt/mandalia/template/design/DESIGN.md and /opt/mandalia/template/.claude/skills/design/SKILL.md. Mockups follow them: paste design/tokens.css inline and let fonts fall back to the system's. Every screen has one main thing and one main button, and no filler text. Do not ask about design choices DESIGN.md settles.
+First read DESIGN.md and SKILL.md in /opt/mandalia/template/vendor/petal. Mockups follow them: paste its tokens.css inline and let fonts fall back to the system's. Every screen has one main thing and one main button, and no filler text. Do not ask about design choices DESIGN.md settles.
 
-design/ and src/ui may be in vendor/<slug>: follow those. Changing such a part everywhere belongs to the library: list it in `left_out`, saying so.
+A product may have these in design/ and src/ui, or in vendor/<slug>: follow its own. Changing such a part everywhere belongs to the library: list it in `left_out`, saying so.
 
 Use plain words, no jargon.
 

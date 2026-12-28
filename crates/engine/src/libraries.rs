@@ -54,6 +54,43 @@ async fn folder_in(repo: &Path, commit: &str, folder: &str) -> Result<Option<Str
     })
 }
 
+/// The copies of libraries `commit` holds: each library's name and folder. mandalia itself, which has
+/// `release/auto.mjs`, also has them where a new product and its pages need them, without naming them.
+async fn copies(repo: &Path, commit: &str) -> BTreeSet<(String, String)> {
+    let named = manifest_at(repo, commit).await.map(|m| m.libraries).unwrap_or_default();
+    let mut found: BTreeSet<_> = named.into_iter().map(|n| (n.clone(), format!("vendor/{n}"))).collect();
+    let own = ["release/auto.mjs", "template/vendor/", "web/vendor/"];
+    let listed = must(repo, &[&["ls-tree", "--name-only", commit, "--"][..], &own].concat()).await.unwrap_or_default();
+    if listed.lines().any(|l| l == own[0]) {
+        let folders = listed.lines().filter_map(|at| Some((at.strip_prefix(own[1]).or_else(|| at.strip_prefix(own[2]))?, at)));
+        found.extend(folders.filter(|(n, _)| is_slug(n)).map(|(n, at)| (n.to_owned(), at.to_owned())));
+    }
+    found
+}
+
+/// The libraries `commit` has a copy of, or names.
+async fn used(repo: &Path, commit: &str) -> BTreeSet<String> {
+    copies(repo, commit).await.into_iter().map(|(name, _)| name).collect()
+}
+
+/// The folders where `commit` keeps `library`; where it would go when it has none.
+async fn places(repo: &Path, commit: &str, library: &str) -> Vec<String> {
+    let found: Vec<String> = copies(repo, commit).await.into_iter().filter(|(n, _)| n == library).map(|(_, at)| at).collect();
+    if found.is_empty() { vec![format!("vendor/{library}")] } else { found }
+}
+
+/// The tree of the copy of `library` in `commit`. Of several, one that is not `want` speaks for all.
+async fn copy_in(repo: &Path, commit: &str, library: &str, want: &str) -> Result<Option<String>> {
+    let mut found = None;
+    for at in places(repo, commit, library).await {
+        match folder_in(repo, commit, &at).await? {
+            Some(tree) if tree != want => return Ok(Some(tree)),
+            tree => found = found.or(tree),
+        }
+    }
+    Ok(found)
+}
+
 /// The folder the product shared in one of its versions. Only this is read, so that an old
 /// `mandalia.json` counts even if it would not be accepted whole today.
 async fn shared_at(repo: &Path, commit: &str) -> Option<String> {
@@ -219,6 +256,19 @@ impl Shelf {
                 return Ok(Some(format!("{at} is not the same as any released version of {called}: change it in {called}, not here. To put it right, replace {at} with /in/libraries/{name}.")));
             }
         }
+        // mandalia's other copies, which nothing names.
+        for (name, at) in copies(repo, commit).await {
+            let copy = folder_in(repo, commit, &at).await?;
+            if at.starts_with("vendor/") || folder_in(repo, "main", &at).await? == copy {
+                continue;
+            }
+            if let Some(from @ From::Product(p, ..)) = self.find(&name).await
+                && self.compare(Some(&from), copy.as_deref()).await? == CopyState::Changed
+            {
+                let called = &p.name;
+                return Ok(Some(format!("{at} is not the same as any released version of {called}: change it in {called}, not here. To put it right, replace {at} with /in/libraries/{name}.")));
+            }
+        }
         Ok(None)
     }
 
@@ -229,13 +279,12 @@ impl Shelf {
         let mut page = Libraries { shares: matches!(shared, Some(From::Product(..))), ..Libraries::default() };
         for p in &self.products {
             let Some(main) = &p.main else { continue };
-            let Some(m) = manifest_at(&p.repo, main).await else { continue };
-            for name in &m.libraries {
+            for name in &used(&p.repo, main).await {
                 if p.slug != this.slug && name != slug {
                     continue;
                 }
                 let from = self.find(name).await;
-                let tree = folder_in(&p.repo, main, &format!("vendor/{name}")).await?;
+                let tree = copy_in(&p.repo, main, name, &self.newest(name).await?.unwrap_or_default()).await?;
                 let copy = self.compare(from.as_ref(), tree.as_deref()).await?;
                 let version = self.number_of(name, tree.as_deref()).await?;
                 if p.slug == this.slug {
@@ -280,6 +329,29 @@ impl Shelf {
         Ok(())
     }
 
+    /// The files a new product starts with: the template, with the newest released copy of each library
+    /// that is a product here in place of the one that came with it.
+    async fn start(&self, work: &Path, slug: &str, name: &str) -> Result<()> {
+        crate::products::from_template(&self.template, work, slug, name).await?;
+        for library in manifest::load(work).await?.libraries {
+            // The library itself, made anew: it does not use itself, and keeps what came as its own.
+            if library == slug {
+                let at = work.join("mandalia.json");
+                let text = fs::read_to_string(&at).await?;
+                fs::write(&at, text.replace(&format!("  \"libraries\": [\"{slug}\"],\n"), "")).await?;
+            } else if let Some(From::Product(p, released, folder)) = self.find(&library).await
+                && let Some(tree) = folder_in(&p.repo, released, &folder).await?
+            {
+                let dest = work.join("vendor").join(&library);
+                if dest.exists() {
+                    fs::remove_dir_all(&dest).await?;
+                }
+                git::export(&p.repo, &tree, &dest).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Puts the released shared folder of each library, but not of `but`, into `to`.
     async fn lay_out(&self, to: &Path, but: &str) -> Result<()> {
         for name in self.names().await?.iter().filter(|n| *n != but) {
@@ -304,9 +376,14 @@ impl Engine {
         Ok(Shelf { products, template: self.config.template.clone() })
     }
 
+    /// Writes the files a new product starts with into `work`.
+    pub(crate) async fn start_files(&self, work: &Path, p: &store::Product) -> Result<()> {
+        self.shelf().await?.start(work, &p.slug, &p.name).await
+    }
+
     /// The libraries with a backlog here that a ticket's work uses, on main or in `work`.
     pub(crate) async fn library_backlogs(&self, p: &store::Product, work: &Path) -> Result<Vec<String>> {
-        let mut named = manifest_at(&self.repo(&p.slug), "main").await.map(|m| m.libraries).unwrap_or_default();
+        let mut named: Vec<String> = used(&self.repo(&p.slug), "main").await.into_iter().collect();
         named.extend(manifest::load(work).await.map(|m| m.libraries).unwrap_or_default());
         Ok(self.shelf().await?.with_backlog(&p.slug, named).await)
     }
@@ -444,6 +521,46 @@ pub(super) mod tests {
         no(said(&shelf, "petal", r#""shares":"petal","libraries":["top"],"#, &[("vendor/top/t.ts", "t")]).await, "circle");
         no(said(&shelf, "petal", r#""shares":"petal","libraries":["mid"],"#, &[("vendor/mid/m.ts", "m")]).await, "circle");
         fs::remove_dir_all(base).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_new_product_starts_with_the_newest_library() {
+        let (base, mut shelf) = shelf("start").await;
+        let template = shelf.template.clone();
+        write(&template.join("vendor/petal/a.ts"), "came").await;
+        write(&template.join("vendor/petal/old.ts"), "came").await;
+        write(
+            &template.join("mandalia.json"),
+            "{\"schema\":1,\n  \"libraries\": [\"petal\"],\n\"checks\":[{\"name\":\"t\",\"run\":\"t\"}],\"run\":{\"command\":\"c\",\"health\":\"/h\",\"pages\":\"dist\"}}",
+        )
+        .await;
+        for file in ["index.html", "package.json", "package-lock.json", "README.md"] {
+            write(&template.join(file), "PRODUCT_NAME").await;
+        }
+        let start = async |shelf: &Shelf, slug: &str| {
+            let work = base.join(format!("new-{slug}"));
+            let _ = fs::remove_dir_all(&work).await;
+            fs::create_dir_all(&work).await.unwrap();
+            shelf.start(&work, slug, "Shop").await.unwrap();
+            work
+        };
+        let a = async |work: PathBuf| fs::read_to_string(work.join("vendor/petal/a.ts")).await.unwrap();
+
+        // Not a product here: the copy that came with mandalia.
+        assert_eq!(a(start(&shelf, "one").await).await, "came");
+
+        // A product here: what it released last, not what is newer on main, and nothing left of the old copy.
+        add(&base, &mut shelf, "petal", r#""shares":"petal","#, &[("petal/a.ts", "released")]).await;
+        let repo = shelf.product("petal").unwrap().repo.clone();
+        shelf.products[0].main = Some(commit(&repo, &[("petal/a.ts", "not released")]).await);
+        let work = start(&shelf, "two").await;
+        assert!(!work.join("vendor/petal/old.ts").exists() && !work.join("vendor/petal.index").exists());
+        assert_eq!(a(work).await, "released");
+
+        // The library made anew does not name itself.
+        let work = start(&shelf, "petal").await;
+        assert!(manifest::load(&work).await.unwrap().libraries.is_empty());
+        let _ = fs::remove_dir_all(base).await;
     }
 
     #[tokio::test]

@@ -5,9 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PRODUCT_NAME</title>
     <script>
-      // Before anything is painted, so that it never opens by day and then turns. light.ts follows from here.
+      // Before anything is painted, so that it never opens by day or in the usual look and then turns.
       document.documentElement.dataset.light = matchMedia("(prefers-color-scheme: dark)").matches ? "lamplight" : "day";
+      try {
+        const look = JSON.parse(localStorage.getItem("look"));
+        for (const name of ["colors", "type", "size"]) if (look?.[name]) document.documentElement.dataset[name] = look[name];
+        if (look?.still === true) document.documentElement.dataset.still = "true";
+      } catch {}
     </script>
+    <!-- The usual fonts are asked for at once, so that no text is set in another one first. -->
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/vendor/petal/fonts/averia-serif-libre-latin-400-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/vendor/petal/fonts/averia-serif-libre-latin-700-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/vendor/petal/fonts/averia-sans-libre-latin-400-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/vendor/petal/fonts/averia-sans-libre-latin-700-normal.woff2" />
   </head>
   <body>
     <div id="root"></div>

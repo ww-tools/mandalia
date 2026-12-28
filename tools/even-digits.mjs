@@ -1,4 +1,4 @@
-// Makes template/src/fonts/even-*.woff2, and in web/src/fonts the two Even Sans of mandalia's own pages: the digits of the Averia fonts, each on a cell as wide as the widest one.
+// Makes in web/src/fonts the Even Sans of mandalia's own pages: the digits of the Averia fonts, each on a cell as wide as the widest one.
 // Averia has no tabular figures of its own, so font-variant-numeric alone changes nothing.
 // Run after a new version of those fonts, once web/ has its packages: node tools/even-digits.mjs
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -206,20 +206,14 @@ function woff2(made) {
 // The engine image builds the pages from web/ alone, so they need files of their own.
 const APP = "web/src/fonts/";
 mkdirSync(new URL(APP, root), { recursive: true });
-for (const kind of ["sans", "serif"]) {
-  const from = new URL(`web/node_modules/@fontsource/averia-${kind}-libre/`, root);
-  for (const [weight, style] of [
-    [400, "Regular"],
-    [700, "Bold"],
-  ]) {
-    const file = readFileSync(new URL(`files/averia-${kind}-libre-latin-${weight}-normal.woff`, from));
-    // The licence keeps the name "Averia" for the unchanged fonts.
-    const made = evenDigits(file, `Even ${kind === "sans" ? "Sans" : "Serif"}`, style);
-    for (const folder of kind === "sans" ? ["template/src/fonts/", APP] : ["template/src/fonts/"]) {
-      writeFileSync(new URL(`${folder}even-${kind}-${weight}.woff2`, root), made);
-    }
-  }
+for (const [weight, style] of [
+  [400, "Regular"],
+  [700, "Bold"],
+]) {
+  const file = readFileSync(new URL(`web/node_modules/@fontsource/averia-sans-libre/files/averia-sans-libre-latin-${weight}-normal.woff`, root));
+  // The licence keeps the name "Averia" for the unchanged fonts.
+  writeFileSync(new URL(`${APP}even-sans-${weight}.woff2`, root), evenDigits(file, "Even Sans", style));
 }
 const licence = readFileSync(new URL("web/node_modules/@fontsource/averia-sans-libre/LICENSE", root), "utf8");
-const notice = `Even Sans and Even Serif are the digits of Averia Sans Libre and Averia Serif Libre, set to one width.\nThe author's contact address is in the LICENSE of the @fontsource packages.\n\n${withoutAddress(licence)}`;
-for (const folder of ["template/src/fonts/", APP]) writeFileSync(new URL(`${folder}LICENSE`, root), notice);
+const notice = `Even Sans is the digits of Averia Sans Libre, set to one width.\nThe author's contact address is in the LICENSE of the @fontsource packages.\n\n${withoutAddress(licence)}`;
+writeFileSync(new URL(`${APP}LICENSE`, root), notice);

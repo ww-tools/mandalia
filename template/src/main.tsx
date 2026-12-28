@@ -2,11 +2,12 @@ import { StrictMode } from "react";
 import { version } from "../package.json";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { followLight } from "./ui/light";
-import { Toasts } from "./ui/Toast";
-import "./style.css";
+import { applyLook, followLight, Toasts } from "../vendor/petal/ui";
+import "../vendor/petal/base.css";
+import "./app.css";
 
 followLight();
+applyLook();
 
 const root = document.getElementById("root");
 if (root) {
