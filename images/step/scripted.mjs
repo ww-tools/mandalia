@@ -5,6 +5,7 @@
 import { execSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
+import { says } from "./scripted-words.mjs";
 
 /** What the relay answers, and what the stand-in source says through it. */
 const reach = (host) =>
@@ -20,7 +21,7 @@ const reach = (host) =>
 
 const kind = process.argv[2];
 const brief = readFileSync("/in/brief.md", "utf8");
-const has = (w) => brief.includes(w);
+const has = (w) => says(brief, w);
 const say = (o) => console.log(JSON.stringify(o));
 const give = (o) => writeFileSync("/out/result.json", JSON.stringify(o));
 const result = (more = {}) => say({ type: "result", subtype: "success", is_error: false, usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0.01, ...more });

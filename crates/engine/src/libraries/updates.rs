@@ -272,14 +272,14 @@ impl Shelf {
         Ok(Some(must(repo, &["commit-tree", &tree, "-p", main, "-m", message]).await?))
     }
 
-    /// The titles of those `done` tickets of the library, each with its merged commit, that were
+    /// The titles of those `merged` tickets of the library, each with its merged commit, that were
     /// released after the version `had`.
-    async fn news(&self, library: &str, had: &str, done: &[(String, String)]) -> Result<Vec<String>> {
+    async fn news(&self, library: &str, had: &str, merged: &[(String, String)]) -> Result<Vec<String>> {
         let Some(From::Product(p, released, folder)) = self.find(library).await else { return Ok(vec![]) };
         let Some(since) = version(p, released, &folder, had).await? else { return Ok(vec![]) };
         let mut titles = vec![];
-        for (title, merged) in done {
-            if git::is_ancestor(&p.repo, merged, released).await? && !git::is_ancestor(&p.repo, merged, &since).await? {
+        for (title, commit) in merged {
+            if git::is_ancestor(&p.repo, commit, released).await? && !git::is_ancestor(&p.repo, commit, &since).await? {
                 titles.push(title.clone());
             }
         }
@@ -352,9 +352,10 @@ impl Engine {
     /// The titles of what a product gets with the newest version of a library.
     async fn library_news(&self, shelf: &Shelf, library: &str, had: &str) -> Result<Vec<String>> {
         let Some(p) = shelf.product(library) else { return Ok(vec![]) };
-        let done = self.store.tickets(&Filter { product: Some(p.key.clone()), status: Some("done".into()), ..Filter::default() }).await?;
-        let done: Vec<(String, String)> = done.into_iter().filter(|t| t.resolution == Some(Resolution::Done)).filter_map(|t| Some((t.title, t.merged_commit?))).collect();
-        shelf.news(library, had, &done).await
+        // Not only the closed ones: the release that files an update runs before its own ticket is closed.
+        let all = self.store.tickets(&Filter { product: Some(p.key.clone()), ..Filter::default() }).await?;
+        let merged: Vec<(String, String)> = all.into_iter().filter(|t| t.resolution.is_none_or(|r| r == Resolution::Done)).filter_map(|t| Some((t.title, t.merged_commit?))).collect();
+        shelf.news(library, had, &merged).await
     }
 
     /// Files and keeps up the update tickets of every product on this computer.

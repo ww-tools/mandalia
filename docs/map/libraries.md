@@ -11,6 +11,7 @@
 - Merged is not running: when the release after the merge does not start, main has the new copy and the product does not. The ticket stays open (in Backlog with "The newest ... is in, but the version with it does not start"), and the look must not close it for main's sake. Moved to To do it checks main itself, merges nothing and releases. It is closed as Done by the look once the released version holds its merge.
 - Empty: a library with no tickets of its own, or one that came with mandalia, has no titles to list.
 - Error: a product that does not fit sets its ticket aside and stays on its copy. It must not get a simpler version or a troubleshooter.
+- The look that follows a release runs before the released ticket is closed: what is new is read from merged tickets, closed or not.
 - Reload and restart: the look works from the stored tickets (`takes`, `takes_tree`, resolution, `reverts`) and the two commits of the product (`main_commit`, `released_commit`) alone.
 - A library removed from the computer: waiting update tickets are closed, copies stay. One whose copy is on main and does not run yet stays, and is never renewed without a newest version.
 - The table of all cases is the test `the_sweep_goes_by_what_runs_and_what_was_refused`; add a row when a case is added. Its second part has a refused ticket beside an open one: one ticket a row cannot show that a rule is asked in one arm only.

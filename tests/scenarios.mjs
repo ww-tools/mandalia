@@ -45,7 +45,12 @@ async function product(wish = "Show words on a page") {
 const ready = () => (shared ??= product());
 const ticket = (key) => get(`/tickets/${key}`);
 // Long enough for a version of the product to be checked first: that holds the product's turn.
-const settled = (key, seconds = 200) => until(`${key} done`, async () => (await ticket(key)).ticket.status === "done" && ticket(key), seconds);
+const settled = (key, seconds = 200) => until(`${key} done`, async () => {
+  const t = await ticket(key);
+  if (t.ticket.status === "done") return t;
+  // Where it got stuck, for the report of a failed release.
+  throw new Error(`${t.ticket.status}: ${kinds(t).join(" ")} ${t.attempts.at(-1)?.detail ?? ""}`.replace(/\s+/g, " ").slice(0, 300));
+}, seconds);
 // Runs a command where the stand-in for Cloudflare keeps its sign-in, also before anything was published.
 const publisher = (c) => {
   sh(`docker volume create --label mandalia.name=${name} ${name}-publisher`);
@@ -314,58 +319,58 @@ const all = {
   },
   async "a library is built into another product and cannot be changed there"() {
     const library = await product("Parts to share");
-    await settled(await add("Shares its parts", "MAKES-LIBRARY", { product: library.key }), 150);
+    await settled(await add("Shares its parts", "MAKES-LIBRARY", { product: library.key }));
     await until("the library to be released", async () => (await get(`/products/${library.key}`)).libraries.shares);
     const user = await product("Uses the parts");
-    await settled(await add("Takes the parts", `USES-LIBRARY LIBRARY=${library.slug}`, { product: user.key }), 150);
+    await settled(await add("Takes the parts", `USES-LIBRARY LIBRARY=${library.slug}`, { product: user.key }));
     const uses = async () => (await get(`/products/${user.key}`)).libraries.uses.map((u) => [u.slug, u.copy]);
     same(await uses(), [[library.slug, "newest"]], "what it uses");
     same((await get(`/products/${library.key}`)).libraries.used_by.map((u) => u.key), [user.key], "who uses it");
-    const t = await settled(await add("Changes the parts", `CHANGES-LIBRARY-ONCE LIBRARY=${library.slug}`, { product: user.key }), 150);
+    const t = await settled(await add("Changes the parts", `CHANGES-LIBRARY-ONCE LIBRARY=${library.slug}`, { product: user.key }));
     same(kinds(t), ["build:ok", "check:work", "build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
     if (!t.attempts[1].detail.includes("not here")) throw new Error(t.attempts[1].detail);
     await call("DELETE", `/products/${library.key}`);
-    await settled(await add("Goes on without it", "Plain", { product: user.key }), 150);
+    await settled(await add("Goes on without it", "Plain", { product: user.key }));
     same(await uses(), [[library.slug, "gone"]], "once removed");
   },
   async "a library gets the work noticed for it"() {
     const library = await product("Parts that are asked for");
-    await settled(await add("Shares parts to ask for", "MAKES-LIBRARY", { product: library.key }), 150);
+    await settled(await add("Shares parts to ask for", "MAKES-LIBRARY", { product: library.key }));
     await until("the library to be released", async () => (await get(`/products/${library.key}`)).libraries.shares);
     const user = await product("Asks for a part");
-    const t = await settled(await add("Takes the parts and asks", `USES-LIBRARY FOR-LIBRARY LIBRARY=${library.slug}`, { product: user.key }), 150);
+    const t = await settled(await add("Takes the parts and asks", `USES-LIBRARY FOR-LIBRARY LIBRARY=${library.slug}`, { product: user.key }));
     const noticed = (x) => x.title === "Noticed for the parts";
     const found = await until("it in the library", async () => (await get(`/tickets?product=${library.key}`)).find(noticed));
     const said = (await ticket(found.key)).comments.map((c) => c.body).join(" ");
     if (!said.includes(`while building ${t.ticket.key}`)) throw new Error(said);
     same((await get(`/tickets?product=${user.key}`)).filter(noticed).length, 0, "not where it was noticed");
-    await settled(found.key, 150);
+    await settled(found.key);
   },
   async "a library finds the parts a product keeps of its own"() {
     const library = await product("Parts that are looked for");
-    await settled(await add("Shares parts with a finder", "MAKES-LIBRARY BRINGS-FINDER", { product: library.key }), 150);
+    await settled(await add("Shares parts with a finder", "MAKES-LIBRARY BRINGS-FINDER", { product: library.key }));
     await until("the library to be released", async () => (await get(`/products/${library.key}`)).libraries.shares);
     const user = await product("Keeps a part of its own");
-    await settled(await add("Makes a part of its own", "KEEPS-OWN", { product: user.key }), 150);
+    await settled(await add("Makes a part of its own", "KEEPS-OWN", { product: user.key }));
     const mine = async () => (await get(`/products/${library.key}`)).libraries.products.find((p) => p.key === user.key);
     const found = await until("the leftover to be found", async () => { const p = await mine(); return p?.leftovers.ticket && p; }, 200);
     same(found.leftovers.count, 1, "how many");
     same(found.copy, null, "it does not use the library");
-    await settled(found.leftovers.ticket, 150);
+    await settled(found.leftovers.ticket);
     await until("nothing to be left", async () => (await mine()).leftovers.count === 0, 100);
     const title = (t) => t.title.endsWith("instead of own parts");
     same((await get(`/tickets?product=${user.key}`)).filter(title).length, 1, "one ticket");
   },
   async "a library change reaches the products that use it"() {
     const library = await product("Parts that change");
-    await settled(await add("Shares parts that change", "MAKES-LIBRARY", { product: library.key }), 150);
+    await settled(await add("Shares parts that change", "MAKES-LIBRARY", { product: library.key }));
     await until("the library to be released", async () => (await get(`/products/${library.key}`)).libraries.shares);
     const user = await product("Takes in the changes");
-    await settled(await add("Takes the parts in", `USES-LIBRARY LIBRARY=${library.slug}`, { product: user.key }), 150);
-    await settled(await add("Changes what it shares", "NEW-PARTS", { product: library.key }), 150);
+    await settled(await add("Takes the parts in", `USES-LIBRARY LIBRARY=${library.slug}`, { product: user.key }));
+    await settled(await add("Changes what it shares", "NEW-PARTS", { product: library.key }));
     const title = (t) => t.title.startsWith("Take in the newest");
     const update = await until("the update ticket", async () => (await get(`/tickets?product=${user.key}`)).find(title));
-    const t = await settled(update.key, 150);
+    const t = await settled(update.key);
     same(kinds(t), ["check:ok", "merge:ok", "release:ok"], "steps");
     if (!t.ticket.body.includes("Changes what it shares")) throw new Error(t.ticket.body);
     const uses = (await get(`/products/${user.key}`)).libraries.uses.map((u) => u.copy);
@@ -374,13 +379,13 @@ const all = {
   },
   async "a library change whose version does not start stays open until it runs"() {
     const library = await product("Parts that stop");
-    await settled(await add("Shares parts that stop", "MAKES-LIBRARY", { product: library.key }), 150);
+    await settled(await add("Shares parts that stop", "MAKES-LIBRARY", { product: library.key }));
     await until("the library to be released", async () => (await get(`/products/${library.key}`)).libraries.shares);
     const user = await product("Stops with the changes");
-    await settled(await add("Takes the parts in", `USES-LIBRARY STOPS-WITH-NEW-PARTS LIBRARY=${library.slug}`, { product: user.key }), 150);
+    await settled(await add("Takes the parts in", `USES-LIBRARY STOPS-WITH-NEW-PARTS LIBRARY=${library.slug}`, { product: user.key }));
     const data = (c) => sh(`docker run --rm --user 0 --label mandalia.name=${name} -v ${name}-app-${user.slug}:/data mandalia/step sh -c "${c}"`);
     data("touch /data/stop");
-    await settled(await add("Changes what it shares", "NEW-PARTS", { product: library.key }), 150);
+    await settled(await add("Changes what it shares", "NEW-PARTS", { product: library.key }));
     const title = (t) => t.title.startsWith("Take in the newest");
     const update = await until("the update ticket", async () => (await get(`/tickets?product=${user.key}`)).find(title));
     const aside = async () => { const t = await ticket(update.key); return t.ticket.status === "backlog" && t.ticket.parked && t; };
@@ -397,7 +402,7 @@ const all = {
     same([still.ticket.status, still.attempts.length], ["backlog", t.attempts.length], "it stays open");
     data("rm /data/stop");
     await post(`/tickets/${update.key}/move`, { status: "todo" });
-    const done = await settled(update.key, 150);
+    const done = await settled(update.key);
     same(kinds(done).slice(t.attempts.length), ["check:ok", "merge:ok", "release:ok"], "steps after To do");
     same(done.ticket.resolution, "done", "how it ended");
     same(done.attempts.at(-2).output_commit ?? null, null, "no second commit");
@@ -641,7 +646,7 @@ const all = {
   async "changes made on GitHub come in only after a yes, are checked, and sending goes on"() {
     const p = await ready();
     const product = async () => (await get(`/products/${p.key}`)).product;
-    const inGh = (c) => sh(`docker run --rm --user 1000 --label mandalia.name=${name} -v ${name}-github:/gh mandalia/step sh -c '${c}'`);
+    const inGh = (c) => sh(`docker run --rm --user 1000 --label mandalia.name=${name} -v ${name}-github:/gh mandalia/step sh -c "${c}"`);
     await call("DELETE", "/github");
     await post("/github/connect");
     await until("connected", async () => (await get("/github")).state === "connected");
