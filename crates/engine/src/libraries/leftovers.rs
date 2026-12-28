@@ -124,16 +124,19 @@ async fn folders(repo: &Path, commit: &str) -> Result<&'static [&'static str]> {
     Ok(&OWN_FOLDERS)
 }
 
-fn finder_from(library: &str, folder: &str) -> String {
+/// `place`: where the product has the library, see `Shelf::place`.
+fn finder_from(place: &str, folder: &str) -> String {
     let up = if folder.is_empty() { "" } else { "../" };
-    format!("{up}vendor/{library}/{FINDER}")
+    format!("{up}{place}/{FINDER}")
 }
 
 /// The command that must pass when a ticket has removed the leftovers.
-fn command(library: &str, folders: &[&str]) -> String {
+fn command(place: &str, folders: &[&str]) -> String {
     match folders {
-        [""] => format!("node {}", finder_from(library, "")),
-        _ => format!("for d in {}; do (cd $d && node {}) || exit 1; done", folders.join(" "), finder_from(library, "d")),
+        // A package is installed beside the package.json that names it, which may be a folder down.
+        _ if place.starts_with("node_modules/") => format!("node $(ls -d {place} */{place} 2>/dev/null | head -n1)/{FINDER}"),
+        [""] => format!("node {}", finder_from(place, "")),
+        _ => format!("for d in {}; do (cd $d && node {}) || exit 1; done", folders.join(" "), finder_from(place, "d")),
     }
 }
 
@@ -179,19 +182,17 @@ fn parts(n: usize) -> String {
     if n == 1 { "1 part".into() } else { format!("{n} parts") }
 }
 
-/// What the ticket says. `has_copy`: the product holds a copy of the library already.
-fn words(library: &str, slug: &str, product: &str, left: &[String], has_copy: bool) -> String {
+/// What the ticket says. `has`: where the product has the library already. `address`: where its
+/// package is, when it is given out as one.
+fn words(library: &str, slug: &str, product: &str, left: &[String], has: Option<&str>, address: Option<&str>) -> String {
     let list: Vec<String> = left.iter().map(|l| format!("- {l}")).collect();
-    let from = if has_copy {
-        format!("Use the ones in vendor/{slug} and remove these. Leave that copy as it is.")
-    } else {
-        format!("Use the ones of {library} and remove these: copy /in/libraries/{slug} to vendor/{slug} and name it in mandalia.json under \"libraries\".")
+    let from = match (has, address) {
+        (Some(at), _) => format!("Use the ones in {at} and remove these. Leave that {} as it is.", if at.starts_with("vendor/") { "copy" } else { "package" }),
+        (None, Some(address)) => format!("Use the ones of {library} and remove these: add the package to package.json, at exactly {address}. Never copy it into the product."),
+        (None, None) => format!("Use the ones of {library} and remove these: copy /in/libraries/{slug} to vendor/{slug} and name it in mandalia.json under \"libraries\"."),
     };
-    format!(
-        "{product} has {} of its own that {library} has:\n\n{}\n\n{from} Where one really has to stay, excuse it the way vendor/{slug}/{FINDER} accepts, with the reason.",
-        parts(left.len()),
-        list.join("\n")
-    )
+    let accepts = has.map_or_else(|| if address.is_some() { "its finder".to_owned() } else { format!("vendor/{slug}/{FINDER}") }, |at| format!("{at}/{FINDER}"));
+    format!("{product} has {} of its own that {library} has:\n\n{}\n\n{from} Where one really has to stay, excuse it the way {accepts} accepts, with the reason.", parts(left.len()), list.join("\n"))
 }
 
 fn label(library: &str) -> String {
@@ -225,11 +226,12 @@ impl Engine {
         let _ = fs::remove_dir_all(&at).await;
         let done = async {
             git::export(repo, commit, &at).await?;
-            let vendor = at.join("vendor").join(library);
-            let _ = fs::remove_dir_all(&vendor).await;
+            let (place, from, tree) = shelf.place(repo, copy.unwrap_or(commit), library).await;
+            let there = at.join(&place);
+            let _ = fs::remove_dir_all(&there).await;
             match copy {
-                Some(c) => git::export(repo, &format!("{c}:vendor/{library}"), &vendor).await?,
-                None => shelf.put(library, &vendor).await?,
+                Some(_) => git::export(&from, &tree, &there).await?,
+                None => shelf.put(library, &there).await?,
             }
             let mut all = Found::default();
             for folder in folders(repo, commit).await? {
@@ -242,7 +244,7 @@ impl Engine {
                     cpus: 1,
                     memory_gb: 2,
                     workdir: format!("/workspace/{folder}"),
-                    command: vec!["node".into(), finder_from(library, folder)],
+                    command: vec!["node".into(), finder_from(&place, folder)],
                     ..Spec::default()
                 };
                 let out = self.docker.run_to_end(&spec, LIMIT).await?;
@@ -263,8 +265,11 @@ impl Engine {
         let list = async {
             let shelf = self.shelf().await?;
             let mut list = vec![];
-            for library in manifest_at(&repo, head).await.map(|m| m.libraries).unwrap_or_default() {
-                if git::rev(&repo, &format!("{head}:vendor/{library}/{FINDER}")).await?.is_none() {
+            let mut libraries = manifest_at(&repo, head).await.map(|m| m.libraries).unwrap_or_default();
+            libraries.extend(shelf.packages_in(&repo, head).await);
+            for library in libraries {
+                let (_, from, tree) = shelf.place(&repo, head, &library).await;
+                if git::rev(&from, &format!("{tree}:{FINDER}")).await?.is_none() {
                     continue;
                 }
                 let before = self.find_leftovers(&shelf, &repo, "main", &library, Some(head)).await?;
@@ -327,10 +332,11 @@ impl Engine {
 
     /// The leftovers a ticket may ask to remove. `newest` is what the newest finder found.
     async fn asked_for(&self, shelf: &Shelf, p: &Known, main: &str, library: &str, finder: &str, newest: Option<&Found>) -> Result<Vec<String>> {
-        let at = format!("vendor/{library}");
-        let uses = manifest_at(&p.repo, main).await.is_some_and(|m| m.libraries.iter().any(|l| l == library));
-        let tree = if uses { folder_in(&p.repo, main, &at).await? } else { None };
-        let brings = git::rev(&p.repo, &format!("{main}:{at}/{FINDER}")).await?.is_some();
+        let package = shelf.package_in(&p.repo, main, library).await.is_some();
+        let uses = package || manifest_at(&p.repo, main).await.is_some_and(|m| m.libraries.iter().any(|l| l == library));
+        let (_, from, at) = shelf.place(&p.repo, main, library).await;
+        let tree = if uses { git::rev(&from, &at).await? } else { None };
+        let brings = git::rev(&from, &format!("{at}/{FINDER}")).await?.is_some();
         Ok(match asks(tree.as_deref().map(|t| (t, brings)), finder) {
             Asks::Newest => newest.context("the newest finder did not run")?.left.clone(),
             Asks::Copy => self.find_leftovers(shelf, &p.repo, main, library, Some(main)).await?.left,
@@ -355,12 +361,14 @@ impl Engine {
             return Ok(());
         }
         let name = shelf.product(library).map_or(library, |l| &l.name);
-        let has_copy = folder_in(&self.repo(product), looked, &format!("vendor/{library}")).await?.is_some();
+        let (place, from, tree) = shelf.place(&self.repo(product), looked, library).await;
+        let has = git::rev(&from, &tree).await?.is_some().then_some(place.as_str());
+        let package = shelf.address_of(library).await;
         // Without a copy the ticket puts the newest one in, so that one is asked about here too.
-        if !has_copy && self.version_refused(product, library, &seen.finder).await? {
+        if has.is_none() && self.version_refused(product, library, &seen.finder).await? {
             return Ok(());
         }
-        let body = words(name, library, &p.name, left, has_copy);
+        let body = words(name, library, &p.name, left, has, package.as_ref().map(|p| p.1.as_str()));
         let undone = self.store.undone().await?;
         let mine: Vec<Own> =
             tickets.iter().map(|t| Own { ticket: t.id, status: t.status, resolution: t.resolution, body: t.body.clone(), simplified: t.simplified, undone: undone.contains(&t.id) }).collect();
@@ -378,7 +386,11 @@ impl Engine {
                 id
             }
             Step::File => {
-                let command = command(library, folders(&self.repo(product), looked).await?);
+                let place = match (has, &package) {
+                    (None, Some((name, _))) => format!("node_modules/{name}"),
+                    _ => place.clone(),
+                };
+                let command = command(&place, folders(&self.repo(product), looked).await?);
                 let criteria = vec![
                     Criterion { kind: CriterionKind::Command, text: format!("Nothing of its own is left that {name} has."), run: Some(command) },
                     Criterion { kind: CriterionKind::Screen, text: format!("{} works as it did before.", p.name), run: None },
@@ -431,8 +443,10 @@ impl Engine {
             if p.slug == slug || shelf.reaches(slug, &p.slug).await {
                 continue;
             }
-            let (mut copy, mut since, mut version) = (None, None, None);
-            if m.libraries.iter().any(|l| l == slug) {
+            let (mut copy, mut since, mut version, mut numbered) = (None, None, None, None);
+            if let Some((state, number, standing)) = shelf.standing(p, slug).await {
+                (copy, version, numbered) = (Some(state), Some(number), Some(standing));
+            } else if m.libraries.iter().any(|l| l == slug) {
                 let from = shelf.find(slug).await;
                 let had = folder_in(&p.repo, main, &format!("vendor/{slug}")).await?;
                 let state = shelf.compare(from.as_ref(), had.as_deref()).await?;
@@ -446,7 +460,7 @@ impl Engine {
             }
             let seen = records.get(&record(&p.slug, slug));
             let exceptions = seen.and_then(|s| s.found.as_ref()).map(|f| f.exceptions.clone()).unwrap_or_default();
-            page.products.push(WatchedProduct { key: p.key.clone(), name: p.name.clone(), copy, since, version, leftovers: self.leftovers(seen, &p.key, slug).await?, exceptions });
+            page.products.push(WatchedProduct { key: p.key.clone(), name: p.name.clone(), copy, since, version, numbered, leftovers: self.leftovers(seen, &p.key, slug).await?, exceptions });
         }
         Ok(())
     }
@@ -489,7 +503,7 @@ mod tests {
         for (main, finder, later) in [("a", "f", 24), ("b", "f", 0), ("a", "g", 0)] {
             assert!(due(Some(&seen), main, finder, now + TimeDelta::hours(later)));
         }
-        assert!(words("Petal", "petal", "Shop", &left, false).contains("1 part of its own that Petal has:\n\n- src/ui/Button.tsx"));
+        assert!(words("Petal", "petal", "Shop", &left, None, None).contains("1 part of its own that Petal has:\n\n- src/ui/Button.tsx"));
     }
 
     #[test]
@@ -507,8 +521,8 @@ mod tests {
         assert_eq!(asks(Some(("one", true)), "two"), Asks::Copy);
         assert_eq!(asks(Some(("one", false)), "two"), Asks::Nothing);
         let left = ["src/Dialog.tsx".to_owned()];
-        assert!(!words("Petal", "petal", "Shop", &left, true).contains("/in/libraries"));
-        assert!(words("Petal", "petal", "Shop", &left, false).contains("copy /in/libraries/petal to vendor/petal"));
+        assert!(!words("Petal", "petal", "Shop", &left, Some("vendor/petal"), None).contains("/in/libraries"));
+        assert!(words("Petal", "petal", "Shop", &left, None, None).contains("copy /in/libraries/petal to vendor/petal"));
     }
 
     #[test]
@@ -521,8 +535,9 @@ mod tests {
         assert_eq!(found(false, "", ""), None);
         let before = ["b.ts:4: why".to_owned()];
         assert_eq!(added(&before, &["b.ts:9: why".to_owned(), "b.ts:12: why".to_owned()]), ["b.ts:12: why"]);
-        assert_eq!(command("petal", &[""]), "node vendor/petal/design/drift.mjs");
-        assert_eq!(command("petal", &OWN_FOLDERS), "for d in web template crates images; do (cd $d && node ../vendor/petal/design/drift.mjs) || exit 1; done");
+        assert_eq!(command("vendor/petal", &[""]), "node vendor/petal/design/drift.mjs");
+        assert!(command("node_modules/petal", &[""]).contains("ls -d node_modules/petal */node_modules/petal"));
+        assert_eq!(command("vendor/petal", &OWN_FOLDERS), "for d in web template crates images; do (cd $d && node ../vendor/petal/design/drift.mjs) || exit 1; done");
     }
 
     /// The owner's own example: what a new product starts with has nothing a library has.

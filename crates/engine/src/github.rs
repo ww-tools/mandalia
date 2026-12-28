@@ -2,7 +2,7 @@
 //! own, which only the helpers started here are given. mandalia never reads it, and whatever `gh`
 //! says is cleaned of anything like a token before it goes anywhere.
 mod copies;
-mod packages;
+pub(crate) mod packages;
 pub use copies::{GONE, VersionPages};
 pub(crate) use packages::{PACKAGE_HOSTS, Packages};
 

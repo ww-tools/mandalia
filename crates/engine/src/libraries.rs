@@ -11,6 +11,7 @@ use store::Attempt;
 use tokio::fs;
 
 mod leftovers;
+mod packaged;
 mod updates;
 pub(crate) use updates::set_aside;
 
@@ -24,6 +25,7 @@ struct Known {
     released: Option<String>,
     /// Its tagged versions, the highest first: each number and its commit.
     versions: Vec<(String, String)>,
+    given: Option<packaged::Given>,
 }
 
 /// Where the released versions of one library come from.
@@ -279,19 +281,23 @@ impl Shelf {
         let mut page = Libraries { shares: matches!(shared, Some(From::Product(..))), ..Libraries::default() };
         for p in &self.products {
             let Some(main) = &p.main else { continue };
-            for name in &used(&p.repo, main).await {
+            let mut named = used(&p.repo, main).await;
+            named.extend(self.packages_in(&p.repo, main).await);
+            for name in &named {
                 if p.slug != this.slug && name != slug {
                     continue;
                 }
                 let from = self.find(name).await;
                 let tree = copy_in(&p.repo, main, name, &self.newest(name).await?.unwrap_or_default()).await?;
-                let copy = self.compare(from.as_ref(), tree.as_deref()).await?;
-                let version = self.number_of(name, tree.as_deref()).await?;
+                let (copy, version, numbered) = match self.standing(p, name).await {
+                    Some((copy, number, numbered)) => (copy, Some(number), Some(numbered)),
+                    None => (self.compare(from.as_ref(), tree.as_deref()).await?, self.number_of(name, tree.as_deref()).await?, None),
+                };
                 if p.slug == this.slug {
                     let library = self.product(name);
-                    page.uses.push(UsedLibrary { slug: name.clone(), name: library.map_or_else(|| name.clone(), |l| l.name.clone()), key: library.map(|l| l.key.clone()), copy, version });
+                    page.uses.push(UsedLibrary { slug: name.clone(), name: library.map_or_else(|| name.clone(), |l| l.name.clone()), key: library.map(|l| l.key.clone()), copy, version, numbered });
                 } else {
-                    page.used_by.push(LibraryUser { key: p.key.clone(), name: p.name.clone(), copy, version });
+                    page.used_by.push(LibraryUser { key: p.key.clone(), name: p.name.clone(), copy, version, numbered });
                 }
             }
         }
@@ -370,8 +376,11 @@ impl Engine {
     async fn shelf(&self) -> Result<Shelf> {
         let mut products = vec![];
         for p in self.store.products().await?.into_iter().map(|c| c.product) {
-            let versions = self.store.releases(p.id).await?.into_iter().filter_map(|r| Some((r.name, r.commit_hash?))).collect();
-            products.push(Known { repo: self.repo(&p.slug), slug: p.slug, key: p.key, name: p.name, main: p.main_commit, released: p.released_commit, versions });
+            let all = self.store.numbered(p.id).await?;
+            let versions = all.iter().filter(|r| !r.package_only).filter_map(|r| Some((r.name.clone(), r.commit_hash.clone()?))).collect();
+            let at = p.github_url.as_deref().and_then(|u| u.strip_prefix("https://github.com/"));
+            let given = at.map(|repo| packaged::Given { repo: repo.to_owned(), out: all.into_iter().filter(|r| r.package_sent_at.is_some()).collect() });
+            products.push(Known { repo: self.repo(&p.slug), slug: p.slug, key: p.key, name: p.name, main: p.main_commit, released: p.released_commit, versions, given });
         }
         Ok(Shelf { products, template: self.config.template.clone() })
     }
@@ -383,9 +392,11 @@ impl Engine {
 
     /// The libraries with a backlog here that a ticket's work uses, on main or in `work`.
     pub(crate) async fn library_backlogs(&self, p: &store::Product, work: &Path) -> Result<Vec<String>> {
-        let mut named: Vec<String> = used(&self.repo(&p.slug), "main").await.into_iter().collect();
+        let (shelf, repo) = (self.shelf().await?, self.repo(&p.slug));
+        let mut named: Vec<String> = used(&repo, "main").await.into_iter().collect();
         named.extend(manifest::load(work).await.map(|m| m.libraries).unwrap_or_default());
-        Ok(self.shelf().await?.with_backlog(&p.slug, named).await)
+        named.extend(shelf.packages_in(&repo, "main").await);
+        Ok(shelf.with_backlog(&p.slug, named).await)
     }
 
     pub(crate) async fn library_refusal(&self, slug: &str, commit: &str, m: &manifest::Manifest) -> Result<Option<String>> {
@@ -397,7 +408,20 @@ impl Engine {
         let mut page = shelf.page(slug).await?;
         self.add_leftovers(&shelf, slug, &mut page).await?;
         self.add_packages(slug, &mut page).await?;
+        self.say_why(&shelf, slug, &mut page).await?;
         Ok(page)
+    }
+
+    /// What a builder is told of libraries, with the address of each that is given out as a package.
+    pub(crate) async fn library_brief(&self, own: &str) -> Result<String> {
+        let shelf = self.shelf().await?;
+        let mut said = crate::brief::LIBRARIES.to_owned();
+        for p in shelf.products.iter().filter(|p| p.slug != own) {
+            if let Some((_, address)) = shelf.address_of(&p.slug).await {
+                said.push_str(&format!("- {} is a package: {address}\n", p.slug));
+            }
+        }
+        Ok(said)
     }
 
     /// The libraries of a Claude step, in its /in/libraries, which it can only read.
@@ -451,7 +475,7 @@ pub(super) mod tests {
         keep_released(&repo, &head).await.unwrap();
         let key = slug.to_uppercase();
         let name = format!("{}{}", &key[..1], &slug[1..]);
-        shelf.products.push(Known { slug: slug.into(), key, name, repo, main: Some(head.clone()), released: Some(head), versions: vec![] });
+        shelf.products.push(Known { slug: slug.into(), key, name, repo, main: Some(head.clone()), released: Some(head), versions: vec![], given: None });
     }
 
     /// Releases `commit` of a product, as a release does.

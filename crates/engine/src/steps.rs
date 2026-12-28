@@ -577,7 +577,7 @@ impl Engine {
             }
             trouble.push_str(brief::HELPERS);
             trouble.push_str(&brief::sources(&p.sources));
-            trouble.push_str(brief::LIBRARIES);
+            trouble.push_str(&self.library_brief(&p.slug).await?);
             if let Some(library) = &t.takes {
                 trouble.push_str(&self.library_change(a, p, library, &work).await?);
             }

@@ -572,7 +572,7 @@ function librariesOf(world: World, p: ProductCard): ProductDetail["libraries"] {
     return {
       shares: true,
       uses: [],
-      used_by: users.map((x) => ({ key: x.key, name: x.name, copy: x.id === 1 ? "newest" : "older", version: x.id === 1 ? "0.2.0" : null })),
+      used_by: users.map((x) => ({ key: x.key, name: x.name, copy: x.id === 1 ? "newest" : "older", version: x.id === 1 ? "0.2.0" : null, numbered: null })),
       own: [],
       package: packageOf(world, p),
       packages: [],
@@ -582,6 +582,7 @@ function librariesOf(world: World, p: ProductCard): ProductDetail["libraries"] {
         copy: x.id === 1 ? "newest" : "older",
         since: x.id === 1 ? null : daysAgo(21),
         version: x.id === 1 ? "0.2.0" : null,
+        numbered: null,
         leftovers: leftovers(x.id),
         exceptions: x.id === 1 ? ["src/ui/Cover.tsx: a book cover turns like a page, which no shared part does"] : [],
       })),
@@ -591,7 +592,16 @@ function librariesOf(world: World, p: ProductCard): ProductDetail["libraries"] {
     uses:
       library === undefined
         ? []
-        : [{ slug: library.slug, name: library.name, key: library.key, copy: p.id === 1 ? "newest" : "older", version: p.id === 1 ? "0.2.0" : null }],
+        : [
+            {
+              slug: library.slug,
+              name: library.name,
+              key: library.key,
+              copy: p.id === 1 ? "newest" : "older",
+              version: p.id === 1 ? "0.2.0" : null,
+              numbered: null,
+            },
+          ],
     used_by: [],
     own: library === undefined ? [] : [{ library: library.name, leftovers: leftovers(p.id) }],
     products: [],

@@ -2,7 +2,7 @@
 
 **What is there.** A product shares one folder (`"shares"`), others hold a copy in `vendor/<slug>` (`"libraries"`). A version is the folder's Git tree. `crates/engine/src/libraries.rs` says which copies are released ones; A new product starts from `template/`, with the newest released copy in place of the template's when the library is a product here (`Shelf::start`). mandalia's own product names `petal` and keeps it in `vendor/petal`, which `web/` and `crates/app` take from, with a second copy in `template/vendor/petal` for new products; an update ticket puts both. `libraries/updates.rs` puts newer ones into the products through a ticket with `takes` ("Take in the newest ..."), filed after a release and every ten seconds. The look (`plan`) goes by two facts for each product and library: the copy in the version that runs (`Use::runs`, from `released_commit`) beside main's, and whether the person refused the version (`Stands::Refused`).
 
-**How to get there.** A product's page, How it runs: its libraries and how old each copy is. The update ticket is on the using product's board.
+**How to get there.** A product's page, How it runs: its libraries, how old each copy is, and for a package its number ("0.4.2, the newest", or how many versions behind, why, and the ticket). The library's page says the same of every product. The update ticket is on the using product's board.
 
 **Try it.** `node tests/scenarios.mjs` with "a library" against a scripted instance (needs Docker). Without it, the tests in `libraries/updates.rs` drive the look on real repositories. "a library change whose version does not start" is the scenario for a release that fails after the merge.
 
@@ -35,6 +35,19 @@
 - Stopping the publishing does not make the repository private, and its copy goes on being sent.
 - The same repository is the product's copy under On GitHub (`OnGitHub` in `web/src/pages/product/HowItRuns.tsx`). Once the yes is given or a version is out (`package.url`), the choice there reads "Keep a copy on GitHub" without "private", and with a version out the part says "It is public"; this stays after "Stop publishing". Every other product keeps "Keep a private copy on GitHub". Pictures: `node tests/shots.ts library-` in `web/`.
 - Offline: fetched files stay in npm's cache volume; a lock file with checksums installs from it.
+
+## A newer number reaches products by itself
+
+**What is there.** `libraries/packaged.rs`. A product has a package when a `package.json` names a release address of the library's repository; `mandalia.json` does not name it. `plan` is the same as for copies: `Use` holds numbers instead of trees (`Shelf::target`, `Shelf::holds`), and a copy of a published library (`Shelf::moves`, never mandalia's own) counts as older, so its one update ticket moves it. `Shelf::raise` rewrites the address in `package.json` and `package-lock.json`, and in the lock file the number and checksum, without npm. For a move the branch is main as it is; the check says it is still a copy (`old_copy_back`), and the builder gets `roles/move.md`. Why a product is behind: `why` in `updates.rs`.
+
+**Try it.** `cargo test -p engine libraries`: two products taking a number, a move, and the table of cases for both kinds. Pages: `tests/browser/package.spec.ts` sets them with `POST /test/detail`.
+
+**What easily goes wrong.**
+- Only published numbers count, and only of a library that is a product here. A package of any other library is listed with the newest number GitHub names, and no ticket raises it.
+- A library removed from the computer is known by the package's name alone (`package_in`), so that what is merged and does not run keeps its ticket.
+- A copy the person refused is not brought back as the number with the same content (`Shelf::minding`).
+- The page tells a package by the version that runs; until a move runs, it shows the copy.
+- The daily look puts the finder where the product has the library (`Shelf::place`): `node_modules/<name>`, which may be a folder down (`web/`).
 
 ## Work noticed for a library
 
