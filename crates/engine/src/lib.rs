@@ -39,7 +39,7 @@ use docker::Docker;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use store::Store;
 use tokio::sync::{Notify, broadcast, watch};
@@ -85,6 +85,8 @@ pub struct Engine {
     pub(crate) live: Mutex<HashSet<i64>>,
     /// One turn a product, for what must not happen side by side.
     turns: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
+    /// The product that is mandalia itself, or 0.
+    itself: AtomicI64,
     /// Tickets this computer can carry at once.
     room: AtomicUsize,
     /// Processors that no running app is using above the ordinary.
@@ -128,6 +130,7 @@ impl Engine {
             relay_has: tokio::sync::Mutex::default(),
             live: Mutex::default(),
             turns: Mutex::default(),
+            itself: AtomicI64::new(0),
             room: AtomicUsize::new(2),
             spare_cpus: AtomicUsize::new(0),
             gauge: Mutex::default(),

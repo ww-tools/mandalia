@@ -252,7 +252,7 @@ echo "$*" >> "$CALLS""#
                 r#"echo "$*" >> "$CALLS"
 case "$*" in
 "run -d "*) {server};;
-"run --rm "*" test -p store -- --ignored") for a; do case $a in TEST_OLD_MIGRATIONS=/src/*) cat "${{a#*/src/}}"/* >> "$CALLS";; esac; done; {tests};;
+"run --rm "*" test -p store -p engine -- --ignored") for a; do case $a in TEST_OLD_MIGRATIONS=/src/*) cat "${{a#*/src/}}"/* >> "$CALLS";; esac; done; {tests};;
 esac"#
             );
             stand_in(&dir, "docker", &script);

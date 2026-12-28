@@ -29,20 +29,7 @@ pub(crate) async fn insert_found(c: &mut PgConnection, from: &Ticket, into: i64,
     let body = &asked.as_ref().map_or_else(|| body.to_owned(), |a| format!("{}\n\n{a}", body.trim_end()));
     // Until it is sorted, it is judged on screen against its own title.
     let criteria = [Criterion { kind: CriterionKind::Screen, text: title.to_owned(), run: None }];
-    let n = Insert {
-        kind: TicketType::Task,
-        title,
-        body,
-        status: Status::Backlog,
-        priority: Priority::Low,
-        assignee: Assignee::Claude,
-        reporter: "claude",
-        estimate: None,
-        milestone: None,
-        parent: None,
-        criteria: &criteria,
-        reverts: None,
-    };
+    let n = Insert { title, body, status: Status::Backlog, priority: Priority::Low, reporter: "claude", criteria: &criteria, ..Insert::default() };
     let id = insert(c, into, &n).await?;
     event(c, Some(into), Some(id), "claude", "ticket.created", json!({})).await?;
     if let Some(asked) = &asked {

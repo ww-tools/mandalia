@@ -132,9 +132,7 @@ pub(crate) fn new_page_question(name: &str, gone: bool) -> Ask {
     Ask {
         text: if gone { format!("The page of {name} in Claude can no longer be updated. Publish it as a new page?") } else { format!("Publish {name} as a new page?") },
         options: vec![Choice { label: "Publish a new page".into(), effect: yes.into() }, Choice { label: "Not now".into(), effect: "Nothing changes.".into() }],
-        recommended: 0,
-        drops: None,
-        adds: None,
+        ..Ask::default()
     }
 }
 

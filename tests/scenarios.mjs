@@ -221,6 +221,22 @@ const all = {
     same((await ticket(key)).ticket.key, key.replace("ELS-", "ELZ-"), "the ticket under its new key");
     same((await get("/products/ELS")).product.key, "ELZ", "the product under its old key");
   },
+  async "mandalia's own product is the app itself"() {
+    const p = await ready();
+    const engine = `docker exec ${name}-engine`;
+    sh(`${engine} git clone -q /data/repos/${p.slug}.git /products/own`);
+    const claim = "sed -i '/schema/a\\  \\x22mandalia\\x22: true,' mandalia.json";
+    sh(`${engine} bash -c "cd /products/own && mkdir release && echo 'export default 1;' > release/auto.mjs && ${claim} && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm own"`);
+    await post("/products/adopt", { folder: "own", key: "OWN", name: "Own" });
+    const { key } = await post("/tickets", { product: "OWN", title: "First of its own", body: "Plain", status: "todo", priority: "highest" });
+    same(kinds(await settled(key)), ["build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
+    const card = await until("it is the app itself", async () => (await get("/state")).products.find((x) => x.slug === "own" && x.itself));
+    same(card.run_state, "running", "state");
+    same(sh(`docker ps -a -q --filter name=${name}-app-own`), "", "no copy is left");
+    const to = await new Promise((done, failed) => http.get({ host: "127.0.0.1", port, headers: { host: `own.localhost:${port}` } }, (r) => done([r.statusCode, r.headers.location])).on("error", failed));
+    same(to[0], 307, "sent on");
+    if (!to[1].startsWith("http://localhost:")) throw new Error(`sent to ${to[1]}`);
+  },
   async "work that keeps bringing more work comes to an end"() {
     const p = await ready();
     await settled(await add("Digs", "DIGS"));

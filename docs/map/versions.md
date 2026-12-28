@@ -2,7 +2,7 @@
 
 **What is there.** A product's releases are its versions (`releases` table, `crates/store/src/versions.rs`). Which ticket goes into which, and which version is due, is pure: `crates/domain/src/versions.rs`. `crates/engine/src/versions.rs` looks every ten seconds, writes the number (`versions/files.rs`), runs the checks as a `version` step without a ticket, tags `v0.2.0` and starts it. `github/copies.rs` sends the tags.
 
-Every ticket but an epic is put into a version by `Store::place_releases`, also a set-aside or finished one. mandalia's own versions are finished by the running version number (`finished_through`) and `release/auto.mjs` says what went out (`mandalia release done`).
+Every ticket but an epic is put into a version by `Store::place_releases`, also a set-aside or finished one. mandalia's own versions are finished by the running version number, once its main holds the commit "Version x.y.z" (`finish_own` in `engine/src/fields.rs`): what was merged after that commit moves to the next version. `release/auto.mjs` then says what went out (`mandalia release done`).
 
 **How to get there.** Home and a product's page show the number; the page's Releases shows the versions and what is new in each (product-page.md). A ticket's "Version" field. `mandalia status`.
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The store's database tests, against a PostgreSQL of their own that is gone afterwards.
+# The database tests of the store and the engine, against a PostgreSQL of their own that is gone afterwards.
 #   sh tools/database-tests.sh            in a container beside cargo's; without Docker, as --sealed
 #   sh tools/database-tests.sh --sealed   with the programs of the npm packages @embedded-postgres/<processor>
 # A word after that runs only the tests whose names hold it.
@@ -53,7 +53,7 @@ if [ -n "$sealed" ]; then
     { cat "$tmp/log"; fail "PostgreSQL cannot start."; }
   export TEST_DATABASE_URL="postgres://postgres:$password@127.0.0.1:$port/postgres"
   [ -z "$old" ] || export TEST_OLD_MIGRATIONS="$old"
-  cargo test -p store -- --ignored "$@" > "$tmp/out" 2>&1
+  cargo test -p store -p engine -- --ignored "$@" > "$tmp/out" 2>&1
 else
   docker build -q -t mandalia-toolchain -f images/toolchain.Dockerfile images >/dev/null || fail "The image that runs cargo could not be built."
   # PostgreSQL refuses to run as root, as cargo does, so it has a container of its own. Cargo's
@@ -68,7 +68,7 @@ else
     sleep 1
   done
   CARGO_DOCKER_ARGS="${CARGO_DOCKER_ARGS:-} --network container:$name -e TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres${old:+ -e TEST_OLD_MIGRATIONS=/src/$old}" \
-    sh cargo.sh test -p store -- --ignored "$@" > "$tmp/out" 2>&1
+    sh cargo.sh test -p store -p engine -- --ignored "$@" > "$tmp/out" 2>&1
 fi
 status=$?
 cat "$tmp/out"

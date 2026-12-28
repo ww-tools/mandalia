@@ -380,12 +380,16 @@ impl Store {
     }
 
     /// mandalia's own versions are finished outside it. The running one is, and all before it.
-    pub async fn finished_through(&self, product: i64, running: &str) -> Result<()> {
+    /// `not_in_it` are tickets that were finished after it was made, so they wait for the next.
+    pub async fn finished_through(&self, product: i64, running: &str, not_in_it: &[i64]) -> Result<()> {
         let Some(number) = Number::parse(running) else { return Ok(()) };
         if self.releases(product).await?.iter().any(|r| r.released_at.is_some() && Number::parse(&r.name).is_some_and(|n| n >= number)) {
             return Ok(());
         }
         self.made_release(product, number).await?;
+        if !not_in_it.is_empty() {
+            self.move_on(product, number, not_in_it).await?;
+        }
         for r in self.releases(product).await? {
             if r.released_at.is_none() && Number::parse(&r.name).is_some_and(|n| n <= number) {
                 self.finish_release(r.id, "", None, None).await?;
@@ -419,13 +423,19 @@ impl Store {
             .fetch_all(&self.pool)
             .await?;
         if !left.is_empty() {
-            let next = self.releases(product).await?.iter().filter(|r| r.released_at.is_none()).filter_map(|r| Some((Number::parse(&r.name)?, r.id))).filter(|r| r.0 > number).min();
-            let next = match next {
-                Some(n) => n.1,
-                None => self.made_release(product, Number(number.0, number.1 + 1, 0)).await?,
-            };
-            sqlx::query("update tickets set release_id = $2 where id = any($1)").bind(&left).bind(next).execute(&self.pool).await?;
+            self.move_on(product, number, &left).await?;
         }
+        Ok(())
+    }
+
+    /// Into the next version after `number`.
+    async fn move_on(&self, product: i64, number: Number, tickets: &[i64]) -> Result<()> {
+        let next = self.releases(product).await?.iter().filter(|r| r.released_at.is_none()).filter_map(|r| Some((Number::parse(&r.name)?, r.id))).filter(|r| r.0 > number).min();
+        let next = match next {
+            Some(n) => n.1,
+            None => self.made_release(product, Number(number.0, number.1 + 1, 0)).await?,
+        };
+        sqlx::query("update tickets set release_id = $2 where id = any($1)").bind(tickets).bind(next).execute(&self.pool).await?;
         Ok(())
     }
 }

@@ -199,17 +199,10 @@ impl Engine {
                     body: Some(body),
                     kind: Some(TicketType::Bug),
                     priority: Some(Priority::Highest),
-                    assignee: None,
                     status: Some(Status::Todo),
-                    estimate: None,
-                    milestone_id: None,
-                    release_id: None,
-                    component_id: None,
-                    due_on: None,
-                    parent: None,
                     labels: Some(vec![REPAIRS_MAIN.into()]),
                     criteria: Some(vec![criterion(&m, failed)]),
-                    depends_on: None,
+                    ..NewTicket::default()
                 },
                 "mandalia",
             )

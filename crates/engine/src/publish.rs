@@ -256,13 +256,7 @@ fn question(p: &Product) -> Ask {
             (format!("Put {} on the public internet?", p.name), "Anyone with its address can open it. It goes to Cloudflare, which is free. The first time, you sign in there.")
         }
     };
-    Ask {
-        text,
-        options: vec![Choice { label: "Publish it".into(), effect: yes.into() }, Choice { label: "Not now".into(), effect: "It stays on this computer only.".into() }],
-        recommended: 0,
-        drops: None,
-        adds: None,
-    }
+    Ask { text, options: vec![Choice { label: "Publish it".into(), effect: yes.into() }, Choice { label: "Not now".into(), effect: "It stays on this computer only.".into() }], ..Ask::default() }
 }
 
 /// Cloudflare's page and the code to type there. Only Cloudflare's own address is ever shown.

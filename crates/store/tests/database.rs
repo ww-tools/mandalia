@@ -641,7 +641,7 @@ async fn the_commands_of_fields() {
     assert_eq!((known.milestones.len(), known.areas.len(), known.finished), (1, 1, None));
     assert!(s.fills(p.id).await.unwrap().is_empty());
 
-    s.finished_through(p.id, "0.1.0").await.unwrap();
+    s.finished_through(p.id, "0.1.0", &[]).await.unwrap();
     assert_eq!(s.known(p.id).await.unwrap().finished, Some(Number(0, 1, 0)));
     s.set_status(id, Status::Done, Some(Resolution::Done), "mandalia").await.unwrap();
     s.release_done(p.id, "0.2.0", &[t.key]).await.unwrap();

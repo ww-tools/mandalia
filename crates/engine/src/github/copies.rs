@@ -426,8 +426,7 @@ async fn changes_question(repo: &Path, main: &str, theirs: &str) -> Result<(Ask,
             choice("Not now", "The product stays as it is, and nothing new is sent to GitHub."),
         ],
         recommended: 1,
-        drops: None,
-        adds: None,
+        ..Ask::default()
     };
     Ok((ask, why))
 }
@@ -448,9 +447,7 @@ fn question(name: &str, found: &[Found], public: bool) -> Ask {
             choice("Keep it on this computer", "Nothing more of this product goes to GitHub. You can switch it on again on its page, under How it runs."),
             choice("It is not a real key, send it", "It is sent with the rest. mandalia remembers this for what it found here only."),
         ],
-        recommended: 0,
-        drops: None,
-        adds: None,
+        ..Ask::default()
     }
 }
 
@@ -656,17 +653,11 @@ impl Engine {
             body: Some("You brought changes from GitHub into the product. It is checked with them, and until that passes the version before goes on running. Keep what was changed there.".into()),
             kind: Some(TicketType::Task),
             priority: Some(Priority::Highest),
-            assignee: None,
             status: Some(Status::Todo),
             estimate: Some(1),
-            milestone_id: None,
-            release_id: None,
-            component_id: None,
-            due_on: None,
-            parent: None,
             labels: Some(vec![FROM_GITHUB.into()]),
             criteria: Some(vec![Criterion { kind: CriterionKind::Screen, text: "The product installs and starts with the changes from GitHub.".into(), run: None }]),
-            depends_on: None,
+            ..NewTicket::default()
         };
         let id = self.store.add_ticket(&ticket, "mandalia").await?;
         self.tell("tickets", Some(p.id), Some(id));

@@ -287,9 +287,7 @@ impl Engine {
         let ask = Ask {
             text: format!("\"{}\" was waiting for \"{}\", which was dropped. What should happen to it?", t.title, d.title),
             options: vec![choice("Build it anyway", "It no longer waits, and Claude works around the missing part."), choice("Drop it too", "This part is left out as well.")],
-            recommended: 0,
-            drops: None,
-            adds: None,
+            ..Ask::default()
         };
         self.store.ask(id, QuestionKind::Dependency, &ask, "").await?;
         self.tell("state", Some(t.product_id), Some(id));
@@ -307,9 +305,7 @@ impl Engine {
                 choice("Wait", "Building goes on by itself when your plan's limit resets."),
                 choice("Use the rest now", "Building goes on at once. You may reach your limit in your own chats."),
             ],
-            recommended: 0,
-            drops: None,
-            adds: None,
+            ..Ask::default()
         };
         self.store.usage_question(&ask, until).await?;
         self.tell("state", None, None);

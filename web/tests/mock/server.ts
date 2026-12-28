@@ -6,7 +6,19 @@ import type { NewTicket } from "../../src/api/types/NewTicket.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
 import { keeper } from "./files.ts";
 import type { Milestone } from "./fixtures.ts";
-import { ago, changesQuestion, countProducts, days, follow, githubQuestion, newWorld, productDetail, publishedArtifact, publishQuestion } from "./fixtures.ts";
+import {
+  addItself,
+  ago,
+  changesQuestion,
+  countProducts,
+  days,
+  follow,
+  githubQuestion,
+  newWorld,
+  productDetail,
+  publishedArtifact,
+  publishQuestion,
+} from "./fixtures.ts";
 import { picture } from "./pictures.ts";
 import { SCREENS, thinking } from "./plans.ts";
 
@@ -608,6 +620,10 @@ function test(what: string, b: Body): unknown {
   if (what === "github-changes") changedOnGitHub(String(b.key), String(b.note), b.ask === true);
   if (what === "artifact") publishedArtifact(world, String(b.key));
   if (what === "ticket") change(String(b.key), b.part as Partial<Ticket>);
+  if (what === "itself") {
+    addItself(world);
+    tell("state");
+  }
   if (what === "detail") world.said[String(b.key)] = b.part as Partial<ProductDetail>;
   return what === "seen" ? seen : {};
 }
