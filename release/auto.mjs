@@ -306,7 +306,7 @@ function decide(base) {
     rest = `it does not wait for ${named(coming)}: no finished, unreleased work is needed there`;
   }
   const why = `${tickets.map((t) => t.key).join(', ')} ${tickets.length === 1 ? 'is' : 'are'} new${urgent ? ', with an urgent repair' : ''}, and ${rest}.`;
-  return { kind: tickets.every(repair) ? 'repair' : 'new', notes: notesOf(tickets), why };
+  return { kind: tickets.every(repair) ? 'repair' : 'new', notes: notesOf(tickets), why, finished: [...all] };
 }
 
 // ---- making it -----------------------------------------------------------------------------
@@ -376,7 +376,7 @@ function build(base, decision) {
   say(`Checking and building version ${version}. This takes a while.`);
   const o = long('sh', ['release/update.sh', version, notes.replaceAll('\\', '/')], { cwd: copy });
   if (!o.ok) failed(`The check or build of version ${version} failed`, base, o.output);
-  record.pending = { version, base, commit: git(['rev-parse', 'HEAD'], copy) };
+  record.pending = { version, base, commit: git(['rev-parse', 'HEAD'], copy), finished: decision.finished };
   save();
 }
 
@@ -564,7 +564,7 @@ function bring(commit) {
 
 /** What is left once a version is installed: into the folder, to GitHub, and published. */
 function finish() {
-  const { version, commit } = record.pending;
+  const { version, commit, finished } = record.pending;
   bring(commit);
   send();
   if (!published().some((r) => r.version === version)) {
@@ -573,6 +573,8 @@ function finish() {
     const o = run('sh', ['release/publish.sh', '--yes', distOf(version).replaceAll('\\', '/')], { env: { ...clean, MANDALIA_KEY: keyFile }, timeout: 2 * HOUR });
     if (!o.ok) throw new Stop(`Version ${version} is installed but could not be published: ${lastLine(o.stderr || o.stdout)} The next run goes on from here.`, 2);
   }
+  // mandalia's board says which version each finished ticket went out in.
+  if (finished) mandalia('release', 'done', 'MAND', version, ...finished);
   delete record.pending;
   delete record.tried;
   record.failures = 0;

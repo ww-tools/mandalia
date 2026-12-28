@@ -6,7 +6,13 @@
 
 **Try it with Playwright.** `npx playwright test app.spec.ts` in `web/` runs against the mock server in `web/tests/mock/`, open a ticket at `/?ticket=PDF-4`.
 
+**Every field.** `domain::fields::missing` says what a ticket lacks (`Ticket.lacks`, `ticket list --missing`). `Store::settle` fills what code can (due date, version, milestone and area from the ticket it came from, an epic from its tickets) after every ticket event and every ten seconds; a `fill` step (`crates/engine/src/fields.rs`, `roles/fill.md`) judges size, milestone, area and a missing description. To try it: add a ticket with only a title in the mock server, it fills after a moment.
+
 **What easily goes wrong.**
+- A new way of making a ticket needs nothing for its fields, but a new field needs: `missing`, `settle` or the Claude answers, and `set_by_person` if the person can set it.
+- What the person set is named in `tickets.set_by_person`; only a write made as `"person"` adds to it, and a field that becomes empty leaves it by itself (trigger `empty_is_nobodys`): emptying a field hands it back to mandalia. mandalia's own writes of these fields raise no `version` and write no event.
+- A due date mandalia worked out is never left in the past (`domain::fields::passed`, except after its milestone's date), and only one the person set writes `ticket.overdue`, which the "due date passes" rules act on. Dates are UTC days: the Timeline says "late" only once the day is over in UTC too.
+- Noticed work that waits to be sorted is left empty on purpose (`UNSORTED` in `store/src/fields.rs`).
 - "How it was made" says how many helpers a step used (`PDF-8` in the mock server: its first step). The number is stored when the step ends, so a running step shows none.
 - Silence ends a step only while no helper is at work (`over` in `steps.rs`): of a background helper's answer nothing is printed until it is whole. A helper that never finishes ends at the step's time limit.
 - A command the worker leaves running (the product's server) keeps Claude Code from ending. 30 seconds after a last `result` line the container is removed (`rest_after`): at once for an error, for a finished one only with `out/result.json`, never with a helper unfinished. A limit that ends a step keeps such an ending too (`stands`). Stand-in word: `LEAVES-SERVER`.

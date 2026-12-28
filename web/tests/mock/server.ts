@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname } from "node:path";
 import type { GitHub, StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
+import type { NewTicket } from "../../src/api/types/NewTicket.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
 import { ago, changesQuestion, countProducts, days, githubQuestion, newWorld, productDetail, publishedArtifact, publishQuestion } from "./fixtures.ts";
 import { picture } from "./pictures.ts";
@@ -27,6 +28,9 @@ let seen: Seen[] = [];
 let mode: "up" | "down" | "no_session" = "up";
 let signIn = { state: "idle", link: null as string | null, message: null };
 const streams = new Set<ServerResponse>();
+/** Added tickets whose fields are about to be filled in. */
+const filling = new Set<NodeJS.Timeout>();
+const FILL_AFTER = 2000;
 
 class Refused extends Error {
   readonly status: number;
@@ -74,6 +78,116 @@ function editTicket(key: string, b: Body): Ticket {
   const { version, ...rest } = b;
   if (version !== undefined && version !== find(key).version) throw new Refused(409, "stale", "This ticket changed while you were editing it.");
   return change(key, rest as Partial<Ticket>);
+}
+
+/** As the engine: an epic has no size, and what is there stays. */
+function lacking(t: Ticket): Ticket["lacks"] {
+  const there = {
+    description: t.body.trim() !== "",
+    finished_when: t.criteria.length > 0,
+    size: t.estimate !== null || t.type === "epic",
+    milestone: t.milestone_id !== null,
+    release: t.release_id !== null,
+    area: t.component_id !== null,
+    due: t.due_on !== null || t.status === "done",
+  };
+  return (Object.keys(there) as (keyof typeof there)[]).filter((f) => !there[f]);
+}
+
+const neverStarts = (t: Ticket): boolean => t.status === "todo" && t.assignee === "claude" && t.type !== "epic" && t.criteria.length === 0;
+
+/** As the engine does within about a minute: what is empty is filled, without a new version of the ticket. */
+function fill(key: string): void {
+  const t = find(key);
+  const id = t.product_id;
+  const open = (): number | undefined => world.releases.findLast((r) => r.product_id === id && r.released_at === null)?.id;
+  if (open() === undefined) addRelease(key.split("-")[0] ?? "", "0.1.0");
+  if (!world.areas.some((a) => a.product_id === id)) world.areas.push({ id: id * 100, product_id: id, name: "First steps" });
+  let milestone = world.milestones.findLast((m) => m.product_id === id);
+  if (milestone === undefined) {
+    milestone = { id: id * 10 + 1, product_id: id, name: "The first version", try_it: "", position: 1, starts_on: null, due_on: null, open: 0, done: 0 };
+    world.milestones.push(milestone);
+  }
+  const next: Ticket = {
+    ...t,
+    body: t.body.trim() === "" ? `${t.title}. It should be easy to find and to understand.` : t.body,
+    criteria: t.criteria.length === 0 ? [{ kind: "screen", text: `It can be seen and tried: ${t.title}.`, run: null }] : t.criteria,
+    estimate: t.type === "epic" ? null : (t.estimate ?? 2),
+    milestone_id: t.milestone_id ?? milestone.id,
+    release_id: t.release_id ?? open() ?? null,
+    component_id: t.component_id ?? world.areas.find((a) => a.product_id === id)?.id ?? null,
+    due_on: t.due_on ?? new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
+    lacks: [],
+    cannot_start: false,
+  };
+  world.tickets = world.tickets.map((x) => (x.key === key ? next : x));
+  countProducts(world);
+  tell("state");
+  tell("tickets");
+}
+
+function addTicket(b: NewTicket): Ticket {
+  const product = world.state.products.find((p) => p.key === b.product);
+  if (product === undefined) throw new Refused(404, "not_found", "There is no such product.");
+  if (b.title.trim() === "") throw new Refused(422, "no_title", "Say in a few words what should be done.");
+  const own = world.tickets.filter((t) => t.product_id === product.id);
+  const number = Math.max(0, ...own.map((t) => t.number)) + 1;
+  const now = new Date().toISOString();
+  const status = b.status ?? "todo";
+  const t: Ticket = {
+    id: product.id * 100 + number,
+    product_id: product.id,
+    key: `${product.key}-${number}`,
+    number,
+    type: b.type ?? "task",
+    title: b.title.trim(),
+    body: b.body ?? "",
+    status,
+    resolution: null,
+    priority: b.priority ?? "medium",
+    assignee: b.assignee ?? "claude",
+    reporter: "person",
+    estimate: b.estimate ?? null,
+    due_on: b.due_on ?? null,
+    component_id: b.component_id ?? null,
+    milestone_id: b.milestone_id ?? null,
+    release_id: b.release_id ?? null,
+    parent_id: b.parent === undefined ? null : find(b.parent).id,
+    rank: Math.max(0, ...own.map((x) => x.rank)) + 1,
+    labels: b.labels ?? [],
+    takes: null,
+    // As the engine: something to try from the start, so that no ticket ever says it cannot begin.
+    criteria: b.criteria ?? (b.type === "epic" ? [] : [{ kind: "screen", text: b.title.trim(), run: null }]),
+    plain_summary: null,
+    parked: status === "backlog",
+    hold_until: null,
+    hold_reason: null,
+    merged_commit: null,
+    version: 1,
+    created_at: now,
+    updated_at: now,
+    started_at: null,
+    closed_at: null,
+    waits_for: b.depends_on ?? [],
+    cannot_start: false,
+    lacks: [],
+    working_on: null,
+    working_model: null,
+    working_since: null,
+    progress: null,
+  };
+  const made = { ...t, lacks: lacking(t), cannot_start: neverStarts(t) };
+  world.tickets.push(made);
+  countProducts(world);
+  tell("tickets");
+  if (made.lacks.length > 0) {
+    const timer = setTimeout(() => {
+      filling.delete(timer);
+      fill(made.key);
+    }, FILL_AFTER);
+    filling.add(timer);
+  }
+  return made;
 }
 
 function detail(key: string): TicketDetail {
@@ -302,7 +416,7 @@ function answer(method: string, url: URL, b: Body): unknown {
         return { failed: [] };
       }
       if (id !== "") return ticketCall(method, id, what, b);
-      return method === "GET" ? listTickets(url.searchParams) : find("PDF-12");
+      return method === "GET" ? listTickets(url.searchParams) : addTicket(b as unknown as NewTicket);
     case "questions": {
       const asked = state.questions.find((q) => q.id === Number(id));
       const adds = asked?.ask.adds;
@@ -355,6 +469,8 @@ function json(response: ServerResponse, status: number, value: unknown): void {
 
 function test(what: string, b: Body): unknown {
   if (what === "reset") {
+    for (const timer of filling) clearTimeout(timer);
+    filling.clear();
     world = newWorld();
     seen = [];
     mode = "up";

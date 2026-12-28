@@ -57,7 +57,8 @@ function Track({ row, place, now }: { row: Row; place: Place; now: number }) {
         )}
       </div>
     );
-  const late = row.due !== null && row.due < now;
+  // Late once the day is over here and in UTC, the days mandalia works with.
+  const late = row.due !== null && row.due < now && (row.ticket.due_on ?? "") < new Date(now).toISOString().slice(0, 10);
   const words = beside(row.ticket);
   const end = place(row.span?.to ?? now);
   // A due date just after the bar would lie under the words, so they start after it.

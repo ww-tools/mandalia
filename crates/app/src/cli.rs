@@ -14,10 +14,11 @@ const HELP: &str = "mandalia turns ideas into working products.
   mandalia product change <KEY> \"<what should be different>\"
   mandalia product adopt <folder> --key KEY --name \"<name>\"   takes in a project from the products folder
   mandalia product start|stop <KEY>
-  mandalia ticket list [--product KEY] [--status todo,in_progress] [--search words]
+  mandalia ticket list [--product KEY] [--status todo,in_progress] [--search words] [--missing]
   mandalia ticket show <KEY-n>
   mandalia ticket add --product KEY --title \"...\" [--body \"...\"] [--type bug] [--priority high] [--later]
-  mandalia ticket edit <KEY-n> [--title ..] [--body ..] [--priority ..]
+  mandalia ticket edit <KEY-n> [--title ..] [--body ..] [--type ..] [--priority ..]
+      add and edit also take [--size 1|2|3|5|8] [--milestone name] [--release 0.2.0] [--area name] [--due 2027-01-31]
   mandalia ticket move <KEY-n> backlog|todo|done
   mandalia ticket link <KEY-n> depends_on|relates_to|duplicates <KEY-n>
   mandalia ticket comment <KEY-n> \"...\"
@@ -26,6 +27,8 @@ const HELP: &str = "mandalia turns ideas into working products.
   mandalia pause | resume | backup | doctor
 
 Add --json for the full answer as data. A ticket is built as soon as it can be, unless --later sets it aside in the backlog.
+Every ticket gets every field: what you leave out mandalia fills in within a minute or so, and what you set it never changes.
+--missing lists the tickets that still lack one.
 ";
 
 struct Args {
@@ -41,7 +44,7 @@ fn parse(args: &[String]) -> Result<Args> {
         match x.strip_prefix("--") {
             Some("json") => a.json = true,
             // `--now` is what older instructions say; it is how it works anyway.
-            Some(f @ ("now" | "later")) => a.flags.push((f.to_owned(), "1".into())),
+            Some(f @ ("now" | "later" | "missing")) => a.flags.push((f.to_owned(), "1".into())),
             Some(f) => a.flags.push((f.to_owned(), i.next().with_context(|| format!("--{f} needs a value"))?.clone())),
             None => a.words.push(x.clone()),
         }
@@ -84,6 +87,38 @@ fn t(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// The fields named by `--size`, `--milestone`, `--release`, `--area` and `--due`, as the API
+/// takes them. `product` is the answer about the product, asked for only when a name is given.
+fn named(a: &Args, product: &Value) -> Result<serde_json::Map<String, Value>> {
+    let mut b = serde_json::Map::new();
+    if let Some(size) = a.flag("size") {
+        b.insert("estimate".into(), json!(size.parse::<i32>().context("--size is 1, 2, 3, 5 or 8")?));
+    }
+    if let Some(due) = a.flag("due") {
+        b.insert("due_on".into(), json!(due));
+    }
+    for (flag, list, field) in [("milestone", "milestones", "milestone_id"), ("release", "releases", "release_id"), ("area", "components", "component_id")] {
+        let Some(name) = a.flag(flag) else { continue };
+        let all: Vec<&Value> = product[list].as_array().into_iter().flatten().collect();
+        let wanted = name.trim().to_lowercase();
+        let wanted = if flag == "release" { wanted.trim_start_matches('v').to_owned() } else { wanted };
+        let Some(found) = all.iter().find(|x| t(&x["name"]).to_lowercase() == wanted) else {
+            let there: Vec<&str> = all.iter().map(|x| t(&x["name"])).collect();
+            bail!("There is no {flag} {name}. There is: {}.", if there.is_empty() { "none yet".to_owned() } else { there.join(", ") });
+        };
+        b.insert(field.into(), found["id"].clone());
+    }
+    Ok(b)
+}
+
+/// The product's lists, when a flag names something in one.
+async fn lists(a: &Args, key: &str) -> Result<Result<Value, Down>> {
+    if ["milestone", "release", "area"].iter().all(|f| a.flag(f).is_none()) {
+        return Ok(Ok(Value::Null));
+    }
+    call("GET", &format!("/products/{}", enc(&key.to_uppercase())), None).await
+}
+
 fn ticket_line(k: &Value) -> String {
     let waits: Vec<&str> = k["waits_for"].as_array().into_iter().flatten().map(t).collect();
     let more = match (k["progress"].as_str(), waits.is_empty()) {
@@ -102,6 +137,22 @@ fn version_of(p: &Value) -> String {
 pub async fn run(args: &[String]) -> Result<u8> {
     let a = parse(args)?;
     let w: Vec<&str> = a.words.iter().map(String::as_str).collect();
+    // For `ticket add` and `edit`, the product whose names may be given.
+    let of = match w[..] {
+        ["ticket", "add"] => a.flag("product").map(str::to_owned),
+        ["ticket", "edit", key] => key.rsplit_once('-').map(|k| k.0.to_owned()),
+        _ => None,
+    };
+    let product = match of {
+        Some(key) => match lists(&a, &key).await? {
+            Ok(v) => v,
+            Err(Down) => {
+                eprintln!("mandalia is not running.");
+                return Ok(2);
+            }
+        },
+        None => Value::Null,
+    };
     let (method, path, body): (&str, String, Option<Value>) = match w[..] {
         [] | ["help"] => {
             print!("{HELP}");
@@ -135,15 +186,21 @@ pub async fn run(args: &[String]) -> Result<u8> {
                     b[f] = json!(v);
                 }
             }
+            for (k, v) in named(&a, &product)? {
+                b[k] = v;
+            }
             ("POST", "/tickets".into(), Some(b))
         }
         ["ticket", "edit", key] => {
-            let b: serde_json::Map<String, Value> = ["title", "body", "type", "priority"].iter().filter_map(|f| a.flag(f).map(|v| ((*f).to_owned(), json!(v)))).collect();
+            let mut b = named(&a, &product)?;
+            b.extend(["title", "body", "type", "priority"].iter().filter_map(|f| a.flag(f).map(|v| ((*f).to_owned(), json!(v)))));
             ("PATCH", format!("/tickets/{}", enc(key)), Some(Value::Object(b)))
         }
         ["ticket", "move", key, to] => ("POST", format!("/tickets/{}/move", enc(key)), Some(json!({ "status": to }))),
         ["ticket", "link", key, kind, to] => ("POST", format!("/tickets/{}/links", enc(key)), Some(json!({ "kind": kind, "to": to }))),
         ["ticket", "comment", key, text] => ("POST", format!("/tickets/{}/comments", enc(key)), Some(json!({ "body": text }))),
+        // For `release/auto.mjs`, so not in the help.
+        ["release", "done", key, version, ref tickets @ ..] => ("POST", format!("/products/{}/releases/done", enc(&key.to_uppercase())), Some(json!({ "version": version, "tickets": tickets }))),
         ["answer", id, option] => {
             let n: i32 = option.parse().context("Give the number of the answer")?;
             ("POST", format!("/questions/{}/answer", enc(id)), Some(json!({ "option": n - 1 })))
@@ -154,13 +211,19 @@ pub async fn run(args: &[String]) -> Result<u8> {
             return Ok(1);
         }
     };
-    let v = match call(method, &path, body).await? {
+    let mut v = match call(method, &path, body).await? {
         Ok(v) => v,
         Err(Down) => {
             eprintln!("mandalia is not running.");
             return Ok(2);
         }
     };
+    if w == ["ticket", "list"]
+        && a.flag("missing").is_some()
+        && let Some(all) = v.as_array_mut()
+    {
+        all.retain(|k| k["lacks"].as_array().is_some_and(|l| !l.is_empty()));
+    }
     if a.json {
         println!("{v:#}");
         return Ok(0);
@@ -197,7 +260,9 @@ pub async fn run(args: &[String]) -> Result<u8> {
         }
         ["ticket", "list"] => {
             for k in v.as_array().into_iter().flatten() {
-                println!("{}", ticket_line(k));
+                let lacks: Vec<String> = k["lacks"].as_array().into_iter().flatten().filter(|_| a.flag("missing").is_some()).map(|f| t(f).replace('_', " ")).collect();
+                let lacks = if lacks.is_empty() { String::new() } else { format!("  (empty: {})", lacks.join(", ")) };
+                println!("{}{lacks}", ticket_line(k));
             }
         }
         ["ticket", "show", _] => {
@@ -222,4 +287,20 @@ pub async fn run(args: &[String]) -> Result<u8> {
         _ => println!("Done."),
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fields_are_set_by_name() {
+        let product = json!({ "milestones": [{ "id": 3, "name": "First" }], "releases": [{ "id": 5, "name": "0.2.0" }], "components": [{ "id": 7, "name": "Board" }] });
+        let words = |line: &str| parse(&line.split(' ').map(str::to_owned).collect::<Vec<_>>()).unwrap();
+        let got = named(&words("--size 3 --milestone first --release v0.2.0 --area BOARD --due 2027-01-31"), &product).unwrap();
+        assert_eq!(Value::Object(got), json!({ "estimate": 3, "milestone_id": 3, "release_id": 5, "component_id": 7, "due_on": "2027-01-31" }));
+        let why = named(&words("--area Settings"), &product).unwrap_err().to_string();
+        assert_eq!(why, "There is no area Settings. There is: Board.");
+        assert!(words("--missing").flag("missing").is_some() && named(&words("--size big"), &product).is_err());
+    }
 }

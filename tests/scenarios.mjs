@@ -189,6 +189,20 @@ const all = {
     same((await settled((await find("Noticed choice")).key)).ticket.resolution, "done", "chosen");
     same((await find("Noticed choice two")).resolution, "dropped", "refused");
   },
+  async "a ticket with only a title gets every field"() {
+    const p = await ready();
+    const { key } = await post("/tickets", { product: p.key, title: "Only a title", status: "backlog" });
+    const filled = await until("every field", async () => {
+      const t = (await ticket(key)).ticket;
+      return t.lacks.length === 0 ? t : null;
+    }, 90);
+    same([filled.status, filled.estimate, filled.body], ["backlog", 2, "Only a title"], "filled and still set aside");
+    // Emptying a date hands it back: mandalia's own comes in its place.
+    await call("PATCH", `/tickets/${key}`, { due_on: "2099-01-01" });
+    await call("PATCH", `/tickets/${key}`, { due_on: null });
+    const again = await until("a date of mandalia's own", async () => (await ticket(key)).ticket.due_on);
+    same(again === "2099-01-01", false, "the person's date is gone");
+  },
   async "a project made elsewhere is taken in with its history and worked on"() {
     const p = await ready();
     const g = `docker exec ${name}-engine git`;

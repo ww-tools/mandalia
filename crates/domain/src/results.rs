@@ -1,5 +1,6 @@
 //! What each role must return. The limits here are the only copy: `check` enforces them and
 //! `rules` writes them into the brief, so Claude is always told what its answer is held to.
+use crate::fields::{Choose, Known, Pick};
 use crate::sources::{Source, check_host};
 use crate::{CriterionKind, HOSTS, Priority, ProductKind, TicketType};
 use serde::{Deserialize, Serialize};
@@ -129,6 +130,11 @@ pub struct DraftTicket {
     pub priority: Priority,
     pub estimate: i32,
     pub milestone: usize,
+    /// A split leaves these out: its parts take them from the ticket they replace.
+    #[serde(default)]
+    pub release: Option<Pick>,
+    #[serde(default)]
+    pub area: Option<Pick>,
     #[serde(default)]
     pub depends_on: Vec<usize>,
     pub criteria: Vec<Criterion>,
@@ -249,12 +255,46 @@ pub struct Sorted {
     pub depends_on: Vec<String>,
     #[serde(default)]
     pub question: Option<Ask>,
+    #[serde(default)]
+    pub size: Option<i32>,
+    #[serde(default)]
+    pub milestone: Option<Pick>,
+    #[serde(default)]
+    pub release: Option<Pick>,
+    #[serde(default)]
+    pub area: Option<Pick>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SortAnswer {
     pub items: Vec<Sorted>,
+}
+
+/// What a ticket that was added with little still lacks and takes judgement.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Filling {
+    pub ticket: String,
+    /// Kept only where the ticket has none.
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub criteria: Vec<Criterion>,
+    #[serde(default)]
+    pub size: Option<i32>,
+    #[serde(default)]
+    pub milestone: Option<Pick>,
+    #[serde(default)]
+    pub release: Option<Pick>,
+    #[serde(default)]
+    pub area: Option<Pick>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FillAnswer {
+    pub items: Vec<Filling>,
 }
 
 /// Problems found, in words that can be handed straight back to Claude.
@@ -304,6 +344,11 @@ impl Problems {
             self.0.push(format!("{what}: {why}"));
         }
         self.text(&format!("{what} purpose"), purpose, PLAIN);
+    }
+    fn size(&mut self, what: &str, size: i32) {
+        if !POINTS.contains(&size) {
+            self.0.push(format!("{what} size is {size}; use one of {POINTS:?}."));
+        }
     }
     fn criteria(&mut self, what: &str, c: &[Criterion]) {
         if !c.iter().any(|c| c.kind != CriterionKind::Judgement) {
@@ -359,15 +404,20 @@ pub trait Answer: for<'a> Deserialize<'a> {
     fn elsewhere(&self, _libraries: &[String]) -> Vec<String> {
         vec![]
     }
+    /// Every milestone, release and area named has to be one there is, or a new one.
+    fn places(&self, _known: &Known) -> Vec<String> {
+        vec![]
+    }
     /// `sources` are the names of the product's own sources.
     fn rules(sources: &[&str]) -> String;
 }
 
 /// Parses and checks one answer. Every reason is given at once.
-pub fn read<A: Answer>(json: &str, n: usize, libraries: &[String]) -> Result<A, Vec<String>> {
+pub fn read<A: Answer>(json: &str, n: usize, libraries: &[String], known: &Known) -> Result<A, Vec<String>> {
     let a: A = serde_json::from_str(json).map_err(|e| vec![format!("result.json does not have the right shape: {e}")])?;
     let mut why = a.check(n).err().unwrap_or_default();
     why.extend(a.elsewhere(libraries));
+    why.extend(a.places(known));
     if why.is_empty() { Ok(a) } else { Err(why) }
 }
 
@@ -404,6 +454,7 @@ const DROPS: &str = "  - Add \"drops\" with its position when choosing one of th
 
 fn ticket_rules(out: &mut String) {
     let _ = writeln!(out, "- A ticket: {{ \"title\", \"type\", \"epic\", \"body\", \"priority\", \"estimate\", \"milestone\", \"depends_on\", \"criteria\" }}.");
+    out.push_str("- `estimate` is the size, judged from the work itself.\n");
     let _ = writeln!(
         out,
         "- `title` and `epic` at most {TITLE} characters, `body` at most {BODY}. `type` is story, task or bug. `priority` is highest, high, medium, low or lowest. `estimate` is one of {POINTS:?}."
@@ -411,6 +462,11 @@ fn ticket_rules(out: &mut String) {
     let _ =
         writeln!(out, "- `depends_on` lists positions, counted from 0, of earlier tickets only. `milestone` is a position in the plan's milestones, counted from 0, and every milestone has a ticket.");
     criteria_rules(out);
+}
+
+fn refusals(known: &Known, what: &str, milestone: Option<Option<&Pick>>, release: Option<&Pick>, area: Option<&Pick>) -> Vec<String> {
+    let each = [milestone.map(|m| (Choose::Milestone, m)), Some((Choose::Release, release)), Some((Choose::Area, area))];
+    each.into_iter().flatten().filter_map(|(c, pick)| known.refusal(c, pick)).map(|why| format!("{what}: {why}")).collect()
 }
 
 fn criteria_rules(out: &mut String) {
@@ -494,9 +550,24 @@ impl Answer for TicketsAnswer {
         p.tickets(&self.tickets, TICKETS, n);
         p.done()
     }
+    /// The plan's milestones are chosen by position; releases and areas from what there is.
+    fn places(&self, known: &Known) -> Vec<String> {
+        let mut why = vec![];
+        for (i, t) in self.tickets.iter().enumerate() {
+            why.extend(refusals(known, &format!("Ticket {i}"), None, t.release.as_ref(), t.area.as_ref()));
+            let number = |t: &DraftTicket| t.release.as_ref().and_then(|r| known.number(r));
+            for d in t.depends_on.iter().filter_map(|d| self.tickets.get(*d)) {
+                if number(d) > number(t) && number(t).is_some() {
+                    why.push(format!("Ticket {i}: its release is before that of a ticket it depends on."));
+                }
+            }
+        }
+        why
+    }
     fn rules(_: &[&str]) -> String {
         let mut o = format!("{{ \"tickets\": [...] }} with 1 to {TICKETS} tickets.\n");
         ticket_rules(&mut o);
+        o.push_str("- Each ticket also has \"release\" and \"area\" (the part of the product it is about).\n");
         o
     }
 }
@@ -610,13 +681,22 @@ impl Answer for SortAnswer {
                 p.text(&format!("{what} body"), i.body.as_deref().unwrap_or(""), BODY);
                 p.criteria(what, &i.criteria);
             }
+            match i.size {
+                Some(s) => p.size(what, s),
+                None => p.0.push(format!("{what}: `size` is missing.")),
+            }
         }
         p.done()
     }
+    fn places(&self, known: &Known) -> Vec<String> {
+        self.items.iter().flat_map(|i| refusals(known, &i.ticket, Some(i.milestone.as_ref()), i.release.as_ref(), i.area.as_ref())).collect()
+    }
     fn rules(sources: &[&str]) -> String {
         let mut o = String::from(
-            "{ \"items\": [ { \"ticket\", \"verdict\", \"why\", \"into\", \"body\", \"priority\", \"criteria\", \"depends_on\", \"question\" } ] } with exactly one item for each entry.\n",
+            "{ \"items\": [ { \"ticket\", \"verdict\", \"why\", \"into\", \"body\", \"priority\", \"criteria\", \"depends_on\", \"question\", \"size\", \"milestone\", \"release\", \"area\" } ] } with exactly one item for each entry.\n",
         );
+        let _ =
+            writeln!(o, "- Every item, whatever its verdict, has `size` (one of {POINTS:?}, judged from the work itself), `milestone`, `release` and `area` (the part of the product it is about).");
         let _ = writeln!(o, "- `ticket`, `into` and `depends_on` hold keys such as PDF-12. `why` is plain words for someone who does not read code, at most {PLAIN} characters.");
         let _ = writeln!(
             o,
@@ -625,6 +705,41 @@ impl Answer for SortAnswer {
         criteria_rules(&mut o);
         ask_rules(&mut o, sources, false);
         o.push_str(DROPS);
+        o
+    }
+}
+
+impl Answer for FillAnswer {
+    /// `n` is the number of tickets that were handed over.
+    fn check(&self, n: usize) -> Result<(), Vec<String>> {
+        let mut p = Problems::default();
+        if self.items.len() != n {
+            p.0.push(format!("{} items; give one for each of the {n} tickets.", self.items.len()));
+        }
+        for i in &self.items {
+            if let Some(b) = &i.body {
+                p.text(&format!("{} body", i.ticket), b, BODY);
+            }
+            if let Some(s) = i.size {
+                p.size(&i.ticket, s);
+            }
+            if !i.criteria.is_empty() {
+                p.criteria(&i.ticket, &i.criteria);
+            }
+        }
+        p.done()
+    }
+    fn places(&self, known: &Known) -> Vec<String> {
+        self.items.iter().flat_map(|i| refusals(known, &i.ticket, Some(i.milestone.as_ref()), i.release.as_ref(), i.area.as_ref())).collect()
+    }
+    fn rules(_: &[&str]) -> String {
+        let mut o = String::from("{ \"items\": [ { \"ticket\", \"body\", \"criteria\", \"size\", \"milestone\", \"release\", \"area\" } ] } with exactly one item for each ticket.\n");
+        let _ = writeln!(o, "- `body` (at most {BODY} characters) and `criteria` where the ticket's `lacks` names them, otherwise leave them out.");
+        let _ = writeln!(
+            o,
+            "- `size` is one of {POINTS:?}, judged from the work itself; leave it out for a ticket of type epic. `milestone`, `release` and `area` (the part of the product it is about) are always given."
+        );
+        criteria_rules(&mut o);
         o
     }
 }
@@ -677,13 +792,13 @@ mod tests {
         let q = |host: &str, option: usize| {
             format!(r#"{{"text":"a","options":[{{"label":"x","effect":""}},{{"label":"y","effect":""}}],"recommended":0,"drops":1,"adds":{{"option":{option},"host":"{host}","purpose":"Prices."}}}}"#)
         };
-        let build = |q: String| read::<BuildAnswer>(&format!(r#"{{"outcome":"blocked","summary":"s","plain_summary":"p","question":{q}}}"#), 0, &[]).map(drop);
+        let build = |q: String| read::<BuildAnswer>(&format!(r#"{{"outcome":"blocked","summary":"s","plain_summary":"p","question":{q}}}"#), 0, &[], &Known::default()).map(drop);
         assert!(build(q("boundrift.com", 0)).is_ok());
         for bad in [q("127.0.0.1", 0), q("boundrift.com", 1), q("boundrift.com", 2)] {
             assert!(build(bad).is_err());
         }
         let asked = format!(r#"{{"outcome":"questions","questions":[{}]}}"#, q("boundrift.com", 0));
-        assert!(read::<PlanAnswer>(&asked, 0, &[]).is_err());
+        assert!(read::<PlanAnswer>(&asked, 0, &[], &Known::default()).is_err());
     }
 
     #[test]
@@ -698,14 +813,24 @@ mod tests {
     #[test]
     fn a_bad_answer_is_told_every_reason_at_once() {
         let json = r#"{"tickets":[{"title":"","type":"epic","epic":"A","body":"b","priority":"high","estimate":4,"milestone":3,"depends_on":[0],"criteria":[]}]}"#;
-        let Err(why) = read::<TicketsAnswer>(json, 1, &[]) else { panic!("accepted") };
+        let Err(why) = read::<TicketsAnswer>(json, 1, &[], &Known::default()) else { panic!("accepted") };
         assert!(why.len() >= 6, "{why:?}");
+    }
+
+    #[test]
+    fn a_sorted_entry_that_leaves_a_field_out_or_names_what_is_not_there_is_refused() {
+        let known = Known { milestones: vec![(1, "First".into())], areas: vec![(2, "Board".into())], releases: vec![(3, "0.2.0".into())], ..Known::default() };
+        let answer = |more: &str| read::<SortAnswer>(&format!(r#"{{"items":[{{"ticket":"A-1","verdict":"drop","why":"Done."{more}}}]}}"#), 1, &[], &known);
+        assert!(answer(r#","size":2,"milestone":1,"release":3,"area":2"#).is_ok());
+        assert!(answer(r#","size":8,"milestone":"Later","release":"0.3.0","area":"Settings""#).is_ok());
+        assert_eq!(answer("").unwrap_err().len(), 4);
+        assert_eq!(answer(r#","size":4,"milestone":9,"release":"Summer","area":9"#).unwrap_err().len(), 4);
     }
 
     #[test]
     fn a_fifth_round_of_questions_is_refused() {
         let q = r#"{"outcome":"questions","questions":[{"text":"a","options":[{"label":"x","effect":""},{"label":"y","effect":""}],"recommended":1}]}"#;
-        assert!(read::<PlanAnswer>(q, 3, &[]).is_ok());
-        assert!(read::<PlanAnswer>(q, 4, &[]).is_err());
+        assert!(read::<PlanAnswer>(q, 3, &[], &Known::default()).is_ok());
+        assert!(read::<PlanAnswer>(q, 4, &[], &Known::default()).is_err());
     }
 }

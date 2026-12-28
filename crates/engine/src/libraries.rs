@@ -405,7 +405,7 @@ pub(super) mod tests {
         let libraries = shelf.with_backlog("shop", named).await;
         assert_eq!(libraries, ["petal"]);
         let answer = |more: &str| format!(r#"{{"outcome":"done","summary":"s","plain_summary":"p","discovered":[{{"title":"t","body":"b"{more}}}]}}"#);
-        let noticed = |more: &str| results::read::<BuildAnswer>(&answer(more), 0, &libraries).map(|a| a.discovered[0].product.clone());
+        let noticed = |more: &str| results::read::<BuildAnswer>(&answer(more), 0, &libraries, &Default::default()).map(|a| a.discovered[0].product.clone());
         assert_eq!(noticed(r#","product":"petal""#), Ok(Some("petal".into())));
         assert_eq!(noticed(""), Ok(None));
         for other in ["plain", "kit", "shop", ""] {

@@ -74,6 +74,7 @@ pub fn routes() -> Router<App> {
         .route("/products/{key}/milestones", post(add_milestone))
         .route("/products/{key}/components", post(add_component))
         .route("/products/{key}/releases", post(add_release))
+        .route("/products/{key}/releases/done", post(release_done))
         .route("/releases/{id}", patch(edit_release).delete(remove_release))
         .route("/milestones/{id}", patch(edit_milestone))
         .route("/schedules/{id}", patch(edit_schedule))
@@ -295,6 +296,21 @@ async fn add_release(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
     let id = a.engine.store.add_release(p.id, &n.name, &n.description).await?;
     a.engine.tell("state", Some(p.id), None);
     out(json!({ "id": id }))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Went {
+    version: String,
+    tickets: Vec<String>,
+}
+/// For `release/auto.mjs`: mandalia's own versions are made outside it.
+async fn release_done(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let w: Went = body(v)?;
+    let p = a.engine.store.product(&key).await?;
+    a.engine.store.release_done(p.id, &w.version, &w.tickets).await?;
+    a.engine.tell("tickets", Some(p.id), None);
+    a.engine.tell("state", Some(p.id), None);
+    nothing()
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
