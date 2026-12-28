@@ -1,7 +1,7 @@
-- New products start with mandalia's own look, and check their design by themselves.
-- A plan names the outside websites and services a product needs. Approving the plan allows them.
-- Every new product is clicked through automatically to find errors, blank pages and freezes.
-- A review now saves a picture of what it saw. Open a ticket and look under "How it was made".
-- Products that calculate a lot can ask for more processors, memory and an NVIDIA graphics card, and can use Python with PyTorch. The first build after this update downloads several gigabytes.
-- mandalia's own screens are calmer, with less text and whole rows you can click.
-- And more small changes and repairs.
+- The newest version, where products can use outside websites, is now combined with this change, where one product can use another.
+- You can connect your GitHub account under Settings, GitHub, and disconnect it again.
+- New tickets that have nothing to do with the finished work no longer hold a release up.
+- A product can now be a library whose parts other products build in.
+- Your GitHub work is now combined with the newest version of mandalia, which added libraries.
+- When you drop or undo an update to a library version, that version now stays out of the product for good, also when another update ticket for a newer version is open and the library then goes back.
+- And more small changes.
