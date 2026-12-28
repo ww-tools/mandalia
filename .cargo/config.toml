@@ -1,0 +1,3 @@
+# The browser gets whole numbers as `number`, so no field has to say so for itself.
+[env]
+TS_RS_LARGE_INT = "number"

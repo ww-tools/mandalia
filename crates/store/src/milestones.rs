@@ -14,9 +14,7 @@ use ts_rs::TS;
 pub struct NewMilestone {
     pub name: String,
     pub description: String,
-    #[ts(optional, type = "string")]
     pub starts_on: Option<NaiveDate>,
-    #[ts(optional, type = "string")]
     pub due_on: Option<NaiveDate>,
 }
 
@@ -34,16 +32,13 @@ pub struct MilestoneEdit {
     pub name: Option<String>,
     pub description: Option<String>,
     #[serde(deserialize_with = "given")]
-    #[ts(optional, type = "string | null")]
     pub starts_on: Option<Option<NaiveDate>>,
     #[serde(deserialize_with = "given")]
-    #[ts(optional, type = "string | null")]
     pub due_on: Option<Option<NaiveDate>>,
     /// True finishes it, false opens it again.
     pub finished: Option<bool>,
     /// Where its open tickets go when it is finished: a milestone, or null for none.
     #[serde(deserialize_with = "given")]
-    #[ts(optional, type = "number | null")]
     pub open_to: Option<Option<i64>>,
 }
 

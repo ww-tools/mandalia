@@ -98,8 +98,7 @@ async fn released_at(repo: &Path, commit: &str) -> BTreeSet<(String, String)> {
 /// Publishes what waits of a library, the oldest first: an upload that stopped, then the newest
 /// number. Returns why something was not sent, when that is for the person to know.
 async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, id: i64, allowed: &[String], main: &str) -> Result<Option<String>> {
-    let repo = engine.repo(&p.slug);
-    let releases = engine.store.numbered(p.id).await?;
+    let (repo, releases) = (engine.repo(&p.slug), engine.store.numbered(p.id).await?);
     let (mut waiting, mut versions, mut said, mut name) = (vec![], vec![], None, String::new());
     for (i, r) in releases.iter().filter(|r| r.package_tree.is_some()).enumerate().collect::<Vec<_>>().into_iter().rev() {
         let (Some(commit), None) = (&r.commit_hash, r.package_sent_at) else { continue };
@@ -124,12 +123,9 @@ async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, id: i64, allowe
     if waiting.is_empty() {
         return Ok(said);
     }
-    let job = json!({ "id": id, "main": main, "name": name, "allowed": allowed, "versions": versions });
-    let o = shop.send(job, &engine.config.data.join("packages").join(&p.slug)).await?;
+    let o = shop.send(json!({ "id": id, "main": main, "name": name, "allowed": allowed, "versions": versions }), &engine.config.data.join("packages").join(&p.slug)).await?;
     for line in o.stdout.lines() {
-        if let Some(number) = line.strip_prefix("sent ")
-            && let Some(r) = waiting.iter().find(|r| r.name == number)
-        {
+        if let Some(r) = line.strip_prefix("sent ").and_then(|number| waiting.iter().find(|r| r.name == number)) {
             engine.store.package(r.id, None, None, true).await?;
         }
         said = line.strip_prefix("said ").map(str::to_owned).or(said);
@@ -140,26 +136,21 @@ async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, id: i64, allowe
 
 impl Shop for Helpers {
     async fn pack(&self, commit: &str, library: &Shared, version: &str) -> Result<(PathBuf, Vec<Found>)> {
-        let e = &self.engine;
-        let slug = &self.product.slug;
-        let at = format!("packages/{slug}");
+        let (e, slug) = (&self.engine, &self.product.slug);
+        let (at, called) = (format!("packages/{slug}"), format!("{}-pack-{slug}", e.config.name));
         let dir = e.config.data.join(&at);
         let name = file_of(&library.name, version);
         let file = dir.join(version).join(&name);
         let manifest = e.manifest(&self.product, commit).await?;
-        let image = manifest.tools.image(&e.config.step_image);
-        let called = format!("{}-pack-{slug}", e.config.name);
         // As the helpers that send copies, with the product's tools and no more than a step may use.
         let run = async |network: &str, mounts: &[(&str, &str)], command: &[&str]| {
             let mut more = vec!["--memory".to_owned(), format!("{STEP_GB}g"), "--cpus".into(), "2".into(), "-e".into(), "npm_config_cache=/cache/npm".into()];
             more.extend(["--mount".into(), format!("type=volume,src={},dst=/cache", e.volume("cache"))]);
-            for (from, to) in mounts {
-                more.extend(["--mount".into(), format!("type=volume,src={},dst={to},volume-subpath={at}/{from}", e.volume("data"))]);
-            }
+            more.extend(mounts.iter().flat_map(|(from, to)| ["--mount".into(), format!("type=volume,src={},dst={to},volume-subpath={at}/{from}", e.volume("data"))]));
             let proxy = format!("HTTPS_PROXY=http://relay:{}", crate::relay::PORT);
             let env: &[&str] = if network == "none" { &["HOME=/tmp"] } else { &["HOME=/tmp", "CI=1", &proxy] };
             let mut args = self.args(network, env, &more, command);
-            args.iter_mut().filter(|a| **a == e.config.step_image).for_each(|a| a.clone_from(&image));
+            args.iter_mut().filter(|a| **a == e.config.step_image).for_each(|a| *a = manifest.tools.image(&e.config.step_image));
             let o = self.run(args).await?;
             ensure!(o.ok, "{}", crate::run::tail(&o.stderr, 300));
             anyhow::Ok(o.stdout)
@@ -177,8 +168,7 @@ impl Shop for Helpers {
             // Its packages first, through the relay, then the packing with no network.
             let relay = format!("{}-relay", e.config.name);
             e.docker.network(&called, true, &[(&relay, "relay")]).await?;
-            let install = format!("cd /workspace && {}", manifest.install);
-            let installed = run(&called, &mounts, &["sh", "-c", &install]).await;
+            let installed = run(&called, &mounts, &["sh", "-c", &format!("cd /workspace && {}", manifest.install)]).await;
             e.docker.drop_network(&called, &[&relay]).await;
             installed?;
             run("none", &mounts, &["node", "/opt/mandalia/pack.mjs", "pack", "/workspace", "/out", &library.folder, version, &name]).await?;
@@ -193,10 +183,9 @@ impl Shop for Helpers {
     }
 
     async fn send(&self, mut job: Value, files: &Path) -> Result<Out> {
-        let scripted = self.gh.scripted;
         job["repo"] = json!("/repo");
-        job["gh"] = if scripted { json!(["node", "/opt/mandalia/scripted-gh.mjs"]) } else { json!(["/gh/bin/gh"]) };
-        job["github"] = json!(if scripted { "/gh/github/" } else { "https://github.com/" });
+        job["gh"] = if self.gh.scripted { json!(["node", "/opt/mandalia/scripted-gh.mjs"]) } else { json!(["/gh/bin/gh"]) };
+        job["github"] = json!(if self.gh.scripted { "/gh/github/" } else { "https://github.com/" });
         // The files are where the job says, only to be read.
         let inside = files.strip_prefix(&self.engine.config.data).ok().context("the files are elsewhere")?;
         let data = format!("type=volume,src={},dst={},volume-subpath={},readonly", self.engine.volume("data"), path(files)?, path(inside)?);
@@ -216,10 +205,7 @@ impl Engine {
         if shared(&repo, released).await.is_none() || is_own_way(&repo).await? || self.store.running().await?.iter().any(|a| a.product_id == p.id && a.kind == StepKind::Version) {
             return Ok(());
         }
-        let folder_of = async |commit: &str| {
-            let library = shared(&repo, commit).await?;
-            git::rev(&repo, &format!("{commit}:{}", library.folder)).await.ok().flatten()
-        };
+        let folder_of = async |commit: &str| git::rev(&repo, &format!("{commit}:{}", shared(&repo, commit).await?.folder)).await.ok().flatten();
         let releases = self.store.numbered(p.id).await?;
         let top = releases.iter().find(|r| r.released_at.is_some() && Number::parse(&r.name).is_some());
         if let Some(top) = top.filter(|r| r.package_tree.is_none())
@@ -236,35 +222,29 @@ impl Engine {
         while releases.iter().any(|r| Number::parse(&r.name) == Some(number)) || git::rev(&repo, &format!("refs/tags/v{number}^{{commit}}")).await?.is_some_and(|there| there != *released) {
             number.2 += 1;
         }
-        let since = last.map_or_else(|| released.clone(), |l| format!("{}..{released}", l.1));
-        let notes = must(&repo, &["log", "--no-merges", "--max-count=20", "--format=%s", &since, "--"]).await?;
-        if !self.store.number_package(p.id, number, &tree, released, &notes).await? {
-            return Ok(());
+        let notes = must(&repo, &["log", "--no-merges", "--max-count=20", "--format=%s", &last.map_or_else(|| released.clone(), |l| format!("{}..{released}", l.1)), "--"]).await?;
+        if self.store.number_package(p.id, number, &tree, released, &notes).await? {
+            must(&repo, &["update-ref", &format!("refs/tags/v{number}"), released]).await?;
+            self.github.look_again(p.id);
+            self.tell("state", Some(p.id), None);
         }
-        must(&repo, &["update-ref", &format!("refs/tags/v{number}"), released]).await?;
-        self.github.look_again(p.id);
-        self.tell("state", Some(p.id), None);
         Ok(())
     }
 
     /// Publishes one library's waiting versions, when the person said yes to it.
     async fn publish_library(&self, shop: &impl Shop, p: &Product) -> Result<()> {
         let mirror = self.store.mirror(p.id).await?;
-        let (Some(id), Some(sent)) = (mirror.id, mirror.sent.as_ref()) else { return Ok(()) };
-        if !self.store.publishing(p.id).await?.0 || !mirror.on {
-            return Ok(());
-        }
+        let (Some(id), Some(sent), true, true) = (mirror.id, mirror.sent.as_ref(), mirror.on, self.store.publishing(p.id).await?.0) else { return Ok(()) };
         let note = publish(shop, self, p, id, &mirror.allowed, sent).await.unwrap_or_else(|why| {
             eprintln!("packages: {}: {}", p.name, super::clean(&format!("{why:#}")));
             Some("Publishing did not work this time. mandalia tries again.".to_owned())
         });
         let problem = format!("package-{}", p.slug);
-        match &note {
-            Some(why) => {
-                locked(&self.packages.stopped).insert(p.id, (sent.clone(), Instant::now()));
-                self.store.problem(&problem, &format!("{}: {why}", p.name), "Its page says more, under How it runs.").await?;
-            }
-            None => self.store.solved(&problem).await?,
+        if let Some(why) = &note {
+            locked(&self.packages.stopped).insert(p.id, (sent.clone(), Instant::now()));
+            self.store.problem(&problem, &format!("{}: {why}", p.name), "Its page says more, under How it runs.").await?;
+        } else {
+            self.store.solved(&problem).await?;
         }
         self.store.set_publishing(p.id, None, note.as_deref()).await?;
         self.tell("state", Some(p.id), None);
@@ -280,8 +260,7 @@ impl Engine {
             // Ten minutes after a stop, unless the library moved meanwhile.
             let waits = |p: &Product| locked(&e.packages.stopped).get(&p.id).is_some_and(|(at, when)| p.main_commit.as_ref() == Some(at) && when.elapsed() < Duration::from_secs(600));
             for p in e.store.mirrored().await.unwrap_or_default().into_iter().filter(|p| e.github.connected() && !waits(p)) {
-                let shop = Helpers { engine: e.clone(), gh: e.gh(), product: p.clone() };
-                e.phase(&format!("publishing {}", p.name), e.publish_library(&shop, &p)).await;
+                e.phase(&format!("publishing {}", p.name), e.publish_library(&Helpers { engine: e.clone(), gh: e.gh(), product: p.clone() }, &p)).await;
             }
             e.phase("newest libraries", e.look_for_newest()).await;
         });
@@ -306,10 +285,8 @@ impl Engine {
     /// Whether `commit` uses a published package: of a library published here, or one that new
     /// products or the product's own main already have. A builder cannot open GitHub by naming any.
     async fn uses_package(&self, p: &Product, commit: &str) -> Result<bool> {
-        let repo = self.repo(&p.slug);
-        let published = self.store.published().await?;
-        let libraries = text_at(&repo, commit, "mandalia.json").await.and_then(|t| manifest::read(&t).ok()).map(|m| m.libraries).unwrap_or_default();
-        let named = published.iter().any(|(slug, _)| libraries.contains(slug));
+        let (repo, published) = (self.repo(&p.slug), self.store.published().await?);
+        let named = text_at(&repo, commit, "mandalia.json").await.and_then(|t| manifest::read(&t).ok()).is_some_and(|m| published.iter().any(|(slug, _)| m.libraries.contains(slug)));
         let mut known = released_at(&repo, "main").await;
         known.extend(released_in(&fs::read_to_string(self.config.template.join("package.json")).await.unwrap_or_default()));
         let known: HashSet<&str> = known.iter().filter_map(|d| release_of(&d.1)).map(|r| r.0).chain(published.iter().map(|p| p.1.as_str())).collect();
@@ -318,9 +295,8 @@ impl Engine {
 
     /// Lets this attempt's installing fetch, until its step is tidied away.
     pub(crate) async fn let_fetch(&self, attempt: i64, p: &Product, commit: &str) -> Result<()> {
-        if self.uses_package(p, commit).await? {
-            locked(&self.packages.fetching).insert(attempt);
-        }
+        let uses = self.uses_package(p, commit).await?.then_some(attempt);
+        locked(&self.packages.fetching).extend(uses);
         Ok(())
     }
 
@@ -332,8 +308,7 @@ impl Engine {
         *locked(&self.packages.looked) = Some(Instant::now());
         let mut repos = HashSet::new();
         for c in self.store.products().await?.into_iter().filter(|c| c.product.main_commit.is_some()) {
-            let used = released_at(&self.repo(&c.product.slug), "main").await;
-            repos.extend(used.iter().filter_map(|d| release_of(&d.1)).map(|r| r.0.to_owned()));
+            repos.extend(released_at(&self.repo(&c.product.slug), "main").await.iter().filter_map(|d| release_of(&d.1)).map(|r| r.0.to_owned()));
         }
         if repos.is_empty() {
             return Ok(());
@@ -341,8 +316,7 @@ impl Engine {
         let before = self.store.kept(NEWEST).await?.unwrap_or_else(|| json!({})).to_string();
         let label = format!("mandalia.name={}", self.config.name);
         let mut args = vec!["run", "--rm", "--label", &label, "--label", "mandalia.kind=helper", "--network", "bridge", "--user", "1000:1000", "--cap-drop", "ALL"];
-        args.extend([&self.config.step_image, "node", "/opt/mandalia/publish.mjs", "newest", &before]);
-        args.extend(repos.iter().map(String::as_str));
+        args.extend([self.config.step_image.as_str(), "node", "/opt/mandalia/publish.mjs", "newest", &before].into_iter().chain(repos.iter().map(String::as_str)));
         let said = self.docker.call(&args, Duration::from_secs(120)).await?;
         ensure!(said.ok, "{}", crate::run::tail(&said.stderr, 300));
         self.store.keep(NEWEST, Some(&serde_json::from_str(&said.stdout)?)).await
@@ -360,8 +334,7 @@ impl Engine {
             let (publish, note) = self.store.publishing(p.id).await?;
             let newest = releases.iter().find(|r| r.package_tree.is_some()).map(|r| r.name.clone());
             let published = releases.iter().find(|r| r.package_sent_at.is_some()).map(|r| r.name.clone());
-            let url = p.github_url.as_ref().filter(|_| published.is_some()).map(|u| format!("{u}/releases"));
-            page.package = Some(Package { publish, url, newest, published, note });
+            page.package = Some(Package { publish, url: p.github_url.as_ref().filter(|_| published.is_some()).map(|u| format!("{u}/releases")), newest, published, note });
         }
         let cached: BTreeMap<String, String> = self.store.kept(NEWEST).await?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
         for (name, address) in released_at(&repo, "main").await {

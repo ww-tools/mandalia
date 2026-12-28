@@ -587,6 +587,13 @@ function answer(method: string, url: URL, b: Body): unknown {
   }
 }
 
+/** Stands in for the drawing the engine makes: a petal and the first letter. */
+function mark(key: string): string {
+  const name = world.state.products.find((p) => p.key === key)?.name ?? key;
+  const [fill, ink] = [...name].reduce((n, c) => n + c.charCodeAt(0), 0) % 2 === 0 ? ["#f3a3ba", "#2c0f1a"] : ["#2a556b", "#fffaf4"]; // design: a drawing of its own, which no page style reaches
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill="${fill}" d="M32 63C13 55 2 40 3 23C4 9 13 2 22 6C26 0 38 0 42 6C51 2 60 9 61 23C62 40 51 55 32 63Z"/><text x="32" y="42" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="32" fill="${ink}">${name[0]}</text></svg>`; // design: a drawing of its own, which no page style reaches
+}
+
 async function bodyOf(request: IncomingMessage): Promise<Body> {
   const parts: Buffer[] = [];
   for await (const part of request) parts.push(part as Buffer);
@@ -649,6 +656,8 @@ createServer((request, response) => {
       return response.on("close", () => streams.delete(response));
     }
     if (url.pathname.includes("/screens/")) return response.writeHead(200, { "Content-Type": "text/html" }).end(SCREENS[url.pathname.split("/").at(-1) ?? ""]);
+    const marked = /\/products\/([^/]+)\/icon$/.exec(url.pathname)?.[1];
+    if (marked !== undefined) return response.writeHead(200, { "Content-Type": "image/svg+xml" }).end(mark(marked));
     const image = method === "GET" ? picture(url.pathname) : null;
     if (image !== null)
       return response.writeHead(200, { "Content-Type": "image/png", "Content-Disposition": "inline", "Content-Security-Policy": POLICY }).end(image);

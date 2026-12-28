@@ -5,6 +5,7 @@ use crate::manifest::{self, PORT};
 use crate::steps::{Done, path};
 use crate::{Engine, locked};
 use anyhow::{Context, Result};
+use domain::icon;
 use domain::*;
 use std::path::Path;
 use std::sync::Arc;
@@ -95,10 +96,33 @@ pub(crate) async fn from_template(template: &Path, work: &Path, slug: &str, name
         let name = if f.ends_with(".json") { slug.to_owned() } else { name.replace('<', "").replace('&', "and") };
         fs::write(&at, text.replace("PRODUCT_NAME", &name)).await?;
     }
-    Ok(())
+    fs::create_dir_all(work.join("public")).await?;
+    Ok(fs::write(work.join("public/icon.svg"), icon::svg(name)).await?)
 }
 
 impl Engine {
+    /// A product's picture and its type: the one its built pages name, else mandalia's drawing.
+    pub async fn icon(&self, p: &Product) -> (&'static str, Vec<u8>) {
+        self.own_icon(p).await.unwrap_or_else(|| ("image/svg+xml", icon::svg(&p.name).into_bytes()))
+    }
+
+    async fn own_icon(&self, p: &Product) -> Option<(&'static str, Vec<u8>)> {
+        let commit = p.released_commit.as_ref().or(p.main_commit.as_ref())?;
+        let tree = must(&self.repo(&p.slug), &["rev-parse", &format!("{commit}^{{tree}}")]).await.ok()?;
+        let pages = self.tree_dir(&tree).join(self.manifest(p, commit).await.ok()?.run.pages);
+        let pages = fs::canonicalize(pages).await.ok()?;
+        let named = icon::named_in(&fs::read_to_string(pages.join("index.html")).await.ok()?)?.trim_start_matches('/').to_owned();
+        // A product's files may point anywhere, so only what lies among its pages is read.
+        let file = fs::canonicalize(pages.join(named)).await.ok().filter(|f| f.starts_with(&pages))?;
+        let kind = match file.extension()?.to_str()? {
+            "svg" => "image/svg+xml",
+            "png" => "image/png",
+            "ico" => "image/x-icon",
+            _ => return None,
+        };
+        fs::read(file).await.ok().filter(|b| !b.is_empty()).map(|b| (kind, b))
+    }
+
     pub fn app_name(&self, p: &Product) -> String {
         format!("{}-app-{}", self.config.name, p.slug)
     }

@@ -15,7 +15,6 @@ pub struct ReleaseEdit {
     pub name: Option<String>,
     pub description: Option<String>,
     #[serde(deserialize_with = "given")]
-    #[ts(optional, type = "string | null")]
     pub due_on: Option<Option<NaiveDate>>,
 }
 
@@ -89,8 +88,7 @@ impl Store {
         for r in self.numbered(product).await?.iter().filter(|r| Some(r.id) != but) {
             let other = Number::parse(&r.name);
             if other == Some(number) {
-                let what = if r.package_only { "Its package already has a version" } else { "There is already a version" };
-                return refuse("version_taken", format!("{what} {number}."));
+                return refuse("version_taken", format!("{} {number}.", if r.package_only { "Its package already has a version" } else { "There is already a version" }));
             }
             if let Some(other) = other.filter(|o| r.released_at.is_some() && !r.package_only && *o > number) {
                 return refuse("version_passed", format!("{number} comes before {other}, which is finished."));

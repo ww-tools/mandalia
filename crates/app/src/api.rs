@@ -69,6 +69,7 @@ pub fn routes() -> Router<App> {
         .route("/products/{key}", get(product).patch(edit_product).delete(remove_product))
         .route("/products/{key}/sources", post(add_source))
         .route("/products/{key}/sources/{host}", delete(remove_source))
+        .route("/products/{key}/icon", get(icon))
         .route("/products/{key}/start", post(start))
         .route("/products/{key}/stop", post(stop))
         .route("/products/{key}/publish", post(publish))
@@ -254,6 +255,9 @@ async fn remove_product(State(a): S, Path(key): Path<String>) -> Out {
     let used_by = a.engine.users_of(&p).await?;
     a.engine.remove_product(&p).await?;
     out(json!({ "used_by": used_by }))
+}
+async fn icon(State(a): S, Path(key): Path<String>) -> Result<Response, Fail> {
+    Ok(crate::proxy::picture(a.engine.icon(&a.engine.store.product(&key).await?).await))
 }
 async fn start(State(a): S, Path(key): Path<String>) -> Out {
     a.engine.start_with_used(&a.engine.store.product(&key).await?).await?;

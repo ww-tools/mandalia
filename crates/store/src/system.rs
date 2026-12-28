@@ -8,10 +8,8 @@ use domain::*;
 pub struct Day {
     pub day: NaiveDate,
     /// Points not finished at the end of the day.
-    #[ts(type = "number")]
     pub left: i64,
     /// Points finished that day.
-    #[ts(type = "number")]
     pub finished: i64,
 }
 use ts_rs::TS;

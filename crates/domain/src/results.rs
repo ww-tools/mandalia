@@ -115,7 +115,6 @@ pub struct Criterion {
     pub kind: CriterionKind,
     pub text: String,
     /// For `command`: what to run. For `test`: the exact test name.
-    #[serde(default)]
     pub run: Option<String>,
 }
 
@@ -131,9 +130,7 @@ pub struct DraftTicket {
     pub estimate: i32,
     pub milestone: usize,
     /// A split leaves these out: its parts take them from the ticket they replace.
-    #[serde(default)]
     pub release: Option<Pick>,
-    #[serde(default)]
     pub area: Option<Pick>,
     #[serde(default)]
     pub depends_on: Vec<usize>,
@@ -160,7 +157,6 @@ pub struct Discovered {
     pub title: String,
     pub body: String,
     /// A library the product uses, when the work belongs there.
-    #[serde(default)]
     pub product: Option<String>,
 }
 
@@ -170,7 +166,6 @@ pub struct BuildAnswer {
     pub outcome: BuildOutcome,
     pub summary: String,
     pub plain_summary: String,
-    #[serde(default)]
     pub question: Option<Ask>,
     #[serde(default)]
     pub discovered: Vec<Discovered>,
@@ -243,25 +238,17 @@ pub struct Sorted {
     pub ticket: String,
     pub verdict: Verdict,
     pub why: String,
-    #[serde(default)]
     pub into: Option<String>,
-    #[serde(default)]
     pub body: Option<String>,
-    #[serde(default)]
     pub priority: Option<Priority>,
     #[serde(default)]
     pub criteria: Vec<Criterion>,
     #[serde(default)]
     pub depends_on: Vec<String>,
-    #[serde(default)]
     pub question: Option<Ask>,
-    #[serde(default)]
     pub size: Option<i32>,
-    #[serde(default)]
     pub milestone: Option<Pick>,
-    #[serde(default)]
     pub release: Option<Pick>,
-    #[serde(default)]
     pub area: Option<Pick>,
 }
 
@@ -277,17 +264,12 @@ pub struct SortAnswer {
 pub struct Filling {
     pub ticket: String,
     /// Kept only where the ticket has none.
-    #[serde(default)]
     pub body: Option<String>,
     #[serde(default)]
     pub criteria: Vec<Criterion>,
-    #[serde(default)]
     pub size: Option<i32>,
-    #[serde(default)]
     pub milestone: Option<Pick>,
-    #[serde(default)]
     pub release: Option<Pick>,
-    #[serde(default)]
     pub area: Option<Pick>,
 }
 

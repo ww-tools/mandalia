@@ -5,6 +5,7 @@ import type { ProductCard } from "../../api/types/ProductCard.ts";
 import { Under } from "../../app/under.tsx";
 import { fetched, useQuery } from "../../data/cache.ts";
 import { type Address, go } from "../../data/url.ts";
+import { ProductMark } from "../../parts/ProductMark.tsx";
 import { isKey, keysOf } from "../../words/words.ts";
 import { TicketPanel } from "../ticket/TicketPanel.tsx";
 import { HowItRuns } from "./HowItRuns.tsx";
@@ -72,6 +73,7 @@ function OneProduct({ card, part, state, address }: { card: ProductCard; part: P
         <Under>
           <div className="product-top">
             <div className="product-title unnamed">
+              <ProductMark of={card.key} />
               <Select
                 quiet
                 label="Product"

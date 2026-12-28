@@ -6,6 +6,7 @@ import type { Ticket } from "../../api/types/Ticket.ts";
 import { send, sends } from "../../data/cache.ts";
 import { go } from "../../data/url.ts";
 import { openRow } from "../../parts/openRow.ts";
+import { ProductMark } from "../../parts/ProductMark.tsx";
 import { RunButtons, RunLine } from "../../parts/ProductRun.tsx";
 import { TicketWork } from "../../parts/TicketWork.tsx";
 import { ago, useMinute } from "../../words/time.ts";
@@ -62,6 +63,7 @@ export function ProductRow({ product: p, work, usual }: { product: ProductCard; 
       <div className="product-row">
         <div className="product-name">
           <h3>
+            <ProductMark of={p.key} />
             <Link go={go} href={to}>
               {p.name}
             </Link>

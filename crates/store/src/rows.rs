@@ -16,7 +16,6 @@ pub type Time = DateTime<Utc>;
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct Product {
-    #[ts(type = "number")]
     pub id: i64,
     pub key: String,
     /// Keys it had before, which lead to it still.
@@ -54,14 +53,10 @@ pub struct ProductCard {
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub product: Product,
-    #[ts(type = "number")]
     pub open: i64,
-    #[ts(type = "number")]
     pub done: i64,
-    #[ts(type = "number")]
     pub needs_you: i64,
     /// The plan being worked on, if any.
-    #[ts(type = "number | null")]
     pub plan_id: Option<i64>,
     pub plan_state: Option<PlanState>,
     /// The backlog is being sorted right now.
@@ -69,7 +64,6 @@ pub struct ProductCard {
     /// The number of its newest finished version, such as 0.2.0.
     pub version: Option<String>,
     /// Changes in use that came after that version.
-    #[ts(type = "number")]
     pub later: i64,
     /// It is mandalia itself, the app that shows this.
     #[sqlx(default)]
@@ -79,9 +73,7 @@ pub struct ProductCard {
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct Release {
-    #[ts(type = "number")]
     pub id: i64,
-    #[ts(type = "number")]
     pub product_id: i64,
     /// Its number, such as 0.2.0.
     pub name: String,
@@ -106,16 +98,13 @@ pub struct Release {
     pub package_sha256: Option<String>,
     #[serde(skip)]
     pub package_sent_at: Option<Time>,
-    #[ts(type = "number")]
     pub tickets: i64,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct PlanRow {
-    #[ts(type = "number")]
     pub id: i64,
-    #[ts(type = "number")]
     pub product_id: i64,
     pub request: String,
     pub state: PlanState,
@@ -132,7 +121,6 @@ pub struct PlanRow {
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct InterviewItem {
-    #[ts(type = "number")]
     pub id: i64,
     pub round: i32,
     pub position: i32,
@@ -144,9 +132,7 @@ pub struct InterviewItem {
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct MilestoneRow {
-    #[ts(type = "number")]
     pub id: i64,
-    #[ts(type = "number")]
     pub product_id: i64,
     pub name: String,
     /// What it brings, in a line.
@@ -159,19 +145,13 @@ pub struct MilestoneRow {
     #[sqlx(skip)]
     pub state: MilestoneState,
     /// Its tickets that are not finished. Epics and dropped tickets count nowhere here.
-    #[ts(type = "number")]
     pub open: i64,
-    #[ts(type = "number")]
     pub done: i64,
     /// Those of `open` that are being built, also while they wait for the person.
-    #[ts(type = "number")]
     pub building: i64,
     /// In points; a ticket without a size counts as 1.
-    #[ts(type = "number")]
     pub points_done: i64,
-    #[ts(type = "number")]
     pub points_building: i64,
-    #[ts(type = "number")]
     pub points_waiting: i64,
     /// An estimate: when it is ready at the pace of the last two weeks, after those before it.
     #[sqlx(skip)]
@@ -184,7 +164,6 @@ pub struct MilestoneRow {
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct Named {
-    #[ts(type = "number")]
     pub id: i64,
     pub name: String,
 }
@@ -192,9 +171,7 @@ pub struct Named {
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct Ticket {
-    #[ts(type = "number")]
     pub id: i64,
-    #[ts(type = "number")]
     pub product_id: i64,
     /// Such as PDF-12.
     pub key: String,
@@ -211,15 +188,11 @@ pub struct Ticket {
     pub reporter: String,
     pub estimate: Option<i32>,
     pub due_on: Option<NaiveDate>,
-    #[ts(type = "number | null")]
     pub component_id: Option<i64>,
-    #[ts(type = "number | null")]
     pub milestone_id: Option<i64>,
-    #[ts(type = "number | null")]
     pub release_id: Option<i64>,
     /// The person put it into that version, not mandalia.
     pub release_by_person: bool,
-    #[ts(type = "number | null")]
     pub parent_id: Option<i64>,
     pub rank: f64,
     pub labels: Vec<String>,
@@ -295,7 +268,6 @@ pub struct Link {
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct Comment {
-    #[ts(type = "number")]
     pub id: i64,
     pub author: String,
     pub body: String,
@@ -305,18 +277,15 @@ pub struct Comment {
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct Attachment {
-    #[ts(type = "number")]
     pub id: i64,
     pub name: String,
     pub media_type: String,
-    #[ts(type = "number")]
     pub size: i64,
     pub hash: String,
     pub created_at: Time,
     /// `person`, or `review` for a picture that shows what a review saw.
     pub added_by: String,
     /// The review that saved the picture.
-    #[ts(type = "number | null")]
     pub attempt_id: Option<i64>,
     /// What the picture shows: the criterion in the words the review was given.
     pub criterion: Option<String>,
@@ -325,13 +294,9 @@ pub struct Attachment {
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct Attempt {
-    #[ts(type = "number")]
     pub id: i64,
-    #[ts(type = "number")]
     pub product_id: i64,
-    #[ts(type = "number | null")]
     pub plan_id: Option<i64>,
-    #[ts(type = "number | null")]
     pub ticket_id: Option<i64>,
     pub kind: StepKind,
     pub state: AttemptState,
@@ -349,9 +314,7 @@ pub struct Attempt {
     pub started_at: Time,
     pub last_progress_at: Time,
     pub finished_at: Option<Time>,
-    #[ts(type = "number")]
     pub tokens_in: i64,
-    #[ts(type = "number")]
     pub tokens_out: i64,
     pub cost: Option<f64>,
     /// How many helpers the step started.
@@ -361,11 +324,8 @@ pub struct Attempt {
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct Question {
-    #[ts(type = "number")]
     pub id: i64,
-    #[ts(type = "number | null")]
     pub product_id: Option<i64>,
-    #[ts(type = "number | null")]
     pub ticket_id: Option<i64>,
     pub kind: QuestionKind,
     #[ts(as = "Ask")]
@@ -382,11 +342,8 @@ pub struct Question {
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct Event {
-    #[ts(type = "number")]
     pub id: i64,
-    #[ts(type = "number | null")]
     pub product_id: Option<i64>,
-    #[ts(type = "number | null")]
     pub ticket_id: Option<i64>,
     pub kind: String,
     pub actor: String,
@@ -398,9 +355,7 @@ pub struct Event {
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct Schedule {
-    #[ts(type = "number")]
     pub id: i64,
-    #[ts(type = "number")]
     pub product_id: i64,
     pub name: String,
     pub cron: String,
@@ -437,7 +392,6 @@ pub struct Problem {
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct SavedView {
-    #[ts(type = "number")]
     pub id: i64,
     pub name: String,
     /// The part of the address after the `?`.
@@ -476,7 +430,6 @@ pub struct Rule {
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
 #[ts(export)]
 pub struct RuleRow {
-    #[ts(type = "number")]
     pub id: i64,
     pub name: String,
     #[ts(as = "Rule")]
