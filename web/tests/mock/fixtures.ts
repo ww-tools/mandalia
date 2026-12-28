@@ -429,19 +429,62 @@ export interface World {
   details: Map<string, Pick<TicketDetail, "links" | "comments" | "attachments" | "attempts" | "events">>;
   releases: Release[];
   plans: Map<number, PlanDetail>;
-  milestones: MilestoneRow[];
+  milestones: Milestone[];
+  /** Keys of the tickets the person took out of their milestone. */
+  leftOut: Set<string>;
   areas: { id: number; product_id: number; name: string }[];
   views: SavedView[];
   rules: RuleRow[];
 }
 
+/** What the engine stores of a milestone. */
+export type Milestone = Pick<MilestoneRow, "id" | "product_id" | "name" | "description" | "try_it" | "position" | "starts_on" | "due_on" | "finished_at">;
+
+const BUILDING = ["in_progress", "in_review", "needs_you"];
+
+/** The counts and the estimate of crates/store/src/milestones.rs. */
 export function milestonesOf(world: World, product_id: number): MilestoneRow[] {
+  const all = world.tickets.filter((t) => t.product_id === product_id && t.type !== "epic");
+  const points = (list: readonly Ticket[]): number => list.reduce((sum, t) => sum + (t.estimate ?? 1), 0);
+  const finished = points(all.filter((t) => t.resolution === "done" && Date.parse(t.closed_at ?? "") > Date.now() - 14 * DAY));
+  const age = Math.floor((Date.now() - Math.min(...all.map((t) => Date.parse(t.created_at)))) / DAY) + 1;
+  const span = Math.min(age, 14);
+  let ahead = 0;
   return world.milestones
     .filter((m) => m.product_id === product_id)
+    .sort((a, b) => a.position - b.position || a.id - b.id)
     .map((m) => {
-      const own = world.tickets.filter((t) => t.milestone_id === m.id && t.type !== "epic");
-      return { ...m, open: own.filter((t) => t.status !== "done").length, done: own.filter((t) => t.status === "done" && t.resolution === "done").length };
+      const own = all.filter((t) => t.milestone_id === m.id);
+      const done = own.filter((t) => t.resolution === "done");
+      const building = own.filter((t) => BUILDING.includes(t.status));
+      const waiting = own.filter((t) => t.status === "backlog" || t.status === "todo");
+      const left = points(building) + points(waiting);
+      ahead += left;
+      const begun = done.length > 0 || building.length > 0 || own.some((t) => t.started_at !== null);
+      return {
+        ...m,
+        state: m.finished_at !== null ? "finished" : begun || (m.starts_on !== null && m.starts_on <= date(0)) ? "going_on" : "not_started",
+        open: own.filter((t) => t.status !== "done").length,
+        done: done.length,
+        building: building.length,
+        points_done: points(done),
+        points_building: points(building),
+        points_waiting: points(waiting),
+        ready_on: left > 0 && finished > 0 && span >= 5 ? date(Math.ceil((ahead * span) / finished)) : null,
+      };
     });
+}
+
+/** As the database: a ticket added opens a milestone again, and its last one closed finishes it. */
+export function follow(world: World, before: Ticket | null, after: Ticket): void {
+  const m = world.milestones.find((x) => x.id === after.milestone_id);
+  if (m === undefined || after.type === "epic") return;
+  if (after.status !== "done") {
+    if (before === null || before.status === "done" || before.milestone_id !== m.id) m.finished_at = null;
+  } else if (before !== null && before.status !== "done" && m.finished_at === null) {
+    const own = world.tickets.filter((t) => t.milestone_id === m.id && t.type !== "epic");
+    if (own.every((t) => t.status === "done") && own.some((t) => t.resolution === "done")) m.finished_at = new Date().toISOString();
+  }
 }
 
 /** The first product has two finished versions and one planned, the second one of each. */
@@ -633,16 +676,16 @@ export function changesQuestion(p: ProductCard): Question {
 
 export function newWorld(): World {
   const tickets = [...PDF.map((t) => ticket(1, "PDF", t)), ...BOOK.map((t) => ticket(2, "BOOK", t))];
-  const milestone = (id: number, name: string, from: number, to: number): MilestoneRow => ({
+  const milestone = (id: number, name: string, from: number, to: number, description: string): Milestone => ({
     id,
     product_id: Math.floor(id / 10),
     name,
+    description,
     try_it: "",
     position: id % 10,
     starts_on: date(from),
     due_on: date(to),
-    open: 0,
-    done: 0,
+    finished_at: null,
   });
   const details: World["details"] = new Map();
   details.set("PDF-8", {
@@ -755,11 +798,16 @@ export function newWorld(): World {
     releases: versions(),
     plans: planDetails(ago),
     milestones: [
-      milestone(11, "Put files together", -17, -1),
-      milestone(12, "Finishing touches", -2, 12),
-      milestone(21, "The first vote", -10, 6),
-      milestone(22, "Every month", 6, 16),
+      {
+        ...milestone(11, "Put files together", -17, -1, "Several PDF files become one."),
+        try_it: "Drop two files on the page and press Save.",
+        finished_at: daysAgo(1.5),
+      },
+      milestone(12, "Finishing touches", -2, 12, "Page numbers, turned pages and large files."),
+      milestone(21, "The first vote", -10, 6, "Members choose the next book."),
+      milestone(22, "Every month", 6, 16, "A new vote starts by itself."),
     ],
+    leftOut: new Set(),
     areas: [
       { id: 1, product_id: 1, name: "Reading files" },
       { id: 2, product_id: 1, name: "Saving" },

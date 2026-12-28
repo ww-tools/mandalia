@@ -188,7 +188,7 @@ impl Store {
     }
 
     pub async fn told_milestones(&self) -> Result<Vec<MilestoneRow>> {
-        let ready: Vec<MilestoneRow> = self.milestones(None).await?.into_iter().filter(|m| m.open == 0 && m.done > 0).collect();
+        let ready: Vec<MilestoneRow> = self.milestones(None).await?.into_iter().filter(|m| m.finished_at.is_some() && m.done > 0).collect();
         let mut news = vec![];
         for m in ready {
             let n = sqlx::query("update milestones set told_at = now() where id = $1 and told_at is null").bind(m.id).execute(&self.pool).await?;

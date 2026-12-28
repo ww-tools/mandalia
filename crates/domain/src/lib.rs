@@ -4,6 +4,7 @@ pub mod keys;
 pub mod kinds;
 pub mod ladder;
 pub mod libraries;
+pub mod milestones;
 pub mod repeats;
 pub mod results;
 pub mod sources;
