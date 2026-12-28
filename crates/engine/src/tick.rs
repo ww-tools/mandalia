@@ -152,7 +152,9 @@ impl Engine {
         // The product of every place in use.
         let mut taken: Vec<i64> = all.values().filter(|t| t.under_way()).map(|t| t.product).collect();
         taken.extend(running.iter().filter(|a| a.plan_id.is_some() || a.kind == StepKind::Sort).map(|a| a.product_id));
-        let some_ready = taken.is_empty() && !tickets.is_empty();
+        // No new ticket while apps leave little memory free. What is being built goes on, above.
+        let tight = self.memory_tight(&s);
+        let some_ready = !tight && taken.is_empty() && !tickets.is_empty();
         let last = self.store.last_worked().await?;
         while let Some(i) = next_place(&wants, room, &taken, &last) {
             let Want { product, work } = wants.remove(i);
@@ -166,7 +168,7 @@ impl Engine {
                 }
                 Work::Ticket(id) => {
                     // Some tickets begin with the checks, which need no Claude.
-                    if !may(claude) && !starts_at_checks(&self.store.ticket(id).await?) {
+                    if tight || !may(claude) && !starts_at_checks(&self.store.ticket(id).await?) {
                         continue;
                     }
                     self.store.set_status(id, Status::InProgress, None, "mandalia").await?;

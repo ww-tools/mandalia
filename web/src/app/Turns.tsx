@@ -2,8 +2,12 @@ import type { State } from "../api/shapes.ts";
 import { count } from "../words/words.ts";
 import "./app.css";
 
-/** Nothing while the computer can carry one ticket for each product. */
+const list = new Intl.ListFormat("en");
+
+/** Why fewer tickets are built than could be: room is kept for apps, or the computer is small. */
 export function Turns({ state }: { state: State }) {
+  const apps = state.apps_in_the_way;
+  if (apps.length > 0) return <p className="soft turns">Room on this computer is kept for {list.format(apps)}, so fewer tickets are built at once for now.</p>;
   if (state.takes_turns === null) return null;
   return (
     <p className="soft turns">
