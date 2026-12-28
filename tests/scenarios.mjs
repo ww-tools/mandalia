@@ -423,7 +423,7 @@ const all = {
     data("rm /data/stop");
     await post(`/tickets/${update.key}/move`, { status: "todo" });
     const done = await settled(update.key);
-    same(kinds(done).slice(t.attempts.length), ["check:ok", "merge:ok", "release:ok"], "steps after To do");
+    same(kinds({ attempts: done.attempts.slice(t.attempts.length) }), ["check:ok", "merge:ok", "release:ok"], "steps after To do");
     same(done.ticket.resolution, "done", "how it ended");
     same(done.attempts.at(-2).output_commit ?? null, null, "no second commit");
     same((await get(`/tickets?product=${user.key}`)).filter(title).length, 1, "one update");
