@@ -146,7 +146,8 @@ impl Store {
                 To::Version(id) => *id,
                 To::New(number) => self.made_release(product, *number).await?,
             };
-            self.plan_into(*ticket, release).await?;
+            let from = items.iter().find(|i| i.id == *ticket).and_then(|i| i.version);
+            self.plan_into(*ticket, from, release).await?;
         }
         Ok(!moves.is_empty())
     }
@@ -185,7 +186,7 @@ impl Store {
         for t in rows.iter().filter(|t| !(t.epic && gathers.contains(&t.id)) && t.status != Status::Done && !t.waiting_to_be_sorted) {
             let waits_for: Vec<i64> = links.iter().filter(|l| l.0 == t.id).map(|l| l.1).collect();
             let not_after = t.milestone_id.and_then(|m| limits.get(&m).copied()).map(day);
-            let theirs = t.due_on.is_some() && t.set_by_person.iter().any(|f| f == "due_on");
+            let theirs = t.set_by_person.iter().any(|f| f == "due_on");
             let waited = waits_for.iter().filter_map(|d| earliest.get(d).copied()).max();
             let broken = t.due_on.map(day).is_some_and(|d| waited.is_some_and(|w| d < w) || not_after.is_some_and(|m| d > m && waited.is_none_or(|w| w <= m)));
             let over = t.due_on.is_some_and(|d| passed(day(d), day(now.date_naive()), not_after));

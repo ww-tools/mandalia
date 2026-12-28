@@ -98,4 +98,4 @@
 - **Due dates:** the order of `ready`, the middle of hours per point of the last 20 finished tickets (4 hours while there are none; 3 points for one with no size), and the product's share of the places. What waits for something set aside counts as set aside.
 - **A date is worked out again after a day, or at once when it breaks a rule** (before what it waits for, after its milestone's date).
 - **An old finished ticket without a version** goes into the one finished next after it, and else into the next open one.
-
+- **Emptying a field hands it back to mandalia.** It is filled in again and may change later, as if the person had never set it.

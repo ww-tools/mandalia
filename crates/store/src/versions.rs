@@ -135,8 +135,9 @@ impl Store {
     }
 
     /// mandalia's own planning: no new version of the ticket, so nothing someone is typing is refused.
-    pub async fn plan_into(&self, ticket: i64, release: i64) -> Result<()> {
-        sqlx::query("update tickets set release_id = $2 where id = $1").bind(ticket).bind(release).execute(&self.pool).await?;
+    /// Only from the version it was read in: the person may have set one meanwhile.
+    pub async fn plan_into(&self, ticket: i64, from: Option<i64>, release: i64) -> Result<()> {
+        sqlx::query("update tickets set release_id = $2 where id = $1 and release_id is not distinct from $3").bind(ticket).bind(release).bind(from).execute(&self.pool).await?;
         Ok(())
     }
 

@@ -378,8 +378,17 @@ impl Store {
             event(&mut tx, Some(t.product_id), Some(id), actor, "ticket.edited", json!({ "changes": log })).await?;
         }
         if actor == "person" {
-            let set: Vec<&str> = log.iter().filter_map(|c| c["field"].as_str()).filter(|f| ["estimate", "milestone_id", "release_id", "component_id", "due_on"].contains(f)).collect();
-            sqlx::query("update tickets set set_by_person = array(select distinct f from unnest(set_by_person || $2::text[]) f) where id = $1").bind(id).bind(set).execute(&mut *tx).await?;
+            // Also one given the value it had. One given as empty is taken out again by the trigger
+            // `empty_is_nobodys`, so what mandalia fills in there is not the person's.
+            let given = [
+                ("estimate", e.estimate.is_some()),
+                ("milestone_id", e.milestone_id.is_some()),
+                ("release_id", e.release_id.is_some()),
+                ("component_id", e.component_id.is_some()),
+                ("due_on", e.due_on.is_some()),
+            ];
+            let set: Vec<&str> = given.iter().filter(|g| g.1).map(|g| g.0).collect();
+            sqlx::query("update tickets set set_by_person = set_by_person || $2::text[] where id = $1").bind(id).bind(set).execute(&mut *tx).await?;
         }
         complete(&mut tx, id).await?;
         tx.commit().await?;
