@@ -1,18 +1,3 @@
-.milestone-line {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: var(--s2) var(--s3);
-  align-items: center;
-  padding-block: var(--s1);
-}
-.milestone-line .when > div {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-}
-.milestone-line input {
-  width: 160px;
-}
 .add-site {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
@@ -51,14 +36,10 @@
 }
 
 @media (max-width: 860px) {
-  .milestone-line,
   .add-site {
     grid-template-columns: minmax(0, 1fr);
   }
   .add-site button {
     justify-self: start;
-  }
-  .milestone-line .when > div > :first-child {
-    width: 2.5rem;
   }
 }

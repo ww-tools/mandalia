@@ -72,7 +72,11 @@ export function Fields({ ticket: t, product, edits }: { ticket: Ticket; product:
         <Select
           quiet
           label="Milestone"
-          items={named(product?.milestones ?? [])}
+          // Choosing a finished one opens it again, so the list says which those are. Not beside the chosen
+          // one: the longer words would be cut off.
+          items={named(
+            (product?.milestones ?? []).map((m) => ({ id: m.id, name: m.finished_at === null || m.id === t.milestone_id ? m.name : `${m.name} (finished)` })),
+          )}
           value={String(t.milestone_id ?? "")}
           empty="None"
           onChoose={(id) => save({ milestone_id: chosen(id) })}

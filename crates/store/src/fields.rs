@@ -1,6 +1,7 @@
 //! Filling in every ticket's fields: what code can work out, and what Claude answered. None of it
 //! is written into a ticket's history or raises its version, so nothing someone is typing is
 //! refused. Nothing here starts, stops, moves or reorders a ticket.
+use crate::milestones::NewMilestone;
 use crate::*;
 use chrono::{NaiveDate, TimeDelta, Utc};
 use domain::fields::{Field, Known, Pick, Plan, due, pace, passed};
@@ -38,6 +39,7 @@ struct Row {
     no_criteria: bool,
     estimate: Option<i32>,
     milestone_id: Option<i64>,
+    no_milestone: bool,
     component_id: Option<i64>,
     release_id: Option<i64>,
     due_on: Option<NaiveDate>,
@@ -83,7 +85,7 @@ impl Store {
             "select t.id, t.type = 'epic' as epic, t.title, t.status, t.priority, t.rank,
                {UNSORTED} as waiting_to_be_sorted, t.status = 'backlog' and t.parked as set_aside,
                t.status in ('in_progress','in_review') as under_way, trim(t.body) = '' as no_body, t.criteria = '[]' as no_criteria,
-               t.estimate, t.milestone_id, t.component_id, t.release_id, t.due_on, t.due_worked_at, t.set_by_person, t.parent_id,
+               t.estimate, t.milestone_id, t.no_milestone, t.component_id, t.release_id, t.due_on, t.due_worked_at, t.set_by_person, t.parent_id,
                (select s.id from tickets s where s.id = coalesce(t.reverts, t.found_from) and s.product_id = t.product_id) as source,
                t.takes is not null as takes
              from tickets t join products p on p.id = t.product_id where t.product_id = $1 order by t.id"
@@ -96,21 +98,24 @@ impl Store {
     where
         T: for<'q> sqlx::Encode<'q, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send,
     {
-        let sql = format!("update tickets set {column} = $2 where id = $1 and {column} is null");
+        let kept = if column == "milestone_id" { " and not no_milestone" } else { "" };
+        let sql = format!("update tickets set {column} = $2 where id = $1 and {column} is null{kept}");
         Ok(sqlx::query(sqlx::AssertSqlSafe(sql)).bind(ticket).bind(value).execute(&self.pool).await?.rows_affected() == 1)
     }
 
     /// Milestone and area from the ticket it came from, and for a library update from what it is.
     async fn inherit(&self, product: i64) -> Result<bool> {
         let rows = self.rows(product).await?;
+        // What mandalia places by itself never opens a finished milestone again.
+        let open: HashSet<i64> = sqlx::query_scalar("select id from milestones where product_id = $1 and finished_at is null").bind(product).fetch_all(&self.pool).await?.into_iter().collect();
         let mut changed = false;
-        for t in rows.iter().filter(|t| !t.epic && !t.waiting_to_be_sorted && (t.milestone_id.is_none() || t.component_id.is_none())) {
+        for t in rows.iter().filter(|t| !t.epic && !t.waiting_to_be_sorted && (t.milestone_id.is_none() && !t.no_milestone || t.component_id.is_none())) {
             let from = t.source.and_then(|s| rows.iter().find(|r| r.id == s));
-            let mut milestone = from.and_then(|f| f.milestone_id);
+            let mut milestone = from.and_then(|f| f.milestone_id).filter(|m| open.contains(m));
             let mut area = from.and_then(|f| f.component_id);
             if t.takes {
                 milestone = sqlx::query_scalar(
-                    "select m.id from milestones m where m.product_id = $1
+                    "select m.id from milestones m where m.product_id = $1 and m.finished_at is null
                      order by exists (select 1 from tickets o where o.milestone_id = m.id and o.status <> 'done') desc,
                        case when exists (select 1 from tickets o where o.milestone_id = m.id and o.status <> 'done') then m.position else -m.position end limit 1",
                 )
@@ -283,7 +288,7 @@ impl Store {
         let finished = releases.iter().filter(|r| r.released_at.is_some()).filter_map(|r| Number::parse(&r.name)).max();
         let open = releases.iter().filter(|r| r.released_at.is_none() && Number::parse(&r.name).is_some_and(|n| finished.is_none_or(|f| n > f)));
         Ok(Known {
-            milestones: sqlx::query_as("select id, name from milestones where product_id = $1 order by position").bind(product).fetch_all(&self.pool).await?,
+            milestones: sqlx::query_as("select id, name from milestones where product_id = $1 and finished_at is null order by position").bind(product).fetch_all(&self.pool).await?,
             releases: open.rev().map(|r| (r.id, r.name.clone())).collect(),
             finished,
             areas: self.components(product).await?.into_iter().map(|c| (c.id, c.name)).collect(),
@@ -309,10 +314,11 @@ impl Store {
             let id = match pick {
                 Pick::Id(id) => sqlx::query_scalar("select id from milestones where id = $1 and product_id = $2").bind(id).bind(product).fetch_optional(&self.pool).await?,
                 Pick::New(name) => {
-                    let there = sqlx::query_scalar("select id from milestones where product_id = $1 and lower(name) = lower($2) order by id limit 1").bind(product).bind(name.trim());
+                    let there =
+                        sqlx::query_scalar("select id from milestones where product_id = $1 and lower(name) = lower($2) and finished_at is null order by id limit 1").bind(product).bind(name.trim());
                     Some(match there.fetch_optional(&self.pool).await? {
                         Some(id) => id,
-                        None => self.add_milestone(product, name).await?,
+                        None => self.add_milestone(product, &NewMilestone::named(name)).await?,
                     })
                 }
             };

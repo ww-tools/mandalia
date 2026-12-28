@@ -296,16 +296,6 @@ impl Store {
         Ok(())
     }
 
-    pub async fn milestones(&self, product: Option<i64>) -> Result<Vec<MilestoneRow>> {
-        Ok(sqlx::query_as(
-            "select m.*, count(t.id) filter (where t.status <> 'done') as open, count(t.id) filter (where t.status = 'done' and t.resolution = 'done') as done
-             from milestones m left join tickets t on t.milestone_id = m.id where ($1::bigint is null or m.product_id = $1) group by m.id order by m.product_id, m.position",
-        )
-        .bind(product)
-        .fetch_all(&self.pool)
-        .await?)
-    }
-
     pub async fn components(&self, product: i64) -> Result<Vec<Named>> {
         Ok(sqlx::query_as("select id, name from components where product_id = $1 order by name").bind(product).fetch_all(&self.pool).await?)
     }
@@ -319,22 +309,6 @@ impl Store {
             .bind(name.trim())
             .fetch_one(&self.pool)
             .await?)
-    }
-
-    pub async fn add_milestone(&self, product: i64, name: &str) -> Result<i64> {
-        if name.trim().is_empty() {
-            return refuse("empty_name", "Give it a name.");
-        }
-        Ok(sqlx::query_scalar("insert into milestones (product_id, name, position) select $1, $2, coalesce(max(position),0)+1 from milestones where product_id = $1 returning id")
-            .bind(product)
-            .bind(name.trim())
-            .fetch_one(&self.pool)
-            .await?)
-    }
-
-    pub async fn edit_milestone(&self, id: i64, name: &str, starts: Option<chrono::NaiveDate>, due: Option<chrono::NaiveDate>) -> Result<()> {
-        sqlx::query("update milestones set name = $2, starts_on = $3, due_on = $4 where id = $1").bind(id).bind(name).bind(starts).bind(due).execute(&self.pool).await?;
-        Ok(())
     }
 }
 

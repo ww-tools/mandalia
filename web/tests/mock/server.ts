@@ -5,7 +5,8 @@ import type { GitHub, StreamMessage, TicketDetail } from "../../src/api/shapes.t
 import type { NewTicket } from "../../src/api/types/NewTicket.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
 import { keeper } from "./files.ts";
-import { ago, changesQuestion, countProducts, days, githubQuestion, newWorld, productDetail, publishedArtifact, publishQuestion } from "./fixtures.ts";
+import type { Milestone } from "./fixtures.ts";
+import { ago, changesQuestion, countProducts, days, follow, githubQuestion, newWorld, productDetail, publishedArtifact, publishQuestion } from "./fixtures.ts";
 import { picture } from "./pictures.ts";
 import { SCREENS, thinking } from "./plans.ts";
 
@@ -77,8 +78,10 @@ function find(written: string): Ticket {
 }
 
 function change(key: string, part: Partial<Ticket>): Ticket {
-  const next = { ...find(key), ...part, version: find(key).version + 1, updated_at: new Date().toISOString() };
+  const before = find(key);
+  const next = { ...before, ...part, version: before.version + 1, updated_at: new Date().toISOString() };
   world.tickets = world.tickets.map((t) => (t.key === key ? next : t));
+  follow(world, before, next);
   countProducts(world);
   tell("tickets");
   return next;
@@ -101,6 +104,9 @@ function moveTicket(key: string, b: Body): Ticket {
 function editTicket(key: string, b: Body): Ticket {
   const { version, ...rest } = b;
   if (version !== undefined && version !== find(key).version) throw new Refused(409, "stale", "This ticket changed while you were editing it.");
+  // What the person takes out stays out.
+  if (rest.milestone_id === null) world.leftOut.add(key);
+  else if (rest.milestone_id !== undefined) world.leftOut.delete(key);
   return change(key, rest as Partial<Ticket>);
 }
 
@@ -110,7 +116,7 @@ function lacking(t: Ticket): Ticket["lacks"] {
     description: t.body.trim() !== "",
     finished_when: t.criteria.length > 0,
     size: t.estimate !== null || t.type === "epic",
-    milestone: t.milestone_id !== null,
+    milestone: t.milestone_id !== null || world.leftOut.has(t.key),
     release: t.release_id !== null,
     area: t.component_id !== null,
     due: t.due_on !== null || t.status === "done",
@@ -127,17 +133,14 @@ function fill(key: string): void {
   const open = (): number | undefined => world.releases.findLast((r) => r.product_id === id && r.released_at === null)?.id;
   if (open() === undefined) addRelease(key.split("-")[0] ?? "", "0.1.0");
   if (!world.areas.some((a) => a.product_id === id)) world.areas.push({ id: id * 100, product_id: id, name: "First steps" });
-  let milestone = world.milestones.findLast((m) => m.product_id === id);
-  if (milestone === undefined) {
-    milestone = { id: id * 10 + 1, product_id: id, name: "The first version", try_it: "", position: 1, starts_on: null, due_on: null, open: 0, done: 0 };
-    world.milestones.push(milestone);
-  }
+  let milestone = world.milestones.findLast((m) => m.product_id === id && m.finished_at === null);
+  if (milestone === undefined) milestone = addMilestone(id, { name: "The first version" });
   const next: Ticket = {
     ...t,
     body: t.body.trim() === "" ? `${t.title}. It should be easy to find and to understand.` : t.body,
     criteria: t.criteria.length === 0 ? [{ kind: "screen", text: `It can be seen and tried: ${t.title}.`, run: null }] : t.criteria,
     estimate: t.type === "epic" ? null : (t.estimate ?? 2),
-    milestone_id: t.milestone_id ?? milestone.id,
+    milestone_id: t.milestone_id ?? (world.leftOut.has(key) ? null : milestone.id),
     release_id: t.release_id ?? open() ?? null,
     component_id: t.component_id ?? world.areas.find((a) => a.product_id === id)?.id ?? null,
     due_on: t.due_on ?? new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
@@ -148,6 +151,54 @@ function fill(key: string): void {
   countProducts(world);
   tell("state");
   tell("tickets");
+}
+
+function addMilestone(product_id: number, b: Body): Milestone {
+  const name = String(b.name ?? "").trim();
+  if (name === "") throw new Refused(422, "empty_name", "Give it a name.");
+  const own = world.milestones.filter((m) => m.product_id === product_id);
+  const made: Milestone = {
+    id: Math.max(0, ...world.milestones.map((m) => m.id)) + 1,
+    product_id,
+    name,
+    description: String(b.description ?? ""),
+    try_it: "",
+    position: Math.max(0, ...own.map((m) => m.position)) + 1,
+    starts_on: (b.starts_on as string | undefined) ?? null,
+    due_on: (b.due_on as string | undefined) ?? null,
+    finished_at: null,
+  };
+  world.milestones.push(made);
+  tell("state");
+  return made;
+}
+
+/** As the engine: a milestone's open tickets go where the person said. */
+function moveOpen(m: Milestone, to: number | null | undefined): void {
+  const open = world.tickets.filter((t) => t.milestone_id === m.id && t.status !== "done" && t.type !== "epic");
+  if (open.length === 0) return;
+  if (to === undefined) throw new Refused(422, "has_open_tickets", `"${m.name}" has open tickets. Say where they go.`);
+  for (const t of open) editTicket(t.key, { milestone_id: to });
+}
+
+function milestoneCall(method: string, id: number, b: Body, openTo: string | null): unknown {
+  const m = world.milestones.find((x) => x.id === id);
+  if (m === undefined) throw new Refused(404, "not_found", "That milestone is gone.");
+  if (method === "DELETE") {
+    moveOpen(m, openTo === null ? undefined : openTo === "none" ? null : Number(openTo));
+    for (const t of world.tickets.filter((x) => x.milestone_id === id)) {
+      world.leftOut.add(t.key);
+      t.milestone_id = null;
+    }
+    world.milestones = world.milestones.filter((x) => x.id !== id);
+  } else {
+    const { finished, open_to, ...rest } = b;
+    if (finished === true) moveOpen(m, open_to as number | null | undefined);
+    Object.assign(m, rest, finished === undefined ? {} : { finished_at: finished ? new Date().toISOString() : null });
+  }
+  tell("tickets");
+  tell("state");
+  return {};
 }
 
 function addTicket(b: NewTicket): Ticket {
@@ -202,6 +253,7 @@ function addTicket(b: NewTicket): Ticket {
   };
   const made = { ...t, lacks: lacking(t), cannot_start: neverStarts(t) };
   world.tickets.push(made);
+  follow(world, null, made);
   countProducts(world);
   tell("tickets");
   if (made.lacks.length > 0) {
@@ -435,6 +487,12 @@ function answer(method: string, url: URL, b: Body): unknown {
       }
       if (what === "sources") return sourceCall(method, id, last, b);
       if (what === "releases") return addRelease(id, String(b.name));
+      if (what === "milestones" && last === "order") {
+        for (const [at, one] of (b.ids as number[]).entries()) Object.assign(world.milestones.find((m) => m.id === one) ?? {}, { position: at + 1 });
+        tell("state");
+        return {};
+      }
+      if (what === "milestones") return { id: addMilestone(state.products.find((p) => p.key === id)?.id ?? 0, b).id };
       if (method === "GET") {
         const found = productDetail(world, id);
         if (found === null) throw new Refused(404, "not_found", "There is no such product.");
@@ -448,6 +506,8 @@ function answer(method: string, url: URL, b: Body): unknown {
       if (method === "PATCH" && typeof b.github === "boolean") keepOnGitHub(id, b.github);
       if (what === "stop") return { used_by: productDetail(world, id)?.used_by ?? [] };
       return id === "" ? state.products[2] : state.products.find((p) => p.key === id);
+    case "milestones":
+      return milestoneCall(method, Number(id), b, url.searchParams.get("open_to"));
     case "releases":
       return releaseCall(method, Number(id), b);
     case "plans":

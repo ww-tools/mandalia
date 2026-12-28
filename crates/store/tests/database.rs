@@ -12,6 +12,7 @@ use domain::*;
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 use store::fields::Judged;
+use store::milestones::{MilestoneEdit, NewMilestone};
 use store::planning::slug;
 use store::tickets::{Edit, Filter, GiveUp, NewTicket, Shown, Update};
 use store::work::{End, Spent, Start};
@@ -255,7 +256,7 @@ async fn the_commands_of_tickets() {
         q: Some("apple".into()),
     };
     assert_eq!(s.tickets(&every).await.unwrap().len(), 1);
-    let milestone = s.add_milestone(p.id, "Stage").await.unwrap();
+    let milestone = s.add_milestone(p.id, &NewMilestone::named("Stage")).await.unwrap();
     assert!(s.tickets(&Filter { milestone: Some(milestone), ..Filter::default() }).await.unwrap().is_empty());
 
     let component = s.add_component(p.id, "Part").await.unwrap();
@@ -443,9 +444,9 @@ async fn the_commands_of_planning() {
     s.add_component(p.id, "Part").await.unwrap();
     s.add_component(p.id, "Part").await.unwrap();
     assert_eq!(s.components(p.id).await.unwrap().len(), 1);
-    let m = s.add_milestone(p.id, "Later").await.unwrap();
+    let m = s.add_milestone(p.id, &NewMilestone::named("Later")).await.unwrap();
     let day = NaiveDate::from_ymd_opt(2030, 1, 2);
-    s.edit_milestone(m, "Much later", day, day).await.unwrap();
+    s.edit_milestone(m, &MilestoneEdit { name: Some("Much later".into()), starts_on: Some(day), due_on: Some(day), ..MilestoneEdit::default() }).await.unwrap();
     let later = s.milestones(Some(p.id)).await.unwrap().pop().unwrap();
     assert_eq!((later.name.as_str(), later.starts_on, later.due_on, later.position), ("Much later", day, day, 2));
 
@@ -802,7 +803,7 @@ async fn the_commands_of_system() {
 
     let days = s.burndown(p.id, None, 7).await.unwrap();
     assert_eq!(days.last().map(|d| (d.left, d.finished)), Some((3, 0)));
-    let stage = s.add_milestone(p.id, "Stage").await.unwrap();
+    let stage = s.add_milestone(p.id, &NewMilestone::named("Stage")).await.unwrap();
     assert!(s.told_milestones().await.unwrap().is_empty());
     s.edit_ticket(t, &Edit { milestone_id: Some(Some(stage)), ..Edit::default() }, "person").await.unwrap();
     s.set_status(t, Status::Done, Some(Resolution::Done), "mandalia").await.unwrap();
@@ -822,4 +823,79 @@ async fn the_commands_of_system() {
     // A question without a product is not among those of a removed one.
     let overdue = s.overdue_questions().await.unwrap();
     assert_eq!(overdue.iter().map(|q| q.kind).collect::<Vec<_>>(), [QuestionKind::Usage]);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn tests_cover_the_state_of_a_milestone_finishing_it_with_its_last_ticket_opening_it_again_when_a_ticket_is_added_and_removing_one_with_open_tickets() {
+    use domain::milestones::MilestoneState::{Finished, GoingOn, NotStarted};
+    let s = store("milestones").await;
+    let (p, _) = product(&s).await;
+    let first = s.add_milestone(p.id, &NewMilestone { name: "First".into(), description: " A list. ".into(), ..NewMilestone::default() }).await.unwrap();
+    let next = s.add_milestone(p.id, &NewMilestone::named("Next")).await.unwrap();
+    let state = async |id| s.milestone(id).await.unwrap().state;
+    let put = async |t: i64, m: Option<i64>| s.edit_ticket(t, &Edit { milestone_id: Some(m), ..Edit::default() }, "person").await;
+    let close = async |t: i64, how| s.set_status(t, Status::Done, Some(how), "mandalia").await.unwrap();
+
+    assert_eq!((state(first).await, s.milestone(first).await.unwrap().description.as_str()), (NotStarted, "A list."));
+    let a = ticket(&s, "A").await.id;
+    let b = ticket(&s, "B").await.id;
+    for t in [a, b] {
+        put(t, Some(first)).await.unwrap();
+    }
+    assert_eq!(state(first).await, NotStarted);
+    s.set_status(a, Status::InProgress, None, "mandalia").await.unwrap();
+    let m = s.milestone(first).await.unwrap();
+    assert_eq!((m.state, m.open, m.building, m.done, m.points_building, m.points_waiting), (GoingOn, 2, 1, 0, 1, 1));
+
+    // Finished with its last ticket, also when that one is dropped, and told about once.
+    close(a, Resolution::Done).await;
+    assert_eq!(state(first).await, GoingOn);
+    close(b, Resolution::Dropped).await;
+    assert_eq!((state(first).await, s.milestone(first).await.unwrap().finished_at.is_some()), (Finished, true));
+    assert_eq!(s.told_milestones().await.unwrap().len(), 1);
+    assert_eq!(s.known(p.id).await.unwrap().milestones.iter().map(|m| m.0).collect::<Vec<_>>(), [next]);
+
+    // Opened again when a ticket is added, by moving one in, by filing one and by reopening one.
+    let c = ticket(&s, "C").await.id;
+    put(c, Some(first)).await.unwrap();
+    assert_eq!(state(first).await, GoingOn);
+    close(c, Resolution::Done).await;
+    let mut d = new_ticket("KEY", "D");
+    d.milestone_id = Some(first);
+    let d = s.add_ticket(&d, "person").await.unwrap();
+    assert_eq!(state(first).await, GoingOn);
+    close(d, Resolution::Done).await;
+    assert_eq!(state(first).await, Finished);
+    s.set_status(d, Status::Todo, None, "person").await.unwrap();
+    assert_eq!(state(first).await, GoingOn);
+
+    // By the person: open tickets need a place to go, and an opened one stays open.
+    let finish = |open_to| MilestoneEdit { finished: Some(true), open_to, ..MilestoneEdit::default() };
+    assert!(s.edit_milestone(first, &finish(None)).await.is_err());
+    s.edit_milestone(first, &finish(Some(Some(next)))).await.unwrap();
+    assert_eq!((state(first).await, s.ticket(d).await.unwrap().milestone_id), (Finished, Some(next)));
+    s.edit_milestone(first, &MilestoneEdit { finished: Some(false), ..MilestoneEdit::default() }).await.unwrap();
+    assert_eq!(state(first).await, GoingOn);
+
+    s.order_milestones(p.id, &[next, first]).await.unwrap();
+    assert_eq!(s.milestones(Some(p.id)).await.unwrap().iter().map(|m| m.id).collect::<Vec<_>>(), [next, first]);
+
+    // Taken out, a ticket stays out: what mandalia fills in passes it by.
+    put(d, None).await.unwrap();
+    s.settle(p.id, 1).await.unwrap();
+    s.assign(d, Judged { milestone: Some(&Pick::Id(next)), ..Judged::default() }).await.unwrap();
+    let out = s.ticket(d).await.unwrap();
+    assert_eq!((out.milestone_id, out.lacks.contains(&domain::fields::Field::Milestone)), (None, false));
+    put(d, Some(next)).await.unwrap();
+
+    // Removing one with open tickets asks where they go.
+    assert!(s.remove_milestone(next, None).await.is_err());
+    assert!(s.remove_milestone(next, Some(Some(next))).await.is_err());
+    s.remove_milestone(next, Some(Some(first))).await.unwrap();
+    assert_eq!(s.ticket(d).await.unwrap().milestone_id, Some(first));
+    s.remove_milestone(first, Some(None)).await.unwrap();
+    assert!(s.milestones(Some(p.id)).await.unwrap().is_empty());
+    let left = s.ticket(d).await.unwrap();
+    assert_eq!((left.milestone_id, left.no_milestone), (None, true));
 }

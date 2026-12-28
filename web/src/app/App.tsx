@@ -43,7 +43,7 @@ function Page({ state, address }: { state: State; address: Address }) {
     case "reports":
       return <ReportsPage state={state} address={address} />;
     case "products":
-      return <ProductPage productKey={id === "" ? null : decodeURIComponent(id)} part={part} state={state} />;
+      return <ProductPage productKey={id === "" ? null : decodeURIComponent(id)} part={part} state={state} address={address} />;
     case "settings":
       if (id === "products") return <OldProductSettings state={state} address={address} />;
       return <SettingsPage section={id} state={state} address={address} />;

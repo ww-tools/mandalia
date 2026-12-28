@@ -6,8 +6,10 @@ import { Under } from "../../app/under.tsx";
 import { fetched, useQuery } from "../../data/cache.ts";
 import { type Address, go } from "../../data/url.ts";
 import { isKey, keysOf } from "../../words/words.ts";
+import { TicketPanel } from "../ticket/TicketPanel.tsx";
 import { HowItRuns } from "./HowItRuns.tsx";
-import { Milestones, NamedThings } from "./NamedThings.tsx";
+import { Milestones } from "./Milestones.tsx";
+import { NamedThings } from "./NamedThings.tsx";
 import { Overview } from "./Overview.tsx";
 import { Versions } from "./Versions.tsx";
 import "./product.css";
@@ -44,13 +46,13 @@ export function OldProductSettings({ state, address }: { state: State; address: 
   return <MoveTo to={key === null ? "/products" : pageOf(key, "how-it-runs")} />;
 }
 
-function Body({ part, card, detail, state }: { part: Part; card: ProductCard; detail: ProductDetail; state: State }) {
+function Body({ part, card, detail, state, address }: { part: Part; card: ProductCard; detail: ProductDetail; state: State; address: Address }) {
   const path = `/products/${card.key}`;
   switch (part) {
     case "overview":
       return <Overview product={card} detail={detail} usual={state.usual} />;
     case "milestones":
-      return <Milestones productPath={path} milestones={detail.milestones} />;
+      return <Milestones product={card} milestones={detail.milestones} address={address} />;
     case "areas":
       return <NamedThings path={`${path}/components`} things={detail.components} what="area" />;
     case "releases":
@@ -60,38 +62,41 @@ function Body({ part, card, detail, state }: { part: Part; card: ProductCard; de
   }
 }
 
-function OneProduct({ card, part, state }: { card: ProductCard; part: Part; state: State }) {
+function OneProduct({ card, part, state, address }: { card: ProductCard; part: Part; state: State; address: Address }) {
   const loaded = useQuery<ProductDetail>(`/products/${card.key}`);
   useEffect(() => localStorage.setItem(LAST, card.key), [card.key]);
   return (
-    <main className="page product-page">
-      <h1 className="unseen">{card.name}</h1>
-      <Under>
-        <div className="product-top">
-          <div className="product-title unnamed">
-            <Select
-              quiet
-              label="Product"
-              items={state.products.map((p) => ({ id: p.key, name: p.name }))}
-              value={card.key}
-              onChoose={(key) => go(pageOf(key, part))}
-            />
+    <main className="with-panel">
+      <div className="page product-page">
+        <h1 className="unseen">{card.name}</h1>
+        <Under>
+          <div className="product-top">
+            <div className="product-title unnamed">
+              <Select
+                quiet
+                label="Product"
+                items={state.products.map((p) => ({ id: p.key, name: p.name }))}
+                value={card.key}
+                onChoose={(key) => go(pageOf(key, part))}
+              />
+            </div>
+            <nav className="ways parts" aria-label={`Parts of ${card.name}`}>
+              {keysOf(PARTS).map((key) => (
+                <Link key={key} go={go} href={pageOf(card.key, key)} className="way" aria-current={key === part ? "page" : undefined}>
+                  {PARTS[key]}
+                </Link>
+              ))}
+            </nav>
           </div>
-          <nav className="ways parts" aria-label={`Parts of ${card.name}`}>
-            {keysOf(PARTS).map((key) => (
-              <Link key={key} go={go} href={pageOf(card.key, key)} className="way" aria-current={key === part ? "page" : undefined}>
-                {PARTS[key]}
-              </Link>
-            ))}
-          </nav>
+        </Under>
+        <h2 className="unseen">{PARTS[part]}</h2>
+        <div className="stack">
+          <When {...fetched(loaded)} rows={8} height={64}>
+            {(detail) => <Body part={part} card={card} detail={detail} state={state} address={address} />}
+          </When>
         </div>
-      </Under>
-      <h2 className="unseen">{PARTS[part]}</h2>
-      <div className="stack">
-        <When {...fetched(loaded)} rows={8} height={64}>
-          {(detail) => <Body part={part} card={card} detail={detail} state={state} />}
-        </When>
       </div>
+      {part === "milestones" && <TicketPanel state={state} address={address} />}
     </main>
   );
 }
@@ -109,10 +114,10 @@ function Instead({ words, to, way }: { words: string; to: string; way: string })
   );
 }
 
-export function ProductPage({ productKey, part, state }: { productKey: string | null; part: string; state: State }) {
+export function ProductPage({ productKey, part, state, address }: { productKey: string | null; part: string; state: State; address: Address }) {
   if (state.products.length === 0) return <Instead words="There are no products yet." to="/" way="Go to Home" />;
   if (productKey === null) return <MoveTo to={pageOf(lastKey(state) ?? "")} />;
   const card = state.products.find((p) => p.key === productKey);
   if (card === undefined) return <Instead words="There is no such product." to="/products" way="Show a product" />;
-  return <OneProduct key={card.key} card={card} part={isKey(PARTS, part) ? part : "overview"} state={state} />;
+  return <OneProduct key={card.key} card={card} part={isKey(PARTS, part) ? part : "overview"} state={state} address={address} />;
 }
