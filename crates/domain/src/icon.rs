@@ -70,9 +70,8 @@ pub fn svg(name: &str) -> String {
     let digit = |d: u8, from: u8| from + (d - b'0') * 5;
     let line = |s: &str| s.as_bytes().as_chunks::<2>().0.iter().enumerate().map(|(i, p)| format!("{}{} {}", if i == 0 { "M" } else { "L" }, digit(p[0], 22), digit(p[1], 14))).collect::<String>();
     let strokes: String = letter(name).split(' ').map(line).collect();
-    let petal = "M32 63C13 55 2 40 3 23C4 9 13 2 22 6C26 0 38 0 42 6C51 2 60 9 61 23C62 40 51 55 32 63Z";
     format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-1 -1 66 66\" aria-hidden=\"true\"><!-- design: a tab's picture cannot read the variables --><path d=\"{petal}\" fill=\"#{fill}\" stroke=\"#{edge}\" stroke-width=\"3\"/><path d=\"{strokes}\" fill=\"none\" stroke=\"#{ink}\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>\n"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-1 -1 66 66\" aria-hidden=\"true\"><!-- design: a tab's picture cannot read the variables --><path d=\"M32 63C13 55 2 40 3 23C4 9 13 2 22 6C26 0 38 0 42 6C51 2 60 9 61 23C62 40 51 55 32 63Z\" fill=\"#{fill}\" stroke=\"#{edge}\" stroke-width=\"3\"/><path d=\"{strokes}\" fill=\"none\" stroke=\"#{ink}\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>\n"
     )
 }
 

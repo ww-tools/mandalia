@@ -185,7 +185,6 @@ impl Engine {
             kind: "step",
             image: self.config.step_image.clone(),
             labels: vec![("attempt".into(), a.id.to_string()), ("product".into(), a.product_id.to_string())],
-            network: None,
             mounts: vec![
                 (format!("{data}:{work}"), "/workspace".into(), read_only),
                 (format!("{data}:runs/{}/in", a.id), "/in".into(), true),
@@ -195,9 +194,9 @@ impl Engine {
             env: [("HOME", "/tmp"), ("CI", "1"), ("npm_config_cache", "/cache/npm"), ("npm_config_update_notifier", "false")].map(|(a, b)| (a.into(), b.into())).to_vec(),
             cpus: 2,
             memory_gb: STEP_GB,
-            graphics_card: false,
             workdir: "/workspace".into(),
             command,
+            ..Spec::default()
         }
     }
 
@@ -763,6 +762,9 @@ impl Engine {
         }
         if let Some(why) = self.uses_refusal(&p.slug, p.kind, &m.uses).await? {
             return Ok((Done::work("check", why), None));
+        }
+        if m.mandalia && !self.may_be_itself(p).await? {
+            return Ok((Done::work("check", "Only the one product that holds mandalia's own code may say \"mandalia\" in mandalia.json."), None));
         }
         let runs = |k: CriterionKind| criteria.iter().filter(move |c| c.kind == k).filter_map(|c| c.run.clone()).collect::<Vec<_>>();
         let plan = json!({

@@ -65,6 +65,9 @@ pub struct ProductCard {
     pub version: Option<String>,
     /// Changes in use that came after that version.
     pub later: i64,
+    /// It is mandalia itself, the app that shows this.
+    #[sqlx(default)]
+    pub itself: bool,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, TS)]

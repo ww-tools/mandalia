@@ -2,7 +2,7 @@
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::{HeaderValue, StatusCode, Uri, header};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use domain::RunState;
 use engine::Engine;
 use engine::manifest::PORT;
@@ -91,6 +91,9 @@ pub async fn forward(e: &Engine, slug: &str, mut req: Request) -> Response {
         Ok(None) => return page(StatusCode::NOT_FOUND, "Nothing is here", "No product has this address.", false),
         Err(why) => return page(StatusCode::INTERNAL_SERVER_ERROR, "mandalia has a problem", &format!("{why:#}"), true),
     };
+    if let Some(to) = e.own_address(p.id) {
+        return Redirect::temporary(&to).into_response();
+    }
     // What a browser asks for when a page names no picture. A product without one gets mandalia's.
     if req.uri().path() == "/favicon.ico" {
         let own = if p.run_state == RunState::Running { to_app(e, &p, req).await } else { None };

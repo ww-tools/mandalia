@@ -202,7 +202,7 @@ impl Engine {
                     status: Some(Status::Todo),
                     labels: Some(vec![REPAIRS_MAIN.into()]),
                     criteria: Some(vec![criterion(&m, failed)]),
-                    ..Default::default()
+                    ..NewTicket::default()
                 },
                 "mandalia",
             )

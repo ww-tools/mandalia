@@ -392,7 +392,7 @@ impl Engine {
                     estimate: Some(3),
                     labels: Some(vec![label(library)]),
                     criteria: Some(criteria),
-                    ..Default::default()
+                    ..NewTicket::default()
                 };
                 self.store.add_ticket(&new, "mandalia").await?
             }

@@ -10,7 +10,7 @@ use domain::*;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use store::Product;
+use store::{Product, ProductCard};
 use tokio::fs;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -285,6 +285,46 @@ impl Engine {
         Ok(p)
     }
 
+    // ---- mandalia itself -------------------------------------------------------------------
+
+    /// Looks which product is mandalia itself: it holds mandalia's code and says so, or has the name
+    /// the release scripts know it by, as a `mandalia.json` from before the key does not say it.
+    pub(crate) async fn find_itself(&self) -> Result<()> {
+        let mut found = 0;
+        for p in self.store.products().await?.into_iter().map(|c| c.product).filter(|p| p.main_commit.is_some()) {
+            if is_own_way(&self.repo(&p.slug)).await? && (p.slug == "mandalia" || self.manifest(&p, "main").await.is_ok_and(|m| m.mandalia)) {
+                found = p.id;
+                break;
+            }
+        }
+        if self.itself.swap(found, std::sync::atomic::Ordering::Relaxed) != found {
+            self.tell("state", None, None);
+        }
+        Ok(())
+    }
+
+    fn is_itself(&self, product: i64) -> bool {
+        self.itself.load(std::sync::atomic::Ordering::Relaxed) == product
+    }
+
+    /// Where the address of mandalia's own product leads: to the app that answers.
+    pub fn own_address(&self, product: i64) -> Option<String> {
+        self.is_itself(product).then(|| format!("http://localhost:{}/", self.config.port))
+    }
+
+    /// mandalia itself runs for as long as it answers, at the version that is installed.
+    pub fn as_it_runs(&self, c: &mut ProductCard) {
+        if self.is_itself(c.product.id) {
+            (c.itself, c.product.run_state, c.version, c.later) = (true, RunState::Running, Some(env!("CARGO_PKG_VERSION").into()), 0);
+        }
+    }
+
+    /// Whether this product may say in `mandalia.json` that it is mandalia itself: only one that holds
+    /// mandalia's code, and only one.
+    pub(crate) async fn may_be_itself(&self, p: &Product) -> Result<bool> {
+        Ok(is_own_way(&self.repo(&p.slug)).await? && (self.is_itself(0) || self.is_itself(p.id)))
+    }
+
     // ---- running ---------------------------------------------------------------------------
 
     pub(crate) fn app_spec(&self, p: &Product, tree: &str, name: &str) -> Spec {
@@ -293,22 +333,25 @@ impl Engine {
             kind: "app",
             image: self.config.step_image.clone(),
             labels: vec![("product".into(), p.id.to_string()), ("tree".into(), tree.into())],
-            network: None,
             mounts: vec![(format!("{}:trees/{tree}", self.volume("data")), "/app".into(), true), (self.volume(&format!("app-{}", p.slug)), "/data".into(), false)],
             env: vec![("HOME".into(), "/tmp".into()), ("PORT".into(), PORT.to_string()), ("DATA_DIR".into(), "/data".into())],
             cpus: 1,
             memory_gb: 1,
-            graphics_card: false,
             workdir: "/app".into(),
-            command: vec![],
+            ..Spec::default()
         }
     }
 
     /// Starts the version at main in place of the one that runs.
     pub(crate) async fn release(self: &Arc<Self>, p: &Product) -> Result<Done> {
         let commit = p.main_commit.clone().context("nothing to release")?;
+        self.find_itself().await?;
         match self.launch(p, &commit).await? {
             None => {
+                // Of mandalia itself this was a trial: the app that is used is not this one.
+                if self.is_itself(p.id) {
+                    self.close(p).await;
+                }
                 // First, so that no version is ever the released one without being written down.
                 crate::libraries::keep_released(&self.repo(&p.slug), &commit).await?;
                 self.store.released(p.id, &commit).await?;
@@ -329,7 +372,7 @@ impl Engine {
                 if let Err(e) = self.hand_over(p).await {
                     eprintln!("{}: {e:#}", p.name);
                 }
-                if let Some(old) = &p.released_commit {
+                if let Some(old) = p.released_commit.as_ref().filter(|_| !self.is_itself(p.id)) {
                     self.launch(p, old).await?;
                 }
                 Ok(Done::work("release", format!("The new version did not start.\n{why}")))
@@ -358,12 +401,8 @@ impl Engine {
         let o = self.docker.helper("none", &mount, &self.config.step_image, &["chown", "1000:1000", "/data"], Duration::from_secs(60)).await?;
         anyhow::ensure!(o.ok, "{}", o.stderr);
         let engine = format!("{}-engine", self.config.name);
-        if p.internet {
-            // Made anew when the person allows or stops internet use.
-            self.docker.network(&name, false, &[(&engine, "engine")]).await?;
-        } else {
-            self.docker.network(&name, true, &[(&engine, "engine")]).await?;
-        }
+        // Made anew when the person allows or stops internet use.
+        self.docker.network(&name, !p.internet, &[(&engine, "engine")]).await?;
         let mut s = self.app_spec(p, &tree, &name);
         s.image = image;
         s.network = Some(name.clone());
@@ -405,6 +444,9 @@ impl Engine {
 
     pub async fn start_product(&self, p: &Product) -> Result<()> {
         let Some(commit) = &p.released_commit else { return store::refuse("not_built", "There is nothing to open yet. The first version is still being built.") };
+        if self.is_itself(p.id) {
+            return Ok(());
+        }
         self.store.run_state(p.id, RunState::Starting).await?;
         self.tell("state", Some(p.id), None);
         let r = self.launch(p, commit).await;
@@ -478,11 +520,19 @@ impl Engine {
     pub(crate) async fn watch_products(self: &Arc<Self>) -> Result<()> {
         let seen = self.docker.list("app").await?;
         self.recount().await?;
+        self.find_itself().await?;
         let busy: std::collections::HashSet<i64> = self.store.running().await?.iter().filter(|a| matches!(a.kind, StepKind::Release | StepKind::Version)).map(|a| a.product_id).collect();
         for c in self.store.products().await? {
             let p = c.product;
             let name = self.app_name(&p);
             let up = seen.iter().any(|s| s.name == name && s.running);
+            if self.is_itself(p.id) {
+                // No copy of mandalia is kept running, so it takes no memory.
+                if !busy.contains(&p.id) && seen.iter().any(|s| s.name == name) {
+                    self.close(&p).await;
+                }
+                continue;
+            }
             // Attempt ids are positive, so a product under repair is noted as a negative one.
             if p.run_state != RunState::Running || up || busy.contains(&p.id) || !locked(&self.live).insert(-p.id) {
                 continue;
@@ -514,7 +564,7 @@ impl Engine {
                             priority: Some(Priority::Highest),
                             status: Some(Status::Todo),
                             estimate: Some(3),
-                            ..Default::default()
+                            ..store::tickets::NewTicket::default()
                         },
                         "mandalia",
                     )
@@ -529,7 +579,9 @@ impl Engine {
 
 async fn healthy(container: &str, at: &str) -> bool {
     let look = async {
-        let mut c = tokio::net::TcpStream::connect((container, PORT)).await?;
+        // A test's containers are not there, so it answers for them.
+        let host = if cfg!(test) { "127.0.0.77" } else { container };
+        let mut c = tokio::net::TcpStream::connect((host, PORT)).await?;
         c.write_all(format!("GET {at} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").as_bytes()).await?;
         let mut b = [0u8; 12];
         c.read_exact(&mut b).await?;
@@ -706,5 +758,205 @@ mod tests {
         fs::remove_dir_all(&dir).await.unwrap();
         assert!(!is_behind(&repo, &dir).await.unwrap());
         fs::remove_dir_all(base).await.unwrap();
+    }
+
+    // ---- mandalia itself, with a database of its own and a stand-in for docker -------------
+
+    const RUN: &str = r#""checks":[{"name":"t","run":"true"}],"run":{"command":"node stand-in.mjs","health":"/h","pages":"dist"}}"#;
+
+    struct World {
+        e: Arc<Engine>,
+        base: PathBuf,
+    }
+
+    impl World {
+        async fn new(name: &str) -> World {
+            git::prepare().await.unwrap();
+            let server = std::env::var("TEST_DATABASE_URL").expect("run these with sh tools/database-tests.sh");
+            let mut c = <sqlx::PgConnection as sqlx::Connection>::connect(&server).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(format!("create database {name}"))).execute(&mut c).await.unwrap();
+            let (address, options) = server.split_once('?').unwrap_or((&server, ""));
+            let store = store::Store::open(&format!("{}/{name}?{options}", address.rsplit_once('/').unwrap().0)).await.unwrap();
+            let base = std::env::temp_dir().join(format!("mandalia-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&base).await;
+            for d in ["data/repos", "data/trees", "data/logs", "data/runs", "products"] {
+                fs::create_dir_all(base.join(d)).await.unwrap();
+            }
+            // Notes every call, and keeps the name of the one app that is up.
+            let at = base.display();
+            let script = format!(
+                "echo \"$*\" >> {at}/calls\ncase \"$1 $2\" in\n'run -d') echo \"$4\" > {at}/up ;;\n'rm -f') [ \"$3\" != \"$(cat {at}/up 2>/dev/null)\" ] || rm {at}/up ;;\n'network inspect') exit 1 ;;\n'container inspect') echo 'false 0 false' ;;\nesac\nif [ \"$1\" = ps ] && [ -f {at}/up ]; then printf '%s\\trunning\\t\\t\\n' \"$(cat {at}/up)\"; fi\n"
+            );
+            fs::write(base.join("docker.sh"), script).await.unwrap();
+            let config = crate::Config {
+                name: "t".into(),
+                data: base.join("data"),
+                products: base.join("products"),
+                step_image: "step:1".into(),
+                template: base.clone(),
+                scripted: true,
+                port: 7700,
+                claude_of: "t".into(),
+            };
+            let mut e = Engine::new(store, config);
+            Arc::get_mut(&mut e).unwrap().docker.program = vec!["sh".into(), base.join("docker.sh").display().to_string()];
+            World { e, base }
+        }
+
+        /// The folder a product's commits are made in.
+        fn work(&self, slug: &str) -> PathBuf {
+            self.base.join(slug)
+        }
+
+        async fn commit(&self, slug: &str, file: &str, text: &str, title: &str) -> String {
+            let work = self.work(slug);
+            fs::create_dir_all(work.join(file).parent().unwrap()).await.unwrap();
+            fs::write(work.join(file), text).await.unwrap();
+            must(&work, &["add", "-A"]).await.unwrap();
+            must(&work, &["commit", "-q", "-m", title]).await.unwrap();
+            let commit = must(&work, &["rev-parse", "HEAD"]).await.unwrap();
+            let repo = self.e.repo(slug);
+            must(&repo, &["fetch", "-q", path(&work).unwrap(), "+HEAD:refs/heads/main"]).await.unwrap();
+            commit
+        }
+
+        /// A released product. `code` says whether it holds mandalia's code.
+        async fn product(&self, slug: &str, key: &str, manifest: &str, code: bool) -> Product {
+            let (work, repo) = (self.work(slug), self.e.repo(slug));
+            must(&self.base, &["init", "-q", "-b", "main", path(&work).unwrap()]).await.unwrap();
+            must(&self.base, &["init", "-q", "--bare", "-b", "main", path(&repo).unwrap()]).await.unwrap();
+            if code {
+                self.commit(slug, "release/auto.mjs", "", "Start").await;
+            }
+            let commit = self.commit(slug, "mandalia.json", manifest, "Describe it").await;
+            fs::create_dir_all(self.e.tree_dir(&must(&repo, &["rev-parse", "main^{tree}"]).await.unwrap())).await.unwrap();
+            let p = self.e.store.adopt_product(key, slug, slug, &commit).await.unwrap();
+            self.e.store.released(p.id, &commit).await.unwrap();
+            self.e.store.product_by_id(p.id).await.unwrap()
+        }
+
+        async fn calls(&self) -> Vec<String> {
+            let text = fs::read_to_string(self.base.join("calls")).await.unwrap_or_default();
+            let _ = fs::remove_file(self.base.join("calls")).await;
+            text.lines().map(str::to_owned).collect()
+        }
+
+        fn copy_is_up(&self) -> bool {
+            self.base.join("up").exists()
+        }
+
+        async fn card(&self, id: i64) -> ProductCard {
+            let mut c = self.e.store.products().await.unwrap().into_iter().find(|c| c.product.id == id).unwrap();
+            self.e.as_it_runs(&mut c);
+            c
+        }
+    }
+
+    /// Answers as a product's app does, where a test's containers are looked for.
+    async fn an_app_that_answers() {
+        let l = tokio::net::TcpListener::bind(("127.0.0.77", PORT)).await.unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let _ = s.read(&mut [0; 1024]).await;
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").await;
+            }
+        });
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn tests_cover_open_and_the_product_s_address_lead_to_the_app_itself_no_copy_is_running_after_a_finished_change_and_its_checks_still_use_the_stand_in() {
+        an_app_that_answers().await;
+        let w = World::new("itself").await;
+        let says = format!(r#"{{"schema":1,"mandalia":true,{RUN}"#);
+        let own = w.product("own", "OWN", &says, true).await;
+        let other = w.product("other", "OTH", &format!(r#"{{"schema":1,{RUN}"#), false).await;
+        // Not watched: the watch would start it beside what is looked at.
+        w.e.store.run_state(other.id, RunState::Stopped).await.unwrap();
+        // The stand-in that was running before mandalia was updated.
+        fs::write(w.base.join("up"), "t-app-own").await.unwrap();
+
+        w.e.watch_products().await.unwrap();
+        assert!(!w.calls().await.iter().any(|c| c.starts_with("run -d --name t-app-own")));
+        assert!(!w.copy_is_up(), "the copy is closed");
+        // What Open and the address go by.
+        let card = w.card(own.id).await;
+        assert_eq!((card.itself, card.product.run_state, card.version.as_deref(), card.later), (true, RunState::Running, Some(env!("CARGO_PKG_VERSION")), 0));
+        assert_eq!(w.e.own_address(own.id).as_deref(), Some("http://localhost:7700/"));
+        assert_eq!((w.card(other.id).await.itself, w.e.own_address(other.id)), (false, None));
+
+        // A finished change: the stand-in is tried, then stopped.
+        w.calls().await;
+        assert_eq!(w.e.release(&own).await.unwrap().outcome, Outcome::Ok);
+        let calls = w.calls().await;
+        let tried = calls.iter().position(|c| c.starts_with("run -d --name t-app-own") && c.ends_with("exec node stand-in.mjs")).expect("tried");
+        assert!(calls[tried..].iter().any(|c| c == "rm -f t-app-own"), "{calls:?}");
+        assert!(!w.copy_is_up());
+        // Nothing starts it again, neither the watch nor a press of Start.
+        w.e.watch_products().await.unwrap();
+        w.e.start_product(&w.e.store.product_by_id(own.id).await.unwrap()).await.unwrap();
+        let calls = w.calls().await;
+        assert!(!w.copy_is_up() && !calls.iter().any(|c| c.starts_with("run -d")), "{} {calls:?}", w.copy_is_up());
+
+        // Its checks still try the stand-in.
+        let checked = |p: &Product| store::work::Start { product: p.id, plan: None, ticket: None, kind: StepKind::Check, model: None, fresh: false };
+        let a = w.e.store.start(&checked(&own)).await.unwrap().unwrap();
+        let commit = own.main_commit.clone().unwrap();
+        // What the step is handed is written before its output is followed, which needs a real docker.
+        let _ = w.e.check_commit(&a, &own, &commit, &[]).await;
+        let plan = fs::read_to_string(w.e.run_dir(a.id).join("in/checks.json")).await.unwrap();
+        assert!(plan.contains(r#""command":"node stand-in.mjs""#), "{plan}");
+
+        // Only the product with mandalia's code may say it is mandalia, and only one.
+        let claims = w.commit("other", "mandalia.json", &says, "Claim it").await;
+        let a = w.e.store.start(&checked(&other)).await.unwrap().unwrap();
+        let (done, _) = w.e.check_commit(&a, &other, &claims, &[]).await.unwrap();
+        assert!(done.outcome == Outcome::Work && done.end.detail.unwrap().contains("Only the one product"));
+        let second = w.product("second", "SEC", &says, true).await;
+        assert!(!w.e.may_be_itself(&second).await.unwrap());
+        assert!(w.e.may_be_itself(&own).await.unwrap());
+
+        // One whose file is from before the key is known by the name the release scripts use.
+        w.e.remove_product(&own).await.unwrap();
+        w.e.remove_product(&second).await.unwrap();
+        let by_name = w.product("mandalia", "MDL", &format!(r#"{{"schema":1,{RUN}"#), true).await;
+        w.e.find_itself().await.unwrap();
+        assert!(w.card(by_name.id).await.itself);
+        fs::remove_dir_all(&w.base).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_version_of_mandalia_brings_only_what_was_merged_before_the_commit_that_made_it() {
+        let w = World::new("comes_with").await;
+        let p = w.product("mandalia", "MDL", &format!(r#"{{"schema":1,{RUN}"#), true).await;
+        let before = w.commit("mandalia", "a", "a", "MDL-1: before").await;
+        let planned = w.e.store.made_release(p.id, domain::versions::Number(0, 9, 0)).await.unwrap();
+        let mut tickets = vec![];
+        for title in ["before", "after"] {
+            let new = serde_json::from_value(serde_json::json!({ "product": "MDL", "title": title })).unwrap();
+            let id = w.e.store.add_ticket(&new, "person").await.unwrap();
+            w.e.store.plan_into(id, w.e.store.ticket(id).await.unwrap().release_id, planned).await.unwrap();
+            tickets.push(id);
+        }
+        w.e.store.merged(tickets[0], p.id, &before).await.unwrap();
+        let versions = async || w.e.store.releases(p.id).await.unwrap().into_iter().map(|r| (r.name, r.released_at.is_some(), r.id)).collect::<Vec<_>>();
+
+        // Installed, and the commit that made it has not arrived yet: nothing is said to be in use.
+        w.e.finish_own(&p, "0.9.0").await.unwrap();
+        assert!(versions().await.iter().all(|v| !v.1));
+
+        w.commit("mandalia", "version", "0.9.0", "Version 0.9.0").await;
+        let after = w.commit("mandalia", "b", "b", "MDL-2: after").await;
+        w.e.store.merged(tickets[1], p.id, &after).await.unwrap();
+        w.e.finish_own(&p, "0.9.0").await.unwrap();
+        let all = versions().await;
+        let of = async |ticket: i64| {
+            let release = w.e.store.ticket(ticket).await.unwrap().release_id;
+            all.iter().find(|v| Some(v.2) == release).map(|v| (v.0.clone(), v.1)).unwrap()
+        };
+        assert_eq!(of(tickets[0]).await, ("0.9.0".to_owned(), true));
+        assert_eq!(of(tickets[1]).await, ("0.10.0".to_owned(), false));
+        fs::remove_dir_all(&w.base).await.unwrap();
     }
 }

@@ -46,6 +46,7 @@ function product(p: Partial<ProductCard> & Pick<ProductCard, "id" | "key" | "slu
     sorting: false,
     version: null,
     later: 0,
+    itself: false,
     ...p,
   };
 }
@@ -531,6 +532,7 @@ export function countProducts(world: World): void {
       open: own.filter((t) => t.status !== "done").length,
       done: own.filter((t) => t.resolution === "done").length,
       needs_you: world.state.questions.filter((q) => q.product_id === p.id).length,
+      ...(p.itself ? { later: 0 } : {}),
     };
   });
 }
@@ -619,6 +621,28 @@ export function productDetail(world: World, key: string): ProductDetail | null {
     used_by: p.id === 1 ? ["Book Club Votes"] : [],
     ...world.said[p.key],
   };
+}
+
+/** Adds mandalia's own product, for the person the app itself: version 0.15.0 is installed, MDL-1 came with it
+ *  and MDL-2 waits for the next. Not there unless a test asks, so that the busy day stays three products. */
+export function addItself(world: World): void {
+  const own = { id: 9, key: "MDL", slug: "mandalia", name: "mandalia", idea: "Turns an idea into a working product.", version: "0.15.0", itself: true };
+  world.state.products.push(product(own));
+  const out = { product_id: 9, description: "", notes: "", due_on: null, tickets: 0 };
+  world.releases.push({ ...out, id: 91, name: "0.16.0", released_at: null }, { ...out, id: 90, name: "0.15.0", released_at: daysAgo(2) });
+  const done = { status: "done" as const, release_id: 90, closed_at: daysAgo(3) };
+  world.tickets.push(
+    ticket(9, "MDL", { ...done, number: 1, title: "Say which version is installed", plain_summary: "The version is shown beside the name." }),
+    ticket(9, "MDL", {
+      ...done,
+      number: 2,
+      title: "A calmer board",
+      release_id: 91,
+      closed_at: ago(30),
+      plain_summary: "The board has more room between its cards.",
+    }),
+  );
+  countProducts(world);
 }
 
 /** Makes a product one that is published as a page in Claude. */

@@ -122,7 +122,8 @@ pub fn routes() -> Router<App> {
 
 async fn state(State(a): S) -> Out {
     let (s, e) = (&a.engine.store, &a.engine);
-    let (settings, products) = (s.settings().await?, s.products().await?);
+    let (settings, mut products) = (s.settings().await?, s.products().await?);
+    products.iter_mut().for_each(|c| e.as_it_runs(c));
     // Only when the computer cannot carry one ticket for each product.
     let takes_turns = Some(e.places(&settings, products.len())).filter(|n| *n < products.len());
     out(json!({
