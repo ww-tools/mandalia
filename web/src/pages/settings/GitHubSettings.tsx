@@ -4,9 +4,9 @@ import { attempt, put, send, useQuery } from "../../data/cache.ts";
 import { say } from "../../data/notice.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Radios } from "../../ui/Radios.tsx";
+import { Section } from "../../ui/Section.tsx";
 import { Skeleton, When } from "../../ui/Waiting.tsx";
 import { Working } from "../../ui/Working.tsx";
-import { Section } from "./Section.tsx";
 
 /** The one address in the engine's messages that the person may want to open. */
 const APPS = "https://github.com/settings/applications";

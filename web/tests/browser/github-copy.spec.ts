@@ -8,7 +8,7 @@ test.beforeEach(async ({ request }) => {
 });
 
 test("a product's settings show its link on GitHub and when it was last updated", async ({ page }) => {
-  await page.goto("/settings/products?product=PDF");
+  await page.goto("/products/PDF/how-it-runs");
   const on = section(page);
   await expect(on.getByRole("link", { name: "github.com/wren/pdf-binder" })).toHaveAttribute("href", "https://github.com/wren/pdf-binder");
   await expect(on.getByText("Last updated 38 min ago.")).toBeVisible();
@@ -18,7 +18,7 @@ test("a product's settings show its link on GitHub and when it was last updated"
 });
 
 test("what stopped it is said, and the switch keeps it only on this computer", async ({ page, request }) => {
-  await page.goto("/settings/products?product=BOOK");
+  await page.goto("/products/BOOK/how-it-runs");
   const on = section(page);
   const note = on.getByText("Something was changed on GitHub, so mandalia stopped updating it there.");
   await expect(note).toBeVisible();
@@ -31,7 +31,7 @@ test("what stopped it is said, and the switch keeps it only on this computer", a
 });
 
 test("a product that was never sent says nothing of a date while it is off", async ({ page, request }) => {
-  await page.goto("/settings/products?product=NEW3");
+  await page.goto("/products/NEW3/how-it-runs");
   const on = section(page);
   await expect(on.getByRole("radio", { name: "Only on this computer" })).toBeChecked();
   await expect(on.getByText("updated on GitHub yet")).toHaveCount(0);
@@ -42,7 +42,7 @@ test("a product that was never sent says nothing of a date while it is off", asy
 
 test("without a connection the settings say so and lead to it", async ({ page, request }) => {
   await request.post("/test/github", { data: { state: "idle" } });
-  await page.goto("/settings/products?product=PDF");
+  await page.goto("/products/PDF/how-it-runs");
   await expect(section(page).getByText("GitHub is not connected, so nothing is sent there.")).toBeVisible();
   await section(page).getByRole("link", { name: "Connect GitHub" }).click();
   await expect(page).toHaveURL(/\/settings\/github$/);
@@ -51,7 +51,7 @@ test("without a connection the settings say so and lead to it", async ({ page, r
 
 test("the question about a key is answered where the product's copy is shown", async ({ page, request }) => {
   await request.post("/test/github-question", { data: { key: "PDF" } });
-  await page.goto("/settings/products?product=PDF");
+  await page.goto("/products/PDF/how-it-runs");
   const on = section(page);
   await expect(on.getByText("there is a private key in src/config.js")).toBeVisible();
   await on.getByRole("button", { name: "Keep it on this computer" }).click();
@@ -60,9 +60,9 @@ test("the question about a key is answered where the product's copy is shown", a
 });
 
 test("removing a product says that its copy on GitHub stays", async ({ page }) => {
-  await page.goto("/settings/products?product=PDF");
+  await page.goto("/products/PDF/how-it-runs");
   await expect(page.getByText("Its copy on GitHub stays too.")).toBeVisible();
-  await page.goto("/settings/products?product=NEW3");
+  await page.goto("/products/NEW3/how-it-runs");
   await expect(page.getByText("Its folder stays on this computer.")).toBeVisible();
   await expect(page.getByText("Its copy on GitHub stays too.")).toHaveCount(0);
 });

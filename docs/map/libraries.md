@@ -2,7 +2,7 @@
 
 **What is there.** A product shares one folder (`"shares"`), others hold a copy in `vendor/<slug>` (`"libraries"`). A version is the folder's Git tree. `crates/engine/src/libraries.rs` says which copies are released ones; `libraries/updates.rs` puts newer ones into the products through a ticket with `takes` ("Take in the newest ..."), filed after a release and every ten seconds. The look (`plan`) goes by two facts for each product and library: the copy in the version that runs (`Use::runs`, from `released_commit`) beside main's, and whether the person refused the version (`Stands::Refused`).
 
-**How to get there.** Settings, Products, a product: its libraries and how old each copy is. The update ticket is on the using product's board.
+**How to get there.** A product's page, How it runs: its libraries and how old each copy is. The update ticket is on the using product's board.
 
 **Try it.** `node tests/scenarios.mjs` with "a library" against a scripted instance (needs Docker). Without it, the tests in `libraries/updates.rs` drive the look on real repositories. "a library change whose version does not start" is the scenario for a release that fails after the merge.
 
@@ -33,7 +33,7 @@
 
 **What is there.** A library that shares `design/drift.mjs` is watched. The contract with that script: it runs from the folder to look at, with the library in `vendor/<slug>` (or `../vendor/<slug>` for mandalia's web, template, crates and images); one line a finding; `exception: ...` lines are what is kept on purpose, with the reason; it ends with an error when something is left. Checks run it (`images/step/check.mjs`, and `check` for mandalia itself). `libraries/leftovers.rs` looks daily through every other product, keeps the one "Use ... instead of own parts" ticket (label `leftovers:<slug>`), and lists new exceptions for the reviewer in `/in/exceptions.md`.
 
-**How to get there.** Settings, Products, the library: every product, how old its copy is, what is left and why. A product's own page has one line.
+**How to get there.** The library's page, How it runs: every product, how old its copy is, what is left and why. A product's own page has one line.
 
 **Try it.** The mock's second product is such a library. The scenario "a library finds the parts a product keeps of its own" (needs Docker).
 

@@ -1,0 +1,64 @@
+.milestone-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--s2) var(--s3);
+  align-items: center;
+  padding-block: var(--s1);
+}
+.milestone-line label {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.milestone-line .field {
+  width: 160px;
+}
+.add-site {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  gap: var(--s2) var(--s3);
+  align-items: end;
+}
+.add-site label {
+  display: grid;
+  gap: var(--s1);
+}
+.address {
+  overflow-wrap: anywhere;
+}
+.version {
+  display: grid;
+  gap: var(--s1);
+  padding-block: 10px;
+  overflow-wrap: anywhere;
+}
+.version-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+}
+.version-head > button {
+  margin-left: auto;
+}
+.version-number {
+  width: 4.5rem;
+  font-weight: 700;
+}
+.version-notes {
+  margin: 0;
+  padding-inline-start: var(--s3);
+}
+
+@media (max-width: 860px) {
+  .milestone-line,
+  .add-site {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .add-site button {
+    justify-self: start;
+  }
+  .milestone-line label span {
+    width: 2.5rem;
+  }
+}

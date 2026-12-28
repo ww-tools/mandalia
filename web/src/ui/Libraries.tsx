@@ -13,7 +13,7 @@ const COPY: Record<CopyState, string> = {
   gone: "The library is not on this computer. The copy keeps working",
 };
 
-const page = (key: string) => `/settings/products?product=${encodeURIComponent(key)}`;
+const page = (key: string) => `/products/${encodeURIComponent(key)}/how-it-runs`;
 
 /** What is said of a copy, with the number of the version it holds where there is one. */
 function said(words: string, version: string | null): string {

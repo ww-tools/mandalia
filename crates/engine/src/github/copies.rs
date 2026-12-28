@@ -409,7 +409,7 @@ fn question(name: &str, found: &[Found], public: bool) -> Ask {
     Ask {
         text: format!("{name} has {}{more}, so nothing was sent to GitHub.{open} What should happen?", all.join(", ")),
         options: vec![
-            choice("Keep it on this computer", "Nothing more of this product goes to GitHub. You can switch it on again in its settings."),
+            choice("Keep it on this computer", "Nothing more of this product goes to GitHub. You can switch it on again on its page, under How it runs."),
             choice("It is not a real key, send it", "It is sent with the rest. mandalia remembers this for what it found here only."),
         ],
         recommended: 0,

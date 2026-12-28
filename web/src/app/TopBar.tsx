@@ -4,6 +4,7 @@ import { Link } from "../ui/Link.tsx";
 
 const PAGES = [
   ["/", "Home"],
+  ["/products", "Products"],
   ["/board", "Board"],
   ["/list", "List"],
   ["/timeline", "Timeline"],
