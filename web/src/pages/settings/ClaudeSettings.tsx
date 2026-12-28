@@ -57,6 +57,7 @@ export function ClaudeSettings({ state }: { state: State }) {
             ))}
           </SelectBox>
         </div>
+        <p className="soft">Every product always gets one, if this computer can carry that many.</p>
       </Section>
     </>
   );

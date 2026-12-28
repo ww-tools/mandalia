@@ -672,6 +672,7 @@ export function newWorld(): World {
       publishing: null,
       updating: null,
       paused_until: null,
+      takes_turns: null,
       usual: { plan: 4, build: 11, check: 2, review: 5 },
     },
     tickets,

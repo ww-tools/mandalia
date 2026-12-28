@@ -6,7 +6,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use domain::ladder::{self, Next};
 use domain::results::{Ask, Choice};
-use domain::tickets::{Wait, choose, waiting};
+use domain::tickets::{Wait, Want, Work, next_place, ready, waiting};
 use domain::*;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -119,18 +119,10 @@ impl Engine {
         }
         let running = self.store.running().await?;
         let mut claude = running.iter().filter(|a| a.kind.uses_claude()).count();
-        let room = if s.tickets_at_once > 0 { s.tickets_at_once as usize } else { self.room() };
+        let products = self.store.products().await?;
+        let room = self.places(&s, products.len());
         let may = |claude: usize| closed.is_none() && claude < room;
         let mut started = 0;
-
-        for c in self.store.products().await? {
-            if let Some(id) = c.plan_id.filter(|id| may(claude) && !running.iter().any(|a| a.plan_id == Some(*id)))
-                && self.plan_next(&self.store.plan(id).await?).await?
-            {
-                claude += 1;
-                started += 1;
-            }
-        }
 
         let (all, edges) = self.store.board().await?;
         // What was begun goes on before anything new starts, oldest first.
@@ -144,27 +136,53 @@ impl Engine {
                 started += 1;
             }
         }
-        let begun = all.values().filter(|t| t.under_way()).count();
-        let ready = choose(&all, &edges, room.saturating_sub(begun));
-        let some_ready = begun == 0 && !ready.is_empty();
-        for id in ready {
-            // Some tickets begin with the checks, which need no Claude.
-            if !may(claude) && !starts_at_checks(&self.store.ticket(id).await?) {
-                continue;
-            }
-            self.store.set_status(id, Status::InProgress, None, "mandalia").await?;
-            if self.step(id, may(claude), &mut claude).await? {
-                started += 1;
+
+        // What could take a free place, in the order of the extra places: plans, which a person
+        // waits for, then tickets, then sorting what was noticed meanwhile.
+        let mut wants: Vec<Want> = vec![];
+        for c in &products {
+            if let Some(id) = c.plan_id.filter(|id| !running.iter().any(|a| a.plan_id == Some(*id))) {
+                wants.push(Want { product: c.product.id, work: Work::Plan(id) });
             }
         }
-        // Tickets come first; what is left of the room goes to sorting what was noticed meanwhile.
-        for c in self.store.products().await? {
-            let busy = all
-                .values()
-                .any(|t| t.product == c.product.id && (t.under_way() || (t.status == Status::Todo && t.buildable && t.assignee == Assignee::Claude && waiting(t.id, &all, &edges) == Wait::Ready)));
-            if may(claude) && self.sort_next(&c.product, busy).await? {
-                claude += 1;
-                started += 1;
+        let tickets = ready(&all, &edges);
+        wants.extend(tickets.iter().map(|t| Want { product: t.product, work: Work::Ticket(t.id) }));
+        wants.extend(products.iter().map(|c| Want { product: c.product.id, work: Work::Sort }));
+        // The product of every place in use.
+        let mut taken: Vec<i64> = all.values().filter(|t| t.under_way()).map(|t| t.product).collect();
+        taken.extend(running.iter().filter(|a| a.plan_id.is_some() || a.kind == StepKind::Sort).map(|a| a.product_id));
+        let some_ready = taken.is_empty() && !tickets.is_empty();
+        let last = self.store.last_worked().await?;
+        while let Some(i) = next_place(&wants, room, &taken, &last) {
+            let Want { product, work } = wants.remove(i);
+            match work {
+                Work::Plan(id) => {
+                    if may(claude) && self.plan_next(&self.store.plan(id).await?).await? {
+                        claude += 1;
+                        started += 1;
+                        taken.push(product);
+                    }
+                }
+                Work::Ticket(id) => {
+                    // Some tickets begin with the checks, which need no Claude.
+                    if !may(claude) && !starts_at_checks(&self.store.ticket(id).await?) {
+                        continue;
+                    }
+                    self.store.set_status(id, Status::InProgress, None, "mandalia").await?;
+                    taken.push(product);
+                    if self.step(id, may(claude), &mut claude).await? {
+                        started += 1;
+                    }
+                }
+                Work::Sort => {
+                    let Some(c) = products.iter().find(|c| c.product.id == product) else { continue };
+                    let busy = all.values().any(|t| t.product == product && t.under_way()) || tickets.iter().any(|t| t.product == product);
+                    if may(claude) && self.sort_next(&c.product, busy).await? {
+                        claude += 1;
+                        started += 1;
+                        taken.push(product);
+                    }
+                }
             }
         }
         for t in all.values().filter(|t| t.status == Status::Todo) {

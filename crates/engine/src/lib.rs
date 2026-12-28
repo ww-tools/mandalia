@@ -148,10 +148,19 @@ impl Engine {
         self.room.load(Ordering::Relaxed)
     }
 
+    /// Room for this many tickets, plans and sorting steps at once, with so many products.
+    pub fn places(&self, s: &store::Settings, products: usize) -> usize {
+        domain::tickets::places(s.tickets_at_once.max(0) as usize, self.room(), products)
+    }
+
     /// `held` is the processors and gigabytes that running apps were given above the ordinary.
     pub(crate) async fn count_room(&self, held: (u64, u64)) {
         if let Some((cpus, memory)) = self.docker.size().await {
-            self.room.store(room(cpus.saturating_sub(held.0), memory.saturating_sub(held.1 << 30)), Ordering::Relaxed);
+            let now = room(cpus.saturating_sub(held.0), memory.saturating_sub(held.1 << 30));
+            // Open pages say when this is too little for every product.
+            if self.room.swap(now, Ordering::Relaxed) != now {
+                self.tell("state", None, None);
+            }
         }
     }
 
