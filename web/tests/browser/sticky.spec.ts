@@ -119,17 +119,37 @@ test('"Back to top" appears after one window height, goes to the top, moves the 
     await expect(button).toBeHidden();
   }
 
-  // An open ticket's own panel, which lies over the page: one button, its own.
-  await page.setViewportSize({ width: 1280, height: 600 });
-  await page.goto("/list?ticket=PDF-4");
+  // An open ticket's own panel lies over a page that is scrolled down: the only button is the panel's own, also on a
+  // window the panel covers less than half of.
   const panel = page.getByRole("complementary");
-  await expect(panel.getByText("Comment number 15")).toBeAttached();
-  await expect(button).toBeHidden();
-  await panel.evaluate((e) => e.scrollTo({ top: e.scrollHeight, behavior: "instant" }));
-  await expect(button).toHaveCount(1);
-  await expect(button).toBeVisible();
-  await button.click();
-  await expect.poll(() => panel.evaluate((e) => e.scrollTop)).toBe(0);
-  await expect(panel).toBeFocused();
-  await expect(button).toBeHidden();
+  const own = panel.getByRole("button", { name: "Back to top" });
+  for (const width of [1920, 1280, 1024]) {
+    await page.setViewportSize({ width, height: 600 });
+    await page.goto("/list");
+    await expect(page.locator(".tickets tbody tr").nth(30)).toBeAttached();
+    await toEnd(page);
+    await expect(button).toBeVisible();
+    const place = await scrolled(page);
+    for (const ticket of ["new", "PDF-4"]) {
+      // Without loading the page again, which would start it at its top.
+      await page.evaluate((key) => {
+        history.pushState(null, "", `/list?ticket=${key}`);
+        dispatchEvent(new PopStateEvent("popstate"));
+      }, ticket);
+      await expect(panel).toBeVisible();
+      await expect(button, ticket).toBeHidden();
+    }
+    await expect(panel.getByText("Comment number 15")).toBeAttached();
+    await panel.evaluate((e) => e.scrollTo({ top: e.scrollHeight, behavior: "instant" }));
+    await expect(own).toBeVisible();
+    await expect(button).toHaveCount(1);
+    await own.click();
+    await expect.poll(() => panel.evaluate((e) => e.scrollTop)).toBe(0);
+    await expect(panel).toBeFocused();
+    await expect(button).toBeHidden();
+    expect(await scrolled(page)).toBe(place);
+    // Closed again, the page has its button back.
+    await panel.getByRole("link", { name: "Close" }).click();
+    await expect(button).toBeVisible();
+  }
 });

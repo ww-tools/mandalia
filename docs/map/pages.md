@@ -22,4 +22,4 @@
 **What easily goes wrong.**
 - What sticks below the bar covers targets that `scroll-padding-top` does not know: give what lies under it a `scroll-margin-top` (list.css, timeline.css).
 - A sticky grid item cannot leave its own row; that is why the tabs go into the line under the bar.
-- With a ticket open the page has no button of its own, or two would show (`App.tsx`).
+- With a ticket open the page's own button is hidden, or it lies over the panel: Petal only hides it under a layer half as wide as the window (`.page-to-top` in `app.css`). Test with the page scrolled down before the panel opens.

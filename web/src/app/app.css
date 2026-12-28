@@ -224,3 +224,9 @@ a:where(:not([class]), .time-name, .ticket-card-title, .needs, .soft, .small, .r
   margin-block: calc(-1 * 12px);
   padding-block: 12px;
 }
+
+/* With a ticket open the only way back to the top is the panel's own. Petal hides the page's only under a wide layer.
+   Hidden, not removed: the room it keeps at the page's end stays, so the page does not move. */
+.app:has(.panel) > .page-to-top {
+  visibility: hidden;
+}
