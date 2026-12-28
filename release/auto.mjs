@@ -144,8 +144,9 @@ function scrub(text) {
 /** The last lines, and before them what failed earlier: checks run side by side, so that is often far up. */
 function tail(output) {
   const text = scrub(output).split('\n').filter((l) => l.trim()).map((l) => l.slice(0, 300)).join('\n');
-  const last = text.split('\n').slice(-40).join('\n').slice(-4000);
-  const failed = text.slice(0, -last.length).match(/^FAIL .*(\n {6}.*){0,5}/gm)?.join('\n').slice(0, 2000);
+  const last = text.split('\n').slice(-40).join('\n').slice(-3000);
+  // Each failure with what follows it: a whole stage prints its output unindented.
+  const failed = text.slice(0, -last.length).match(/^FAIL .*(\n(?!(ok|FAIL) ).*){0,12}/gm)?.map((f) => f.slice(0, 500)).join('\n').slice(0, 3000);
   return failed ? `${failed}\n[…]\n${last}` : last;
 }
 
