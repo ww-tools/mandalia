@@ -20,14 +20,17 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `POST /products/{key}/stop` | | `{ used_by }`: the names of the products that use this one |
 | `POST /products/{key}/publish` | nothing, or `{ new_page? }` | `{}`. With `new_page`, for a published artifact only, it asks whether to publish it as a new page (a question of kind `publish_new`) and publishes nothing before the yes. For a product that is already published it publishes at once, and is refused with `busy` while something is being published |
 | `POST /products/{key}/plans` | `{ request }` | `{ id }` |
-| `POST /products/{key}/milestones` `/components` | `{ name }` | `{ id }` |
+| `POST /products/{key}/components` | `{ name }` | `{ id }` |
+| `POST /products/{key}/milestones` | `NewMilestone`: `{ name, description?, starts_on?, due_on? }` | `{ id }`. It comes last in the order |
+| `POST /products/{key}/milestones/order` | `{ ids }`: the milestones in their new order | `{}` |
 | `POST /products/{key}/releases` | `{ name, description? }`, `name` a number such as `0.2.0` | `{ id }` |
 | `PATCH /releases/{id}` | `{ name?, description? }`. A finished version keeps its number | `{}` |
 | `DELETE /releases/{id}` | refused while it has tickets | `{}` |
 | `POST /products/{key}/releases/done` | `{ version, tickets: string[] }`: a version of mandalia itself went out with these finished tickets; what else was in it moves on | `{}` |
 
 Each product in `GET /state` has `version` (its newest finished one, or null) and `later` (changes in use since).
-| `PATCH /milestones/{id}` | `{ name, starts_on, due_on }` | `{}` |
+| `PATCH /milestones/{id}` | `MilestoneEdit`: any of `{ name, description, starts_on, due_on, finished, open_to }` | `{}`. A day given as null is cleared. `finished: true` finishes it, `false` opens it again. With open tickets, finishing needs `open_to` (another milestone's id, or null for none), else `has_open_tickets` |
+| `DELETE /milestones/{id}?open_to` | | `{}`. With open tickets `open_to` is another milestone's id or `none`, else `has_open_tickets`. Its finished tickets are left in none |
 | `PATCH /schedules/{id}` | `{ enabled }` | `{}` |
 | `GET /plans/{id}` | | `{ plan: PlanRow, items: InterviewItem[], screens: string[], attempts: Attempt[] }` |
 | `GET /plans/{id}/screens/{screen}` | | HTML with a policy that blocks scripts and the network. Show in `<iframe sandbox="">` |
@@ -72,6 +75,12 @@ Each product in `GET /state` has `version` (its newest finished one, or null) an
 | `DELETE /update` | | `{}`. Puts away the line about a finished or failed update |
 
 A running product is at `http://<slug>.localhost:7700` (`address` above).
+
+## Milestones
+
+`milestones` of `GET /products/{key}` is in the person's order; each `MilestoneRow` has `state` (`not_started`, `going_on` from its first day or first work, `finished`), `finished_at`, the tickets `done`, `open` and among those `building`, the same in points (`points_done`, `points_building`, `points_waiting`; no size counts as 1) and `ready_on`: an estimate from the points finished in the last 14 days, after what is left in the milestones before it, or null. Epics and dropped tickets are not counted.
+
+A milestone is finished when its last ticket is closed (at least one of them as done) or by the person, and is opened again when an open ticket is added to it or one in it is reopened. Put tickets in or take them out with `milestone_id` of `PATCH /tickets/{ticket}` or `POST /tickets/bulk`; one the person takes out (`null`) stays out, and is not named in `lacks`.
 
 ## One product using another
 

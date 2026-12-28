@@ -94,7 +94,7 @@ pub struct Update<'a> {
 }
 
 /// Tells "leave it" (missing) from "clear it" (null).
-fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+pub(crate) fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(d).map(Some)
 }
 
@@ -141,7 +141,7 @@ fn told(mut t: Ticket) -> Ticket {
         description: !t.body.trim().is_empty(),
         finished_when: !t.criteria.is_empty(),
         size: t.estimate.is_some(),
-        milestone: t.milestone_id.is_some(),
+        milestone: t.milestone_id.is_some() || t.no_milestone,
         release: t.release_id.is_some(),
         area: t.component_id.is_some(),
         due: t.due_on.is_some(),
@@ -283,6 +283,9 @@ impl Store {
         if let Some(r) = n.release_id {
             self.takes_tickets(r, product.id).await?;
         }
+        if let Some(m) = n.milestone_id {
+            self.milestone_of(m, product.id).await?;
+        }
         let mut tx = self.pool.begin().await?;
         let id = insert(
             &mut tx,
@@ -352,6 +355,9 @@ impl Store {
         if let Some(Some(into)) = e.release_id.filter(|into| *into != t.release_id) {
             self.takes_tickets(into, t.product_id).await?;
         }
+        if let Some(Some(into)) = e.milestone_id.filter(|into| *into != t.milestone_id) {
+            self.milestone_of(into, t.product_id).await?;
+        }
         let mut tx = self.pool.begin().await?;
         let mut log = vec![];
         macro_rules! set {
@@ -393,6 +399,9 @@ impl Store {
             ];
             let set: Vec<&str> = given.iter().filter(|g| g.1).map(|g| g.0).collect();
             sqlx::query("update tickets set set_by_person = set_by_person || $2::text[] where id = $1").bind(id).bind(set).execute(&mut *tx).await?;
+            if e.milestone_id == Some(None) {
+                sqlx::query("update tickets set no_milestone = true where id = $1").bind(id).execute(&mut *tx).await?;
+            }
         }
         complete(&mut tx, id).await?;
         tx.commit().await?;

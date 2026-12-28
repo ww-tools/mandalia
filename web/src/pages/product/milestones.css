@@ -1,0 +1,94 @@
+.milestone {
+  display: grid;
+  gap: var(--s1);
+  padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+.milestone-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+}
+.milestone-head h3 {
+  font-size: 1.0625rem;
+}
+.milestone-head > button {
+  margin-left: auto;
+}
+.milestone-bar {
+  display: flex;
+  height: 10px;
+  background: var(--rule);
+}
+/* Ink and the darker rule are apart in every color set, by day and by lamplight; --btn and --line are not. */
+.milestone-bar .done {
+  background: var(--ink);
+}
+.milestone-bar .building {
+  background: var(--rule-2);
+}
+.milestone-outlook {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s4);
+}
+.milestone-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--s1) var(--s4);
+}
+.milestone-far {
+  display: grid;
+  gap: var(--s1);
+  align-content: start;
+}
+.milestone-inside {
+  display: grid;
+  gap: var(--s3);
+  padding-block: var(--s2);
+  cursor: auto;
+}
+.milestone-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto auto;
+  gap: var(--s2) var(--s3);
+  align-items: start;
+}
+.milestone-ticket {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s3);
+  min-height: var(--control);
+  cursor: grab;
+}
+.milestone-ticket > a {
+  flex: 1 1 240px;
+}
+.milestone-loose {
+  display: grid;
+  gap: var(--s2);
+  padding-top: var(--s3);
+  border-top: var(--heavy-rule);
+  scroll-margin-top: var(--top-bar-height);
+}
+.milestones-finished > summary {
+  min-height: var(--control);
+  align-content: center;
+  cursor: pointer;
+}
+
+@media (max-width: 860px) {
+  .milestone-edit,
+  .milestone-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 700px) {
+  /* A ticket's title takes its line, so that what follows it starts at one place in every row. */
+  .milestone-ticket > a:first-child {
+    flex-basis: 100%;
+  }
+}

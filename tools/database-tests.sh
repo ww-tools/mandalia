@@ -2,6 +2,8 @@
 # The store's database tests, against a PostgreSQL of their own that is gone afterwards.
 #   sh tools/database-tests.sh            in a container beside cargo's; without Docker, as --sealed
 #   sh tools/database-tests.sh --sealed   with the programs of the npm packages @embedded-postgres/<processor>
+# A word after that runs only the tests whose names hold it.
+# A second word runs only the tests whose names hold it.
 cd "$(dirname "$0")/.." || exit 1
 export MSYS_NO_PATHCONV=1
 # Never the database of a real mandalia.
@@ -16,7 +18,7 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 fail() { echo "$*"; exit 1; }
 
-sealed=; { [ "$1" = --sealed ] || ! command -v docker >/dev/null; } && sealed=1
+sealed=; if [ "$1" = --sealed ]; then sealed=1; shift; else command -v docker >/dev/null || sealed=1; fi
 # What cargo's container reads has to lie in this folder.
 if [ -n "$sealed" ]; then tmp=$(mktemp -d); else tmp=$(mktemp -d .database-tests.XXXXXX); fi
 [ -n "$tmp" ] || fail "No temporary folder could be made."
@@ -51,7 +53,7 @@ if [ -n "$sealed" ]; then
     { cat "$tmp/log"; fail "PostgreSQL cannot start."; }
   export TEST_DATABASE_URL="postgres://postgres:$password@127.0.0.1:$port/postgres"
   [ -z "$old" ] || export TEST_OLD_MIGRATIONS="$old"
-  cargo test -p store -- --ignored > "$tmp/out" 2>&1
+  cargo test -p store -- --ignored "$@" > "$tmp/out" 2>&1
 else
   docker build -q -t mandalia-toolchain -f images/toolchain.Dockerfile images >/dev/null || fail "The image that runs cargo could not be built."
   # PostgreSQL refuses to run as root, as cargo does, so it has a container of its own. Cargo's
@@ -66,7 +68,7 @@ else
     sleep 1
   done
   CARGO_DOCKER_ARGS="${CARGO_DOCKER_ARGS:-} --network container:$name -e TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres${old:+ -e TEST_OLD_MIGRATIONS=/src/$old}" \
-    sh cargo.sh test -p store -- --ignored > "$tmp/out" 2>&1
+    sh cargo.sh test -p store -- --ignored "$@" > "$tmp/out" 2>&1
 fi
 status=$?
 cat "$tmp/out"

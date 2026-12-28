@@ -1,6 +1,7 @@
 //! Rows as the rest of the program and the browser see them.
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::fields::Field;
+use domain::milestones::MilestoneState;
 use domain::results::{Ask, Criterion, Finding, Plan};
 use domain::sources::Source;
 use domain::*;
@@ -133,14 +134,36 @@ pub struct MilestoneRow {
     #[ts(type = "number")]
     pub product_id: i64,
     pub name: String,
+    /// What it brings, in a line.
+    pub description: String,
     pub try_it: String,
     pub position: i32,
     pub starts_on: Option<NaiveDate>,
     pub due_on: Option<NaiveDate>,
+    pub finished_at: Option<Time>,
+    #[sqlx(skip)]
+    pub state: MilestoneState,
+    /// Its tickets that are not finished. Epics and dropped tickets count nowhere here.
     #[ts(type = "number")]
     pub open: i64,
     #[ts(type = "number")]
     pub done: i64,
+    /// Those of `open` that are being built, also while they wait for the person.
+    #[ts(type = "number")]
+    pub building: i64,
+    /// In points; a ticket without a size counts as 1.
+    #[ts(type = "number")]
+    pub points_done: i64,
+    #[ts(type = "number")]
+    pub points_building: i64,
+    #[ts(type = "number")]
+    pub points_waiting: i64,
+    /// An estimate: when it is ready at the pace of the last two weeks, after those before it.
+    #[sqlx(skip)]
+    pub ready_on: Option<NaiveDate>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub begun: bool,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
@@ -201,6 +224,10 @@ pub struct Ticket {
     pub hold_until: Option<Time>,
     pub hold_reason: Option<String>,
     pub merged_commit: Option<String>,
+    /// The person took it out of its milestone, so mandalia chooses none.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub no_milestone: bool,
     pub version: i32,
     pub created_at: Time,
     pub updated_at: Time,

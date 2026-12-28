@@ -6,12 +6,13 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
-use chrono::{NaiveDate, Utc};
+use chrono::Utc;
 use domain::sources::Source;
 use domain::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use store::milestones::{MilestoneEdit, NewMilestone};
 use store::tickets::{Edit, Filter, NewTicket};
 use store::{Product, Refused, Rule, Settings, Ticket};
 
@@ -76,7 +77,8 @@ pub fn routes() -> Router<App> {
         .route("/products/{key}/releases", post(add_release))
         .route("/products/{key}/releases/done", post(release_done))
         .route("/releases/{id}", patch(edit_release).delete(remove_release))
-        .route("/milestones/{id}", patch(edit_milestone))
+        .route("/milestones/{id}", patch(edit_milestone).delete(remove_milestone))
+        .route("/products/{key}/milestones/order", post(order_milestones))
         .route("/schedules/{id}", patch(edit_schedule))
         .route("/plans/{id}", get(plan))
         .route("/plans/{id}/screens/{screen}", get(screen))
@@ -283,7 +285,9 @@ struct Name {
 }
 async fn add_milestone(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
     let p = a.engine.store.product(&key).await?;
-    out(json!({ "id": a.engine.store.add_milestone(p.id, &body::<Name>(v)?.name).await? }))
+    let id = a.engine.store.add_milestone(p.id, &body::<NewMilestone>(v)?).await?;
+    a.engine.tell("state", Some(p.id), None);
+    out(json!({ "id": id }))
 }
 async fn add_component(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
     let p = a.engine.store.product(&key).await?;
@@ -337,16 +341,43 @@ async fn remove_release(State(a): S, Path(id): Path<i64>) -> Out {
     a.engine.tell("state", Some(product), None);
     nothing()
 }
-#[derive(Deserialize)]
-struct Dates {
-    name: String,
-    starts_on: Option<NaiveDate>,
-    due_on: Option<NaiveDate>,
-}
 async fn edit_milestone(State(a): S, Path(id): Path<i64>, Json(v): In) -> Out {
-    let d: Dates = body(v)?;
-    a.engine.store.edit_milestone(id, &d.name, d.starts_on, d.due_on).await?;
-    a.engine.tell("state", None, None);
+    let e: MilestoneEdit = body(v)?;
+    let product = a.engine.store.milestone(id).await?.product_id;
+    a.engine.store.edit_milestone(id, &e).await?;
+    milestones_changed(&a, product)
+}
+#[derive(Deserialize)]
+struct OpenTo {
+    /// A milestone's id, or "none".
+    open_to: Option<String>,
+}
+async fn remove_milestone(State(a): S, Path(id): Path<i64>, Query(q): Query<OpenTo>) -> Out {
+    let to = match q.open_to.as_deref() {
+        None => None,
+        Some("none") => Some(None),
+        Some(n) => Some(Some(n.parse().map_err(|_| Refused { code: "bad_request", message: "`open_to` is a milestone's id or none.".into() })?)),
+    };
+    let product = a.engine.store.milestone(id).await?.product_id;
+    a.engine.store.remove_milestone(id, to).await?;
+    milestones_changed(&a, product)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Order {
+    ids: Vec<i64>,
+}
+async fn order_milestones(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let o: Order = body(v)?;
+    let p = a.engine.store.product(&key).await?;
+    a.engine.store.order_milestones(p.id, &o.ids).await?;
+    milestones_changed(&a, p.id)
+}
+/// Tickets may have moved with it, and their dates follow.
+fn milestones_changed(a: &App, product: i64) -> Out {
+    a.engine.tell("tickets", Some(product), None);
+    a.engine.tell("state", Some(product), None);
+    a.engine.nudge();
     nothing()
 }
 #[derive(Deserialize)]

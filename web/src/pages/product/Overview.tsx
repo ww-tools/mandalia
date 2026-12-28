@@ -11,17 +11,9 @@ import { TicketWork } from "../../parts/TicketWork.tsx";
 import { day } from "../../words/time.ts";
 import { count, noFitThere, versionLabel } from "../../words/words.ts";
 
-/** The unfinished milestone with the nearest day; one without a day comes after those with one. */
-function nextOf(milestones: readonly MilestoneRow[]): MilestoneRow | undefined {
-  const today = new Date().toISOString().slice(0, 10);
-  const when = (m: MilestoneRow) => m.due_on ?? "9999";
-  return milestones
-    .filter((m) => m.open > 0 || (m.done === 0 && when(m) >= today))
-    .sort((a, b) => when(a).localeCompare(when(b)) || a.position - b.position)[0];
-}
-
 function Next({ product: p, milestones }: { product: ProductCard; milestones: readonly MilestoneRow[] }) {
-  const next = nextOf(milestones);
+  // The first unfinished one in the person's order.
+  const next = milestones.find((m) => m.finished_at === null);
   const to = `/products/${p.key}/milestones`;
   return (
     <Section name="Next milestone">

@@ -15,6 +15,7 @@
   "/products/PDF",
   "/products/BOOK",
   "/products/PDF/milestones",
+  "/products/PDF/milestones?open=12",
   "/products/PDF/areas",
   "/products/PDF/releases",
   "/products/PDF/how-it-runs",
