@@ -112,7 +112,7 @@ impl Engine {
             let work = self.config.data.join("work").join(format!("{}-start", p.slug));
             let _ = fs::remove_dir_all(&work).await;
             must(&self.config.data, &["clone", "-q", path(&repo)?, path(&work)?]).await?;
-            from_template(&self.config.template, &work, &p.slug, &p.name).await?;
+            self.start_files(&work, p).await?;
             must(&work, &["add", "-A"]).await?;
             must(&work, &["commit", "-q", "-m", "Start"]).await?;
             must(&work, &["push", "-q", "origin", "HEAD:refs/heads/main"]).await?;

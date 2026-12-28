@@ -1,0 +1,4 @@
+/* This product's own styles. Colors, measures and the shared classes come from vendor/petal. */
+.version {
+  padding: 0 var(--edge) var(--s3);
+}

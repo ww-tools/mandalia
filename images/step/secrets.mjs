@@ -95,11 +95,15 @@ const holdsHome = (text) => {
   });
 };
 
+// A font's licence has to travel with it, and names its author. Only such a notice, in a library's copy.
+const NOTICE_FILE = /(^|\/)vendor\/[^/]+\/fonts\/LICENSE[^/]*$/;
+
 /** What a line holds that must not become public, or nothing. */
 export function secretIn(line, file = '', inTest = false) {
   for (const [what, pattern] of KEYS) if (pattern.test(line)) return what;
   if (holdsHome(line)) return "this computer's home folder";
-  if ((line.match(EMAIL) ?? []).some((a) => !harmless(a))) return 'an email address';
+  const notice = NOTICE_FILE.test(file) && /^Copyright \(c\) /.test(line);
+  if (!notice && (line.match(EMAIL) ?? []).some((a) => !harmless(a))) return 'an email address';
   const program = PROGRAM.test(file);
   for (const pattern of [...PASSWORDS, ...(program ? [IN_A_TEXT] : ELSEWHERE)]) {
     for (const { groups } of line.matchAll(pattern)) {

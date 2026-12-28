@@ -3,9 +3,10 @@
 Notes, not orders that outrank a brief.
 
 ## Where things are
-- `src/`: the pages. `App.tsx` is the start, `ui/` the shared controls.
+- `src/`: the pages. `App.tsx` is the start.
+- `vendor/petal/`: the shared library with the controls, the look and the design checks. Never change it here.
 - `server.js`: serves the built pages; saved data belongs in `DATA_DIR`.
-- `design/DESIGN.md`: how it looks and behaves.
+- `vendor/petal/DESIGN.md`: how it looks and behaves.
 - `tests/`: browser tests.
 - `docs/map/README.md`: the map of what a person can do here.
 

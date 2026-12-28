@@ -1,0 +1,169 @@
+# The look and behaviour of every mandalia product
+
+mandalia's own look is the design system. Numbers are borrowed from Apple HIG, Material 3, Fluent 2, Carbon, Atlassian and Ant Design; their styles are not mixed in.
+Petal is the source of truth: the values are in tokens.css and base.css, the parts in ui/. Use them; do not invent new ones. Paths here are inside Petal's folder: `petal/` in Petal itself, `vendor/petal/` in a product.
+
+## Use it
+
+A product keeps a copy of the folder in vendor/petal and changes nothing in it. It needs react and react-dom, no font package. Import `base.css` once, parts from `ui` (`import { Button } from "../vendor/petal/ui"`), have `<Toasts />` (and, for charts, `<Tips />`) once at the root, and call `followLight()` and `applyLook()` once at the start. So that a page never opens by day or in the usual look and then turns, its `<head>` has this:
+
+```html
+<script>
+  document.documentElement.dataset.light = matchMedia("(prefers-color-scheme: dark)").matches ? "lamplight" : "day";
+  try {
+    const look = JSON.parse(localStorage.getItem("look"));
+    for (const name of ["colors", "type", "size"]) if (look?.[name]) document.documentElement.dataset[name] = look[name];
+    if (look?.still === true) document.documentElement.dataset.still = "true";
+  } catch {}
+</script>
+```
+
+Averia is `font-display: optional`: when it is not there at the first paint, that load stays in a font of the computer, so that no text moves. So that it is there, the `<head>` also asks for its four files (`fonts/averia-*.woff2`), each with `<link rel="preload" as="font" type="font/woff2" crossorigin href="…">`, at the address the build knows them by.
+
+## Tokens (the only values allowed)
+- Color: only the names in tokens.css (--ground, --aside, --field, --ink, --soft, --rule, --rule-2, --btn, --on-btn, --btn-hover, --btn-2, --need, --accent-text, --tab, --tab-hover, --line, --cold, --leaf-text). Default set pink-and-cream; day or lamplight follows the computer (`data-light` on <html>, never a `prefers-color-scheme` rule of your own). No literal colors, gradients, glows or shadows.
+- Type: Averia Serif Libre for headings, Averia Sans Libre for text, Courier Prime only for code and identifiers, or the fonts the person chose (Look, below): write `var(--serif)` and `var(--sans)`, never a font's name. Sizes: --small, 1rem, --head, --title, and h3 1.0625rem. Weights 400 and 700.
+- Space (4 px base, Fluent and Carbon): --s1 4, --s2 8, --s3 16, --s4 24, --s5 32, and 48 and 64 between page sections. 12 px inside fields.
+- Controls 44 px high (Apple and Fluent touch target); rows 36 px; menu items 40 px.
+- Radius: 3 px for fields, menus and dialogs, 5 px (--round) for buttons. Nested corners: outer radius = inner radius + padding (`.nest`, `.nest.buttons` in base.css).
+- Numbers that change keep digits of one width: tables, `time`, `output` and number fields do by themselves, anything else gets `.figures`. The font that does it is `--figures`: Averia has no such digits, so `font-variant-numeric` alone changes nothing. It follows the chosen fonts. Text outside h1 to h3 that is set in --serif also sets `--figures: var(--figures-serif)`. A product with fonts of its own changes `--figures-sans` and `--figures-serif` with them.
+- Lines: --light-rule between rows, --heavy-rule under a page head. Separate groups with space before lines.
+- Widths to support: 390, 768, 1024, 1280, 1440. Under 700 px the page edge is 16 px (Material compact), else 28 px. No sideways scrolling.
+
+## Layout
+- One main thing on each screen, near the top left. One filled (main) button per view.
+- Moving between the pages of a product does not load it again (`Link`), and what is marked as chosen in a list does not change its width.
+- Every page longer than the window has `TopBar` at its top and `BackToTop` at its end; a box that scrolls a long list by itself has a `BackToTop` at its end too. Lists side by side that scroll each by themselves are `ScrollColumns`. A product keeps no sticky header or way back to the top of its own.
+- Whatever else sticks to the top of the page sits at `top: var(--top-bar-height)`, under the bar.
+- Related things close together, unrelated things further apart. Align labels, controls and columns.
+- Show a summary first and details on demand. Controls sit beside what they change.
+- No cards inside cards. No card where a list row does. No colored left borders, decorative badges, eyebrow labels, uppercase headings or sparkle icons. Badges only for something that needs attention. Icons only when they help someone recognise an action.
+
+## Words
+- Remove every sentence the person can finish the task without. One name per thing. Each fact once per screen.
+- Buttons say what they do ("Add expense", never "Submit" or "OK"). One clear label per field.
+- No slogans, no developer words.
+
+## Behaviour
+- Every state exists: loading (one skeleton shaped like the result), empty (with the button that fills it), error (what to do), disabled, hover, focus, selected. Never show "empty" while loading.
+- Keyboard reaches everything; focus is visible; contrast 4.5:1 for text, 3:1 for large text and control edges.
+- Reloading keeps tabs, filters and sorting (keep them in the address).
+- No dialog inside a dialog. Nothing can be sent twice.
+- Motion is short (120 to 250 ms), never delays the person, and stops under prefers-reduced-motion and `data-still="true"` on <html>.
+- What takes more than a second says for how long it has taken.
+
+## Look
+What a person can choose for every page, set on <html> and remembered in this browser (`localStorage`, "look"). `setLook({ type: "clear" })` changes some of it, `useLook()` reads it for a settings screen, `lookChoices` has the values and their words.
+- `data-colors`: pink-and-cream (default), gold-and-rose, strawberries, sage, plum, linen.
+- `data-type`: averia (default); alegreya (Alegreya, Alegreya Sans); clear (Literata, Atkinson Hyperlegible); round (Fredoka, Nunito); system (Georgia, system-ui). A font is fetched only when words are set in it.
+- `data-size`: small 15 px, regular 16 (default), large 18, largest 20. Give widths that hold words in rem, so that they grow with it.
+- `data-still="true"`: nothing moves, as under prefers-reduced-motion. Script asks `still()`.
+
+## Details, when the product has the thing
+1 Submenu stays open while the pointer travels to it (safe triangle). 2 Deleting something that cannot be restored: hold the button to delete (keyboard: hold Enter or Space), no popup. 3 Nested corners: outer = inner + padding. 4 Changing numbers: digits of one width (`--figures`). 5 Menus grow from the button that opened them. 6 A count that went up pulses once. 7 An opened card grows into the page. 8 Swapped icons cross-fade with a blur. 9 Scrolling past the end of a list gives a little and springs back, where the system does not already. 10 Dialog: the rest of the page dims and blurs. 11 Switching day and lamplight wipes across instead of flashing. 12 A changed number rolls up or down so the direction is seen. 13 A result that was being checked appears letter by letter. 14 A dragged item lifts and the others make room. 15 Overlapping avatars fan out on hover. 16 Several messages stack and expand on hover. 17 Touch lists: swipe a row for its actions, which also exist without swiping. 18 On success the check mark draws itself. 19 Carousel side items sit smaller behind the middle one. 20 A deleted row collapses so the list does not jump. 21 The tab highlight slides to the chosen tab. 22 A first view fades in top to bottom in a quick stagger, once. 23 A like or tick shows at once and is saved after; undo it with a message if saving fails. 24 A wrong entry shakes once and says why. 25 After the first tooltip, the next ones show at once.
+
+## Shared parts (ui/)
+Use these before writing new ones. They work by pointer, touch and keyboard, and move nothing under prefers-reduced-motion or `data-still`.
+
+- **TopBar**: the top of every page: the product's `name`, its `pages` (under one button in a narrow window), `where` one is (such as a Trail, on a line of its own when narrow), one or two actions as children, and in `under` one line on where one is (tabs, filters, column heads). It stays at the top with a thin line once the page has moved; in a low or narrow window only the bar itself stays. It sets `--top-bar-height` and `scroll-padding-top`, so that no target of a link or of the keyboard hides under it. It stays only as far as its parent reaches, so put it straight into what holds the whole page. One per page or box; `PageHead` still names the page.
+- **SideList**: the list of many pages in groups, in a column beside the page: it stays under the top bar, scrolls by itself, keeps the current page in sight and marks it without bold words. The field on top finds by name or use; "/" goes there. In a narrow window it is over the page while `open`; give a button for that. It follows links with `go`.
+- **Trail**: where one is, for the top bar (`where`): the page's name as its title, its group, and the pages before and after. Then give no PageHead for the same name.
+- **Contents**: a short list of the places on a long page that marks the one on screen and leads to each; `short` is one button for the top bar of a small window.
+- **Snippet**: a short piece of code with a button that copies it.
+- **BackToTop**: put it at the end of the page, or of a box that scrolls. After more than one window height (or box height) a button comes at the lower right, moves aside from controls, goes away while a dialog or a layer over the page (such as a list of pages on a phone) is open, leaves room under the last row, goes up smoothly (at once for less movement) and puts the keyboard at the top.
+- **ScrollColumns**: lists side by side, as on a board, each scrolling by itself with its name in sight and its own `BackToTop`. With more than fit beside each other they wrap; in a narrow window they follow one another and the page scrolls.
+- **Button**: `main`, `second` or `bare`; `pressed` for one that stays on. `onPress` may return a promise: until it settles the button cannot be pressed again, and after one second its words give way to the time passed and a moving line, in the same space. A failure is shown as a message.
+- **Choices**: a few answers to press, each a bold label with a line on its effect; mark at most one as `recommended`, and the `chosen` one. While `busy`, or while `onChoose` runs, none can be pressed.
+- **EditableText**: words changed where they stand. Leaving saves, Escape restores, Enter saves one line, Ctrl or Cmd with Enter saves several (`long`). `onSave` gets the text and the version the person began with; answer false when it was not saved, and the words stay.
+- **Form**: fields and the button that sends them. Enter sends, never twice at once; refuse by throwing or returning the reason, which is shown in the form. It is `noValidate`: check in `onSend`.
+- **Help**: a round "?" that opens an explanation, named "About …". For what some people need and most do not.
+- **Labeled**: a small name over any control. Over several, such as a row of buttons, give `set`.
+- **Radios**: one of a few values, all in sight; `draw` shows each in its own way. For many values use Select.
+- **Select**: one of a set of values, from `words` or from `items` with id and name; `empty` names the choice of none (value ""); `quiet` has no border until pointed at or focused; `disabled` when it cannot be changed now.
+- **Link**: an ordinary address that the product's router, handed in as `go`, follows without loading the page; new tabs, downloads and other sites are left to the browser.
+- **Working**: something that runs: what it is, for how long, "of about" the usual time, a line that fills or moves, and a `detail`. With only a usual time, the line stops just short of the end.
+- **Skeleton**: ruled rows of the number and height to come; after one second the first says "Fetching it, 3 s", in the same space.
+- **When**: the skeleton, the error with "Try again", or the data; data already there stays under the error.
+- **Tips**: `<Tips />` once per page gives anything with `data-tip` a tooltip that follows the pointer and comes with a tap or keyboard focus. For charts. Give such a thing `tabIndex={0}` and a name. A chart to be swiped across by finger needs `touch-action: pan-y`. For a few words about a control use Tooltip.
+- **Fold**: a row of a `ul.ruled` that folds away while its removal is saved and comes back, with a message, when that is refused. Take it out of the data when saved, and keep the `ul` in place when it is empty. In a List, take the item out of `items` and put it back instead.
+- **Menu**: a few things to do, under one button; it grows from that button. An item with its own `items` opens a submenu (keep to one level where possible). An item marked `forever` has to be held; a `disabled` one, also a submenu, is faded and passed over.
+- **place** (place.ts): use it for anything else that pops up from a control, so that it grows from that control.
+- **Tooltip**: a few extra words about a control, never anything needed to finish the task. Touch: long press.
+- **Dialog**: a question or a short form over the dimmed, blurred page. Never for confirming a delete.
+- **IconSwap**: one control that changes between two states, such as play and pause. It names the control, so give the control no label of its own.
+- **Confirm** (and **Hold** beneath it): deleting what cannot be restored. Held for one second by mouse, finger, Enter or Space; no popup. What can be restored gets a plain button.
+- **Toast**: `toast(text)` for news, `toast(text, "problem")` for what went wrong. Messages pile up and spread out on pointing, focus or tap. A problem stays until closed. Say what is wrong with a dialog's form inside the dialog.
+- **Check**: a tick box; the mark draws itself when the person ticks it. `disabled` when it cannot be changed now.
+- **useSaved**: a like or tick that shows at once, is saved after, and is undone with a message if saving fails. Give the part that uses it a `key` per record. A button that stays on takes `pressed`.
+- **Field**: put what is wrong and how to fix it in `error`. It shakes once and reads the reason, and again on each new try: use `<form noValidate>`, or count `attempt` up. `disabled` when it cannot be changed now; its name is not faded.
+- **List**: rows of like things. Give `onReorder` only when the person's own order matters, and hand the new order back as `items` at once; rows can be dragged by the grip or moved under "More". `actions` are under "More" and, on touch, behind a swipe; mark deleting for good `forever`, and what cannot be done with this row now `disabled`. To delete, take the item out of `items`; keep `List` in place when it is empty and pass `empty`.
+- **Tabs**: parts of one page shown one at a time; the highlight slides to the chosen one.
+- **Rolling**: a number that changes; the changed digits roll up when it grew, down when it shrank. `format` writes it, such as with a currency.
+- **Count**: how many there are of something, with what it counts in `label`; it pulses once when it goes up.
+- **Reveal**: the result of a check: `checking` while `result` is missing, then it appears letter by letter (within a quarter second, however long). Keep it in place from before the check, or it has nothing to reveal.
+- **Opening**: cards that each grow into their page and shrink back. The open one is in the address, and the browser's back button closes it. Only where each thing has more than a row can hold; otherwise use List.
+- **Entrance**: around the content of a first view, after loading. Its parts fade in from top to bottom once, and never again on this device; give each view its own `view` name. One per screen.
+- **Avatars**: several people as overlapping circles that fan out on hover, focus or tap and tell their names.
+- **Carousel**: a few things to leaf through, one in front and its neighbours smaller behind. It brings its own bordered surface, so put no card inside.
+- **Band**: a long list that scrolls within its own height. Its end gives a little and springs back, only where the system has no such effect.
+- **light.ts**: `followLight()` (called once at the start) wipes across when the computer changes between day and lamplight; `shine("day" | "lamplight")` does the same for a product's own switch.
+- **move**, **morph** and **still** (motion.ts): the only way to move something from script. `morph` moves the whole page from how it was to how it is.
+
+## Checked automatically
+The product's checks fail when a rule is broken and name the rule. `node petal/design/check.mjs petal src index.html` in Petal itself (in a product `node vendor/petal/design/check.mjs`, which looks at `src`, `index.html` and `public` unless told otherwise, and leaves vendor/petal out) reads the files. A browser test hands the product's addresses to `designTests` (design/design.spec.ts), which opens each one
+
+- at 390, 768, 1024, 1280 and 1440 px, by day and by lamplight, in the usual look;
+- by day at the largest text size: at 390 px in each of the five fonts, and at 1024 px in averia.
+
+A failure in the second group names the look, such as `/parts/list at 390 in clear, largest`: choose that font and size on a settings screen (or set "look" in `localStorage`) and make the window that wide. `?type=` and `?size=` in a listed address go over these.
+
+In a test of your own:
+
+```ts
+import { expect, test } from "@playwright/test";
+import { designTests } from "../vendor/petal/design/design.spec";
+import addresses from "./design-pages.json" with { type: "json" };
+
+designTests({ test, expect }, addresses);
+```
+
+Add each new screen to `tests/design-pages.json`, with whatever in the address is needed to show it.
+
+Beside the names in tokens.css, only these values may be written for margin, padding, gap, radius, font size and font. The check reads this list.
+- space: `0` `auto` `12px` `48px` `64px`
+- radius: `0` `3px` `5px` `50%`
+- font-size: `1rem` `1.0625rem` `0.9375rem` `inherit`
+- font-family: `inherit`
+
+0.9375rem is for code, 50% for a circle. A left border may only be --light-rule, --heavy-rule, --rule or --rule-2.
+
+An exception in a file needs a comment on that line that starts with `design:` and says why, such as `padding-right: 26px; /* design: room for the arrow */`. The browser checks have no exceptions. A link inside a sentence may be lower than 36 px.
+
+## Left behind
+
+`node vendor/petal/design/drift.mjs [folder ...]` finds what a product keeps of its own instead of using Petal (in Petal itself `node petal/design/drift.mjs`). Without folders it looks through the whole product, leaving out vendor/, node_modules, dist and other built or downloaded folders. It prints one line per finding and exits with 1 when there is any; `--json` gives the same as data. Put it in the product's checks once it passes.
+
+| Found | Put it right |
+| --- | --- |
+| 1 A component, hook or helper of the product's own under a name Petal exports, also wrapped or handed out under that name | Delete it and import Petal's. Something else that only shares the name gets another one. |
+| 2 A copy of Petal's code or style, or of the old design kit's, renamed or lightly changed | Delete it and use what the finding names. What the copy adds stays in a small part of the product's own around Petal's. |
+| 3 A plain button, select, textarea, input, dialog, or a role menu, tab, tablist, tooltip or dialog; a header or navigation bar of the product's own that stays at the top, a control or class that goes back to the top, board columns that each scroll | Use the part named. |
+| 4 A rule for a class of Petal's, a variable of Petal's set again, a face or package for a font Petal brings, literal colors, own colors by day and night | Delete it; use Petal's class and color variables. For a variation, add a class of the product's own beside Petal's (`.button.wide`). |
+| 5 A `<style>`, `<button>` or font-family written by a server or a script | Serve base.css and use its classes, or build the page with the parts. |
+| 6 A file in src/ no page reaches, a style for a class written nowhere, a package only the old kit needed | Delete it. |
+| 7 A note or test that sends people to a file of the old kit that is gone or doubled | Point to vendor/petal. |
+| 8 Petal is there and nothing is imported from it | Import base.css and the parts. |
+
+An exception is a comment on the line of the finding that says why: `// petal: <reason>`, `/* petal: <reason> */`, `<!-- petal: <reason> -->` or, in Python, `# petal: <reason>`. Without a reason it is a finding itself. Exceptions are counted and listed. For a whole file, write it on line 1; package.json takes no comments, so remove the package. Test files and fixtures are looked at for 1, 2 and 7 only, and in Petal's own repository not at all.
+
+So that it does not raise wrong alarms, some things are deliberately not found:
+
+- 1: types; a helper with an everyday name (move, morph, still, place, shine, toast) unless it also does that kind of work; a component that shows nothing and wraps nothing.
+- 2: code under about 60 words and signs, and long lists of one shape; styles with under five declarations or that only arrange. A copy that was much rewritten passes.
+- 3: what Petal has no part for: a button that sends a form, opens something (`aria-expanded`, `ref`) or follows the pointer; read-only fields; file, radio, range and color inputs; a select for several. A top bar is known by its selector (header, nav, or a name such as topbar, navbar, site-header) with sticky or fixed and top 0, so the header of a card, dialog or table is not one. A way back to the top is known by its words on a button or link ("Back to top"), its class, or a handler that only scrolls the window up, so scrolling up on a change of page is left alone. Columns are known by a name such as lane or board-column with scrolling up and down.
+- 4: placing Petal's parts inside something of the product's own; `--figures`; colors in pictures (.svg) and in tools and settings outside src/ and public/.
+- 5: only text in .html, .js, .ts, .rs and .py. A string that is only searched for is left alone.
+- 6: nothing about files when no .html page leads into src/; a class put together from parts (`tag-${kind}`) counts as used.
+- A file that is the old kit's as a whole is reported once for 3 to 5, not line by line.
+
+The fingerprints of the old kit are in design/kit.mjs. They are numbers, not the old files.

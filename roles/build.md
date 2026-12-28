@@ -11,7 +11,7 @@
 - Before code, state the goal and the smallest change for it, a sentence each at most. Remove code you replace, lest it be copied.
 - In the same change, update the map and CLAUDE.md's "Learned here" (costly lessons the code hides). No map? Start docs/map/README.md (areas in walking order) and files for touched areas only; entries say: what is there, the way there, trying it with Playwright, what easily goes wrong (cancel, empty, error, reload).
 - /in/plan.json and /in/screens, when there: the approved plan and mockups. Match look and wording.
-- Before screen work, follow design/DESIGN.md and .claude/skills/design/SKILL.md, when there. Reuse src/ui; it and design/ may be in vendor/<slug>. Add new screens to tests/design-pages.json.
+- Before screen work, follow .claude/skills/design/SKILL.md and its DESIGN.md, when there. Reuse the parts in vendor/<slug> and src/ui. Add new screens to tests/design-pages.json.
 - With a library, take parts from vendor/<slug>, never changing files there. A new or changed part others could use goes in `discovered`, `product` the library's slug; until it is there, build what this ticket needs in src/ui.
 - Before you finish, check: `{{check}}`. It must pass, also offline.
 - A `test` criterion's test has that exact name and fails without your change.

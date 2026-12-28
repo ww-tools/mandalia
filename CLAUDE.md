@@ -28,6 +28,7 @@ No check catches these:
 
 ## Learned here
 
+- `template/vendor/petal` is Petal's: never edit it, and keep no part of its own in `template/`. Petal's finder runs on every product that uses it and reports a file in `src/` that no page imports, so the stand-in marks each it writes (`images/step/scripted.mjs`). A new product's `mandalia.json` already has `"libraries"`: add to that list, a second key is silently dropped.
 - A product's key can change. Its old ones are in `old_keys` for good, and the database's `product_of` leads from any of them to the product: look a key up through the store, never compare it as text with what a commit, an answer of Claude or a file name holds. Work folders and branches keep the name they were begun under (`steps::names`). Commit titles keep theirs, so the release scripts take every key of mandalia's product (`release/common.mjs`).
 - mandalia's repositories are bare, test repositories mostly are not. Git commands that need a work tree (`add`, `rm --cached`, `read-tree --prefix`) pass alone in tests and fail for real: go through `git::with_index` and test against a bare clone too.
 - A product taken in brings the other product's tags and "Version 0.1.0" commits, so neither a tag's name nor its commit's message says it is this product's: ask what the commit holds (`versions::is_write`) or compare with `releases.commit_hash`.
