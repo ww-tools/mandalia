@@ -3,7 +3,7 @@ import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { Product } from "../../api/types/Product.ts";
 import type { Question } from "../../api/types/Question.ts";
 import type { Schedule } from "../../api/types/Schedule.ts";
-import { attempt, send } from "../../data/cache.ts";
+import { attempt, put, send } from "../../data/cache.ts";
 import { go } from "../../data/url.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Confirm } from "../../ui/Confirm.tsx";
@@ -262,6 +262,8 @@ export function HowItRuns({ detail, connected, questions }: { detail: ProductDet
             sure={`Yes, remove ${p.name}`}
             onYes={async () => {
               await send("DELETE", path, undefined, ["state", "tickets"]);
+              // /state is still being fetched: with the old list, /products would lead back to this product.
+              put<State>("/state", (s) => ({ ...s, products: s.products.filter((other) => other.id !== p.id) }));
               go("/products", "replace");
             }}
           />

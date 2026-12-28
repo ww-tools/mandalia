@@ -377,6 +377,13 @@ function releaseCall(method: string, id: number, b: Body): unknown {
   return {};
 }
 
+/** As the engine: the answer says nothing of what is left; the page asks again. */
+function removeProduct(key: string): unknown {
+  world.state.products = world.state.products.filter((p) => p.key !== key);
+  tell("state");
+  return {};
+}
+
 function answer(method: string, url: URL, b: Body): unknown {
   const [, , , area = "", id = "", what = "", last = ""] = url.pathname.split("/");
   const { state } = world;
@@ -396,7 +403,12 @@ function answer(method: string, url: URL, b: Body): unknown {
     case "products":
       if (what === "sources") return sourceCall(method, id, last, b);
       if (what === "releases") return addRelease(id, String(b.name));
-      if (method === "GET") return productDetail(world, id) ?? new Refused(404, "not_found", "There is no such product.");
+      if (method === "GET") {
+        const found = productDetail(world, id);
+        if (found === null) throw new Refused(404, "not_found", "There is no such product.");
+        return found;
+      }
+      if (method === "DELETE" && what === "") return removeProduct(id);
       if (what === "start" || what === "stop")
         state.products = state.products.map((p) => (p.key === id ? { ...p, run_state: what === "start" ? "running" : "stopped" } : p));
       if (what === "plans") return { id: 3 };

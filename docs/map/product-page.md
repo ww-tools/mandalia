@@ -9,6 +9,6 @@
 **What easily goes wrong.**
 - Empty: no products, the tab says so and leads Home. A new product has no version, tickets or milestone, and a link to its plan.
 - Error: an address with a key that is not there says so. A refused site name or version number stays typed.
-- Removing: the page goes to `/products` in place of the removed one's address.
+- Removing: the product is taken out of the cached `/state` first, then the page goes to `/products` in place of the removed one's address, which leads to a product that is left.
 - Reload and Back: the part is in the address. Addresses that only send on (`/products`, the old one) replace themselves, or Back would come straight again.
 - The top bar is full at 390 pixels: another tab, or a longer word, puts it on two rows. Look in every typeface.

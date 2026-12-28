@@ -50,3 +50,4 @@ No check catches these:
 - mandalia's own product has versions too but writes none of them: what counts as finished there is the running version number (`Store::finished_through`), not a row the person filled in.
 - The release runs on Windows: in `tests/scenarios.mjs` a command of the computer goes to `cmd.exe`, so quote with `"`, never `'`. There the web tests see only `web`, `images` and `template`.
 - The stand-in's words are matched whole (`images/step/scripted-words.mjs`): as plain text, `CHANGES-LIBRARY` said `HANG` and `STOPS-WITH-NEW-PARTS` said `NEW-PARTS`, and two scenarios could never pass.
+- `send()` in `web/src/data/cache.ts` starts the new fetch and does not wait for it. A page that moves on after a change still reads the old answer: `put()` the change first. A mock call that changes nothing hides this.

@@ -103,3 +103,22 @@ test("with no products the tab says so and leads to Home, and an unknown product
   await page.getByRole("link", { name: "Go to Home" }).click();
   await expect(page).toHaveURL("/");
 });
+
+test("removing a product goes on to one that is left, and to the plain tab after the last", async ({ page, request }) => {
+  const remove = async (name: string): Promise<void> => {
+    await page.getByRole("button", { name: "Remove this product" }).click();
+    await page.getByRole("button", { name: `Yes, remove ${name}` }).click();
+  };
+  await page.goto("/products/BOOK/how-it-runs");
+  await remove("Book Club Votes");
+  await expect(page).toHaveURL("/products/PDF");
+  await expect(page.getByRole("combobox", { name: "Product" })).toHaveValue("PDF");
+  await expect(page.getByRole("combobox", { name: "Product" }).getByRole("option", { name: "Book Club Votes" })).toHaveCount(0);
+
+  const state = await (await request.get("/api/v1/state")).json();
+  await request.post("/test/state", { data: { products: state.products.filter((p: { key: string }) => p.key === "PDF"), questions: [] } });
+  await page.goto("/products/PDF/how-it-runs");
+  await remove("PDF Binder");
+  await expect(page).toHaveURL("/products");
+  await expect(page.getByRole("heading", { name: "There are no products yet." })).toBeVisible();
+});
