@@ -7,7 +7,7 @@ Split the work into tickets that several developers build at the same time, each
 {{first}}
 - `depends_on` is only for a ticket that cannot be built or tried without the other one. Wide is better than long: an order of convenience is not a dependency. Say in the body which files or folders each ticket should put its work in, so that tickets built side by side rarely touch the same lines.
 - Every feature and every screen in the plan is covered. Nothing is added that the plan does not have.
-- The builders read design/DESIGN.md and the design skill themselves: do not restate the design rules in tickets.
+- The builders read DESIGN.md and the design skill themselves: do not restate the design rules in tickets.
 - design/ and src/ui may be in vendor/<slug>. How such a shared part looks or behaves everywhere is changed in its library: no ticket here changes vendor/.
 - Titles and criteria are plain words the person understands. The body gives the developer what they need: behavior, edge cases, which mockup to follow.
 - Prefer `test` criteria for behavior and `screen` criteria for what is seen. The product has these checks already: format, lint, types, unit tests with Vitest, browser tests with Playwright. Do not repeat them as criteria.

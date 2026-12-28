@@ -146,7 +146,8 @@ const oneLine = (text, most) => {
 /** Whether a commit changes nothing but the copy of this library. */
 function onlyCopy(commit, library) {
   const files = git('diff-tree', '-r', '-z', '--name-only', '--no-renames', '--no-commit-id', `${commit}^1`, commit).split('\0').filter(Boolean);
-  return files.length > 0 && files.every((f) => f.startsWith(`vendor/${library}/`));
+  // mandalia itself also keeps copies for what a new product starts with and for its pages.
+  return files.length > 0 && files.every((f) => ['', 'template/', 'web/'].some((at) => f.startsWith(`${at}vendor/${library}/`)));
 }
 
 /** Whether a library's newer copy went in on its checks alone, as it may: its own change was reviewed

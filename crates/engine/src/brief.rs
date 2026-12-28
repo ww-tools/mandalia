@@ -100,7 +100,7 @@ mod tests {
         for b in [PLAN, TICKETS, BUILD, REVIEW] {
             assert!(b.contains("DESIGN.md"));
         }
-        assert!(REVIEW.contains("weakens design/check.mjs"));
+        assert!(REVIEW.contains("weakens the design checks"));
     }
 
     #[test]

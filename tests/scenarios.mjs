@@ -348,7 +348,8 @@ const all = {
     await until("the library to be released", async () => (await get(`/products/${library.key}`)).libraries.shares);
     const user = await product("Uses the parts");
     await settled(await add("Takes the parts", `USES-LIBRARY LIBRARY=${library.slug}`, { product: user.key }));
-    const uses = async () => (await get(`/products/${user.key}`)).libraries.uses.map((u) => [u.slug, u.copy]);
+    // Beside the one it starts with.
+    const uses = async () => (await get(`/products/${user.key}`)).libraries.uses.filter((u) => u.slug === library.slug).map((u) => [u.slug, u.copy]);
     same(await uses(), [[library.slug, "newest"]], "what it uses");
     same((await get(`/products/${library.key}`)).libraries.used_by.map((u) => u.key), [user.key], "who uses it");
     const t = await settled(await add("Changes the parts", `CHANGES-LIBRARY-ONCE LIBRARY=${library.slug}`, { product: user.key }));
@@ -398,7 +399,7 @@ const all = {
     const t = await settled(update.key);
     same(kinds(t), ["check:ok", "merge:ok", "release:ok"], "steps");
     if (!t.ticket.body.includes("Changes what it shares")) throw new Error(t.ticket.body);
-    const uses = (await get(`/products/${user.key}`)).libraries.uses.map((u) => u.copy);
+    const uses = (await get(`/products/${user.key}`)).libraries.uses.filter((u) => u.slug === library.slug).map((u) => u.copy);
     same(uses, ["newest"], "its copy");
     same((await get(`/tickets?product=${user.key}`)).filter(title).length, 1, "one update");
   },
@@ -418,7 +419,7 @@ const all = {
     same(kinds(t).slice(0, 3), ["check:ok", "merge:ok", "release:work"], "first steps");
     const said = t.comments.at(-1).body;
     if (!said.includes("is in, but the version with it does not start") || !said.includes("To do")) throw new Error(said);
-    const copies = async () => (await get(`/products/${user.key}`)).libraries.uses.map((u) => u.copy);
+    const copies = async () => (await get(`/products/${user.key}`)).libraries.uses.filter((u) => u.slug === library.slug).map((u) => u.copy);
     same(await copies(), ["newest"], "the copy is in");
     same((await get("/state")).products.find((x) => x.key === user.key).run_state, "running", "the version before it runs");
     // The regular round has looked more than once by now, and must not take it for done.

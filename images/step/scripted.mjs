@@ -112,16 +112,25 @@ if (kind === "build") {
     end();
   }
   // The repair of a break made by hand mends the file that was broken.
-  if (/^# \S+: Changes made by hand broke a check/.test(brief)) writeFileSync("/workspace/src/broken.ts", "export const mended: number = 1;\n");
-  if (has("CLASH")) writeFileSync("/workspace/src/shared.ts", `export const from_${key.replace("-", "_")} = 1;\n`);
+  // No page imports the files written under src/, which Petal's finder would report: each says why it stays.
+  const KEPT = "// petal: written by the stand-in\n";
+  if (/^# \S+: Changes made by hand broke a check/.test(brief)) writeFileSync("/workspace/src/broken.ts", `${KEPT}export const mended: number = 1;\n`);
+  if (has("CLASH")) writeFileSync("/workspace/src/shared.ts", `${KEPT}export const from_${key.replace("-", "_")} = 1;\n`);
   // The ticket names the library it means: /in/libraries holds what every product here shares.
   const meant = () => /\bLIBRARY=([a-z0-9-]+)/.exec(brief)[1];
   const forLibrary = () => [{ title: "Noticed for the parts", body: "Plain", product: meant() }];
   const discovered = has("FOR-LIBRARY") ? forLibrary() : has("NOTICES") ? ["plain", "again", "choice", "choice two", "untrue"].map((x) => ({ title: `Noticed ${x}`, body: "Plain" })) : has("DIGS") ? [{ title: "Deeper", body: "DIGS" }] : [];
+  // A new product already names the library it starts with: another one is added beside it.
+  const uses = (library) => {
+    const file = "/workspace/mandalia.json";
+    const text = readFileSync(file, "utf8");
+    if (!text.includes('"libraries": [')) return manifest(`"libraries": ["${library}"]`);
+    writeFileSync(file, text.replace(/"libraries": \[([^\]]*)\]/, (_, had) => `"libraries": [${had}, "${library}"]`));
+  };
   const tried = has("The last try did not pass");
   const bad = (has("FAIL-CHECK-ONCE") && !tried) || has("NEVER");
   mkdirSync("/workspace/src/words", { recursive: true });
-  writeFileSync(`/workspace/src/words/${key}.ts`, bad ? `export const bad: number = "${Date.now()}";\n` : `export const word = "${key} ${Date.now()}";\n`);
+  writeFileSync(`/workspace/src/words/${key}.ts`, bad ? `${KEPT}export const bad: number = "${Date.now()}";\n` : `${KEPT}export const word = "${key} ${Date.now()}";\n`);
   if (has("PROVES-NOTHING")) {
     // The first test would pass without the change; after it is handed back, the next one would not.
     const [load, look] = tried ? [`import { word } from "./${key}";\n`, `expect(word).toContain("${key}")`] : ["", "expect(1).toBe(1)"];
@@ -141,18 +150,19 @@ if (kind === "build") {
     const finder = 'import { existsSync } from "node:fs";\n\nif (existsSync("src/own-part.ts")) {\n  console.log("src/own-part.ts: the library has this part");\n  process.exitCode = 1;\n}\n';
     writeFileSync("/workspace/petal/design/drift.mjs", finder);
   }
-  if (has("KEEPS-OWN")) writeFileSync("/workspace/src/own-part.ts", "export const own = 1;\n");
+  if (has("KEEPS-OWN")) writeFileSync("/workspace/src/own-part.ts", `${KEPT}export const own = 1;\n`);
   if (has("instead of own parts")) {
-    const [library] = readdirSync("/in/libraries").filter((l) => existsSync(`/in/libraries/${l}/design/drift.mjs`));
+    // Not Petal, which the product starts with and has a finder of its own.
+    const [library] = readdirSync("/in/libraries").filter((l) => l !== "petal" && existsSync(`/in/libraries/${l}/design/drift.mjs`));
     cpSync(`/in/libraries/${library}`, `/workspace/vendor/${library}`, { recursive: true });
-    manifest(`"libraries": ["${library}"]`);
+    uses(library);
     rmSync("/workspace/src/own-part.ts");
   }
   if (has("NEW-PARTS")) writeFileSync("/workspace/petal/word.ts", 'export const shared = "newer petal";\n');
   if (has("USES-LIBRARY")) {
     const library = meant();
     cpSync(`/in/libraries/${library}`, `/workspace/vendor/${library}`, { recursive: true });
-    manifest(`"libraries": ["${library}"]`);
+    uses(library);
     // Passes every check, and does not start with the newer parts while its data says "stop".
     if (has("STOPS-WITH-NEW-PARTS")) {
       const stop = `import { existsSync as there, readFileSync as read } from "node:fs";\nconst word = new URL("./vendor/${library}/word.ts", import.meta.url);\nif (there(\`\${process.env.DATA_DIR}/stop\`) && read(word, "utf8").includes("newer")) process.exit(1);\n`;
