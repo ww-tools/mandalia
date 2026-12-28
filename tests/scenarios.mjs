@@ -65,7 +65,8 @@ const kinds = (t) =>
   t.attempts
     .map((a) => `${a.kind}:${a.outcome}`)
     .join(" ")
-    .replaceAll("merge:stopped build:ok check:ok review:ok ", "")
+    // Taking in a library begins at the checks and is not reviewed, so neither is its round.
+    .replaceAll(t.attempts[0]?.kind === "check" ? /merge:stopped build:ok check:ok (review:ok )?/g : "merge:stopped build:ok check:ok review:ok ", "")
     .split(" ");
 
 const all = {
