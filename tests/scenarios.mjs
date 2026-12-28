@@ -276,6 +276,19 @@ const all = {
     same(simpler(again), 2, "made simpler once more after the person moved it");
     await post(`/tickets/${key}/move`, { status: "done" });
   },
+  async "a product's address answers with its picture for the tab"() {
+    const p = await ready();
+    await until("it to run", async () => (await get("/state")).products.find((x) => x.key === p.key).run_state === "running", 200);
+    const type = (path, headers) => new Promise((yes, no) => {
+      http.get({ host: "127.0.0.1", port, path, headers, timeout: 10000 }, (r) => {
+        r.resume();
+        yes([r.statusCode, r.headers["content-type"]]);
+      }).on("error", no);
+    });
+    const drawing = [200, "image/svg+xml"];
+    same(await type("/favicon.ico", { host: `${p.slug}.localhost` }), drawing, "at its address");
+    same(await type(`/api/v1/products/${p.key}/icon`, { authorization: `Bearer ${token}` }), drawing, "for mandalia's own screens");
+  },
   async "stopping one ticket stops only its own work"() {
     const key = await add("Hangs", "HANG");
     const a = await until("it to run", async () => (await ticket(key)).attempts.find((a) => a.state === "running"));

@@ -74,7 +74,7 @@ if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage program ./cargo.sh build -q -p app &
   wait
   stage scenarios-1 scenarios mcheck1 7721 "an idea" "helpers are counted" "left running" "failed check" "failed review" "wrong answer" "what it saw" "without a picture" "proves nothing" "a question stops" "stopping one" "after an update" "made anew" "cannot wait" "dropping a ticket" "old version" "website" "artifact" "GitHub account" "private repository" "made on GitHub" "is not lost" &
-  stage scenarios-2 scenarios mcheck2 7722 "killed" "never passes" "at the same time" "same place" "keeps a place" &
+  stage scenarios-2 scenarios mcheck2 7722 "killed" "never passes" "at the same time" "same place" "keeps a place" "picture for the tab" &
   stage scenarios-4 scenarios mcheck4 7724 "could never start" "is noticed" "gets every field" "more work comes" "comes back" "set aside" "taken in" &
   stage scenarios-3 scenarios mcheck3 7723 "usage limit" "taken back" "by hand" "backup" "timed job" "new version" "asks for more" "uses another" "its sources" "a library" &
   stage browser web --ipc=host mcr.microsoft.com/playwright:v1.66.1-noble npx playwright test &
