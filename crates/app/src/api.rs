@@ -125,6 +125,7 @@ async fn state(State(a): S) -> Out {
         "settings": settings,
         "products": products,
         "takes_turns": takes_turns,
+        "apps_in_the_way": e.apps_in_the_way(&settings).await?,
         "questions": s.questions().await?,
         "problems": s.problems().await?,
         "usage": s.usage().await?,

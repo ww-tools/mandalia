@@ -703,6 +703,7 @@ export function newWorld(): World {
       updating: null,
       paused_until: null,
       takes_turns: null,
+      apps_in_the_way: [],
       usual: { plan: 4, build: 11, check: 2, review: 5 },
     },
     tickets,

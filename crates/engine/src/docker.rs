@@ -42,6 +42,24 @@ pub struct Seen {
     pub holds: (u64, u64),
 }
 
+/// What a container uses at one moment: processors and bytes of memory.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Use {
+    pub cpus: f64,
+    pub memory: u64,
+}
+
+/// A line such as `name\t250.3%\t1.5GiB / 9GiB`.
+fn used(line: &str) -> Option<(String, Use)> {
+    let mut w = line.split('\t');
+    let (name, cpu, memory) = (w.next()?, w.next()?, w.next()?);
+    let amount = memory.split_once('/')?.0.trim();
+    let (number, unit) = amount.split_at(amount.find(|c: char| c.is_ascii_alphabetic())?);
+    let unit = [("B", 0), ("KiB", 10), ("MiB", 20), ("GiB", 30), ("TiB", 40)].into_iter().find(|u| u.0 == unit)?.1;
+    let memory = (number.parse::<f64>().ok()? * (1u64 << unit) as f64) as u64;
+    Some((name.into(), Use { cpus: cpu.strip_suffix('%')?.parse::<f64>().ok()? / 100.0, memory }))
+}
+
 /// `--gpus` alone may hand over only the card's tools, not what computes on it.
 const GPU: [&str; 4] = ["--gpus", "all", "-e", "NVIDIA_DRIVER_CAPABILITIES=compute,utility"];
 /// Tells an app whether it got the card.
@@ -120,6 +138,13 @@ impl Docker {
         let o = self.call(&["info", "--format", "{{.NCPU}} {{.MemTotal}}"], SHORT).await.ok()?;
         let (c, m) = o.stdout.trim().split_once(' ')?;
         Some((c.parse().ok()?, m.parse().ok()?))
+    }
+
+    /// What every running container uses now, in one call. None when that cannot be told. All are
+    /// asked about, as all take memory, and one that ends meanwhile would fail a call that names it.
+    pub async fn stats(&self) -> Option<Vec<(String, Use)>> {
+        let o = self.call(&["stats", "--no-stream", "--format", "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}"], SHORT).await.ok()?;
+        o.ok.then(|| o.stdout.lines().filter_map(used).collect())
     }
 
     pub fn args(&self, s: &Spec) -> Vec<String> {
@@ -351,6 +376,14 @@ mod tests {
 
     fn docker(program: &[&str]) -> Docker {
         Docker { name: "m".into(), program: program.iter().map(|s| (*s).into()).collect() }
+    }
+
+    #[test]
+    fn what_docker_says_a_container_uses_is_read() {
+        let at = |l| used(l).map(|(n, u)| (n, u.cpus, u.memory));
+        assert_eq!(at("m-app-x\t250.00%\t1.5GiB / 9GiB"), Some(("m-app-x".into(), 2.5, 3 << 29)));
+        assert_eq!(at("m-engine\t0.00%\t33.5MiB / 13.65GiB"), Some(("m-engine".into(), 0.0, 67 << 19)));
+        assert_eq!(at("m-job\t--\t-- / --"), None);
     }
 
     fn spec() -> Spec {

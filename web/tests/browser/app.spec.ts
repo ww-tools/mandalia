@@ -22,6 +22,19 @@ test("too small a computer for every product is said where the work is seen", as
   await expect(page.getByText("Every product always gets one")).toBeVisible();
 });
 
+test("apps that take the room of ready tickets are named where the work is seen", async ({ page, request }) => {
+  const words = "PDF Binder is using a large part of this computer, so fewer tickets are built at once for now.";
+  await page.goto("/");
+  await expect(page.getByText("Your products")).toBeVisible();
+  await expect(page.getByText("using a large part")).toHaveCount(0);
+  // Said instead of the line about a small computer, which would not be the reason.
+  await request.post("/test/state", { data: { apps_in_the_way: ["PDF Binder"], takes_turns: 2 } });
+  await expect(page.getByText(words)).toBeVisible();
+  await expect(page.getByText("so they take turns")).toHaveCount(0);
+  await page.goto("/board");
+  await expect(page.getByText(words)).toBeVisible();
+});
+
 test.beforeEach(async ({ request }) => {
   await request.post("/test/reset", { data: {} });
 });
