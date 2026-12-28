@@ -97,7 +97,8 @@ function Board({ state, address, tickets, drag }: Props) {
           label="Board"
           columns={(phone ? [front] : keysOf(STATUS)).map((s) => ({
             id: s,
-            name: STATUS[s],
+            // How many it holds, as a column's end is out of sight. On a phone the tab above says it.
+            name: phone ? STATUS[s] : `${STATUS[s]} ${inColumn(tickets, s).length}`,
             children: (
               <Column
                 status={s}

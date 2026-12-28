@@ -14,6 +14,10 @@
     gap: var(--s2); /* petal: the same */
   }
 }
+/* A column's name ends in how many tickets it holds. */
+.board > .columns > .column > h3 /* petal: ScrollColumns takes its name as text only */ {
+  font-variant-numeric: tabular-nums;
+}
 /* A whole column takes what is dropped on it, so it is shown so. */
 .board > .columns > :has(.accepts) /* petal: ScrollColumns has no place to drop on */ {
   background: var(--tab-hover);

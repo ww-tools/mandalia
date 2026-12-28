@@ -4,7 +4,7 @@
 
 **How to get there.** Board in the top bar.
 
-**Wide (from 701 px).** The board takes the rest of the window (at least half of it) and each column scrolls its own cards. **Narrow.** One column at a time; the page scrolls, the tabs and the column's name stay under the top bar.
+**Wide (from 701 px).** Each column's name ends in how many tickets it holds, so a test finds a column by the start of its name. Each column's name ends in how many tickets it holds, so a test finds a column by the start of its name. The board takes the rest of the window (at least half of it) and each column scrolls its own cards. **Narrow.** One column at a time; the page scrolls, the tabs and the column's name stay under the top bar.
 
 **Try it with Playwright.** `npm run build`, then `npx playwright test board.spec.ts` in `web/`. Its `fill` puts many tickets into a column.
 

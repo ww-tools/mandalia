@@ -5,7 +5,8 @@ test.beforeEach(async ({ request }) => {
 });
 
 const NAMES = ["Backlog", "To do", "In progress", "In review", "Needs you", "Done"];
-const column = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+/** A column by its name, which on a wide screen ends in how many tickets it holds. */
+const column = (page: Page, name: string) => page.getByRole("region", { name: new RegExp(`^${name}( \\d+)?$`) });
 const top = (box: Locator) => box.evaluate((e) => e.scrollTop);
 
 /** Puts `count` more tickets of PDF Binder into one column. */
@@ -32,6 +33,9 @@ test("A browser test fills one column with 60 tickets, scrolls it to its end, an
   const todo = column(page, "To do");
   await expect(todo.getByRole("link", { name: "Ticket number 60", exact: true })).toBeAttached();
   const before = await places(page);
+  // Each name says how many tickets its column holds.
+  const headings = await Promise.all(NAMES.map(async (name) => `${name} ${await column(page, name).locator("[data-key]").count()}`));
+  await expect(page.locator(".column > h3")).toHaveText(headings);
   await todo.hover();
   await expect
     .poll(async () => {
@@ -46,7 +50,8 @@ test("A browser test fills one column with 60 tickets, scrolls it to its end, an
   expect(after.page).toBe(0);
   expect(after.columns.filter((_, i) => i !== 1)).toEqual(before.columns.filter((_, i) => i !== 1));
   expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0);
-  for (const name of NAMES) await expect(page.getByRole("heading", { level: 3, name, exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".column > h3")).toHaveText(headings);
+  for (const heading of await page.locator(".column > h3").all()) await expect(heading).toBeInViewport({ ratio: 1 });
 });
 
 test("A browser test drags a card to the bottom edge of a full column and the column scrolls.", async ({ page, request }) => {
