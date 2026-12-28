@@ -60,7 +60,13 @@ async function add(title, body = "Plain", more = {}) {
   const p = await ready();
   return (await post("/tickets", { product: p.key, title, body, status: "todo", priority: "highest", ...more })).key;
 }
-const kinds = (t) => t.attempts.map((a) => `${a.kind}:${a.outcome}`);
+// When another ticket of the same product is merged first, mandalia joins that in and checks again, as it should, so such a complete round is left out.
+const kinds = (t) =>
+  t.attempts
+    .map((a) => `${a.kind}:${a.outcome}`)
+    .join(" ")
+    .replaceAll("merge:stopped build:ok check:ok review:ok ", "")
+    .split(" ");
 
 const all = {
   async "an idea becomes a product that opens"() {
@@ -788,7 +794,7 @@ const all = {
     const write = (slug, file, text) => execSync(`docker exec -i ${name}-engine sh -c "mkdir -p $(dirname /products/${slug}/${file}) && cat > /products/${slug}/${file}"`, { input: text });
     const commit = (slug) => sh(`${g(slug)} add -A`) + sh(`${g(slug)} -c user.name=t -c user.email=t@t commit -qm change`);
     // Two products made from the finished one, each with an address of its own in the server.
-    const server = sh(`docker exec ${name}-engine git -C /data/repos/${first.slug}.git show main:server.js`);
+    const server = `${sh(`docker exec ${name}-engine git -C /data/repos/${first.slug}.git show main:server.js`)}\n`;
     const more = (route) => server.replace('  if (path === "/api/health")', `${route}\n  if (path === "/api/health")`);
     const manifest = JSON.parse(sh(`docker exec ${name}-engine git -C /data/repos/${first.slug}.git show main:mandalia.json`));
     for (const slug of [used, using]) sh(`docker exec ${name}-engine git clone -q /data/repos/${first.slug}.git /products/${slug}`);
