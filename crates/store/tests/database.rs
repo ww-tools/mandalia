@@ -139,6 +139,8 @@ async fn the_products_there_were_move_to_short_keys() {
     // Once only: what the person then chooses stays over a restart.
     let mandalia = s.product("MDL").await.unwrap().id;
     s.set_key(mandalia, "man").await.unwrap();
+    // Also when the step that added the old keys runs again, as after a backup is put back over this.
+    sqlx::query("delete from _sqlx_migrations where version = 13").execute(&s.pool).await.unwrap();
     s.pool.close().await;
     let s = Store::open(&url).await.unwrap();
     let p = s.product_by_id(mandalia).await.unwrap();
