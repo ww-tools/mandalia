@@ -29,33 +29,36 @@ pub(crate) struct Count {
     pub spare_cpus: u64,
     /// So little memory is free that no new ticket is begun.
     pub tight: bool,
-    /// The containers that take room.
+    /// The containers that take room, or that memory is being kept free for.
     pub takers: Vec<String>,
 }
 
 /// `size` is the processors and bytes of memory there are, `others` the bytes that everything but
 /// the holders uses, None when not measured. An app takes only what it uses, and nothing while it
-/// stays within the ordinary 1 processor and 1 GB. While one takes something and less than a
-/// quarter of the memory (at most 4 GB) is free, memory is tight, and stays so until a quarter
-/// more than that is free.
+/// stays within the ordinary 1 processor and 1 GB. A quarter of the memory (at most 4 GB) is the
+/// reserve for one that starts to calculate. It is kept also while an app given more than 1 GB is
+/// idle: with less than that free, memory is tight, and stays so until a quarter more is free.
 pub(crate) fn count(size: (u64, u64), holders: &[Holder], others: Option<u64>, was_tight: bool) -> Count {
     let (cpus, memory) = size;
-    let (mut taken_cpus, mut taken, mut used, mut takers) = (0, 0, others, vec![]);
+    let used = holders.iter().fold(others, |all, h| all.zip(h.used).map(|(all, u)| all + u.memory));
+    let line = (memory / 4).min(4 * GIB);
+    let line = if was_tight { line + line / 4 } else { line };
+    let low = used.is_some_and(|u| memory.saturating_sub(u) < line);
+    let (mut taken_cpus, mut taken, mut takers, mut tight) = (0, 0, vec![], false);
     for h in holders {
         let (c, m) = match h.used {
             None => (h.given.0, h.given.1 * GIB),
             Some(u) => (if u.cpus > 1.0 { (u.cpus.ceil() as u64).min(h.given.0) } else { 0 }, if u.memory > GIB { u.memory.min(h.given.1 * GIB) } else { 0 }),
         };
-        used = used.zip(h.used).map(|(all, u)| all + u.memory);
-        if (c, m) != (0, 0) {
+        let takes = (c, m) != (0, 0);
+        let kept_for = low && (h.given.1 > 1 || takes);
+        tight |= kept_for;
+        if takes || kept_for {
             takers.push(h.name.clone());
         }
         (taken_cpus, taken) = (taken_cpus + c, taken + m);
     }
     let spare_cpus = cpus.saturating_sub(taken_cpus);
-    let line = (memory / 4).min(4 * GIB);
-    let line = if was_tight { line + line / 4 } else { line };
-    let tight = !takers.is_empty() && used.is_some_and(|u| memory.saturating_sub(u) < line);
     Count { room: room(spare_cpus, memory.saturating_sub(taken)), full: room(cpus, memory), spare_cpus, tight, takers }
 }
 
@@ -217,8 +220,20 @@ mod tests {
         let with = |others: u64, was| count(SIZE, &[app(Some((1.0, 3 * GIB)))], Some(others), was).tight;
         // About 13.6 GB there, 3.4 the line and 4.3 where it ends.
         assert_eq!([with(6 * GIB, false), with(8 * GIB, false), with(7 * GIB, false), with(7 * GIB, true), with(6 * GIB, true)], [false, true, false, true, false]);
-        // Without an app that takes something, it is as it always was.
-        assert!(!count(SIZE, &[app(Some((0.0, 0)))], Some(13 * GIB), false).tight);
+    }
+
+    #[test]
+    fn a_reserve_is_kept_for_an_idle_app_with_a_large_share() {
+        // Tickets at 2 GB each beside the rest of mandalia, on the computer this was found on.
+        let with = |tickets: u64| count(SIZE, &[app(Some((0.0, 33 << 20)))], Some(1_500_000_000 + tickets * 2_000_000_000), false);
+        assert_eq!([1, 4, 5, 6].map(|n| with(n).tight), [false, false, true, true]);
+        assert_eq!((with(5).room, with(5).takers), (6, vec!["m-app-nashor".to_owned()]));
+        assert!(with(1).takers.is_empty());
+        // One that was given no more memory than the ordinary needs none while idle.
+        let small = Holder { given: (8, 1), ..app(Some((0.0, 33 << 20))) };
+        assert!(!count(SIZE, &[small], Some(13 * GIB), false).tight);
+        // With no app given more, it is as it always was.
+        assert!(!count(SIZE, &[], Some(13 * GIB), false).tight);
     }
 
     #[test]
