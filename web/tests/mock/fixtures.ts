@@ -556,8 +556,10 @@ export function days(world: World, product_id: number, n: number): Day[] {
 
 function packageOf(world: World, p: ProductCard): ProductDetail["libraries"]["package"] {
   const publish = world.publishing[p.key] ?? false;
-  const url = publish ? `https://github.com/example/${p.slug}/releases` : null;
-  return { publish, url, newest: "0.2.1", published: publish ? "0.2.1" : null, note: null };
+  // As the engine: once a version is out, the address stays, also after "Stop publishing".
+  const out = p.key in world.publishing;
+  const url = out ? `${p.github_url ?? `https://github.com/example/${p.slug}`}/releases` : null;
+  return { publish, url, newest: "0.2.1", published: out ? "0.2.1" : null, note: null };
 }
 
 /** The second product looks for what the others keep of their own: one has leftovers, one is clean. */

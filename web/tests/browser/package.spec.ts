@@ -39,8 +39,33 @@ test("publishing a library is confirmed in a dialog that says what becomes publi
   await dialog.getByRole("button", { name: "Publish it", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(part.getByRole("button", { name: "Stop publishing" })).toBeVisible();
-  await expect(part.getByRole("link", { name: "github.com/example/book-club-votes/releases" })).toBeVisible();
+  await expect(part.getByRole("link", { name: "github.com/wren/book-club-votes/releases" })).toBeVisible();
   await expect(part.getByText("Newest version: 0.2.1.")).toBeVisible();
   await expect(part).not.toContainText(/delet/i);
   expect(await changes(request)).toEqual([{ method: "PATCH", path: "/products/BOOK", body: { publish_package: true } }]);
+});
+
+test("a library whose repository became public is not said to have a private copy, also after publishing stops", async ({ page, request }) => {
+  await page.goto("/products/BOOK/how-it-runs");
+  const on = page.locator(".setting", { has: page.getByRole("heading", { name: "On GitHub" }) });
+  const part = libraries(page);
+  await expect(on.getByRole("radio", { name: "Keep a private copy on GitHub" })).toBeChecked();
+  await expect(on.getByText("It is public")).toHaveCount(0);
+
+  await request.patch("/api/v1/products/BOOK", { data: { publish_package: true } });
+  await page.reload();
+  await expect(part.getByRole("button", { name: "Stop publishing" })).toBeVisible();
+  await expect(on.getByRole("radio", { name: "Keep a copy on GitHub", exact: true })).toBeChecked();
+  await expect(on.getByText("It is public: anyone can read and copy it.")).toBeVisible();
+  await expect(on).not.toContainText(/private copy/i);
+
+  // The repository stays public when no new versions are sent.
+  await part.getByRole("button", { name: "Stop publishing" }).click();
+  await expect(part.getByText("What is there stays public.")).toBeVisible();
+  await expect(on.getByRole("radio", { name: "Keep a copy on GitHub", exact: true })).toBeChecked();
+  await expect(on).not.toContainText(/private copy/i);
+
+  // Another product is as before.
+  await page.goto("/products/PDF/how-it-runs");
+  await expect(page.getByRole("radio", { name: "Keep a private copy on GitHub" })).toBeChecked();
 });

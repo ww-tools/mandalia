@@ -1,6 +1,6 @@
 # Copies on GitHub
 
-**There:** each product's private repository. `crates/engine/src/github/copies.rs` sends, `crates/store/src/github.rs` keeps, `images/step/scan.mjs` looks for keys.
+**There:** each product's repository, private unless it is a library the person published (see libraries.md, "Libraries given out as packages": the page then must not say "private"). `crates/engine/src/github/copies.rs` sends, `crates/store/src/github.rs` keeps, `images/step/scan.mjs` looks for keys.
 
 **Get there:** connect an account (Settings, GitHub). The loop looks every ten seconds, and at once after a switch or an answer.
 

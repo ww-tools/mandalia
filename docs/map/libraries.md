@@ -33,6 +33,7 @@
 - An upload that stops leaves a draft with a half file: the next try removes it and sends the same content.
 - A file there with other content is never replaced; newer versions still go.
 - Stopping the publishing does not make the repository private, and its copy goes on being sent.
+- The same repository is the product's copy under On GitHub (`OnGitHub` in `web/src/pages/product/HowItRuns.tsx`). Once the yes is given or a version is out (`package.url`), the choice there reads "Keep a copy on GitHub" without "private", and with a version out the part says "It is public"; this stays after "Stop publishing". Every other product keeps "Keep a private copy on GitHub". Pictures: `node tests/shots.ts library-` in `web/`.
 - Offline: fetched files stay in npm's cache volume; a lock file with checksums installs from it.
 
 ## Work noticed for a library

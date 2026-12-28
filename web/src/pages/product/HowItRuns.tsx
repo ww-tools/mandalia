@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Confirm, Field, Link, Radios } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
+import type { Package } from "../../api/types/Package.ts";
 import type { Product } from "../../api/types/Product.ts";
 import type { Question } from "../../api/types/Question.ts";
 import type { Schedule } from "../../api/types/Schedule.ts";
@@ -18,6 +19,8 @@ import "./parts.css";
 const INTERNET = { no: "It cannot reach the internet", yes: "It may use the internet" } as const;
 const PUBLISH = { ask: "Ask me before publishing it", auto: "Publish it by itself" } as const;
 const KEEP = { on: "Keep a private copy on GitHub", off: "Only on this computer" } as const;
+/** For a library the person said yes to publishing: its repository is public, or becomes so. */
+const KEEP_OPEN = { ...KEEP, on: "Keep a copy on GitHub" } as const;
 
 function ScheduleRow({ schedule: s }: { schedule: Schedule }) {
   const now = useMinute();
@@ -98,16 +101,21 @@ function OutsideSites({ product: p }: { product: Product }) {
 /** Its copy on GitHub: where it is, how fresh it is and what stopped it. */
 function OnGitHub({
   product: p,
+  pack,
   connected,
   asked,
   onChoose,
 }: {
   product: Product;
+  /** Its package, when it is a library given out as one. */
+  pack: Package | null;
   connected: boolean;
   asked: Question | undefined;
   onChoose: (keep: boolean) => void;
 }) {
   const now = useMinute();
+  // A release is out: the repository was made public, and stopping the publishing does not hide it again.
+  const open = pack !== null && pack.url !== null;
   return (
     <Section name="On GitHub" unnamed>
       <p className="soft">A repository is a place on GitHub that holds one product’s files and their history.</p>
@@ -119,6 +127,7 @@ function OnGitHub({
           </a>
         </p>
       )}
+      {open && <p>It is public: anyone can read and copy it. To hide it, make the repository private on GitHub.</p>}
       {p.github_sent_at !== null ? (
         <p className="figures">Last updated {ago(p.github_sent_at, now)}.</p>
       ) : (
@@ -132,7 +141,12 @@ function OnGitHub({
           <Button onPress={() => onChoose(true)}>Ask me about the changes again</Button>
         </div>
       )}
-      <Radios label="Keep a copy on GitHub?" words={KEEP} value={p.github ? "on" : "off"} onChoose={(v) => onChoose(v === "on")} />
+      <Radios
+        label="Keep a copy on GitHub?"
+        words={open || pack?.publish ? KEEP_OPEN : KEEP}
+        value={p.github ? "on" : "off"}
+        onChoose={(v) => onChoose(v === "on")}
+      />
       {p.github && !connected && (
         <p className="stuck">
           GitHub is not connected, so nothing is sent there.{" "}
@@ -264,7 +278,13 @@ export function HowItRuns({ detail, connected, questions }: { detail: ProductDet
         </div>
         {asked !== undefined && <QuestionView question={asked} source={false} />}
       </Section>
-      <OnGitHub product={p} connected={connected} asked={own.find((q) => q.kind === "github")} onChoose={(github) => void save({ github })} />
+      <OnGitHub
+        product={p}
+        pack={detail.libraries.package}
+        connected={connected}
+        asked={own.find((q) => q.kind === "github")}
+        onChoose={(github) => void save({ github })}
+      />
       <Section name="Libraries">
         <Libraries
           name={p.name}

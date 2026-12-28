@@ -126,7 +126,7 @@ function Shown({ github }: { github: GitHub }) {
       return (
         <Section name="Your account">
           {github.message !== null && <Message text={github.message} />}
-          <p>Every product gets its own private repository on GitHub, kept up to date by itself; nothing is public.</p>
+          <p>Every product gets its own private repository on GitHub, kept up to date by itself. Nothing is public unless you publish a library yourself.</p>
           <p>{REPOSITORY}</p>
           <p>GitHub will ask for access to all your repositories; mandalia only touches the ones it made itself.</p>
           <p>
