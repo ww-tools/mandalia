@@ -60,6 +60,8 @@ if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage browser web npx playwright test
 fi
 if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
+  # A failed run leaves its instances running, with folders of the last copy mounted.
+  for n in 1 2 3 4; do tests/down.sh mcheck$n; done
   stage pages web node:26-trixie-slim npm run build
   step() { docker build -q -t mandalia/step -f images/step/Dockerfile . && docker build -q -t mandalia/step-rust -f images/step-rust.Dockerfile .; }
   stage step-image step &
