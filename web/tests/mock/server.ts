@@ -523,6 +523,7 @@ function answer(method: string, url: URL, b: Body): unknown {
       if (what === "plans") return { id: 3 };
       if (what === "publish") publish(id, b.new_page === true);
       if (method === "PATCH" && typeof b.github === "boolean") keepOnGitHub(id, b.github);
+      if (method === "PATCH" && typeof b.publish_package === "boolean") world.publishing[id] = b.publish_package;
       if (what === "stop") return { used_by: productDetail(world, id)?.used_by ?? [] };
       return id === "" ? state.products[2] : state.products.find((p) => p.key === id);
     case "milestones":

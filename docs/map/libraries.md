@@ -16,6 +16,22 @@
 - A library removed from the computer: waiting update tickets are closed, copies stay. One whose copy is on main and does not run yet stays, and is never renewed without a newest version.
 - The table of all cases is the test `the_sweep_goes_by_what_runs_and_what_was_refused`; add a row when a case is added. Its second part has a refused ticket beside an open one: one ticket a row cannot show that a rule is asked in one arm only.
 
+## Libraries given out as packages
+
+**What is there.** A library whose shared folder has a `package.json`. `crates/engine/src/github/packages.rs`: `number_package` (after the product's versions, every ten seconds) gives each change of that folder that runs a version row with `package_tree` (a finished planned version takes it over, else the last number goes up, with a tag). Publishing is the switch `products.publish_package`; `images/step/pack.mjs` runs `npm run pack` (or `npm pack`) and searches the file, `images/step/publish.mjs` searches the history, makes the repository public and puts the release there. `package_sha256` is written before the upload. Steps of products that use such a file reach GitHub through the relay (`uses_package`). The newest number of what a product uses comes from GitHub hourly.
+
+**How to get there.** The library's page, How it runs, Libraries, Publishing. A product with such a package sees it under the same heading.
+
+**Try it.** Mock: `/products/BOOK/how-it-runs`; "Publish it for everyone" is held, or `PATCH /api/v1/products/BOOK {"publish_package":true}`. The engine: `sh tools/database-tests.sh --sealed tests_with_a_stand_in` and `... a_product_with_such`.
+
+**What easily goes wrong.**
+- Nothing is sent before the yes, or while the copy on GitHub is off or behind.
+- A find (history or file) is said on the page and as a problem; nothing is made public for a find in the history. Tried again after ten minutes or when main moves.
+- An upload that stops leaves a draft with a half file: the next try removes it and sends the same content.
+- A file there with other content is never replaced; newer versions still go.
+- Stopping the publishing does not make the repository private, and its copy goes on being sent.
+- Offline: fetched files stay in npm's cache volume; a lock file with checksums installs from it.
+
 ## Work noticed for a library
 
 **What is there.** While building, a product notes a part that belongs in a library it uses: `discovered` with `product` (`results.rs`). The ticket lands in the library's backlog, with "... asked for this, while building KEY-1." in its text and as a comment, and is sorted like other noticed work. The briefs in `roles/` and `plugin/skills/mandalia/SKILL.md` say when work belongs in a library.

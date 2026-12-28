@@ -396,6 +396,7 @@ impl Engine {
         let shelf = self.shelf().await?;
         let mut page = shelf.page(slug).await?;
         self.add_leftovers(&shelf, slug, &mut page).await?;
+        self.add_packages(slug, &mut page).await?;
         Ok(page)
     }
 

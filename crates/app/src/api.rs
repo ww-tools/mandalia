@@ -203,6 +203,7 @@ struct ProductEdit {
     internet: Option<bool>,
     publish_auto: Option<bool>,
     github: Option<bool>,
+    publish_package: Option<bool>,
 }
 async fn edit_product(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
     let e: ProductEdit = body(v)?;
@@ -217,6 +218,9 @@ async fn edit_product(State(a): S, Path(key): Path<String>, Json(v): In) -> Out 
     if let Some(on) = e.github {
         a.engine.store.switch_github(p.id, on, engine::github::GONE).await?;
         a.engine.tend_copies();
+    }
+    if let Some(on) = e.publish_package {
+        a.engine.publish_package_switch(p.id, on).await?;
     }
     a.engine.tell("state", Some(p.id), None);
     out(a.engine.store.product(&key).await?)

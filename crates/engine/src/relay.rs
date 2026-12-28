@@ -1,5 +1,6 @@
 //! The only way out for a step: `CONNECT` to a name on port 443, and nothing else. Every step
-//! reaches the fixed names. One whose product has sources reaches those too, and is known by the
+//! reaches the fixed names. One whose product has sources or uses a published package reaches those
+//! too, and is known by the
 //! relay's own address on which it arrives, on the network that only it shares with the relay.
 use anyhow::Result;
 use domain::HOSTS;

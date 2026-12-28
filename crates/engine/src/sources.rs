@@ -28,7 +28,13 @@ impl Engine {
         let mut has = self.relay_has.lock().await;
         let products = self.store.products().await?;
         let sources = products.into_iter().filter(|c| !c.product.sources.is_empty()).map(|c| (c.product.id, c.product.sources.iter().map(|s| s.host.clone()).collect())).collect();
-        let wanted = wanted(&self.store.running().await?, &sources, |id| self.step_name(id));
+        let running = self.store.running().await?;
+        let mut wanted = wanted(&running, &sources, |id| self.step_name(id));
+        for a in &running {
+            if self.fetches_packages(a.id, a.product_id, reads(a.kind)).await? {
+                wanted.entry(self.step_name(a.id)).or_default().extend(crate::github::PACKAGE_HOSTS.map(str::to_owned));
+            }
+        }
         // The relay holds nothing and there is nothing to give it.
         if wanted.is_empty() && has.as_ref().is_some_and(Table::is_empty) {
             return Ok(());

@@ -1,4 +1,6 @@
 //! GitHub is bare repositories on disk and the stand-in for gh; the look for keys is the real one.
+// The whole file is tests, which this tells the check of the size.
+#[cfg(test)]
 use super::*;
 use crate::git::must;
 use crate::run::run_with;
@@ -8,9 +10,9 @@ use store::github::ADOPTED_ON_GITHUB;
 
 const STEP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../images/step");
 
-struct World {
-    t: PathBuf,
-    repo: PathBuf,
+pub(in crate::github) struct World {
+    pub(in crate::github) t: PathBuf,
+    pub(in crate::github) repo: PathBuf,
     work: PathBuf,
     /// The row as it was each time it was written.
     kept: Mutex<Vec<Mirror>>,
@@ -18,7 +20,7 @@ struct World {
 }
 
 impl World {
-    async fn new(test: &str) -> World {
+    pub(in crate::github) async fn new(test: &str) -> World {
         git::prepare().await.unwrap();
         let t = std::env::temp_dir().join(format!("mandalia-copies-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&t);
@@ -33,7 +35,7 @@ impl World {
     }
 
     /// A change lands on the product's main.
-    async fn commit(&self, file: &str, text: &str) -> String {
+    pub(in crate::github) async fn commit(&self, file: &str, text: &str) -> String {
         if let Some(folder) = self.work.join(file).parent() {
             std::fs::create_dir_all(folder).unwrap();
         }
@@ -86,7 +88,7 @@ impl World {
         self.round_in(m, TimeDelta::zero()).await
     }
 
-    fn at(&self, name: &str) -> PathBuf {
+    pub(in crate::github) fn at(&self, name: &str) -> PathBuf {
         self.t.join(format!("github/{name}.git"))
     }
 
@@ -101,11 +103,11 @@ impl World {
         git::rev(&self.at(&format!("test-person/{name}")), "main").await.unwrap()
     }
 
-    fn about(&self, name: &str) -> serde_json::Value {
+    pub(in crate::github) fn about(&self, name: &str) -> serde_json::Value {
         serde_json::from_str(&std::fs::read_to_string(self.at(&format!("test-person/{name}")).join("stand-in.json")).unwrap()).unwrap()
     }
 
-    fn switch(&self, name: &str, on: bool) {
+    pub(in crate::github) fn switch(&self, name: &str, on: bool) {
         let at = self.t.join(name);
         if on { std::fs::write(at, "").unwrap() } else { std::fs::remove_file(at).unwrap() }
     }
@@ -414,7 +416,19 @@ async fn a_copied_tag_is_not_sent_as_a_version() {
     let new = w.commit("page.txt", "more\n").await;
     must(&w.repo, &["update-ref", "refs/tags/v0.1.0", &old]).await.unwrap();
     must(&w.repo, &["update-ref", "refs/tags/v0.2.0", &new]).await.unwrap();
-    let finished =
-        |name: &str| Release { id: 1, product_id: 1, name: name.into(), description: String::new(), notes: String::new(), released_at: None, due_on: None, commit_hash: Some(new.clone()), tickets: 0 };
+    let finished = |name: &str| Release {
+        id: 1,
+        product_id: 1,
+        name: name.into(),
+        description: String::new(),
+        notes: String::new(),
+        package_tree: None,
+        package_sha256: None,
+        package_sent_at: None,
+        released_at: None,
+        due_on: None,
+        commit_hash: Some(new.clone()),
+        tickets: 0,
+    };
     assert_eq!(version_tags(&w.repo, &[finished("0.1.0"), finished("0.2.0")]).await.unwrap(), ["refs/tags/v0.2.0"]);
 }

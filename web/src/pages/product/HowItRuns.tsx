@@ -218,7 +218,8 @@ export function HowItRuns({ detail, connected, questions }: { detail: ProductDet
   const own = questions.filter((q) => q.product_id === p.id);
   const asked = own.find((q) => q.kind === "publish" || q.kind === "publish_new");
   const path = `/products/${p.key}`;
-  const save = (change: Partial<Pick<Product, "internet" | "publish_auto" | "github">>) => attempt(send<Product>("PATCH", path, change, ["state"]));
+  const save = (change: Partial<Pick<Product, "internet" | "publish_auto" | "github">> & { publish_package?: boolean }) =>
+    attempt(send<Product>("PATCH", path, change, ["state"]));
   return (
     <>
       <Section name="Name">
@@ -265,7 +266,12 @@ export function HowItRuns({ detail, connected, questions }: { detail: ProductDet
       </Section>
       <OnGitHub product={p} connected={connected} asked={own.find((q) => q.kind === "github")} onChoose={(github) => void save({ github })} />
       <Section name="Libraries">
-        <Libraries name={p.name} libraries={detail.libraries} />
+        <Libraries
+          name={p.name}
+          libraries={detail.libraries}
+          ready={connected && p.github && p.github_url !== null}
+          onPublish={(publish_package) => save({ publish_package })}
+        />
       </Section>
       <Section name="Things it does by the clock">
         {detail.schedules.length === 0 ? (

@@ -68,6 +68,35 @@ impl Store {
         Ok(())
     }
 
+    /// Whether the person said yes to publishing this library, and what stopped it.
+    pub async fn publishing(&self, product: i64) -> Result<(bool, Option<String>)> {
+        Ok(sqlx::query_as("select publish_package, publish_note from products where id = $1").bind(product).fetch_one(&self.pool).await?)
+    }
+
+    /// The person's switch, when given, and what stopped the publishing.
+    pub async fn set_publishing(&self, product: i64, on: Option<bool>, note: Option<&str>) -> Result<()> {
+        sqlx::query("update products set publish_package = coalesce($2, publish_package), publish_note = $3 where id = $1").bind(product).bind(on).bind(note).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// The libraries here that are published: each one's short name and repository.
+    pub async fn published(&self) -> Result<Vec<(String, String)>> {
+        Ok(sqlx::query_as("select slug, github_name from products where removed_at is null and publish_package and github_name is not null").fetch_all(&self.pool).await?)
+    }
+
+    /// What a version is as a package: the folder it holds and its file's checksum, each written
+    /// once so that a number never gets other content, and whether that file is published.
+    pub async fn package(&self, release: i64, tree: Option<&str>, sha256: Option<&str>, sent: bool) -> Result<()> {
+        sqlx::query("update releases set package_tree = coalesce(package_tree, $2), package_sha256 = coalesce(package_sha256, $3), package_sent_at = case when $4 then now() else package_sent_at end where id = $1")
+            .bind(release)
+            .bind(tree)
+            .bind(sha256)
+            .bind(sent)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     /// The products whose copy may need sending: switched on, with a first version, and with no
     /// question about them open.
     pub async fn mirrored(&self) -> Result<Vec<Product>> {
