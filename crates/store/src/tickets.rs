@@ -1,5 +1,6 @@
 use crate::*;
 use chrono::{DateTime, NaiveDate, Utc};
+use domain::fields::{Has, missing};
 use domain::results::{Ask, Criterion};
 use domain::tickets::{Candidate, can_be_built, cycle, never_starts, person_may_move, with_something_to_try};
 use domain::*;
@@ -52,6 +53,15 @@ pub struct NewTicket {
     #[serde(default)]
     #[ts(optional, type = "number")]
     pub milestone_id: Option<i64>,
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub release_id: Option<i64>,
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub component_id: Option<i64>,
+    #[serde(default)]
+    #[ts(optional, type = "string")]
+    pub due_on: Option<NaiveDate>,
     #[serde(default)]
     pub parent: Option<String>,
     #[serde(default)]
@@ -125,6 +135,17 @@ pub struct Edit {
 /// Fills in what is worked out from a ticket and not stored.
 fn told(mut t: Ticket) -> Ticket {
     t.cannot_start = never_starts(t.status, t.assignee, t.kind == TicketType::Epic, &t.criteria);
+    t.lacks = missing(&Has {
+        epic: t.kind == TicketType::Epic,
+        closed: t.status == Status::Done,
+        description: !t.body.trim().is_empty(),
+        finished_when: !t.criteria.is_empty(),
+        size: t.estimate.is_some(),
+        milestone: t.milestone_id.is_some(),
+        release: t.release_id.is_some(),
+        area: t.component_id.is_some(),
+        due: t.due_on.is_some(),
+    });
     t
 }
 
@@ -255,6 +276,9 @@ impl Store {
         for k in n.depends_on.iter().flatten() {
             waits.push(self.ticket_by_key(k).await?.id);
         }
+        if let Some(r) = n.release_id {
+            self.takes_tickets(r, product.id).await?;
+        }
         let mut tx = self.pool.begin().await?;
         let id = insert(
             &mut tx,
@@ -280,6 +304,18 @@ impl Store {
         }
         if let Some(l) = &n.labels {
             sqlx::query("update tickets set labels = $2 where id = $1").bind(id).bind(l).execute(&mut *tx).await?;
+        }
+        sqlx::query("update tickets set release_id = $2, component_id = $3, due_on = $4 where id = $1").bind(id).bind(n.release_id).bind(n.component_id).bind(n.due_on).execute(&mut *tx).await?;
+        if actor == "person" {
+            let given = [
+                ("estimate", n.estimate.is_some()),
+                ("milestone_id", n.milestone_id.is_some()),
+                ("release_id", n.release_id.is_some()),
+                ("component_id", n.component_id.is_some()),
+                ("due_on", n.due_on.is_some()),
+            ];
+            let set: Vec<&str> = given.iter().filter(|g| g.1).map(|g| g.0).collect();
+            sqlx::query("update tickets set set_by_person = $2 where id = $1").bind(id).bind(set).execute(&mut *tx).await?;
         }
         for w in waits {
             sqlx::query("insert into ticket_links values ($1,$2,'depends_on')").bind(id).bind(w).execute(&mut *tx).await?;
@@ -310,13 +346,7 @@ impl Store {
             }
         }
         if let Some(Some(into)) = e.release_id.filter(|into| *into != t.release_id) {
-            let r = self.release(into).await?;
-            if r.product_id != t.product_id {
-                return refuse("not_found", "That version is gone.");
-            }
-            if r.released_at.is_some() {
-                return refuse("version_finished", format!("{} is finished and takes no more tickets.", r.name));
-            }
+            self.takes_tickets(into, t.product_id).await?;
         }
         let mut tx = self.pool.begin().await?;
         let mut log = vec![];
@@ -347,8 +377,32 @@ impl Store {
             sqlx::query("update tickets set version = version + 1, updated_at = now() where id = $1").bind(id).execute(&mut *tx).await?;
             event(&mut tx, Some(t.product_id), Some(id), actor, "ticket.edited", json!({ "changes": log })).await?;
         }
+        if actor == "person" {
+            // Also one given the value it had. One given as empty is taken out again by the trigger
+            // `empty_is_nobodys`, so what mandalia fills in there is not the person's.
+            let given = [
+                ("estimate", e.estimate.is_some()),
+                ("milestone_id", e.milestone_id.is_some()),
+                ("release_id", e.release_id.is_some()),
+                ("component_id", e.component_id.is_some()),
+                ("due_on", e.due_on.is_some()),
+            ];
+            let set: Vec<&str> = given.iter().filter(|g| g.1).map(|g| g.0).collect();
+            sqlx::query("update tickets set set_by_person = set_by_person || $2::text[] where id = $1").bind(id).bind(set).execute(&mut *tx).await?;
+        }
         complete(&mut tx, id).await?;
         tx.commit().await?;
+        Ok(())
+    }
+
+    async fn takes_tickets(&self, release: i64, product: i64) -> Result<()> {
+        let r = self.release(release).await?;
+        if r.product_id != product {
+            return refuse("not_found", "That version is gone.");
+        }
+        if r.released_at.is_some() {
+            return refuse("version_finished", format!("{} is finished and takes no more tickets.", r.name));
+        }
         Ok(())
     }
 

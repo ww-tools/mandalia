@@ -2,6 +2,8 @@
 
 **What is there.** A product's releases are its versions (`releases` table, `crates/store/src/versions.rs`). Which ticket goes into which, and which version is due, is pure: `crates/domain/src/versions.rs`. `crates/engine/src/versions.rs` looks every ten seconds, writes the number (`versions/files.rs`), runs the checks as a `version` step without a ticket, tags `v0.2.0` and starts it. `github/copies.rs` sends the tags.
 
+Every ticket but an epic is put into a version by `Store::place_releases`, also a set-aside or finished one. mandalia's own versions are finished by the running version number (`finished_through`) and `release/auto.mjs` says what went out (`mandalia release done`).
+
 **How to get there.** Home and Settings, Products show the number beside the name; Settings, Products, Versions lists what is new in each and takes new ones. A ticket's "Version" field. `mandalia status`.
 
 **Try it with Playwright.** `npx playwright test versions` in `web/` (mock server). The engine side needs PostgreSQL and Docker.

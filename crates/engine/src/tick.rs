@@ -52,6 +52,9 @@ impl Engine {
             self.phase("products", self.watch_products()).await;
             // Also for a release that was missed, and for what an update of mandalia brought.
             self.phase("libraries", self.update_libraries()).await;
+            // Before the versions: every ticket is in one.
+            self.phase("fields", self.fill_fields(None)).await;
+            self.phase("filling", self.fill_next()).await;
             self.phase("versions", self.keep_versions()).await;
             // Looking takes a while, so the loop does not wait for it.
             let e = self.clone();
@@ -88,7 +91,7 @@ impl Engine {
     }
 
     /// Why no Claude step may start now. None when it may.
-    async fn closed(&self, s: &Settings) -> Result<Option<Option<DateTime<Utc>>>> {
+    pub(crate) async fn closed(&self, s: &Settings) -> Result<Option<Option<DateTime<Utc>>>> {
         if s.paused || !self.sign_in.status().signed_in {
             return Ok(Some(None));
         }
@@ -119,7 +122,8 @@ impl Engine {
             self.offer_reserve(&s, until).await?;
         }
         let running = self.store.running().await?;
-        let mut claude = running.iter().filter(|a| a.kind.uses_claude()).count();
+        // Filling in fields takes no place from building.
+        let mut claude = running.iter().filter(|a| a.kind.uses_claude() && a.kind != StepKind::Fill).count();
         let products = self.store.products().await?;
         let room = self.places(&s, products.len());
         let may = |claude: usize| closed.is_none() && claude < room;
@@ -393,6 +397,11 @@ impl Engine {
         if let Some(last) = news.last() {
             b.event = last.id;
             self.apply_rules(&news).await?;
+            // However a ticket was made or changed, it left an event.
+            let touched: HashSet<i64> = news.iter().filter(|e| e.ticket_id.is_some()).filter_map(|e| e.product_id).collect();
+            if !touched.is_empty() {
+                self.fill_fields(Some(&touched)).await?;
+            }
         }
         Ok(())
     }

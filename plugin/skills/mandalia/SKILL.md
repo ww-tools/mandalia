@@ -9,6 +9,7 @@ Everything goes through the command `mandalia`. Run `mandalia help` for all of i
 - Something new to make: `mandalia product new "<the idea in the person's words>"`, then tell them its questions are waiting in the browser (`mandalia open`).
 - A larger change: `mandalia product change KEY "<what should be different>"`. mandalia plans it and asks them to approve.
 - One small change or fix: `mandalia ticket add --product KEY --title "..." --body "..." --type bug|story|task`. It is built as soon as it can be; add `--later` only when the person wants it set aside. Look with `mandalia ticket list --product KEY --search "..."` first, so that nothing is added twice.
+- Every ticket has a size, milestone, release, area and due date. Leave them out and mandalia fills them in within a minute or so. Set one only when the person says what it should be (`--size`, `--milestone`, `--release`, `--area`, `--due` on `ticket add` or `ticket edit`, by name): what is set this way mandalia never changes. `mandalia ticket list --missing` shows what is still empty.
 - Questions waiting for them: `mandalia questions`. Show the choices and let the person decide; then `mandalia answer <id> <number>`. Never answer for them.
 - A change to mandalia itself is a ticket too, when `mandalia product list` shows it as a product.
 

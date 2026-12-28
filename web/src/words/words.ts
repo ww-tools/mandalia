@@ -41,6 +41,7 @@ export const STEP: Words<StepKind> = {
   version: "Giving it a version number",
   diagnose: "Finding out what went wrong",
   sort: "Sorting the backlog",
+  fill: "Filling in what tickets lack",
 };
 
 export const STEP_DONE: Words<StepKind> = {
@@ -54,6 +55,7 @@ export const STEP_DONE: Words<StepKind> = {
   version: "Gave it a version number",
   diagnose: "Looked for what went wrong",
   sort: "Sorted the backlog",
+  fill: "Filled in what tickets lacked",
 };
 
 export const OUTCOME: Words<Outcome> = {

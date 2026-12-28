@@ -4,12 +4,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use chrono::{Duration, NaiveDate, Utc};
+use domain::fields::Pick;
 use domain::results::{Adds, Ask, Choice, Criterion, DraftTicket, Finding, Milestone, Plan, Sorted, Verdict};
 use domain::sources::Source;
 use domain::versions::Number;
 use domain::*;
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
+use store::fields::Judged;
 use store::planning::slug;
 use store::tickets::{Edit, Filter, GiveUp, NewTicket, Shown, Update};
 use store::work::{End, Spent, Start};
@@ -95,6 +97,8 @@ fn draft(title: &str, depends_on: Vec<usize>) -> DraftTicket {
         priority: Priority::High,
         estimate: 2,
         milestone: 0,
+        release: None,
+        area: None,
         depends_on,
         criteria: vec![criterion(title)],
     }
@@ -446,7 +450,7 @@ async fn the_commands_of_versions() {
     s.remove_release(empty).await.unwrap();
 
     let t = ticket(&s, "In it").await;
-    s.plan_into(t.id, two).await.unwrap();
+    s.plan_into(t.id, t.release_id, two).await.unwrap();
     assert!(s.remove_release(two).await.is_err());
     s.finish_release(two, "notes", Some("tag"), None).await.unwrap();
     let r = s.release(two).await.unwrap();
@@ -468,6 +472,66 @@ async fn the_commands_of_versions() {
     s.finish(a.id, Outcome::Ok, &End::default()).await.unwrap();
     let (outcome, commit, when) = s.last_version_try(p.id).await.unwrap().unwrap();
     assert_eq!((outcome, commit.as_deref(), when.is_some()), (Some(Outcome::Ok), Some("from"), true));
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn a_field_the_person_empties_is_mandalias_again() {
+    let s = store("emptied").await;
+    let (p, _) = product(&s).await;
+    let (one, two) = (s.add_release(p.id, "0.1.0", "").await.unwrap(), s.add_release(p.id, "0.2.0", "").await.unwrap());
+    let mut ids = vec![];
+    for title in ["Emptied", "Kept", "Waited for"] {
+        let mut new = new_ticket("KEY", title);
+        new.status = Some(Status::Todo);
+        ids.push(s.add_ticket(&new, "person").await.unwrap());
+    }
+    let (emptied, kept, waited) = (ids[0], ids[1], ids[2]);
+    let today = Utc::now().date_naive();
+    let set = |due_on, release_id| Edit { due_on: Some(due_on), release_id: Some(release_id), ..Edit::default() };
+    s.edit_ticket(emptied, &set(Some(today), Some(one)), "person").await.unwrap();
+    s.edit_ticket(kept, &set(Some(today), Some(one)), "person").await.unwrap();
+    s.edit_ticket(waited, &Edit { release_id: Some(Some(two)), ..Edit::default() }, "person").await.unwrap();
+    s.edit_ticket(emptied, &set(None, None), "person").await.unwrap();
+    s.settle(p.id, 1).await.unwrap();
+    assert!(s.ticket(emptied).await.unwrap().due_on.is_some_and(|d| d >= today));
+
+    s.link(emptied, waited, LinkKind::DependsOn, "person").await.unwrap();
+    sqlx::query("update tickets set due_on = current_date - 1, due_worked_at = now() - interval '3 hours' where id = any($1)").bind(&ids[..2]).execute(&s.pool).await.unwrap();
+    s.settle(p.id, 1).await.unwrap();
+    let (mine, theirs) = (s.ticket(emptied).await.unwrap(), s.ticket(kept).await.unwrap());
+    assert!(mine.due_on.is_some_and(|d| d >= today), "{:?}", mine.due_on);
+    assert_eq!((mine.release_id, theirs.release_id), (Some(two), Some(one)));
+    assert!(theirs.due_on.is_some_and(|d| d < today));
+    assert_eq!(s.overdue().await.unwrap(), [kept]);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn the_commands_of_fields() {
+    let s = store("fields").await;
+    let (p, _) = product(&s).await;
+    let mut new = new_ticket("KEY", "Only a title");
+    new.status = Some(Status::Todo);
+    let id = s.add_ticket(&new, "person").await.unwrap();
+    assert_eq!(s.unfilled(p.id).await.unwrap().len(), 1);
+    let (stage, version, area) = (Pick::New("Stage".into()), Pick::New("0.3.0".into()), Pick::New("Part".into()));
+    s.assign(id, Judged { size: Some(3), milestone: Some(&stage), release: Some(&version), area: Some(&area) }).await.unwrap();
+    s.describe(id, Some("text"), &[criterion("seen")]).await.unwrap();
+    s.settle(p.id, 1).await.unwrap();
+    let t = s.ticket(id).await.unwrap();
+    assert!(t.lacks.is_empty(), "{:?}", t.lacks);
+    assert!(s.unfilled(p.id).await.unwrap().is_empty());
+    let known = s.known(p.id).await.unwrap();
+    assert_eq!((known.milestones.len(), known.areas.len(), known.finished), (1, 1, None));
+    assert!(s.fills(p.id).await.unwrap().is_empty());
+
+    s.finished_through(p.id, "0.1.0").await.unwrap();
+    assert_eq!(s.known(p.id).await.unwrap().finished, Some(Number(0, 1, 0)));
+    s.set_status(id, Status::Done, Some(Resolution::Done), "mandalia").await.unwrap();
+    s.release_done(p.id, "0.2.0", &[t.key]).await.unwrap();
+    let went = s.release(s.ticket(id).await.unwrap().release_id.unwrap()).await.unwrap();
+    assert_eq!((went.name.as_str(), went.released_at.is_some()), ("0.2.0", true));
 }
 
 #[tokio::test]
@@ -537,6 +601,10 @@ async fn the_commands_of_sorting_and_repeats() {
         criteria: vec![criterion("so")],
         depends_on: vec![],
         question: None,
+        size: None,
+        milestone: None,
+        release: None,
+        area: None,
     };
     let mut items = vec![sorted(2, Verdict::Build), sorted(3, Verdict::Ask), sorted(4, Verdict::Same), sorted(5, Verdict::Drop), sorted(6, Verdict::Build)];
     (items[0].priority, items[0].depends_on) = (Some(Priority::High), vec!["KEY-1".into()]);

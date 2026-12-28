@@ -59,7 +59,8 @@ impl Store {
 
     /// When each product last had something worked on; now for what is running.
     pub async fn last_worked(&self) -> Result<HashMap<i64, DateTime<Utc>>> {
-        let rows: Vec<(i64, DateTime<Utc>)> = sqlx::query_as("select product_id, max(coalesce(finished_at, now())) from attempts group by product_id").fetch_all(&self.pool).await?;
+        let rows: Vec<(i64, DateTime<Utc>)> =
+            sqlx::query_as("select product_id, max(coalesce(finished_at, now())) from attempts where kind <> 'fill' group by product_id").fetch_all(&self.pool).await?;
         Ok(rows.into_iter().collect())
     }
 

@@ -16,7 +16,10 @@ pub struct Planned {
     pub backlog: bool,
     pub repair: bool,
     pub merged_commit: Option<String>,
-    pub created_at: Time,
+    /// mandalia put it into its version, not the person.
+    pub auto: bool,
+    /// Noticed work that was not sorted yet.
+    pub waiting_to_be_sorted: bool,
     /// `plain_summary`, or the title when there is none.
     pub says: String,
 }
@@ -31,7 +34,7 @@ impl Planned {
             backlog: self.backlog,
             repair: self.repair,
             merged: self.merged_commit.is_some(),
-            created: self.created_at.timestamp_micros(),
+            auto: self.auto,
         }
     }
 }
@@ -106,9 +109,11 @@ impl Store {
     /// Every ticket of a product that is not an epic.
     pub async fn planned(&self, product: i64) -> Result<Vec<Planned>> {
         Ok(sqlx::query_as(
-            "select id, release_id, closed_at, coalesce(status = 'done' and resolution = 'done', false) as done, status = 'backlog' as backlog,
-               type = 'bug' or $2 = any(labels) as repair, merged_commit, created_at, coalesce(nullif(trim(plain_summary), ''), title) as says
-             from tickets where product_id = $1 and type <> 'epic' order by closed_at, id",
+            "select t.id, t.release_id, t.closed_at, coalesce(t.status = 'done' and t.resolution = 'done', false) as done, t.status = 'backlog' as backlog,
+               t.type = 'bug' or $2 = any(t.labels) as repair, t.merged_commit, not 'release_id' = any(t.set_by_person) as auto,
+               t.status = 'backlog' and not t.parked and t.assignee = 'claude' and p.main_commit is not null as waiting_to_be_sorted,
+               coalesce(nullif(trim(t.plain_summary), ''), t.title) as says
+             from tickets t join products p on p.id = t.product_id where t.product_id = $1 and t.type <> 'epic' order by t.closed_at, t.id",
         )
         .bind(product)
         .bind(domain::ladder::REPAIRS_MAIN)
@@ -130,8 +135,9 @@ impl Store {
     }
 
     /// mandalia's own planning: no new version of the ticket, so nothing someone is typing is refused.
-    pub async fn plan_into(&self, ticket: i64, release: i64) -> Result<()> {
-        sqlx::query("update tickets set release_id = $2 where id = $1").bind(ticket).bind(release).execute(&self.pool).await?;
+    /// Only from the version it was read in: the person may have set one meanwhile.
+    pub async fn plan_into(&self, ticket: i64, from: Option<i64>, release: i64) -> Result<()> {
+        sqlx::query("update tickets set release_id = $2 where id = $1 and release_id is not distinct from $3").bind(ticket).bind(release).bind(from).execute(&self.pool).await?;
         Ok(())
     }
 

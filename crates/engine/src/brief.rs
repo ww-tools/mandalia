@@ -58,6 +58,8 @@ pub const HELPERS: &str = include_str!("../../../roles/helpers.md");
 pub const REVIEW: &str = include_str!("../../../roles/review.md");
 pub const DIAGNOSE: &str = include_str!("../../../roles/diagnose.md");
 pub const SORT: &str = include_str!("../../../roles/sort.md");
+/// For the small step that fills in what tickets lack.
+pub const FILL: &str = include_str!("../../../roles/fill.md");
 
 pub fn fill(template: &str, slots: &[(&str, &str)]) -> String {
     let mut out = String::with_capacity(template.len() + 2000);
@@ -146,7 +148,7 @@ mod tests {
 
     #[test]
     fn every_brief_stays_short() {
-        for (name, b) in [("plan", PLAN), ("tickets", TICKETS), ("build", BUILD), ("review", REVIEW), ("diagnose", DIAGNOSE), ("sort", SORT), ("helpers", HELPERS)] {
+        for (name, b) in [("plan", PLAN), ("tickets", TICKETS), ("build", BUILD), ("review", REVIEW), ("diagnose", DIAGNOSE), ("sort", SORT), ("helpers", HELPERS), ("fill", FILL)] {
             assert!(b.len() <= 2600, "{name} has {} bytes", b.len());
         }
     }

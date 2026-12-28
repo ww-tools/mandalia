@@ -2,6 +2,7 @@
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
 // PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, MAKES-LIBRARY, USES-LIBRARY,
 // CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY, BRINGS-FINDER, KEEPS-OWN, HELPERS, LEAVES-SERVER.
+// Sorting, tickets and filling answer the fields that take judgement.
 import { execSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
@@ -46,6 +47,22 @@ if (has("LIMIT") && !has("Their answer")) {
 const ask = { text: "Which color should it be?", options: [{ label: "Pink", effect: "Warm" }, { label: "Blue", effect: "Cool" }], recommended: 0 };
 const criteria = [{ kind: "screen", text: "It shows the new words" }];
 
+// The lowest open release the brief lists, or a number after every finished one.
+const release = () => Number(/Releases still open: (\d+) =/.exec(brief)?.[1]) || "99.0.0";
+const judged = () => ({ size: 2, milestone: "First", release: release(), area: "Words" });
+
+if (kind === "fill") {
+  const tickets = JSON.parse(readFileSync("/in/tickets.json", "utf8"));
+  give({
+    items: tickets.map(({ ticket, title, lacks }) => ({
+      ticket,
+      ...judged(),
+      ...(lacks.includes("description") ? { body: title } : {}),
+      ...(lacks.includes("finished_when") ? { criteria } : {}),
+    })),
+  });
+  end();
+}
 if (kind === "plan") {
   if (!existsSync("/in/answers.md")) {
     give({ outcome: "questions", questions: [ask, { ...ask, text: "Who is it for?" }] });
@@ -61,7 +78,7 @@ if (kind === "plan") {
   end();
 }
 if (kind === "tickets") {
-  const t = (title, depends_on = []) => ({ title, type: "story", epic: "All", body: readFileSync("/in/request.md", "utf8"), priority: "high", estimate: 1, milestone: 0, depends_on, criteria });
+  const t = (title, depends_on = []) => ({ title, type: "story", epic: "All", body: readFileSync("/in/request.md", "utf8"), priority: "high", estimate: 1, milestone: 0, release: release(), area: "Words", depends_on, criteria });
   give({ tickets: [t("Show the first words"), t("Show more words", [0])] });
   end();
 }
@@ -166,7 +183,7 @@ if (kind === "sort") {
   const first = waiting.find((x) => !/again|choice|untrue/.test(x.title));
   give({
     items: waiting.map(({ ticket, title, body }) => {
-      const it = { ticket, why: "Looked at it." };
+      const it = { ticket, why: "Looked at it.", ...judged() };
       if (title.includes("untrue")) return { ...it, verdict: "drop" };
       if (title.includes("again")) return { ...it, verdict: "same", into: first.ticket };
       const work = { body, priority: "medium", criteria };

@@ -1,4 +1,5 @@
 //! Products, plans and the interview.
+use crate::fields::Judged;
 use crate::tickets::{Insert, insert};
 use crate::*;
 use domain::results::{Ask, DraftTicket, PLAIN, Plan};
@@ -245,9 +246,12 @@ impl Store {
                 miles.push(id);
             }
         }
-        add_drafts(&mut tx, plan.product_id, drafts, &miles, None).await?;
+        let new = add_drafts(&mut tx, plan.product_id, drafts, &miles, None).await?;
         sqlx::query("update plans set state = 'approved', problem = null where id = $1").bind(plan.id).execute(&mut *tx).await?;
         tx.commit().await?;
+        for (id, d) in new.into_iter().zip(drafts) {
+            self.assign(id, Judged { release: d.release.as_ref(), area: d.area.as_ref(), ..Judged::default() }).await?;
+        }
         Ok(())
     }
 
@@ -258,7 +262,7 @@ impl Store {
         let miles: Vec<i64> = t.milestone_id.into_iter().collect();
         let new = add_drafts(&mut tx, t.product_id, drafts, &miles, Some(&t)).await?;
         for n in &new {
-            sqlx::query("update tickets set release_id = $2 where id = $1").bind(n).bind(t.release_id).execute(&mut *tx).await?;
+            sqlx::query("update tickets set release_id = $2, component_id = $3 where id = $1").bind(n).bind(t.release_id).bind(t.component_id).execute(&mut *tx).await?;
             // Parts of a ticket that was made simpler are not made simpler again.
             sqlx::query("update tickets set found_depth = $2, simplified = (select simplified from tickets where id = $3) where id = $1")
                 .bind(n)

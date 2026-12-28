@@ -29,19 +29,10 @@ impl Engine {
         if earlier.last().is_some_and(|a| a.state == AttemptState::Running) {
             return Ok(false);
         }
-        let since: Vec<&Attempt> = earlier.iter().rev().take_while(|a| a.outcome != Some(Outcome::Ok)).collect();
-        let failures = since.iter().filter(|a| a.outcome == Some(Outcome::Work) && !a.returned).count();
-        let trouble = since.iter().take_while(|a| a.outcome == Some(Outcome::Environment)).count();
-        let rest = if failures >= 3 {
-            Duration::hours(6)
-        } else if trouble > 0 {
-            Duration::seconds(domain::ladder::backoff(trouble - 1))
-        } else {
-            Duration::zero()
-        };
-        if since.first().and_then(|a| a.finished_at).is_some_and(|t| Utc::now() - t < rest) {
+        if rests(&earlier) {
             return Ok(false);
         }
+        let failures = since_it_worked(&earlier).filter(|a| a.outcome == Some(Outcome::Work) && !a.returned).count();
         let model = self.usable(if failures > 0 { Model::Fable } else { Model::Opus }).await?;
         self.begin(Start { product: p.id, plan: None, ticket: None, kind: StepKind::Sort, model: Some(model), fresh: false }).await
     }
@@ -62,7 +53,8 @@ impl Engine {
             }
             self.put(a, "waiting.json", &serde_json::to_string_pretty(&waiting.iter().map(|t| json!({ "ticket": t.key, "title": t.title, "body": t.body })).collect::<Vec<_>>())?).await?;
             self.put(a, "tickets.md", &self.ticket_list(&p).await?).await?;
-            let text = fill(brief::SORT, &[("name", &p.name), ("slug", &p.slug), ("rules", &SortAnswer::rules(&brief::names(&p.sources)))]) + &brief::data(&p.sources);
+            let rules = SortAnswer::rules(&brief::names(&p.sources)) + &self.store.known(p.id).await?.rules(true);
+            let text = fill(brief::SORT, &[("name", &p.name), ("slug", &p.slug), ("rules", &rules)]) + &brief::data(&p.sources);
             let used = self.used_notes(a, &self.uses_at(&p, p.main_commit.as_deref()).await, false).await?;
             self.put(a, "brief.md", &(text + &used + &Self::handed_back(&earlier, StepKind::Sort))).await?;
         }
@@ -101,6 +93,25 @@ impl Engine {
         let all = self.store.tickets(&store::tickets::Filter { product: Some(p.key.clone()), ..Default::default() }).await?;
         Ok(all.iter().map(|o| format!("- {} ({}): {}\n", o.key, domain::tickets::plain(o.status), o.title)).collect())
     }
+}
+
+/// The tries since the last that worked, the latest first. `earlier` is oldest first.
+fn since_it_worked(earlier: &[Attempt]) -> impl Iterator<Item = &Attempt> {
+    earlier.iter().rev().take_while(|a| a.outcome != Some(Outcome::Ok))
+}
+
+/// Whether a step that failed waits a while before its next try.
+pub(crate) fn rests(earlier: &[Attempt]) -> bool {
+    let failures = since_it_worked(earlier).filter(|a| a.outcome == Some(Outcome::Work) && !a.returned).count();
+    let trouble = since_it_worked(earlier).take_while(|a| a.outcome == Some(Outcome::Environment)).count();
+    let rest = if failures >= 3 {
+        Duration::hours(6)
+    } else if trouble > 0 {
+        Duration::seconds(domain::ladder::backoff(trouble - 1))
+    } else {
+        Duration::zero()
+    };
+    since_it_worked(earlier).next().and_then(|a| a.finished_at).is_some_and(|t| Utc::now() - t < rest)
 }
 
 fn problem(p: &Product) -> String {

@@ -124,7 +124,8 @@ impl Engine {
                 } else {
                     "- /opt/mandalia/template is the empty product they start from. The first ticket is a walking version: the product opens with one real screen from the plan, and it lays out the folders, shared types and places where the other features plug in. Every other ticket waits for it, directly or through another."
                 };
-                fill(brief::TICKETS, &[("existing", seen), ("first", first), ("rules", &TicketsAnswer::rules(&[]))])
+                let rules = TicketsAnswer::rules(&[]) + &self.store.known(product.id).await?.rules(false);
+                fill(brief::TICKETS, &[("existing", seen), ("first", first), ("rules", &rules)])
             };
             self.put(a, "brief.md", &(text + &used + &back)).await?;
         }
