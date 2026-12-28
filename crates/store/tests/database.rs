@@ -1,0 +1,656 @@
+//! The migrations and the store's SQL against a real PostgreSQL, run by `tools/database-tests.sh`.
+//! Each test makes a database of its own on the server of TEST_DATABASE_URL, which the script
+//! throws away. DATABASE_URL is never read.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use chrono::{Duration, NaiveDate, Utc};
+use domain::results::{Adds, Ask, Choice, Criterion, DraftTicket, Finding, Milestone, Plan, Sorted, Verdict};
+use domain::sources::Source;
+use domain::versions::Number;
+use domain::*;
+use serde_json::json;
+use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
+use store::planning::slug;
+use store::tickets::{Edit, Filter, GiveUp, NewTicket, Shown, Update};
+use store::work::{End, Spent, Start};
+use store::{Action, Rule, Settings, Store, Trigger};
+
+/// The address of a new, empty database.
+async fn database(name: &str) -> String {
+    let server = std::env::var("TEST_DATABASE_URL").expect("run these with sh tools/database-tests.sh");
+    let mut c = PgConnection::connect(&server).await.unwrap();
+    sqlx::query(AssertSqlSafe(format!("create database {name}"))).execute(&mut c).await.unwrap();
+    let (address, options) = server.split_once('?').unwrap_or((&server, ""));
+    let (host, _) = address.rsplit_once('/').unwrap();
+    format!("{host}/{name}?{options}")
+}
+
+async fn store(name: &str) -> Store {
+    Store::open(&database(name).await).await.unwrap()
+}
+
+/// What a second start must leave alone: the migrations noted as done, and every column.
+async fn shape(pool: &PgPool) -> (Vec<(i64, Vec<u8>, String)>, Vec<String>) {
+    let done = sqlx::query_as("select version, checksum, installed_on::text from _sqlx_migrations order by version").fetch_all(pool).await.unwrap();
+    let columns =
+        sqlx::query_scalar("select concat_ws(' ', table_name, column_name, data_type) from information_schema.columns where table_schema = 'public' order by 1").fetch_all(pool).await.unwrap();
+    (done, columns)
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn an_empty_database_is_set_up_and_a_second_start_changes_nothing() {
+    let url = database("empty").await;
+    let first = Store::open(&url).await.unwrap();
+    let before = shape(&first.pool).await;
+    assert!(!before.0.is_empty() && !before.1.is_empty());
+    first.pool.close().await;
+    let again = Store::open(&url).await.unwrap();
+    assert_eq!(shape(&again.pool).await, before);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn a_database_of_the_last_release_is_brought_up_to_date() {
+    // The script says so when there is no release to take them from.
+    let Ok(released) = std::env::var("TEST_OLD_MIGRATIONS") else { return };
+    let url = database("released").await;
+    let pool = PgPool::connect(&url).await.unwrap();
+    sqlx::migrate::Migrator::new(std::path::Path::new(&released)).await.unwrap().run(&pool).await.unwrap();
+    for row in [
+        "insert into products (id, key, slug, name, idea) values (1, 'OLD', 'old', 'Old product', 'an idea')",
+        "insert into plans (id, product_id, request, state) values (1, 1, 'the request', 'approved')",
+        "insert into releases (id, product_id, name) values (1, 1, '0.1.0')",
+        "insert into tickets (id, product_id, number, type, title, status, rank, release_id) values (1, 1, 1, 'task', 'Old ticket', 'todo', 1, 1)",
+        "insert into attempts (id, product_id, ticket_id, kind) values (1, 1, 1, 'build')",
+    ] {
+        sqlx::query(row).execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+
+    let s = Store::open(&url).await.unwrap();
+    assert_eq!(s.product("OLD").await.unwrap().name, "Old product");
+    assert_eq!(s.plan(1).await.unwrap().request, "the request");
+    let t = s.ticket_by_key("OLD-1").await.unwrap();
+    assert_eq!((t.title.as_str(), t.release_id, t.working_on), ("Old ticket", Some(1), Some(StepKind::Build)));
+    assert_eq!(s.attempt(1).await.unwrap().ticket_id, Some(1));
+    assert_eq!(s.release(1).await.unwrap().name, "0.1.0");
+}
+
+fn ask(text: &str) -> Ask {
+    let choice = |label: &str| Choice { label: label.into(), effect: "so".into() };
+    Ask { text: text.into(), options: vec![choice("Yes"), choice("No")], recommended: 0, drops: None, adds: None }
+}
+
+fn criterion(text: &str) -> Criterion {
+    Criterion { kind: CriterionKind::Screen, text: text.into(), run: None }
+}
+
+fn draft(title: &str, depends_on: Vec<usize>) -> DraftTicket {
+    DraftTicket {
+        title: title.into(),
+        kind: TicketType::Task,
+        epic: "The epic".into(),
+        body: "text".into(),
+        priority: Priority::High,
+        estimate: 2,
+        milestone: 0,
+        depends_on,
+        criteria: vec![criterion(title)],
+    }
+}
+
+fn new_ticket(product: &str, title: &str) -> NewTicket {
+    serde_json::from_value(json!({ "product": product, "title": title })).unwrap()
+}
+
+/// A product with the key KEY, and the id of its first plan.
+async fn product(s: &Store) -> (store::Product, i64) {
+    let p = s.adopt_product("KEY", "folder", "Name", "c0").await.unwrap();
+    let plan = s.add_plan(p.id, "a change").await.unwrap();
+    (p, plan)
+}
+
+async fn ticket(s: &Store, title: &str) -> store::Ticket {
+    let id = s.add_ticket(&new_ticket("KEY", title), "person").await.unwrap();
+    s.ticket(id).await.unwrap()
+}
+
+fn start(t: &store::Ticket, kind: StepKind) -> Start {
+    Start { product: t.product_id, plan: None, ticket: Some(t.id), kind, model: Some(Model::Sonnet), fresh: true }
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn the_commands_of_tickets() {
+    let s = store("tickets").await;
+    let (p, _) = product(&s).await;
+    let full: NewTicket = serde_json::from_value(json!({
+        "product": "KEY", "title": "  First  ", "body": "about apples", "type": "bug", "priority": "high", "assignee": "claude",
+        "status": "backlog", "estimate": 3, "labels": ["one"], "criteria": [{ "kind": "screen", "text": "seen" }]
+    }))
+    .unwrap();
+    let a = s.add_ticket(&full, "person").await.unwrap();
+    let mut second = new_ticket("KEY", "Second");
+    (second.depends_on, second.parent) = (Some(vec!["KEY-1".into()]), Some("KEY-1".into()));
+    let b = s.add_ticket(&second, "person").await.unwrap();
+    let t = s.ticket(a).await.unwrap();
+    assert_eq!((t.key.as_str(), t.title.as_str(), t.kind, t.estimate, t.parked, t.labels.len()), ("KEY-1", "First", TicketType::Bug, Some(3), true, 1));
+    let u = s.ticket_by_key("key-2").await.unwrap();
+    assert_eq!((u.waits_for, u.parent_id), (vec!["KEY-1".to_string()], Some(a)));
+
+    let every = Filter {
+        product: Some("KEY".into()),
+        status: Some("backlog,todo".into()),
+        kind: Some("bug".into()),
+        priority: Some("high".into()),
+        assignee: Some(Assignee::Claude),
+        label: Some("one".into()),
+        milestone: None,
+        q: Some("apple".into()),
+    };
+    assert_eq!(s.tickets(&every).await.unwrap().len(), 1);
+    let milestone = s.add_milestone(p.id, "Stage").await.unwrap();
+    assert!(s.tickets(&Filter { milestone: Some(milestone), ..Filter::default() }).await.unwrap().is_empty());
+
+    let component = s.add_component(p.id, "Part").await.unwrap();
+    let release = s.add_release(p.id, "0.1", "").await.unwrap();
+    let due = NaiveDate::from_ymd_opt(2030, 1, 2).unwrap();
+    let edit = Edit {
+        version: Some(t.version),
+        title: Some("Renamed".into()),
+        body: Some("other".into()),
+        kind: Some(TicketType::Story),
+        priority: Some(Priority::Low),
+        assignee: Some(Assignee::Person),
+        labels: Some(vec!["two".into()]),
+        criteria: Some(vec![criterion("new")]),
+        estimate: Some(Some(5)),
+        due_on: Some(Some(due)),
+        component_id: Some(Some(component)),
+        milestone_id: Some(Some(milestone)),
+        release_id: Some(Some(release)),
+        parent_id: Some(None),
+    };
+    s.edit_ticket(a, &edit, "person").await.unwrap();
+    let t = s.ticket(a).await.unwrap();
+    assert_eq!(
+        (t.title.as_str(), t.body.as_str(), t.kind, t.priority, t.assignee, t.labels.as_slice(), t.criteria.0[0].text.as_str()),
+        ("Renamed", "other", TicketType::Story, Priority::Low, Assignee::Person, &["two".to_string()][..], "new")
+    );
+    assert_eq!((t.estimate, t.due_on, t.component_id, t.milestone_id, t.release_id), (Some(5), Some(due), Some(component), Some(milestone), Some(release)));
+    s.edit_ticket(b, &Edit { parent_id: Some(Some(a)), ..Edit::default() }, "person").await.unwrap();
+
+    s.move_ticket(b, Status::Todo, None, Some("KEY-1"), "person").await.unwrap();
+    assert!(s.ticket(b).await.unwrap().rank < t.rank);
+    s.link(a, b, LinkKind::RelatesTo, "person").await.unwrap();
+    assert!(s.link(a, b, LinkKind::DependsOn, "person").await.is_err(), "they would wait for each other");
+    let links = s.links(a).await.unwrap();
+    assert!(links.iter().any(|l| l.kind == LinkKind::RelatesTo && l.outgoing && l.key == "KEY-2"), "{links:?}");
+    s.unlink(a, b, LinkKind::RelatesTo, "person").await.unwrap();
+    assert_eq!(s.links(a).await.unwrap().len(), 1);
+    s.comment(a, "person", " words ").await.unwrap();
+    assert_eq!(s.comments(a).await.unwrap()[0].body, "words");
+
+    s.add_attachment(a, "a.txt", "text/plain", 3, "h1").await.unwrap();
+    let attempt = s.start(&start(&t, StepKind::Review)).await.unwrap().unwrap().id;
+    let shown = |hash: &str| Shown { name: "shot.png".into(), media_type: "image/png", size: 4, hash: hash.into(), criterion: "seen".into() };
+    assert!(s.replace_pictures(a, attempt, &[shown("h2")]).await.unwrap().is_empty());
+    assert_eq!(s.replace_pictures(a, attempt, &[shown("h3")]).await.unwrap(), ["h2"]);
+    let files = s.attachments(a).await.unwrap();
+    assert_eq!(files.len(), 2);
+    let picture = s.attachment(files[1].id).await.unwrap();
+    assert_eq!((picture.added_by.as_str(), picture.attempt_id, picture.criterion.as_deref()), ("review", Some(attempt), Some("seen")));
+    assert!(s.ticket_events(a).await.unwrap().iter().any(|e| e.kind == "ticket.edited"));
+
+    let (candidates, edges) = s.board().await.unwrap();
+    assert_eq!((candidates.len(), edges), (2, vec![(b, a)]));
+
+    let c = ticket(&s, "Third").await;
+    s.set_status(c.id, Status::InProgress, None, "mandalia").await.unwrap();
+    s.ask(c.id, QuestionKind::Choice, &ask("Which?"), "why").await.unwrap();
+    let q = s.questions().await.unwrap().remove(0);
+    assert_eq!((q.ticket_key.as_deref(), q.product_name.as_deref(), q.why.as_str()), (Some("KEY-3"), Some("Name"), "why"));
+    assert_eq!(s.question(q.id).await.unwrap().ask.text, "Which?");
+    s.mark_answered(q.id, 1, "person").await.unwrap();
+    assert!(s.mark_answered(q.id, 1, "person").await.is_err());
+    s.resume(c.id, 1, true).await.unwrap();
+    assert_eq!((s.ticket(c.id).await.unwrap().status, s.ticket(c.id).await.unwrap().start_rung), (Status::InProgress, 1));
+    assert_eq!(s.decisions(c.id).await.unwrap(), [("Which?".to_string(), "No".to_string())]);
+
+    let mut more = ask("Reach it?");
+    more.adds = Some(Adds { option: 0, host: "example.com".into(), purpose: "to read".into() });
+    s.ask(c.id, QuestionKind::Choice, &more, "").await.unwrap();
+    let q = s.questions().await.unwrap().remove(0);
+    s.answer_adding(&q, c.id, 0, "person").await.unwrap();
+    assert_eq!(s.product("KEY").await.unwrap().sources.0[0].host, "example.com");
+    assert_eq!(s.ticket(c.id).await.unwrap().status, Status::InProgress);
+
+    s.rewrite(c.id, "smaller", &[criterion("less")], 2).await.unwrap();
+    assert_eq!(s.ticket(c.id).await.unwrap().body, "smaller");
+    let give_up = GiveUp { body: "simple".into(), criteria: vec![criterion("simple")], simpler: "made simpler".into(), aside: "set aside".into(), at_once: false };
+    s.give_up(c.id, &give_up).await.unwrap();
+    assert!(s.ticket(c.id).await.unwrap().simplified);
+    s.give_up(c.id, &give_up).await.unwrap();
+    let t = s.ticket(c.id).await.unwrap();
+    assert_eq!((t.status, t.parked), (Status::Backlog, true));
+    assert_eq!(s.comments(c.id).await.unwrap().len(), 2);
+    s.start_afresh(c.id).await.unwrap();
+    let t = s.ticket(c.id).await.unwrap();
+    assert_eq!((t.status, t.parked, t.simplified), (Status::Todo, false, false));
+    let until = Utc::now() + Duration::hours(1);
+    s.hold(c.id, until, "waiting").await.unwrap();
+    assert_eq!(s.ticket(c.id).await.unwrap().hold_reason.as_deref(), Some("waiting"));
+    s.complete_waiting().await.unwrap();
+
+    assert!(s.add_undo(c.id, "person").await.is_err(), "nothing was merged");
+    s.merged(c.id, p.id, "c1").await.unwrap();
+    let undo = s.add_undo(c.id, "person").await.unwrap();
+    assert_eq!(s.ticket(undo).await.unwrap().reverts, Some(c.id));
+    assert_eq!(s.undone().await.unwrap(), [c.id]);
+
+    let update = Update { library: "petal", tree: "t1", title: "Take Petal", body: "new", works: "still works" };
+    let up = s.add_update(p.id, &update).await.unwrap();
+    s.renew_update(up, &Update { tree: "t2", body: "newer", ..update }).await.unwrap();
+    let t = s.updates().await.unwrap().remove(0);
+    assert_eq!((t.takes.as_deref(), t.takes_tree.as_deref(), t.body.as_str()), (Some("petal"), Some("t2"), "newer"));
+    s.forget_update(up).await.unwrap();
+    assert_eq!(s.ticket(up).await.unwrap().takes_tree, None);
+
+    let mut epic = new_ticket("KEY", "Around");
+    epic.kind = Some(TicketType::Epic);
+    let epic = s.add_ticket(&epic, "person").await.unwrap();
+    let mut inside = new_ticket("KEY", "Inside");
+    inside.parent = Some(s.ticket(epic).await.unwrap().key);
+    let inside = s.add_ticket(&inside, "person").await.unwrap();
+    s.set_status(inside, Status::InProgress, None, "mandalia").await.unwrap();
+    s.close_epics().await.unwrap();
+    assert_eq!(s.ticket(epic).await.unwrap().status, Status::InProgress);
+    s.set_status(inside, Status::Done, Some(Resolution::Done), "mandalia").await.unwrap();
+    s.close_epics().await.unwrap();
+    assert_eq!(s.ticket(epic).await.unwrap().resolution, Some(Resolution::Done));
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn the_commands_of_planning() {
+    let s = store("planning").await;
+    let new = s.add_product("a list of birds I saw", "person").await.unwrap();
+    assert_eq!((new.run_state, new.kind), (RunState::New, ProductKind::App));
+    let plan = s.plans(new.id).await.unwrap().remove(0).id;
+    assert!(s.add_plan(new.id, "another").await.is_err());
+    s.add_round(plan, &[ask("One?"), ask("Two?")]).await.unwrap();
+    let item = s.plan_items(plan).await.unwrap().remove(0);
+    s.answer_item(plan, item.id, "Yes").await.unwrap();
+    assert_eq!(s.plan_items(plan).await.unwrap()[0].answer.as_deref(), Some("Yes"));
+
+    let document = Plan {
+        name: "Bird List".into(),
+        key: "BIRD".into(),
+        kind: ProductKind::Website,
+        purpose: "to remember birds".into(),
+        audience: "me".into(),
+        features: vec![],
+        left_out: vec![],
+        screens: vec![],
+        saves: "birds".into(),
+        internet: false,
+        uses: vec![],
+        sources: vec![Source { host: "example.com".into(), purpose: "names".into() }],
+        milestones: vec![Milestone { name: "A list".into(), try_it: "open it".into() }],
+        assumptions: vec![],
+    };
+    s.save_plan(plan, &document, &[("home".into(), "<p>".into())]).await.unwrap();
+    assert_eq!(s.screen_ids(plan).await.unwrap(), ["home"]);
+    assert_eq!(s.screen(plan, "home").await.unwrap().as_deref(), Some("<p>"));
+    s.change_plan(plan, "bigger").await.unwrap();
+    let row = s.plan(plan).await.unwrap();
+    assert_eq!((row.state, row.notes.0), (PlanState::Planning, vec!["bigger".to_string()]));
+    s.plan_state(plan, PlanState::Draft, Some("odd")).await.unwrap();
+    assert_eq!(s.plan(plan).await.unwrap().problem.as_deref(), Some("odd"));
+    let p = s.approve_plan(plan, "person").await.unwrap();
+    assert_eq!((p.key.as_str(), p.slug.as_str(), p.kind, p.internet, p.sources.0.len()), ("BIRD", slug("Bird List").as_str(), ProductKind::Website, true, 1));
+    assert_eq!(s.purpose(p.id).await.unwrap(), "to remember birds");
+
+    let row = s.plan(plan).await.unwrap();
+    s.add_planned(&row, &[draft("Make it", vec![]), draft("Show it", vec![0])]).await.unwrap();
+    assert_eq!(s.plan(plan).await.unwrap().state, PlanState::Approved);
+    assert_eq!(s.ticket_by_key("BIRD-3").await.unwrap().waits_for, ["BIRD-2"]);
+    let stage = s.milestones(Some(p.id)).await.unwrap().remove(0);
+    assert_eq!((stage.name.as_str(), stage.try_it.as_str(), stage.open), ("A list", "open it", 2));
+    let card = s.products().await.unwrap().remove(0);
+    assert_eq!((card.open, card.done, card.needs_you, card.plan_id, card.sorting, card.version, card.later), (2, 0, 0, None, false, None, 0));
+
+    let first = s.ticket_by_key("BIRD-2").await.unwrap();
+    s.split(first.id, &[draft("Half", vec![]), draft("Other half", vec![])], "Too big.").await.unwrap();
+    assert_eq!(s.ticket(first.id).await.unwrap().resolution, Some(Resolution::Dropped));
+    assert_eq!(s.ticket_by_key("BIRD-3").await.unwrap().waits_for, ["BIRD-4", "BIRD-5"]);
+
+    assert_eq!(s.product_by_id(p.id).await.unwrap().key, "BIRD");
+    assert!(s.product_by_slug(&p.slug).await.unwrap().is_some());
+    s.edit_product(p.id, Some("Birds"), Some(false), Some(true)).await.unwrap();
+    let p = s.product("bird").await.unwrap();
+    assert_eq!((p.name.as_str(), p.internet, p.publish_auto), ("Birds", false, true));
+    s.add_source(p.id, &Source { host: "example.org".into(), purpose: "pictures".into() }).await.unwrap();
+    s.remove_source(p.id, "example.com").await.unwrap();
+    assert_eq!(s.product("BIRD").await.unwrap().sources.0.iter().map(|x| x.host.as_str()).collect::<Vec<_>>(), ["example.org"]);
+
+    s.add_component(p.id, "Part").await.unwrap();
+    s.add_component(p.id, "Part").await.unwrap();
+    assert_eq!(s.components(p.id).await.unwrap().len(), 1);
+    let m = s.add_milestone(p.id, "Later").await.unwrap();
+    let day = NaiveDate::from_ymd_opt(2030, 1, 2);
+    s.edit_milestone(m, "Much later", day, day).await.unwrap();
+    let later = s.milestones(Some(p.id)).await.unwrap().pop().unwrap();
+    assert_eq!((later.name.as_str(), later.starts_on, later.due_on, later.position), ("Much later", day, day, 2));
+
+    let next = s.add_plan(p.id, "more birds").await.unwrap();
+    let a = s.start(&Start { product: p.id, plan: Some(next), ticket: None, kind: StepKind::Plan, model: None, fresh: false }).await.unwrap().unwrap();
+    s.finish(a.id, Outcome::Work, &End::default()).await.unwrap();
+    s.retry_plan(next, PlanState::Interview).await.unwrap();
+    assert!(s.attempts_of_plan(next).await.unwrap()[0].returned);
+    s.plan_state(next, PlanState::Failed, None).await.unwrap();
+    s.add_plan(p.id, "once more").await.unwrap();
+    assert_eq!(s.plan(next).await.unwrap().state, PlanState::Replaced);
+    s.remove_product(p.id).await.unwrap();
+    assert!(s.products().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn the_commands_of_work() {
+    let s = store("work").await;
+    let (p, _) = product(&s).await;
+    let t = ticket(&s, "Build").await;
+    let a = s.start(&start(&t, StepKind::Build)).await.unwrap().unwrap();
+    assert!(s.start(&start(&t, StepKind::Build)).await.unwrap().is_none());
+    s.progress(a.id, Some("half")).await.unwrap();
+    s.spent(a.id, Spent { tokens_in: 1, tokens_out: 2, cost: Some(0.5), helpers: 3 }).await.unwrap();
+    s.input_commit(a.id, "in").await.unwrap();
+    let now = s.running().await.unwrap().remove(0);
+    assert_eq!((now.progress.as_deref(), now.tokens_in, now.tokens_out, now.cost, now.helpers, now.input_commit.as_deref()), (Some("half"), 1, 2, Some(0.5), 3, Some("in")));
+    let end = End {
+        detail: Some("d".into()),
+        fingerprint: Some("f".into()),
+        findings: Some(vec![Finding { blocking: true, claim: "c".into(), proof: "p".into(), same_as: None }]),
+        output_commit: Some("out".into()),
+        returned: false,
+    };
+    assert!(s.finish(a.id, Outcome::Work, &end).await.unwrap());
+    assert!(!s.finish(a.id, Outcome::Ok, &end).await.unwrap());
+    let a = s.attempt(a.id).await.unwrap();
+    assert_eq!((a.state, a.outcome, a.detail.as_deref(), a.output_commit.as_deref()), (AttemptState::Finished, Some(Outcome::Work), Some("d"), Some("out")));
+    assert_eq!(a.findings.unwrap().0[0].claim, "c");
+    assert!(s.last_worked().await.unwrap().contains_key(&p.id));
+    assert_eq!(s.past(&t).await.unwrap()[0].fingerprint.as_deref(), Some("f"));
+    s.joined(p.id, t.id, "join").await.unwrap();
+    assert_eq!(s.attempts_of(t.id).await.unwrap().len(), 2);
+
+    assert_eq!(s.usual_minutes(StepKind::Build).await.unwrap(), None);
+    for _ in 0..5 {
+        s.joined(p.id, t.id, "join").await.unwrap();
+    }
+    assert!(s.usual_minutes(StepKind::Build).await.unwrap().is_some());
+
+    s.branch(t.id, "b").await.unwrap();
+    s.plain_summary(t.id, "plain").await.unwrap();
+    s.merged(t.id, p.id, "m").await.unwrap();
+    let t = s.ticket(t.id).await.unwrap();
+    assert_eq!((t.branch_commit.as_deref(), t.plain_summary.as_deref(), t.merged_commit.as_deref()), (Some("b"), Some("plain"), Some("m")));
+    s.main_commit(p.id, "main").await.unwrap();
+    s.released(p.id, "rel").await.unwrap();
+    s.run_state(p.id, RunState::Broken).await.unwrap();
+    s.folder_note(p.id, Some("note")).await.unwrap();
+    s.publish_state(p.id, "https://example.com").await.unwrap();
+    let p = s.product("KEY").await.unwrap();
+    assert_eq!(
+        (p.main_commit.as_deref(), p.released_commit.as_deref(), p.run_state, p.folder_note.as_deref(), p.public_url.as_deref()),
+        (Some("main"), Some("rel"), RunState::Broken, Some("note"), Some("https://example.com"))
+    );
+    assert_eq!(s.crash(p.id).await.unwrap(), 1);
+    assert_eq!(s.crash(p.id).await.unwrap(), 2);
+
+    s.save_check("tree", "config", false, "no").await.unwrap();
+    assert!(!s.passed_before("tree").await.unwrap());
+    s.save_check("tree", "config", true, "").await.unwrap();
+    assert_eq!(s.check_result("tree", "config").await.unwrap(), Some((true, String::new())));
+    assert!(s.passed_before("tree").await.unwrap());
+
+    assert_eq!(s.open_repair(p.id).await.unwrap(), None);
+    let mut repair = new_ticket("KEY", "Repair");
+    repair.labels = Some(vec![domain::ladder::REPAIRS_MAIN.into()]);
+    let repair = s.add_ticket(&repair, "mandalia").await.unwrap();
+    assert_eq!(s.open_repair(p.id).await.unwrap(), Some(repair));
+    assert!(!s.repair_filed(p.id, "main").await.unwrap());
+    s.note(Some(p.id), None, "mandalia", "product.main_fails", json!({ "commit": "main" })).await.unwrap();
+    assert!(s.repair_filed(p.id, "main").await.unwrap());
+
+    s.save_usage("week", 0.25, Some(Utc::now() + Duration::hours(1))).await.unwrap();
+    s.save_usage("week", 0.5, None).await.unwrap();
+    assert_eq!(s.usage().await.unwrap()[0].used, 0.5);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn the_commands_of_versions() {
+    let s = store("versions").await;
+    let (p, _) = product(&s).await;
+    let two = s.add_release(p.id, "0.2", "what it brings").await.unwrap();
+    let ten = s.made_release(p.id, Number(0, 10, 0)).await.unwrap();
+    assert_eq!(s.made_release(p.id, Number(0, 10, 0)).await.unwrap(), ten);
+    assert_eq!(s.releases(p.id).await.unwrap().iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["0.10.0", "0.2.0"]);
+    s.edit_release(two, Some("0.3.0"), Some("more")).await.unwrap();
+    let r = s.release(two).await.unwrap();
+    assert_eq!((r.name.as_str(), r.description.as_str(), r.tickets), ("0.3.0", "more", 0));
+    let empty = s.add_release(p.id, "0.4.0", "").await.unwrap();
+    s.remove_release(empty).await.unwrap();
+
+    let t = ticket(&s, "In it").await;
+    s.plan_into(t.id, two).await.unwrap();
+    assert!(s.remove_release(two).await.is_err());
+    s.finish_release(two, "notes", Some("tag"), None).await.unwrap();
+    let r = s.release(two).await.unwrap();
+    assert_eq!((r.notes.as_str(), r.commit_hash.as_deref(), r.tickets, r.released_at.is_some()), ("notes", Some("tag"), 1, true));
+    // A change in use after the newest finished version.
+    let after = ticket(&s, "After it").await;
+    s.merged(after.id, p.id, "m").await.unwrap();
+    s.set_status(after.id, Status::Done, Some(Resolution::Done), "mandalia").await.unwrap();
+    let card = s.products().await.unwrap().remove(0);
+    assert_eq!((card.version.as_deref(), card.later), (Some("0.3.0"), 1));
+
+    let planned = s.planned(p.id).await.unwrap();
+    let done = planned.iter().find(|x| x.id == after.id).unwrap();
+    assert_eq!((done.done, done.backlog, done.repair, done.says.as_str(), done.item().merged), (true, false, false, "After it", true));
+    assert!(s.versions_from(p.id).await.unwrap() <= Utc::now());
+    assert!(s.last_version_try(p.id).await.unwrap().is_none());
+    let a = s.start(&Start { product: p.id, plan: None, ticket: None, kind: StepKind::Version, model: None, fresh: false }).await.unwrap().unwrap();
+    s.input_commit(a.id, "from").await.unwrap();
+    s.finish(a.id, Outcome::Ok, &End::default()).await.unwrap();
+    let (outcome, commit, when) = s.last_version_try(p.id).await.unwrap().unwrap();
+    assert_eq!((outcome, commit.as_deref(), when.is_some()), (Some(Outcome::Ok), Some("from"), true));
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn the_commands_of_github() {
+    let s = store("github").await;
+    let (p, _) = product(&s).await;
+    assert!(s.mirrored().await.unwrap().is_empty(), "an adopted product starts switched off");
+    s.switch_github(p.id, true, "gone").await.unwrap();
+    assert_eq!(s.mirrored().await.unwrap().len(), 1);
+
+    let mut m = s.mirror(p.id).await.unwrap();
+    assert!(m.on);
+    (m.id, m.name, m.sent, m.sent_at, m.note) = (Some(7), Some("me/it".into()), Some("c0".into()), Some(Utc::now()), Some("note".into()));
+    m.state.0.found = vec!["print".into()];
+    m.state.0.declined = Some("theirs".into());
+    s.save_mirror(p.id, &m).await.unwrap();
+    let back = s.mirror(p.id).await.unwrap();
+    assert_eq!((back.id, back.name.as_deref(), back.sent.as_deref(), back.note.as_deref(), &back.state.0), (Some(7), Some("me/it"), Some("c0"), Some("note"), &m.state.0));
+    assert_eq!(s.product("KEY").await.unwrap().github_url.as_deref(), Some("https://github.com/me/it"));
+
+    s.allow_github(p.id).await.unwrap();
+    let back = s.mirror(p.id).await.unwrap();
+    assert_eq!((back.allowed.0, back.state.0.found, back.note), (vec!["print".to_string()], Vec::<String>::new(), None));
+
+    s.github_question(p.id, &ask("Send?"), "why").await.unwrap();
+    s.github_question(p.id, &ask("Again?"), "why").await.unwrap();
+    assert_eq!(s.questions().await.unwrap().len(), 1);
+    assert!(s.mirrored().await.unwrap().is_empty());
+    // Asked again after "Not now": the question is over and the next try sends.
+    s.switch_github(p.id, true, "gone").await.unwrap();
+    let back = s.mirror(p.id).await.unwrap();
+    assert_eq!((back.sent, back.state.0.declined, s.questions().await.unwrap().len()), (None, None, 0));
+    s.switch_github(p.id, false, "gone").await.unwrap();
+    assert!(!s.mirror(p.id).await.unwrap().on);
+    assert_eq!(s.purpose(p.id).await.unwrap(), "");
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn the_commands_of_sorting_and_repeats() {
+    let s = store("sorting").await;
+    let (p, _) = product(&s).await;
+    let other = s.adopt_product("LIB", "library", "Library", "c0").await.unwrap();
+    let from = ticket(&s, "Built").await;
+    let mut found = vec![];
+    for title in ["build it", "ask it", "same thing", "drop it"] {
+        found.push(s.add_found(&from, p.id, title, "noticed").await.unwrap());
+    }
+    let elsewhere = s.add_found(&from, other.id, "for the library", "noticed").await.unwrap();
+    assert!(s.comments(elsewhere).await.unwrap()[0].body.contains("KEY-1"));
+    assert_eq!(s.unsorted(p.id).await.unwrap().len(), 5, "what was found and what it was found in");
+
+    let check = s.file_repeat(&from, "1.0", "Check for it", "## The two cases\nboth").await.unwrap().unwrap();
+    assert!(s.file_repeat(&from, "1.0", "Check again", "").await.unwrap().is_none());
+    assert_eq!(s.filed_kinds(p.id).await.unwrap(), ["1.0"]);
+
+    let a = s.start(&Start { product: p.id, plan: None, ticket: None, kind: StepKind::Sort, model: None, fresh: true }).await.unwrap().unwrap();
+    assert!(s.products().await.unwrap()[0].sorting);
+    let sorted = |id: usize, verdict| Sorted {
+        ticket: format!("KEY-{id}"),
+        verdict,
+        why: "because".into(),
+        into: None,
+        body: None,
+        priority: None,
+        criteria: vec![criterion("so")],
+        depends_on: vec![],
+        question: None,
+    };
+    let mut items = vec![sorted(2, Verdict::Build), sorted(3, Verdict::Ask), sorted(4, Verdict::Same), sorted(5, Verdict::Drop), sorted(6, Verdict::Build)];
+    (items[0].priority, items[0].depends_on) = (Some(Priority::High), vec!["KEY-1".into()]);
+    items[1].question = Some(ask("Really?"));
+    items[2].into = Some("KEY-1".into());
+    items[4].body = Some("rewritten".into());
+    s.apply_sorting(&a, &items).await.unwrap();
+    s.apply_sorting(&a, &items).await.unwrap();
+    let is = async |id: i64| s.ticket(id).await.unwrap();
+    let t = is(found[0]).await;
+    assert_eq!((t.status, t.priority, t.waits_for), (Status::Todo, Priority::High, vec!["KEY-1".to_string()]));
+    assert_eq!(is(found[1]).await.status, Status::NeedsYou);
+    assert_eq!(is(found[2]).await.resolution, Some(Resolution::Duplicate));
+    assert_eq!(is(found[3]).await.resolution, Some(Resolution::Dropped));
+    assert_eq!(is(check).await.body, "rewritten\n\n## The two cases\nboth");
+    assert_eq!(s.comments(found[0]).await.unwrap().len(), 1);
+    assert_eq!(s.sorts(p.id).await.unwrap()[0].outcome, Some(Outcome::Ok));
+
+    let review = s.start(&start(&from, StepKind::Review)).await.unwrap().unwrap();
+    let finding = Finding { blocking: false, claim: "c".into(), proof: "p".into(), same_as: Some("1.0".into()) };
+    s.finish(review.id, Outcome::Ok, &End { findings: Some(vec![finding]), ..End::default() }).await.unwrap();
+    let (attempt, of, findings) = s.reviews(p.id).await.unwrap().remove(0);
+    assert_eq!((attempt, of, findings.0[0].same_as.as_deref()), (review.id, from.id, Some("1.0")));
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn the_commands_of_system() {
+    let s = store("system").await;
+    let held = s.lock().await.unwrap();
+    assert!(s.lock().await.is_err());
+    drop(held);
+    let (p, _) = product(&s).await;
+
+    assert_eq!(s.settings().await.unwrap(), Settings::default());
+    let mine =
+        Settings { person_name: "Ada".into(), paused: true, terms_accepted_at: Some(NaiveDate::from_ymd_opt(2026, 1, 2).unwrap().and_hms_opt(3, 4, 5).unwrap().and_utc()), ..Settings::default() };
+    s.save_settings(&mine).await.unwrap();
+    s.save_settings(&mine).await.unwrap();
+    assert_eq!(s.settings().await.unwrap(), mine);
+    s.keep("k", Some(&json!(1))).await.unwrap();
+    s.keep("k", Some(&json!(2))).await.unwrap();
+    assert_eq!(s.kept("k").await.unwrap(), Some(json!(2)));
+    s.keep("k", None).await.unwrap();
+    assert_eq!(s.kept("k").await.unwrap(), None);
+
+    s.problem("f", "broke", "fix").await.unwrap();
+    s.problem("f", "broke again", "fix").await.unwrap();
+    let problem = s.problems().await.unwrap().remove(0);
+    assert_eq!((problem.message.as_str(), problem.count), ("broke again", 2));
+    s.solved("f").await.unwrap();
+    assert!(s.problems().await.unwrap().is_empty());
+
+    let nightly = |cron: &str| [("nightly".to_string(), cron.to_string(), "UTC".to_string(), "run".to_string())];
+    s.sync_schedules(p.id, &nightly("0 1 * * *")).await.unwrap();
+    let id = s.schedules(Some(p.id)).await.unwrap()[0].id;
+    s.schedule_next(id, Utc::now()).await.unwrap();
+    s.schedule_ran(id, true, "out").await.unwrap();
+    s.sync_schedules(p.id, &nightly("0 2 * * *")).await.unwrap();
+    let job = s.schedules(None).await.unwrap().remove(0);
+    assert_eq!((job.cron.as_str(), job.last_ok, job.last_output.as_deref(), job.next_run_at), ("0 2 * * *", Some(true), Some("out"), None));
+    s.schedule_switch(id, false).await.unwrap();
+    assert!(!s.schedules(None).await.unwrap()[0].enabled);
+    s.sync_schedules(p.id, &[]).await.unwrap();
+    assert!(s.schedules(None).await.unwrap().is_empty());
+
+    s.save_view("Mine", "a=1").await.unwrap();
+    s.save_view("Mine", "a=2").await.unwrap();
+    let view = s.views().await.unwrap().remove(0);
+    assert_eq!(view.query, "a=2");
+    s.drop_view(view.id).await.unwrap();
+    assert!(s.views().await.unwrap().is_empty());
+
+    let rule = Rule { trigger: Trigger::DuePassed, only_types: vec![TicketType::Bug], actions: vec![Action::AddLabel { label: "late".into() }] };
+    s.save_rule(None, "Late", &rule, true).await.unwrap();
+    let id = s.rules().await.unwrap()[0].id;
+    s.save_rule(Some(id), "Later", &rule, false).await.unwrap();
+    let row = s.rules().await.unwrap().remove(0);
+    assert_eq!((row.name.as_str(), row.enabled, row.rule.0.trigger), ("Later", false, Trigger::DuePassed));
+    s.drop_rule(id).await.unwrap();
+    assert!(s.rules().await.unwrap().is_empty());
+
+    let before = s.last_event().await.unwrap();
+    let mut t = new_ticket("KEY", "Late");
+    t.estimate = Some(3);
+    let t = s.add_ticket(&t, "person").await.unwrap();
+    assert_eq!(s.events_after(before).await.unwrap()[0].kind, "ticket.created");
+    assert_eq!(s.product_events(p.id).await.unwrap()[0].ticket_id, Some(t));
+    let past = NaiveDate::from_ymd_opt(2000, 1, 1);
+    s.edit_ticket(t, &Edit { due_on: Some(past), ..Edit::default() }, "person").await.unwrap();
+    assert_eq!(s.overdue().await.unwrap(), [t]);
+    s.note(Some(p.id), Some(t), "mandalia", "ticket.overdue", json!({})).await.unwrap();
+    assert!(s.overdue().await.unwrap().is_empty());
+
+    let days = s.burndown(p.id, None, 7).await.unwrap();
+    assert_eq!(days.last().map(|d| (d.left, d.finished)), Some((3, 0)));
+    let stage = s.add_milestone(p.id, "Stage").await.unwrap();
+    assert!(s.told_milestones().await.unwrap().is_empty());
+    s.edit_ticket(t, &Edit { milestone_id: Some(Some(stage)), ..Edit::default() }, "person").await.unwrap();
+    s.set_status(t, Status::Done, Some(Resolution::Done), "mandalia").await.unwrap();
+    assert_eq!(s.burndown(p.id, Some(stage), 7).await.unwrap().last().map(|d| (d.left, d.finished)), Some((0, 3)));
+    assert_eq!(s.told_milestones().await.unwrap().len(), 1);
+    assert!(s.told_milestones().await.unwrap().is_empty());
+
+    assert_eq!(s.remembered("key").await.unwrap(), None);
+    s.remember("key", 201, &json!({ "a": 1 })).await.unwrap();
+    assert_eq!(s.remembered("key").await.unwrap(), Some((201, json!({ "a": 1 }))));
+
+    s.publish_question(p.id, QuestionKind::Publish, &ask("Publish?"), "why").await.unwrap();
+    s.publish_question(p.id, QuestionKind::PublishNew, &ask("Publish anew?"), "why").await.unwrap();
+    assert_eq!(s.questions().await.unwrap().len(), 1);
+    let until = Utc::now() - Duration::minutes(1);
+    s.usage_question(&ask("Use the reserve?"), until).await.unwrap();
+    // A question without a product is not among those of a removed one.
+    let overdue = s.overdue_questions().await.unwrap();
+    assert_eq!(overdue.iter().map(|q| q.kind).collect::<Vec<_>>(), [QuestionKind::Usage]);
+}
