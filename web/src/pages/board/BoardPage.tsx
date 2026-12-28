@@ -1,6 +1,7 @@
 import type { State } from "../../api/shapes.ts";
 import type { Status } from "../../api/types/Status.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
+import { Turns } from "../../app/Turns.tsx";
 import { useSteadyQuery } from "../../data/cache.ts";
 import { ticketsPath } from "../../data/tickets.ts";
 import { type Address, withQuery } from "../../data/url.ts";
@@ -34,6 +35,7 @@ export function BoardPage({ state, address }: { state: State; address: Address }
       <div className="page board-page">
         <h1 className="unseen">Board</h1>
         <Filters state={state} address={address} />
+        <Turns state={state} />
         <When of={loaded} meanwhile={<BoardSkeleton />}>
           {(tickets) => (
             <>

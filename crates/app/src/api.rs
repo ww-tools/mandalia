@@ -117,10 +117,14 @@ pub fn routes() -> Router<App> {
 
 async fn state(State(a): S) -> Out {
     let (s, e) = (&a.engine.store, &a.engine);
+    let (settings, products) = (s.settings().await?, s.products().await?);
+    // Only when the computer cannot carry one ticket for each product.
+    let takes_turns = Some(e.places(&settings, products.len())).filter(|n| *n < products.len());
     out(json!({
         "version": env!("CARGO_PKG_VERSION"),
-        "settings": s.settings().await?,
-        "products": s.products().await?,
+        "settings": settings,
+        "products": products,
+        "takes_turns": takes_turns,
         "questions": s.questions().await?,
         "problems": s.problems().await?,
         "usage": s.usage().await?,

@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use domain::ladder::Past;
 use domain::results::Finding;
 use domain::*;
+use std::collections::HashMap;
 
 pub struct Start {
     pub product: i64,
@@ -53,6 +54,12 @@ impl Store {
 
     pub async fn running(&self) -> Result<Vec<Attempt>> {
         Ok(sqlx::query_as("select * from attempts where state = 'running' order by id").fetch_all(&self.pool).await?)
+    }
+
+    /// When each product last had something worked on; now for what is running.
+    pub async fn last_worked(&self) -> Result<HashMap<i64, DateTime<Utc>>> {
+        let rows: Vec<(i64, DateTime<Utc>)> = sqlx::query_as("select product_id, max(coalesce(finished_at, now())) from attempts group by product_id").fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().collect())
     }
 
     pub async fn attempts_of(&self, ticket: i64) -> Result<Vec<Attempt>> {

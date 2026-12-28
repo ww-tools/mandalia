@@ -9,6 +9,19 @@ interface Seen {
 const seen = async (request: APIRequestContext): Promise<Seen[]> => (await (await request.get("/test/seen")).json()) as Seen[];
 const column = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 
+test("too small a computer for every product is said where the work is seen", async ({ page, request }) => {
+  const words = "This computer can carry only 2 tickets at once, fewer than one for each of your 3 products, so they take turns.";
+  await page.goto("/");
+  await expect(page.getByText("Your products")).toBeVisible();
+  await expect(page.getByText("so they take turns")).toHaveCount(0);
+  await request.post("/test/state", { data: { takes_turns: 2 } });
+  await expect(page.getByText(words)).toBeVisible();
+  await page.goto("/board");
+  await expect(page.getByText(words)).toBeVisible();
+  await page.goto("/settings/claude");
+  await expect(page.getByText("Every product always gets one")).toBeVisible();
+});
+
 test.beforeEach(async ({ request }) => {
   await request.post("/test/reset", { data: {} });
 });

@@ -75,6 +75,8 @@ export interface State {
   publishing: Publishing | null;
   updating: Updating | null;
   paused_until: string | null;
+  /** The tickets built at once, only when that is fewer than one for each product. */
+  takes_turns: number | null;
   usual: Usual;
 }
 
