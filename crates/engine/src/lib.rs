@@ -84,6 +84,8 @@ pub struct Engine {
     turns: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
     /// Tickets this computer can carry at once.
     room: AtomicUsize,
+    /// Processors that no running app holds above the ordinary.
+    spare_cpus: AtomicUsize,
     /// Whether `room` was last counted with something held by apps.
     pub(crate) held_room: AtomicBool,
     /// One app is given its share at a time, so that two do not both take what is left.
@@ -122,6 +124,7 @@ impl Engine {
             live: Mutex::default(),
             turns: Mutex::default(),
             room: AtomicUsize::new(2),
+            spare_cpus: AtomicUsize::new(0),
             held_room: AtomicBool::new(false),
             starting: tokio::sync::Mutex::default(),
             files: tokio::sync::Mutex::default(),
@@ -148,6 +151,10 @@ impl Engine {
         self.room.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn spare_cpus(&self) -> usize {
+        self.spare_cpus.load(Ordering::Relaxed)
+    }
+
     /// Room for this many tickets, plans and sorting steps at once, with so many products.
     pub fn places(&self, s: &store::Settings, products: usize) -> usize {
         domain::tickets::places(s.tickets_at_once.max(0) as usize, self.room(), products)
@@ -156,7 +163,9 @@ impl Engine {
     /// `held` is the processors and gigabytes that running apps were given above the ordinary.
     pub(crate) async fn count_room(&self, held: (u64, u64)) {
         if let Some((cpus, memory)) = self.docker.size().await {
-            let now = room(cpus.saturating_sub(held.0), memory.saturating_sub(held.1 << 30));
+            let spare = cpus.saturating_sub(held.0);
+            self.spare_cpus.store(usize::try_from(spare).unwrap_or(usize::MAX), Ordering::Relaxed);
+            let now = room(spare, memory.saturating_sub(held.1 << 30));
             // Open pages say when this is too little for every product.
             if self.room.swap(now, Ordering::Relaxed) != now {
                 self.tell("state", None, None);

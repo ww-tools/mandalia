@@ -52,6 +52,9 @@ Source that other products build in, not a running product being asked. The rele
 - A product becomes a library with \"shares\": \"<folder>\" in mandalia.json: that folder is what others get.
 ";
 
+/// Added to the briefs for building, review and finding a cause.
+pub const HELPERS: &str = include_str!("../../../roles/helpers.md");
+
 pub const REVIEW: &str = include_str!("../../../roles/review.md");
 pub const DIAGNOSE: &str = include_str!("../../../roles/diagnose.md");
 pub const SORT: &str = include_str!("../../../roles/sort.md");
@@ -132,8 +135,18 @@ mod tests {
     }
 
     #[test]
+    fn the_helper_rules_say_when_and_how() {
+        for words in
+            ["parts are independent", "Do a small ticket alone", "Two never change the same files", "Never commit a worktree", "check it yourself as a whole", "only then write /out/result.json"]
+        {
+            assert!(HELPERS.contains(words), "{words}");
+        }
+        assert!(REVIEW.contains("you answer for it") && DIAGNOSE.contains("the verdict is yours"));
+    }
+
+    #[test]
     fn every_brief_stays_short() {
-        for (name, b) in [("plan", PLAN), ("tickets", TICKETS), ("build", BUILD), ("review", REVIEW), ("diagnose", DIAGNOSE), ("sort", SORT)] {
+        for (name, b) in [("plan", PLAN), ("tickets", TICKETS), ("build", BUILD), ("review", REVIEW), ("diagnose", DIAGNOSE), ("sort", SORT), ("helpers", HELPERS)] {
             assert!(b.len() <= 2600, "{name} has {} bytes", b.len());
         }
     }

@@ -21,6 +21,8 @@ Report a finding as blocking only when a criterion is not met, something that wo
 
 /in/found-before.md, when it is there, lists problems found in other tickets. Name the one a finding repeats in `same_as`.
 
+Helpers may look at criteria side by side, each with its own PORT and DATA_DIR. Judge what they report: you answer for it.
+
 ## Return
 Write /out/result.json:
 {{rules}}
