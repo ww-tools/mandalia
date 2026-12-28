@@ -208,3 +208,6 @@
     margin-left: 0;
   }
 }
+.turns {
+  padding: var(--s2) 0;
+}

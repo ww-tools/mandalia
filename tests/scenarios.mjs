@@ -117,6 +117,19 @@ const all = {
     await until("three at once", async () => (await Promise.all(keys.map(ticket))).every((t) => t.ticket.working_on === "build"), 20);
     for (const k of keys) same((await settled(k)).attempts.filter((a) => a.outcome === "work").length, 0, `${k} failures`);
   },
+  async "each product keeps a place of its own"() {
+    const both = [await ready(), await product("Count the words")];
+    for (const p of both) await until(`${p.key} quiet`, async () => (await get(`/tickets?product=${p.key}`)).every((t) => t.status === "done" || t.type === "epic"), 200);
+    await call("PATCH", "/settings", { tickets_at_once: 1 });
+    try {
+      const keys = [];
+      for (const p of both) keys.push((await post("/tickets", { product: p.key, title: "Own place", body: "SLOW", status: "todo" })).key);
+      await until("one for each", async () => (await Promise.all(keys.map(ticket))).every((t) => t.ticket.working_on === "build"), 20);
+      for (const k of keys) await settled(k);
+    } finally {
+      await call("PATCH", "/settings", { tickets_at_once: 0 });
+    }
+  },
   async "two tickets that change the same place both land"() {
     const keys = [await add("Clash 1", "SLOW CLASH"), await add("Clash 2", "SLOW CLASH")];
     const done = [];

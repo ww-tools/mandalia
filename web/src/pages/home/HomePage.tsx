@@ -1,5 +1,6 @@
 import type { State } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
+import { Turns } from "../../app/Turns.tsx";
 import { dataOf, useQuery } from "../../data/cache.ts";
 import { AskBox } from "./AskBox.tsx";
 import { NeedsYou } from "./NeedsYou.tsx";
@@ -16,6 +17,7 @@ export function HomePage({ state }: { state: State }) {
         <div className="head">
           <h2>Your products</h2>
         </div>
+        <Turns state={state} />
         {state.products.length === 0 ? (
           <p className="gone">Nothing here yet.</p>
         ) : (
