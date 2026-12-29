@@ -92,3 +92,43 @@ test("with two columns the details of the full page stand beside the description
   await page.setViewportSize({ width: 899, height: 800 });
   await expect.poll(async () => (await bottom(details)) <= (await top(description))).toBe(true);
 });
+
+for (const [from, to] of [
+  [1024, 768],
+  [768, 1024],
+] as const) {
+  test(`labels typed but not saved stay, with the focus, when the full page turns from ${from} to ${to} wide`, async ({ page }) => {
+    await page.setViewportSize({ width: from, height: 1792 - from });
+    await page.goto("/ticket/PDF-4");
+    const labels = page.getByRole("textbox", { name: "Labels, with commas between" });
+    const description = page.getByRole("textbox", { name: "Description" });
+    await labels.fill("invoices, printing");
+
+    await page.setViewportSize({ width: to, height: 1792 - to });
+    await expect(labels).toHaveValue("invoices, printing");
+    await expect(labels).toBeFocused();
+    await expect(labels).toBeInViewport();
+
+    // Left: saved, and only then do the details take their place in the new layout.
+    await page.getByRole("textbox", { name: "Title" }).click();
+    const details = page.getByRole("region", { name: "Details" });
+    await expect.poll(async () => (await top(details)) < (await top(description))).toBe(true);
+    await expect.poll(async () => (await details.boundingBox())?.x ?? 0).toBeGreaterThan(to < 900 ? 0 : 400);
+    await page.reload();
+    await expect(labels).toHaveValue("invoices, printing");
+  });
+}
+
+test("labels that were refused stay when the full page narrows, also after the field is left", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto("/ticket/PDF-4");
+  const labels = page.getByRole("textbox", { name: "Labels, with commas between" });
+  await page.route("**/api/v1/tickets/PDF-4", (route) => (route.request().method() === "PATCH" ? route.abort() : route.fallback()));
+  await labels.fill("invoices, printing");
+  await page.getByRole("textbox", { name: "Title" }).click();
+  await expect(labels).toHaveAttribute("aria-invalid", "true");
+
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.getByRole("textbox", { name: "Description" }).click();
+  await expect(labels).toHaveValue("invoices, printing");
+});

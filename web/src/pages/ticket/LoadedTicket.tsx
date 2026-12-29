@@ -1,4 +1,3 @@
-import { useSyncExternalStore } from "react";
 import { Button, EditableText, Link, toast, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State, TicketDetail } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
@@ -15,6 +14,7 @@ import { Fields } from "./Fields.tsx";
 import { Files } from "./Files.tsx";
 import { History } from "./History.tsx";
 import { Children, Links } from "./Links.tsx";
+import { useBeside } from "./useBeside.ts";
 import { useEdits } from "./useEdits.ts";
 
 /** Of a change to mandalia itself: the version that brings it. It is in use only once that one is installed. */
@@ -54,14 +54,6 @@ function Outcome({ ticket: t, product, own }: { ticket: Ticket; product: Product
 
 type Layout = "panel" | "page";
 
-/** The width from which the full page has two columns (`ticket.css`). */
-const TWO_COLUMNS = matchMedia("(min-width: 900px)");
-
-function follow(changed: () => void): () => void {
-  TWO_COLUMNS.addEventListener("change", changed);
-  return () => TWO_COLUMNS.removeEventListener("change", changed);
-}
-
 interface ViewProps {
   detail: TicketDetail;
   product: ProductDetail | null;
@@ -74,7 +66,7 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
   const edits = useEdits(t);
   const own = state.products.some((p) => p.id === t.product_id && p.itself);
   // Asked in script, not only in CSS: the details move in the document, so the keyboard follows what is on screen.
-  const beside = useSyncExternalStore(follow, () => TWO_COLUMNS.matches) && layout === "page";
+  const beside = useBeside() && layout === "page";
   const fields = <Fields ticket={t} product={product} edits={edits} />;
   return (
     <div className="ticket" key={edits.round}>
