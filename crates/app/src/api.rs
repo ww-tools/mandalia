@@ -64,6 +64,7 @@ pub fn routes() -> Router<App> {
         .route("/state", get(state))
         .route("/products", post(add_product))
         .route("/products/adopt", post(adopt))
+        .route("/products/order", post(order_products))
         .route("/products/{key}", get(product).patch(edit_product).delete(remove_product))
         .route("/products/{key}/sources", post(add_source))
         .route("/products/{key}/sources/{host}", delete(remove_source))
@@ -120,7 +121,7 @@ pub fn routes() -> Router<App> {
 
 async fn state(State(a): S) -> Out {
     let (s, e) = (&a.engine.store, &a.engine);
-    let (settings, mut products) = (s.settings().await?, s.products().await?);
+    let (settings, mut products) = (s.settings().await?, s.products_as_shown().await?);
     products.iter_mut().for_each(|c| e.as_it_runs(c));
     // Only when the computer cannot carry one ticket for each product.
     let takes_turns = Some(e.places(&settings, products.len())).filter(|n| *n < products.len());
@@ -172,6 +173,12 @@ async fn adopt(State(a): S, Json(v): In) -> Out {
     let p = a.engine.adopt(&x.folder, &x.key, &x.name).await?;
     a.engine.tell("state", Some(p.id), None);
     out(p)
+}
+
+async fn order_products(State(a): S, Json(v): In) -> Out {
+    a.engine.store.order_products(&body::<Order>(v)?.ids).await?;
+    a.engine.tell("state", None, None);
+    nothing()
 }
 
 async fn product(State(a): S, Path(key): Path<String>) -> Out {

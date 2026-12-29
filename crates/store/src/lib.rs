@@ -45,6 +45,11 @@ pub fn refuse<T>(code: &'static str, message: impl Into<String>) -> Result<T> {
     Err(Refused { code, message: message.into() }.into())
 }
 
+/// The row asked for, or the words for its not being there.
+pub(crate) fn found<T>(row: Option<T>, gone: impl Into<String>) -> Result<T> {
+    row.map_or_else(|| refuse("not_found", gone), Ok)
+}
+
 impl Store {
     /// Connects and brings the schema up to date.
     pub async fn open(url: &str) -> Result<Store> {

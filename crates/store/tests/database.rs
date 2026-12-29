@@ -7,6 +7,7 @@ use chrono::{Duration, NaiveDate, Utc};
 use domain::fields::Pick;
 use domain::results::{Adds, Ask, Choice, Criterion, DraftTicket, Finding, Milestone, Plan, Sorted, Verdict};
 use domain::sources::Source;
+use domain::tickets::{Want, Work, next_place, ready};
 use domain::versions::Number;
 use domain::*;
 use serde_json::json;
@@ -930,4 +931,51 @@ async fn tests_cover_the_state_of_a_milestone_finishing_it_with_its_last_ticket_
     assert!(s.milestones(Some(p.id)).await.unwrap().is_empty());
     let left = s.ticket(d).await.unwrap();
     assert_eq!((left.milestone_id, left.no_milestone), (None, true));
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn tests_cover_a_new_product_a_removed_one_two_changes_at_the_same_moment_and_that_the_next_ticket_chosen_is_the_same_before_and_after_reordering() {
+    let s = store("product_order").await;
+    let shown = async || s.products_as_shown().await.unwrap().iter().map(|c| c.product.id).collect::<Vec<_>>();
+    let mut ids = vec![];
+    for (key, folder) in [("ONE", "one"), ("TWO", "two"), ("SIX", "six")] {
+        ids.push(s.adopt_product(key, folder, folder, "c0").await.unwrap().id);
+        let mut new = new_ticket(key, "Waiting to be built");
+        new.status = Some(Status::Todo);
+        s.add_ticket(&new, "person").await.unwrap();
+    }
+    let [one, two, six] = ids[..] else { panic!("three products") };
+    assert_eq!(shown().await, [one, two, six]);
+
+    // What the engine goes by when it takes the next ticket.
+    let next = async || {
+        let (all, edges) = s.board().await.unwrap();
+        let wants: Vec<Want> = ready(&all, &edges).iter().map(|t| Want { product: t.product, work: Work::Ticket(t.id) }).collect();
+        let chosen = next_place(&wants, 1, &[], &s.last_worked().await.unwrap()).map(|i| wants[i].work);
+        (chosen, s.products().await.unwrap().iter().map(|c| c.product.id).collect::<Vec<_>>())
+    };
+    let before = next().await;
+    assert!(before.0.is_some());
+    s.order_products(&[six, two, one]).await.unwrap();
+    assert_eq!(shown().await, [six, two, one]);
+    assert_eq!(next().await, before);
+
+    let new = s.add_product("A page for my plants", "person").await.unwrap().id;
+    assert_eq!(shown().await, [six, two, one, new]);
+    s.remove_product(two).await.unwrap();
+    assert_eq!(shown().await, [six, one, new]);
+
+    // Each of two at once is whole: the last one wins, and nothing of the other stays.
+    let (a, b) = ([new, six, one], [one, new, six]);
+    for _ in 0..20 {
+        let (x, y) = tokio::join!(s.order_products(&a), s.order_products(&b));
+        x.unwrap();
+        y.unwrap();
+        let now = shown().await;
+        assert!(now == a || now == b, "{now:?}");
+    }
+    // A window that does not know of a product yet, or still knows a removed one.
+    s.order_products(&[two, one]).await.unwrap();
+    assert_eq!(shown().await, [one, six, new]);
 }
