@@ -1,15 +1,11 @@
 //! Products: their repository, the person's folder, and keeping them running.
-use crate::docker::Spec;
 use crate::git::{self, must};
 use crate::manifest::{self, PORT};
 use crate::steps::{Done, path};
-use crate::{Engine, locked};
+use crate::{Engine, docker::Spec, locked};
 use anyhow::{Context, Result};
-use domain::icon;
-use domain::*;
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
+use domain::{icon, *};
+use std::{path::Path, sync::Arc, time::Duration};
 use store::{Product, ProductCard};
 use tokio::fs;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

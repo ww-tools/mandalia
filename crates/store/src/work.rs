@@ -1,9 +1,7 @@
 //! Attempts: one run of one step.
 use crate::*;
 use chrono::{DateTime, Utc};
-use domain::ladder::Past;
-use domain::results::Finding;
-use domain::*;
+use domain::{ladder::Past, results::Finding, *};
 use std::collections::HashMap;
 
 pub struct Start {

@@ -6,17 +6,14 @@ pub(crate) mod packages;
 pub use copies::{GONE, VersionPages};
 pub(crate) use packages::{PACKAGE_HOSTS, Packages};
 
-use crate::docker::Docker;
 use crate::run::{Out, tail};
-use crate::{Engine, locked};
+use crate::{Engine, docker::Docker, locked};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::AsyncReadExt;
-use tokio::task::JoinHandle;
+use std::{collections::HashSet, process::Stdio};
+use tokio::{io::AsyncReadExt, task::JoinHandle};
 
 pub const VERSION: &str = "2.103.3";
 const DEVICE_PAGE: &str = "https://github.com/login/device";

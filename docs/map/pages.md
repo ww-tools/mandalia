@@ -2,13 +2,16 @@
 
 **What is there.** Parts, colors, fonts and look are Petal's (`vendor/petal`, beside `web/`). `web/src/parts/` holds only what knows mandalia's data. `web/src/app/Top.tsx` is Petal's TopBar with mandalia's pages and peony. `web/src/look.ts` puts the look kept in mandalia's settings on the page through Petal's `setLook`, and keeps day or lamplight, which Petal's look has no choice for. The page a product's address shows while it starts or is stopped is in `crates/app/src/proxy.rs`, with Petal's colors built into the program.
 
-**How to get there.** Settings, the first page, for the look.
+The themes (colors, typefaces, text sizes), their names and their order are `lookChoices` of `vendor/petal/ui`; no list of them is in `web/src`. `pages/settings/LookForm.tsx` draws them, in Settings and on the welcome page. A color sample is coloured by Petal's own `[data-colors]` rules, inside the usual colors, which `pages/settings/petalSamples.ts` reads from the text of `vendor/petal/tokens.css`, as it does each typeface's `--serif`: Petal gives those to `:root` only.
 
-**Try it.** `web/tests/browser/design.spec.ts` holds every address of `web/tests/design-pages.json` to `vendor/petal/DESIGN.md`: add a new screen there. `screens.spec.ts` has what only shows after a press.
+**How to get there.** Settings, the first page, for the look; the welcome page (`/setup`), under "How it looks".
+
+**Try it.** `web/tests/browser/design.spec.ts` holds every address of `web/tests/design-pages.json` to `vendor/petal/DESIGN.md`: add a new screen there. `screens.spec.ts` has what only shows after a press. `look.spec.ts` chooses every theme and compares its sample with the page; `tests/unit/petal-samples.test.tsx` gives the form a made-up theme.
 
 **What easily goes wrong.**
 - Petal's rules are measured, with no exceptions: a link on its own is 36 px high (`app.css` gives it room without moving anything), a control 44 px, and no words are cut off, also at the largest size in every typeface. A new class of link has to be added to that rule.
 - Timeline: the lines between tickets are drawn by row number, so all rows stay equally high.
+- A theme without a name in `lookChoices` is not offered. A sample's usual values come from plain `:root` rules; the rules in `@media` are passed over.
 - Board: six columns come from a rule of our own on Petal's ScrollColumns; keep it to wide windows, or a phone's one column is a sixth wide.
 - Reload: the look is taken from `localStorage` before mandalia answers, in Petal's names; `look.ts` rewrites what was kept before.
 - Escape closes the ticket panel unless a menu, help text or dialog is open.
@@ -24,3 +27,5 @@
 - A test that looks for the button only at a page's end proves little: the end has free room, the way down may have none. Try many places (`there()` in `sticky.spec.ts`).
 - A sticky grid item cannot leave its own row; that is why the tabs go into the line under the bar.
 - With a ticket open the page's own button is hidden, or it lies over the panel: Petal only hides it under a layer half as wide as the window (`.page-to-top` in `app.css`). Test with the page scrolled down before the panel opens, and over the board as well as the list, also 390 px wide: the board's cards behind the panel are what Petal's button would move aside from.
+
+**Which themes can be saved.** `crates/store/src/looks.rs` reads them and the usual ones from the built-in `look.ts`. `Store::settings` turns a saved theme that is gone into the usual one, and `save_settings` refuses one Petal does not have (`bad_setting`). Nothing to try in the mock server: it has its own settings.

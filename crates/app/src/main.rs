@@ -7,8 +7,7 @@ mod server;
 
 use anyhow::{Context, Result};
 use engine::{Config, Engine};
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::{path::PathBuf, process::ExitCode};
 
 fn var(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.into())

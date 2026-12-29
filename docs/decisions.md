@@ -95,6 +95,10 @@
 - **The folder a library shares is not written into.** Each change there is a new version of the library to the products that use it.
 - **mandalia's own versions are made outside it** (`release/auto.mjs`): no number is written and nothing is tagged. The running version and all before it count as finished.
 
+## Themes
+
+- **A saved theme that Petal no longer has reads as Petal's usual one**, each of colors, typeface and text size by itself. Nothing is written until the person saves a setting. Saving such a theme is refused.
+
 ## Every ticket gets every field
 
 - **One look fills them, not each way of making a ticket.** Every way writes an event, and every round looks at all tickets, so none can be forgotten.

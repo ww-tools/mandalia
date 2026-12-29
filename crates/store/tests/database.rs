@@ -747,6 +747,25 @@ async fn the_commands_of_sorting_and_repeats() {
 
 #[tokio::test]
 #[ignore = "needs a database"]
+async fn settings_with_a_theme_that_is_gone_can_still_be_saved() {
+    let s = store("gone_theme").await;
+    let saved = json!({ "person_name": "Ada", "colors": "gone", "typefaces": "clear", "text_size": "gone too", "light": "lamplight" });
+    sqlx::query("insert into settings values ('all', $1)").bind(&saved).execute(&s.pool).await.unwrap();
+
+    let mut now = s.settings().await.unwrap();
+    let usual = Settings::default();
+    assert_eq!(now, Settings { person_name: "Ada".into(), typefaces: "clear".into(), light: "lamplight".into(), ..usual });
+    now.paused = true;
+    s.save_settings(&now).await.unwrap();
+    assert_eq!(s.settings().await.unwrap(), now);
+
+    let refused = s.save_settings(&Settings { colors: "gone".into(), ..now.clone() }).await.unwrap_err();
+    assert_eq!(refused.to_string(), "gone is not one of the choices for colors.");
+    assert_eq!(s.settings().await.unwrap(), now);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
 async fn the_commands_of_system() {
     let s = store("system").await;
     let held = s.lock().await.unwrap();

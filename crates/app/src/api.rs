@@ -7,15 +7,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use chrono::Utc;
-use domain::sources::Source;
-use domain::*;
+use domain::{sources::Source, *};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use store::milestones::{MilestoneEdit, NewMilestone};
 use store::tickets::{Edit, Filter, NewTicket};
-use store::versions::ReleaseEdit;
-use store::{Product, Refused, Rule, Settings, Ticket};
+use store::{Product, Refused, Rule, Settings, Ticket, versions::ReleaseEdit};
 
 const PERSON: &str = "person";
 

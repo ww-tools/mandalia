@@ -1,6 +1,5 @@
 //! Review findings of a product, and the kinds of them that have a ticket for a check.
-use crate::sorting::insert_found;
-use crate::*;
+use crate::{sorting::insert_found, *};
 use domain::results::Finding;
 
 /// One finished review: its attempt, its ticket and what it found.

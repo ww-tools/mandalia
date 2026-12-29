@@ -1,19 +1,16 @@
 //! Putting a finished product where it can be seen: a website through Cloudflare's own program and
 //! sign-in, an artifact through Claude Code (see `artifact.rs`). The first time always asks. mandalia
 //! never opens a folder where a sign-in is kept.
-use crate::artifact::new_page_question;
 use crate::run::{Out, tail};
-use crate::{Engine, git, locked};
+use crate::{Engine, artifact::new_page_question, git, locked};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Utc};
 use domain::results::{Ask, Choice};
 use domain::{Outcome, PlanState, ProductKind, QuestionKind};
 use serde::Serialize;
-use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use store::work::End;
-use store::{PlanRow, Product};
+use std::{process::Stdio, time::Duration};
+use store::{PlanRow, Product, work::End};
 use tokio::io::AsyncReadExt;
 
 pub const VERSION: &str = "4.177.0";
