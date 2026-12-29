@@ -261,7 +261,7 @@ impl Engine {
     /// The products whose running version uses this one.
     pub async fn users_of(&self, used: &Product) -> Result<Vec<String>> {
         let mut names = vec![];
-        for c in self.store.products().await? {
+        for c in self.store.products_as_shown().await? {
             let p = c.product;
             if p.id != used.id && self.uses_at(&p, p.released_commit.as_deref()).await.contains(&used.slug) {
                 names.push(p.name);

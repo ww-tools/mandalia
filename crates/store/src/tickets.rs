@@ -174,15 +174,12 @@ impl Store {
     }
 
     pub async fn ticket_by_key(&self, key: &str) -> Result<Ticket> {
-        let found =
+        let row =
             sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} and t.product_id = product_of(split_part($1, '-', 1)) and t.number::text = split_part($1, '-', 2) and split_part($1, '-', 3) = ''")))
                 .bind(key)
                 .fetch_optional(&self.pool)
                 .await?;
-        match found {
-            Some(t) => Ok(told(t)),
-            None => refuse("not_found", format!("There is no ticket {key}.")),
-        }
+        crate::found(row, format!("There is no ticket {key}.")).map(told)
     }
 
     pub async fn links(&self, id: i64) -> Result<Vec<Link>> {
@@ -205,10 +202,7 @@ impl Store {
     }
 
     pub async fn attachment(&self, id: i64) -> Result<Attachment> {
-        match sqlx::query_as("select * from attachments where id = $1").bind(id).fetch_optional(&self.pool).await? {
-            Some(a) => Ok(a),
-            None => refuse("not_found", "That file is not here."),
-        }
+        found(sqlx::query_as("select * from attachments where id = $1").bind(id).fetch_optional(&self.pool).await?, "That file is not here.")
     }
 
     pub async fn add_attachment(&self, ticket: i64, name: &str, media: &str, size: i64, hash: &str) -> Result<()> {
@@ -563,10 +557,7 @@ impl Store {
     }
 
     pub async fn question(&self, id: i64) -> Result<Question> {
-        match sqlx::query_as(sqlx::AssertSqlSafe(format!("{QUESTION} where q.id = $1"))).bind(id).fetch_optional(&self.pool).await? {
-            Some(q) => Ok(q),
-            None => refuse("not_found", "That question is gone."),
-        }
+        found(sqlx::query_as(sqlx::AssertSqlSafe(format!("{QUESTION} where q.id = $1"))).bind(id).fetch_optional(&self.pool).await?, "That question is gone.")
     }
 
     pub async fn mark_answered(&self, id: i64, option: i32, actor: &str) -> Result<()> {

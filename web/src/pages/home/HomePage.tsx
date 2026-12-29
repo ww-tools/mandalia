@@ -4,7 +4,7 @@ import { Turns } from "../../app/Turns.tsx";
 import { dataOf, useQuery } from "../../data/cache.ts";
 import { AskBox } from "./AskBox.tsx";
 import { NeedsYou } from "./NeedsYou.tsx";
-import { ProductRow } from "./ProductRow.tsx";
+import { ProductList } from "./ProductList.tsx";
 import "./home.css";
 
 export function HomePage({ state }: { state: State }) {
@@ -21,11 +21,7 @@ export function HomePage({ state }: { state: State }) {
         {state.products.length === 0 ? (
           <p className="gone">Nothing here yet.</p>
         ) : (
-          <ul className="ruled">
-            {state.products.map((p) => (
-              <ProductRow key={p.id} product={p} usual={state.usual} work={underWay.filter((t) => t.product_id === p.id && t.working_on !== null)} />
-            ))}
-          </ul>
+          <ProductList products={state.products} usual={state.usual} underWay={underWay} />
         )}
       </section>
     </main>
