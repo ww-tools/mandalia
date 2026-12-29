@@ -27,3 +27,5 @@ The themes (colors, typefaces, text sizes), their names and their order are `loo
 - A test that looks for the button only at a page's end proves little: the end has free room, the way down may have none. Try many places (`there()` in `sticky.spec.ts`).
 - A sticky grid item cannot leave its own row; that is why the tabs go into the line under the bar.
 - With a ticket open the page's own button is hidden, or it lies over the panel: Petal only hides it under a layer half as wide as the window (`.page-to-top` in `app.css`). Test with the page scrolled down before the panel opens, and over the board as well as the list, also 390 px wide: the board's cards behind the panel are what Petal's button would move aside from.
+
+**Which themes can be saved.** `crates/store/src/looks.rs` reads them and the usual ones from the built-in `look.ts`. `Store::settings` turns a saved theme that is gone into the usual one, and `save_settings` refuses one Petal does not have (`bad_setting`). Nothing to try in the mock server: it has its own settings.

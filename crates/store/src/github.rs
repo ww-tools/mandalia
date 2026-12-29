@@ -1,7 +1,6 @@
 //! What a product's row keeps of its copy on GitHub.
 use crate::*;
-use domain::results::Ask;
-use domain::*;
+use domain::{results::Ask, *};
 
 /// A product brought in with adopt may already have a repository of its own, so it starts switched off.
 pub const ADOPTED_ON_GITHUB: bool = false;

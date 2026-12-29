@@ -1,21 +1,17 @@
 //! Whose fault a failed check is. Changes made by hand reach main unchecked; a ticket standing on
 //! them is not blamed, and one ticket is filed to repair the product.
-use crate::Engine;
 use crate::git::{self, must};
 use crate::manifest::{self, Manifest};
-use crate::run::tail;
 use crate::steps::{Done, Ran, own, path};
+use crate::{Engine, run::tail};
 use anyhow::Result;
 use chrono::Utc;
 use domain::ladder::{MAINS_FAULT, REPAIRS_MAIN};
-use domain::results::Criterion;
-use domain::*;
+use domain::{results::Criterion, *};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use store::tickets::NewTicket;
-use store::work::End;
-use store::{Attempt, Product, Ticket};
+use store::{Attempt, Product, Ticket, tickets::NewTicket, work::End};
 use tokio::fs;
 
 /// First sentence of a check that was not held against its ticket. It is looked for later.

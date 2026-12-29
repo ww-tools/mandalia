@@ -1,18 +1,13 @@
 //! Every product's versions: tickets are planned into them (`Store::place_releases`), and a finished one is written into the
 //! product, tagged and described. mandalia's own releases go their own way (`release/auto.mjs`).
-use crate::Engine;
 use crate::git::{self, must};
-use crate::products::is_own_way;
-use crate::steps::Done;
+use crate::{Engine, products::is_own_way, steps::Done};
 use anyhow::Result;
 use chrono::{TimeDelta, Utc};
 use domain::versions::{self, Number};
 use domain::*;
-use std::path::Path;
-use std::sync::Arc;
-use store::versions::Planned;
-use store::work::Start;
-use store::{Attempt, Product, Release};
+use std::{path::Path, sync::Arc};
+use store::{Attempt, Product, Release, versions::Planned, work::Start};
 
 mod files;
 
