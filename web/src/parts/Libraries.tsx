@@ -2,6 +2,7 @@ import { Link } from "../../../vendor/petal/ui";
 import type { CopyState } from "../api/types/CopyState.ts";
 import type { Leftovers } from "../api/types/Leftovers.ts";
 import type { Libraries as Uses } from "../api/types/Libraries.ts";
+import type { Numbered } from "../api/types/Numbered.ts";
 import type { WatchedProduct } from "../api/types/WatchedProduct.ts";
 import { go } from "../data/url.ts";
 import { ago, useMinute } from "../words/time.ts";
@@ -22,7 +23,28 @@ function said(words: string, version: string | null): string {
   return version === null ? words : `${words}, ${version}`;
 }
 
-function Row({ name, to, copy, version }: { name: string; to: string | null; copy: CopyState; version: string | null }) {
+/** A package is named by its number, and by how far it is behind and why. */
+function Standing({ version, numbered: { behind, why, ticket } }: { version: string | null; numbered: Numbered }) {
+  if (behind === 0) return <span className="soft figures">{version}, the newest</span>;
+  return (
+    <span className="soft figures">
+      {version}, {behind} {behind === 1 ? "version" : "versions"} behind
+      {why !== null && `: ${why}`}
+      {ticket !== null && (
+        <>
+          {". "}
+          <Link go={go} href={`/ticket/${ticket}`}>
+            {ticket}
+          </Link>
+        </>
+      )}
+    </span>
+  );
+}
+
+type Held = { copy: CopyState; version: string | null; numbered: Numbered | null };
+
+function Row({ name, to, copy, version, numbered }: { name: string; to: string | null } & Held) {
   return (
     <li>
       {to === null ? (
@@ -32,15 +54,19 @@ function Row({ name, to, copy, version }: { name: string; to: string | null; cop
           <strong>{name}</strong>
         </Link>
       )}
-      <span className={copy === "changed" ? "stuck" : "soft"}>{said(COPY[copy], version)}</span>
+      {numbered !== null ? (
+        <Standing version={version} numbered={numbered} />
+      ) : (
+        <span className={copy === "changed" ? "stuck" : "soft"}>{said(COPY[copy], version)}</span>
+      )}
     </li>
   );
 }
 
 /** What is said of a package: its number, and the newest where that is known. */
 function packaged(version: string, newest: string | null): string {
-  if (newest === null) return `Has ${version}`;
-  return newest === version ? `Has the newest, ${version}` : `Has ${version}. The newest is ${newest}`;
+  if (newest === null) return version;
+  return newest === version ? `${version}, the newest` : `${version}. The newest is ${newest}`;
 }
 
 /** What it keeps of its own that the library has, and the ticket that removes it. */
@@ -81,7 +107,11 @@ function Products({ library, products }: { library: string; products: readonly W
             <Link go={go} href={page(p.key)}>
               <strong>{p.name}</strong>
             </Link>
-            <span className={p.copy === "changed" ? "stuck" : "soft"}>{copy(p)}</span>
+            {p.numbered !== null ? (
+              <Standing version={p.version} numbered={p.numbered} />
+            ) : (
+              <span className={p.copy === "changed" ? "stuck" : "soft"}>{copy(p)}</span>
+            )}
           </div>
           <p>
             <Own library={library} leftovers={p.leftovers} />
@@ -131,7 +161,7 @@ export function Libraries({
           ) : (
             <ul className="ruled libraries" aria-label="Used by">
               {used_by.map((u) => (
-                <Row key={u.key} name={u.name} to={u.key} copy={u.copy} version={u.version} />
+                <Row key={u.key} name={u.name} to={u.key} copy={u.copy} version={u.version} numbered={u.numbered} />
               ))}
             </ul>
           )}
@@ -141,7 +171,7 @@ export function Libraries({
       {builds ? (
         <ul className="ruled libraries" aria-label="It uses">
           {uses.map((u) => (
-            <Row key={u.slug} name={u.name} to={u.key} copy={u.copy} version={u.version} />
+            <Row key={u.slug} name={u.name} to={u.key} copy={u.copy} version={u.version} numbered={u.numbered} />
           ))}
           {packages.map((u) => (
             <li key={`${u.name} ${u.version}`}>

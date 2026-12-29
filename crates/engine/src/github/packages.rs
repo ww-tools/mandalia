@@ -48,7 +48,7 @@ pub(crate) trait Shop {
 /// The folder a library shares, and its package's name.
 pub(crate) struct Shared {
     folder: String,
-    name: String,
+    pub(crate) name: String,
 }
 
 async fn text_at(repo: &Path, commit: &str, file: &str) -> Option<String> {
@@ -56,7 +56,7 @@ async fn text_at(repo: &Path, commit: &str, file: &str) -> Option<String> {
 }
 
 /// What `commit` gives out as a package: its shared folder, when that has a package.json.
-async fn shared(repo: &Path, commit: &str) -> Option<Shared> {
+pub(crate) async fn shared(repo: &Path, commit: &str) -> Option<Shared> {
     let manifest: serde_json::Value = serde_json::from_str(&text_at(repo, commit, "mandalia.json").await?).ok()?;
     let folder = manifest.get("shares")?.as_str().filter(|f| domain::libraries::is_folder(f))?.to_owned();
     let package: serde_json::Value = serde_json::from_str(&text_at(repo, commit, &format!("{folder}/package.json")).await?).ok()?;
@@ -66,12 +66,12 @@ async fn shared(repo: &Path, commit: &str) -> Option<Shared> {
 }
 
 /// The name npm gives the packed file.
-fn file_of(name: &str, version: &str) -> String {
+pub(crate) fn file_of(name: &str, version: &str) -> String {
     format!("{}-{version}.tgz", name.trim_start_matches('@').replace('/', "-"))
 }
 
 /// The repository and number in the address of a release's packed file, as mandalia publishes it.
-fn release_of(address: &str) -> Option<(&str, &str)> {
+pub(crate) fn release_of(address: &str) -> Option<(&str, &str)> {
     let (repo, rest) = address.strip_prefix("https://github.com/")?.split_once("/releases/download/v")?;
     let (version, file) = rest.split_once('/')?;
     (repo.split('/').count() == 2 && repo.chars().all(|c| c.is_ascii_alphanumeric() || "/-._".contains(c)) && Number::parse(version).is_some() && file.ends_with(&format!("-{version}.tgz")))
@@ -86,7 +86,7 @@ fn released_in(package_json: &str) -> BTreeSet<(String, String)> {
 }
 
 /// Those of every package.json of a product's own at `commit`.
-async fn released_at(repo: &Path, commit: &str) -> BTreeSet<(String, String)> {
+pub(crate) async fn released_at(repo: &Path, commit: &str) -> BTreeSet<(String, String)> {
     let listed = must(repo, &["ls-tree", "-r", "--name-only", commit]).await.unwrap_or_default();
     let mut found = BTreeSet::new();
     for file in listed.lines().filter(|f| f.rsplit('/').next() == Some("package.json") && !f.split('/').any(|d| d == "node_modules" || d == "vendor")) {
@@ -339,6 +339,10 @@ impl Engine {
         let cached: BTreeMap<String, String> = self.store.kept(NEWEST).await?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
         for (name, address) in released_at(&repo, "main").await {
             let Some((of, version)) = release_of(&address) else { continue };
+            // A library published from here is listed with the others, by what runs.
+            if all.iter().any(|c| c.product.github_url.as_deref() == Some(format!("https://github.com/{of}").as_str()) && c.product.slug != slug) {
+                continue;
+            }
             page.packages.push(UsedPackage { name, version: version.to_owned(), newest: cached.get(of).cloned(), url: format!("https://github.com/{of}/releases") });
         }
         Ok(())

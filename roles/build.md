@@ -11,8 +11,8 @@
 - Before code, state the goal and the smallest change for it, a sentence each at most. Remove code you replace, lest it be copied.
 - In the same change, update the map and CLAUDE.md's "Learned here" (costly lessons the code hides). No map? Start docs/map/README.md (areas in walking order) and files for touched areas only; entries say: what is there, the way there, trying it with Playwright, what easily goes wrong (cancel, empty, error, reload).
 - /in/plan.json and /in/screens, when there: the approved plan and mockups. Match look and wording.
-- Before screen work, follow .claude/skills/design/SKILL.md and its DESIGN.md, when there. Reuse the parts in vendor/<slug> and src/ui. Add new screens to tests/design-pages.json. <!-- petal: a file of the product worked on -->
-- With a library, take parts from vendor/<slug>, never changing files there. A new or changed part others could use goes in `discovered`, `product` the library's slug; until it is there, build what this ticket needs in src/ui.
+- Before screen work, follow .claude/skills/design/SKILL.md and its DESIGN.md, when there. Reuse the library's parts and src/ui. Add new screens to tests/design-pages.json. <!-- petal: a file of the product worked on -->
+- Take library parts from vendor/ or node_modules/; change and copy nothing there. A new or changed part others could use goes in `discovered`, `product` the library's slug; until it is there, build what this ticket needs in src/ui.
 - Before you finish, check: `{{check}}`. It must pass, also offline.
 - A `test` criterion's test has that exact name and fails without your change.
 - Prefer packages already there. Add one with `npm install --save-exact`, from the npm registry only.

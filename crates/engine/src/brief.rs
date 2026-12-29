@@ -8,6 +8,8 @@ pub const TICKETS: &str = include_str!("../../../roles/tickets.md");
 pub const BUILD: &str = include_str!("../../../roles/build.md");
 /// Added to the build brief of an update ticket whose checks failed.
 pub const UPDATE: &str = include_str!("../../../roles/update.md");
+/// Added instead when the product is to move from its copy of a library to the package.
+pub const MOVE: &str = include_str!("../../../roles/move.md");
 /// Added to the build brief of a product that is published as a Claude artifact.
 pub const ARTIFACT: &str = "\n## This product is a Claude artifact\nThe finished pages are put into one page: one page, no server (nothing under /api/), no script that loads another script file, no files fetched while it runs, and nothing loaded from elsewhere.\n";
 /// Added to the build brief of a product that has sources, under their list.
@@ -44,13 +46,7 @@ pub fn data(all: &[Source]) -> String {
 }
 
 /// For every builder: a ticket can make a library or start using one.
-pub const LIBRARIES: &str = "
-## Libraries
-Source that other products build in, not a running product being asked. The released ones are in /in/libraries/<name>, when there are any.
-- To use one, copy it unchanged to vendor/<name> (`cp -r /in/libraries/<name> vendor/<name>`), name it in mandalia.json as \"libraries\": [\"<name>\"] and import it by its path. No npm package.
-- Never edit vendor/: the checks refuse a copy that is no released version.
-- A product becomes a library with \"shares\": \"<folder>\" in mandalia.json: that folder is what others get.
-";
+pub const LIBRARIES: &str = include_str!("../../../roles/libraries.md");
 
 /// Added to the briefs for building, review and finding a cause.
 pub const HELPERS: &str = include_str!("../../../roles/helpers.md");

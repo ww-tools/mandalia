@@ -356,6 +356,7 @@ esac"#
             }
         }
         fs::write(dir.join("check.mjs"), script).unwrap();
+        fs::copy(repository().join("images/step/finder.mjs"), dir.join("finder.mjs")).unwrap();
         for d in ["workspace/vendor/petal/design", "workspace/src", "in", "out"] {
             fs::create_dir_all(dir.join(d)).unwrap();
         }
@@ -376,6 +377,26 @@ if (existsSync("src/Button.tsx")) { console.log("src/Button.tsx: Petal has Butto
         let said = fs::read_to_string(dir.join("out/failure.txt")).unwrap();
         assert!(said.contains("src/Button.tsx: Petal has Button"), "{said}");
         assert!(fs::read_to_string(dir.join("out/failures.json")).unwrap().contains("drift:petal"));
+
+        // The package at the address mandalia writes: the released finder calls that a mistake, in
+        // these words, and it is the one finding that is passed over.
+        fs::create_dir_all(dir.join("workspace/node_modules/petal/design")).unwrap();
+        let refuses = r#"import { existsSync } from "node:fs";
+const found = ['package.json:1: petal is named "https://github.com/ww/petal/releases/download/v0.2.0/petal-0.2.0.tgz", no packed file that is here: this installs another package from npm\'s registry. Use: file:.'];
+if (existsSync("src/Button.tsx")) found.push("src/Button.tsx: Petal has Button");
+console.log([...found, `${found.length} findings, 0 exceptions`].join("\n"));
+process.exitCode = 1;"#;
+        fs::write(dir.join("workspace/node_modules/petal/design/drift.mjs"), refuses).unwrap();
+        fs::write(dir.join("workspace/package.json"), r#"{"dependencies":{"petal":"https://github.com/ww/petal/releases/download/v0.2.0/petal-0.2.0.tgz"}}"#).unwrap();
+        let mut plan = plan;
+        plan["libraries"] = serde_json::json!([]);
+        fs::write(dir.join("in/checks.json"), plan.to_string()).unwrap();
+        assert_eq!(check().status.code(), Some(1));
+        let said = fs::read_to_string(dir.join("out/failure.txt")).unwrap();
+        assert!(said.contains("src/Button.tsx") && said.contains("1 findings") && !said.contains("petal is named"), "{said}");
+        fs::remove_file(dir.join("workspace/src/Button.tsx")).unwrap();
+        let out = check();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
         fs::remove_dir_all(dir).unwrap();
     }
 
