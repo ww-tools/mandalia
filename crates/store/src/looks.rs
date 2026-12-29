@@ -113,6 +113,9 @@ const usual: Look = { colors: "moss", type: "fancy-one", size: "huge", still: fa
             let mut styled = named(attribute);
             // The usual colors and typeface have no rule of their own.
             styled.insert(choice.usual.clone());
+            // This stops the check before the browser tests run, so it names the theme itself.
+            let bare: Vec<_> = choice.all.iter().filter(|c| !styled.contains(*c)).collect();
+            assert!(bare.is_empty(), "{bare:?}: in lookChoices, but tokens.css has nothing for {attribute}");
             assert_eq!(choice.all.iter().cloned().collect::<BTreeSet<_>>(), styled, "{attribute}");
         }
         for colors in &LOOKS.colors.all {

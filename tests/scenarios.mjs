@@ -70,6 +70,25 @@ const kinds = (t) =>
     .split(" ");
 
 const all = {
+  async "every theme of Petal is saved"() {
+    // The Petal the instance was built with is the one in this folder. Its choices are a plain object written out.
+    const look = (await import("node:fs")).readFileSync(new URL("../vendor/petal/ui/look.ts", import.meta.url), "utf8");
+    const choices = Function(`return ${look.match(/const lookChoices = (\{[\s\S]*?\}) as const/)[1]}`)();
+    const fields = { colors: "colors", type: "typefaces", size: "text_size" };
+    const settings = async () => (await get("/state")).settings;
+    const before = await settings();
+    try {
+      for (const [kind, field] of Object.entries(fields))
+        for (const [key, title] of Object.entries(choices[kind])) {
+          await call("PATCH", "/settings", { [field]: key }).catch((e) => {
+            throw new Error(`${title}: cannot be saved: ${e.message}`);
+          });
+          same((await settings())[field], key, `${title}: read back`);
+        }
+    } finally {
+      await call("PATCH", "/settings", Object.fromEntries(Object.values(fields).map((field) => [field, before[field]])));
+    }
+  },
   async "an idea becomes a product that opens"() {
     const p = await ready();
     const work = await until("both tickets done", async () => {

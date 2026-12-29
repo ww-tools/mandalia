@@ -1,4 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
+// Not the library's index: that brings its style sheets, which a test cannot load.
+import { lookChoices } from "../../../vendor/petal/ui/look.ts";
 
 test.beforeEach(async ({ request }) => {
   await request.post("/test/reset", { data: {} });
@@ -173,7 +175,7 @@ test("a day typed into a milestone is saved when the field is left, and half a d
 test("in every color set, by day and by lamplight, done stands out more in the bar than being built", async ({ page }) => {
   await page.goto(PAGE);
   await expect(row(page, "Finishing touches")).toBeVisible();
-  const faint = await page.evaluate(() => {
+  const faint = await page.evaluate((themes) => {
     const root = document.documentElement;
     const light = (color: string): number => {
       const [r = 0, g = 0, b = 0] = (color.match(/\d+/g) ?? []).map((v) => (Number(v) / 255) ** 2.2);
@@ -182,7 +184,7 @@ test("in every color set, by day and by lamplight, done stands out more in the b
     const apart = (a: number, b: number) => Math.max(a, b) / Math.min(a, b);
     const of = (selector: string) => light(getComputedStyle(document.querySelector(selector) as Element).backgroundColor);
     const bad: string[] = [];
-    for (const colors of ["pink-and-cream", "gold-and-rose", "strawberries", "sage", "plum", "linen"])
+    for (const colors of themes)
       for (const day of ["day", "lamplight"]) {
         root.dataset.colors = colors;
         root.dataset.light = day;
@@ -196,6 +198,6 @@ test("in every color set, by day and by lamplight, done stands out more in the b
         if (apart(done, building) < 2 || apart(building, track) < 1.5 || apart(done, ground) <= apart(building, ground)) bad.push(`${colors} ${day}`);
       }
     return bad;
-  });
+  }, Object.keys(lookChoices.colors));
   expect(faint).toEqual([]);
 });
