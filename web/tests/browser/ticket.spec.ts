@@ -1,0 +1,94 @@
+import { expect, type Locator, type Page, test } from "@playwright/test";
+
+const LONG = Array.from({ length: 40 }, (_, n) => `Paragraph ${n + 1} says more about what the finished file should look like.`).join("\n\n");
+/** The control of each detail that can be changed, by its name, in the order they stand. */
+const CONTROLS = ["Status", "Priority", "Who does it", "Kind", "Size", "Due", "Milestone", "Area", "Version", "Group", "Labels, with commas between"];
+
+test.beforeEach(async ({ request }) => {
+  await request.post("/test/reset", { data: {} });
+  for (const key of ["PDF-4", "PDF-8"]) await request.post("/test/ticket", { data: { key, part: { body: LONG } } });
+});
+
+const top = async (at: Locator) => (await at.boundingBox())?.y ?? Number.NaN;
+const bottom = async (at: Locator) => {
+  const box = await at.boundingBox();
+  return box === null ? Number.NaN : box.y + box.height;
+};
+
+/** The names the keyboard passes from the title to the description, each once. */
+async function tabbed(page: Page): Promise<string[]> {
+  await page.getByRole("textbox", { name: "Title" }).focus();
+  const passed: string[] = [];
+  for (let n = 0; n < 30 && passed.at(-1) !== "Description"; n++) {
+    await page.keyboard.press("Tab");
+    const name = await page.evaluate(() => {
+      const at = document.activeElement as HTMLInputElement;
+      return at.getAttribute("aria-label") ?? at.labels?.[0]?.textContent ?? at.textContent ?? "";
+    });
+    if (passed.at(-1) !== name) passed.push(name);
+  }
+  return passed;
+}
+
+const inOrder = [...CONTROLS.slice(0, 9), "About 0.3.0", ...CONTROLS.slice(9), "Description"];
+
+test("A browser test opens a ticket with a long description beside the board and finds every detail above the description, in sight without scrolling, and changes one there.", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/board?product=PDF&ticket=PDF-8");
+  const panel = page.getByRole("complementary", { name: "PDF-8" });
+  const details = panel.getByRole("region", { name: "Details" });
+  const description = panel.getByRole("textbox", { name: "Description" });
+  await expect(description).toHaveValue(LONG);
+
+  const every = [...CONTROLS.map((name) => details.getByLabel(name, { exact: true })), details.getByText(/^You, /)];
+  for (const detail of every) {
+    await expect(detail).toBeInViewport({ ratio: 1 });
+    expect(await bottom(detail)).toBeLessThanOrEqual(await top(description));
+  }
+  expect(await top(description)).toBeLessThan(900);
+  // Two columns.
+  expect(await top(details.getByLabel("Priority"))).toBe(await top(details.getByLabel("Status")));
+  expect(await panel.evaluate((e) => e.scrollTop)).toBe(0);
+
+  await details.getByLabel("Priority").selectOption("low");
+  await page.reload();
+  await expect(details.getByLabel("Priority")).toHaveValue("low");
+
+  expect(await tabbed(page)).toEqual(inOrder);
+});
+
+test("The same order holds on the full page at 390 pixels wide.", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/ticket/PDF-4");
+  const details = page.getByRole("region", { name: "Details" });
+  const description = page.getByRole("textbox", { name: "Description" });
+  await expect(description).toHaveValue(LONG);
+
+  const order = [
+    page.getByRole("textbox", { name: "Title" }),
+    details,
+    page.getByRole("heading", { name: "What changed" }),
+    description,
+    page.getByRole("heading", { name: /^Finished when/ }),
+  ];
+  for (let n = 1; n < order.length; n++) expect(await bottom(order[n - 1] as Locator)).toBeLessThanOrEqual(await top(order[n] as Locator));
+  for (const name of CONTROLS) await expect(details.getByLabel(name, { exact: true })).toBeVisible();
+
+  const passed = await tabbed(page);
+  expect(passed.filter((name) => name !== "Undo this change")).toEqual(inOrder.map((name) => name.replace("0.3.0", "0.1.0")));
+  expect(passed.at(-2)).toBe("Undo this change");
+});
+
+test("with two columns the details of the full page stand beside the description, and move up when it narrows", async ({ page }) => {
+  await page.goto("/ticket/PDF-4");
+  const details = page.getByRole("region", { name: "Details" });
+  const description = page.getByRole("textbox", { name: "Description" });
+  await expect(description).toHaveValue(LONG);
+  expect((await details.boundingBox())?.x).toBeGreaterThan((await description.boundingBox())?.x ?? Number.NaN);
+  expect(await top(details)).toBeLessThan(await top(description));
+
+  await page.setViewportSize({ width: 899, height: 800 });
+  await expect.poll(async () => (await bottom(details)) <= (await top(description))).toBe(true);
+});

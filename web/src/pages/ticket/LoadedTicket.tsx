@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { Button, EditableText, Link, toast, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State, TicketDetail } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
@@ -53,6 +54,14 @@ function Outcome({ ticket: t, product, own }: { ticket: Ticket; product: Product
 
 type Layout = "panel" | "page";
 
+/** The width from which the full page has two columns (`ticket.css`). */
+const TWO_COLUMNS = matchMedia("(min-width: 900px)");
+
+function follow(changed: () => void): () => void {
+  TWO_COLUMNS.addEventListener("change", changed);
+  return () => TWO_COLUMNS.removeEventListener("change", changed);
+}
+
 interface ViewProps {
   detail: TicketDetail;
   product: ProductDetail | null;
@@ -64,6 +73,8 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
   const { ticket: t } = detail;
   const edits = useEdits(t);
   const own = state.products.some((p) => p.id === t.product_id && p.itself);
+  // Asked in script, not only in CSS: the details move in the document, so the keyboard follows what is on screen.
+  const beside = useSyncExternalStore(follow, () => TWO_COLUMNS.matches) && layout === "page";
   const fields = <Fields ticket={t} product={product} edits={edits} />;
   return (
     <div className="ticket" key={edits.round}>
@@ -88,17 +99,17 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         <TicketWork ticket={t} usual={state.usual} detailed />
         {t.status !== "done" && t.waits_for.length > 0 && <p className="stuck">Waits for {listed(t.waits_for)}.</p>}
         {t.cannot_start && <p className="stuck">{CANNOT_START}</p>}
+        {!beside && fields}
         <Outcome ticket={t} product={product} own={own} />
         <div className="ticket-body">
           <EditableText long label="Description" value={t.body} version={t.version} onSave={(body, version) => edits.save({ body }, version)} />
         </div>
-        {layout === "panel" && fields}
         <Criteria ticket={t} edits={edits} />
         <Children tickets={detail.children} />
         <Comments ticketKey={t.key} comments={detail.comments} main={detail.question === null && edits.conflict.kind === "none"} />
       </div>
       <div className="ticket-side">
-        {layout === "page" && fields}
+        {beside && fields}
         <Links ticketKey={t.key} links={detail.links} />
         <Files ticketKey={t.key} files={detail.attachments} />
         <Attempts attempts={detail.attempts} files={detail.attachments} own={own} />
