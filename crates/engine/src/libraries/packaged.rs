@@ -1,11 +1,12 @@
 //! A library given out as a package. A product has it by its number in package.json, where a copy
-//! has it by its tree, and takes a newer one by raising that number. A copy of such a library
-//! counts as older, so that the product's one update ticket moves it to the package.
+//! has it by its tree, and takes a newer one by raising that number. While such a library is being
+//! published, a copy of it counts as older, so that the product's one update ticket moves it to the
+//! package (`Shelf::moves_to`). Otherwise a copy is kept up to date as a copy.
 use super::updates::why;
 use super::{Known, Shelf, copy_in, manifest_at, places, used};
 use crate::Engine;
 use crate::git::{self, git, must};
-use crate::github::packages::{file_of, release_of, released_at};
+use crate::github::packages::{file_of, release_of, released_at, shared};
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -15,9 +16,14 @@ use std::path::{Path, PathBuf};
 use store::Release;
 
 /// What a library has published: its repository on GitHub, and those numbers, the newest first.
+/// They stay there when the publishing stops, for the products that have the package.
 pub(super) struct Given {
     pub repo: String,
     pub out: Vec<Release>,
+    /// The person's switch is on. Only then does a product come to the package.
+    pub on: bool,
+    /// The trees of the numbers above the newest published one, which are not sent yet or held up.
+    pub coming: Vec<String>,
 }
 
 impl Given {
@@ -89,13 +95,18 @@ impl Shelf {
         found
     }
 
-    /// Whether `commit` holds a copy, and nothing else, of a library that is given out as a package.
-    /// mandalia's own copies are not such a one: they are in more places than `vendor/`.
-    pub(super) async fn moves(&self, repo: &Path, commit: &str, library: &str) -> bool {
-        self.given(library).is_some()
-            && manifest_at(repo, commit).await.is_some_and(|m| m.libraries.iter().any(|l| l == library))
-            && places(repo, commit, library).await.len() == 1
-            && self.package_in(repo, commit, library).await.is_none()
+    /// The number that the copy in `commit` is to move to. None when it holds no copy, or the copy
+    /// stays one: the library is not being published, or what is published is older than the copy.
+    /// mandalia's own copies stay too: they are in more places than `vendor/`.
+    pub(super) async fn moves_to(&self, repo: &Path, commit: &str, library: &str) -> Result<Option<&Release>> {
+        let Some(given) = self.given(library).filter(|g| g.on) else { return Ok(None) };
+        let named = manifest_at(repo, commit).await.is_some_and(|m| m.libraries.iter().any(|l| l == library));
+        if !named || places(repo, commit, library).await.len() != 1 || self.package_in(repo, commit, library).await.is_some() {
+            return Ok(None);
+        }
+        let copy = copy_in(repo, commit, library, "").await?;
+        let newer = copy == self.newest(library).await? || copy.as_ref().is_some_and(|c| given.coming.contains(c));
+        Ok(given.out.first().filter(|out| copy == out.package_tree || !newer))
     }
 
     /// How `commit` has a library: the number of its package, else the tree of its copy.
@@ -109,10 +120,9 @@ impl Shelf {
     /// What a product with main at `commit` is to have: the newest published number, for a package
     /// and for a copy that is to move to one, else the tree the library shares.
     pub(super) async fn target(&self, repo: &Path, commit: &str, library: &str) -> Result<Option<String>> {
-        if self.package_in(repo, commit, library).await.is_some() || self.moves(repo, commit, library).await {
-            return Ok(self.given(library).and_then(|g| g.out.first()).map(|r| r.name.clone()));
-        }
-        self.newest(library).await
+        let has = self.package_in(repo, commit, library).await.is_some();
+        let to = if has { self.given(library).and_then(|g| g.out.first()) } else { self.moves_to(repo, commit, library).await? };
+        if has || to.is_some() { Ok(to.map(|r| r.name.clone())) } else { self.newest(library).await }
     }
 
     /// A commit on `main` with the package at its newest number: in every package.json and its lock
@@ -144,25 +154,23 @@ impl Shelf {
 
     /// What a builder is told to move `product` from its copy to the package.
     pub(super) async fn move_brief(&self, library: &str, work: &Path) -> Option<String> {
-        if !self.moves(work, "HEAD", library).await {
-            return None;
-        }
-        let given = self.given(library)?;
-        let (_, address) = self.address_of(library).await?;
-        let newest = &given.out.first()?.name;
+        let newest = &self.moves_to(work, "HEAD", library).await.ok()??.name;
+        let (_, address) = self.address_for(work, "HEAD", library).await?;
         let name = self.product(library).map_or(library, |p: &Known| &p.name);
         Some(crate::brief::fill(crate::brief::MOVE, &[("library", name), ("slug", library), ("address", &address), ("number", newest)]))
     }
 
-    /// Where the newest published file of a library is, which is what a package.json names.
-    pub(super) async fn address_of(&self, library: &str) -> Option<(String, String)> {
+    /// The name and address of the package that a product at `commit` is to use: one it has, one
+    /// its copy moves to, or that of a library it does not have yet. None: it is had as a copy.
+    pub(super) async fn address_for(&self, repo: &Path, commit: &str, library: &str) -> Option<(String, String)> {
         let (given, product) = (self.given(library)?, self.product(library)?);
+        let has = self.package_in(repo, commit, library).await.is_some();
+        if !has && (!given.on || used(repo, commit).await.contains(library) && self.moves_to(repo, commit, library).await.ok()?.is_none()) {
+            return None;
+        }
         let newest = given.out.first()?;
-        let folder = manifest_at(&product.repo, newest.commit_hash.as_deref()?).await?.shares?;
-        let package = must(&product.repo, &["show", &format!("{}:{folder}/package.json", newest.commit_hash.as_deref()?)]).await.ok()?;
-        let name = serde_json::from_str::<serde_json::Value>(&package).ok()?.get("name")?.as_str()?.to_owned();
-        let address = given.address(&name, &newest.name);
-        Some((name, address))
+        let name = shared(&product.repo, newest.commit_hash.as_deref()?).await?.name;
+        Some((name.clone(), given.address(&name, &newest.name)))
     }
 }
 

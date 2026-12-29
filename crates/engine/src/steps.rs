@@ -676,7 +676,8 @@ impl Engine {
         let from_github = t.labels.iter().any(|l| l == FROM_GITHUB);
         let taken = match &t.takes {
             // Until Claude has written something, it is main with the newest copy, made anew each time.
-            Some(library) if !written(&earlier, t) => match self.take_library(t, p, library).await? {
+            // A move to a package that is no longer published starts over too, from the copy.
+            Some(library) if !written(&earlier, t) || self.move_is_off(t, p, library).await? => match self.take_library(t, p, library).await? {
                 Some(head) => Some(head),
                 None => return Ok(Done { outcome: Outcome::Stopped, end: End::default(), pictures: None }),
             },

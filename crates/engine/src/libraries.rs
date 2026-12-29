@@ -369,12 +369,14 @@ impl Shelf {
 
 impl Engine {
     async fn shelf(&self) -> Result<Shelf> {
-        let mut products = vec![];
+        let (mut products, published) = (vec![], self.store.published().await?);
         for p in self.store.products().await?.into_iter().map(|c| c.product) {
             let all = self.store.numbered(p.id).await?;
             let versions = all.iter().filter(|r| !r.package_only).filter_map(|r| Some((r.name.clone(), r.commit_hash.clone()?))).collect();
             let at = p.github_url.as_deref().and_then(|u| u.strip_prefix("https://github.com/"));
-            let given = at.map(|repo| packaged::Given { repo: repo.to_owned(), out: all.into_iter().filter(|r| r.package_sent_at.is_some()).collect() });
+            let coming = all.iter().take_while(|r| r.package_sent_at.is_none()).filter_map(|r| r.package_tree.clone()).collect();
+            let on = published.iter().any(|(slug, _)| *slug == p.slug);
+            let given = at.map(|repo| packaged::Given { repo: repo.to_owned(), out: all.into_iter().filter(|r| r.package_sent_at.is_some()).collect(), on, coming });
             products.push(Known { repo: self.repo(&p.slug), slug: p.slug, key: p.key, name: p.name, main: p.main_commit, released: p.released_commit, versions, given });
         }
         Ok(Shelf { products, template: self.config.template.clone() })
@@ -407,12 +409,12 @@ impl Engine {
         Ok(page)
     }
 
-    /// What a builder is told of libraries, with the address of each that is given out as a package.
+    /// What a builder is told of libraries, with the address of each that `own` is to use as a package.
     pub(crate) async fn library_brief(&self, own: &str) -> Result<String> {
         let shelf = self.shelf().await?;
         let mut said = crate::brief::LIBRARIES.to_owned();
         for p in shelf.products.iter().filter(|p| p.slug != own) {
-            if let Some((_, address)) = shelf.address_of(&p.slug).await {
+            if let Some((_, address)) = shelf.address_for(&self.repo(own), "main", &p.slug).await {
                 said.push_str(&format!("- {} is a package: {address}\n", p.slug));
             }
         }

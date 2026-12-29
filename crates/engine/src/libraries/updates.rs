@@ -36,6 +36,11 @@ impl Use {
     }
 }
 
+/// Whether going from `had` to `newest` moves a copy to the package: from a tree to a number.
+fn moving(had: &str, newest: &str) -> bool {
+    Number::parse(had).is_none() && Number::parse(newest).is_some()
+}
+
 /// The copy to tell the news from: the one that runs, so that a ticket started again after its
 /// copy reached main still says what is new.
 fn since<'a>(runs: &'a str, had: &'a str) -> &'a str {
@@ -257,7 +262,7 @@ impl Shelf {
                         Some(n) if Some(n) >= Number::parse(want) => CopyState::Newest,
                         Some(_) => CopyState::Older,
                         None => match self.compare(self.find(library).await.as_ref(), had.as_deref()).await? {
-                            CopyState::Newest if self.moves(&p.repo, main, library).await => CopyState::Older,
+                            CopyState::Newest if moving("", want) => CopyState::Older,
                             state @ (CopyState::Newest | CopyState::Older | CopyState::Changed | CopyState::Gone) => state,
                         },
                     };
@@ -284,22 +289,20 @@ impl Shelf {
     /// Makes the newest version of a library known to `repo`, and gives its tree.
     async fn bring(&self, library: &str, repo: &Path) -> Result<Option<String>> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let Some(newest) = self.newest(library).await? else { return Ok(None) };
-        let folder = match self.find(library).await {
-            Some(From::Template(dir)) => return Ok(Some(git::add_tree(repo, &dir).await?)),
-            Some(From::Product(p, ..)) => {
-                let at = std::env::temp_dir().join(format!("mandalia-take-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-                let _ = fs::remove_dir_all(&at).await;
-                let added = async {
-                    git::export(&p.repo, &newest, &at).await?;
-                    git::add_tree(repo, &at).await
-                }
-                .await;
-                let _ = fs::remove_dir_all(&at).await;
-                added?
-            }
-            None => return Ok(None),
+        let (Some(newest), Some(from)) = (self.newest(library).await?, self.find(library).await) else { return Ok(None) };
+        let p = match from {
+            From::Template(dir) => return Ok(Some(git::add_tree(repo, &dir).await?)),
+            From::Product(p, ..) => p,
         };
+        let at = std::env::temp_dir().join(format!("mandalia-take-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let _ = fs::remove_dir_all(&at).await;
+        let added = async {
+            git::export(&p.repo, &newest, &at).await?;
+            git::add_tree(repo, &at).await
+        }
+        .await;
+        let _ = fs::remove_dir_all(&at).await;
+        let folder = added?;
         anyhow::ensure!(folder == newest, "the copy of {library} did not come out as it is kept");
         Ok(Some(folder))
     }
@@ -311,7 +314,7 @@ impl Shelf {
             return self.raise(repo, main, library, message).await;
         }
         // Moving to the package is a builder's work, which begins on main as it is.
-        if self.moves(repo, main, library).await {
+        if self.moves_to(repo, main, library).await?.is_some() {
             return Ok(Some(main.to_owned()));
         }
         let Some(newest) = self.bring(library, repo).await? else { return Ok(None) };
@@ -466,8 +469,7 @@ impl Engine {
         let library = shelf.product(&u.library);
         let name = library.map_or(u.library.as_str(), |l| &l.name);
         let titles = self.library_news(shelf, &u.library, since(&u.runs, &u.had)).await?;
-        let moves = shelf.moves(&self.repo(&product.slug), "main", &u.library).await;
-        let body = words(name, &product.name, library.is_some(), &titles, moves);
+        let body = words(name, &product.name, library.is_some(), &titles, moving(&u.had, &u.newest));
         let title = format!("Take in the newest {name}");
         let works = format!("{} works with the newest {name} as it did before.", product.name);
         let update = Update { library: &u.library, tree: &u.newest, title: &title, body: &body, works: &works };
@@ -534,7 +536,7 @@ impl Engine {
         let newest = shelf.target(&repo, &main, library).await?.unwrap_or_default();
         let had = shelf.holds(&repo, &main, library, &newest).await?;
         let runs = self.runs_with(&shelf, p, library, &newest).await?;
-        let moves = shelf.moves(&repo, &main, library).await;
+        let moves = had.as_deref().is_some_and(|had| moving(had, &newest));
         let refused = self.version_refused(&shelf, &p.slug, library, &newest).await?;
         let taken = if uses && !refused { shelf.take(library, &repo, &main, &format!("{}: {}", t.key, t.title)).await? } else { None };
         let has_copy = uses && had.is_some();
@@ -573,6 +575,13 @@ impl Engine {
         self.store.plain_summary(t.id, &summary).await?;
         Ok(Some(head))
     }
+
+    /// Whether this ticket was to move a copy to a package, and the copy is to stay one after all.
+    pub(crate) async fn move_is_off(&self, t: &Ticket, p: &Product, library: &str) -> Result<bool> {
+        let named = t.takes_tree.as_deref().and_then(Number::parse).is_some();
+        Ok(named && self.shelf().await?.target(&self.repo(&p.slug), "main", library).await?.is_some_and(|now| Number::parse(&now).is_none()))
+    }
+
     /// Why an update ticket may not stand: it went back to an older copy to pass the checks.
     pub(crate) async fn old_copy_back(&self, t: &Ticket, p: &Product, head: &str) -> Result<Option<String>> {
         let (Some(library), Some(tree)) = (&t.takes, &self.store.ticket(t.id).await?.takes_tree) else { return Ok(None) };
@@ -605,10 +614,7 @@ impl Engine {
         let new = shelf.holds(work, "HEAD", library, "").await?;
         // From the copy that runs: main may hold the new one already, and would show nothing.
         let want = new.as_deref().unwrap_or_default();
-        let had = match self.runs_with(&shelf, p, library, want).await? {
-            Some(runs) => Some(runs),
-            None => shelf.holds(&repo, "main", library, want).await?,
-        };
+        let had = self.runs_with(&shelf, p, library, want).await?.or(shelf.holds(&repo, "main", library, want).await?);
         if let (Some(had), Some(new)) = (had, new) {
             // Between two numbers, the library's own repository says what changed.
             let tree = |n: &str| shelf.given(library).and_then(|g| g.release(n)?.package_tree.clone());
@@ -1034,7 +1040,7 @@ mod tests {
             tickets: 0,
         };
         let at = shelf.products.iter_mut().find(|p| p.slug == "petal").unwrap();
-        at.given.get_or_insert_with(|| Given { repo: "ww/petal".into(), out: vec![] }).out.insert(0, release);
+        at.given.get_or_insert_with(|| Given { repo: "ww/petal".into(), out: vec![], on: true, coming: vec![] }).out.insert(0, release);
     }
 
     /// A released product with Petal's package at `number`.
@@ -1112,7 +1118,7 @@ mod tests {
         // mandalia's own copies stay copies.
         assert_eq!(sweep(&shelf, &[]).await, ["file mandalia", "file shop"]);
         let at = repo(&shelf, "shop");
-        assert!(shelf.moves(&at, "main", "petal").await);
+        assert_eq!(shelf.moves_to(&at, "main", "petal").await.unwrap().unwrap().name, "0.1.0");
         // Nothing is put in: a builder moves it, from main as it is, and is told how.
         assert_eq!(shelf.take("petal", &at, "main", "Take in the newest Petal").await.unwrap(), Some("main".into()));
         let brief = shelf.move_brief("petal", &at).await.unwrap();

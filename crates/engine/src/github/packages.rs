@@ -48,7 +48,7 @@ pub(crate) trait Shop {
 /// The folder a library shares, and its package's name.
 pub(crate) struct Shared {
     folder: String,
-    name: String,
+    pub(crate) name: String,
 }
 
 async fn text_at(repo: &Path, commit: &str, file: &str) -> Option<String> {
@@ -56,7 +56,7 @@ async fn text_at(repo: &Path, commit: &str, file: &str) -> Option<String> {
 }
 
 /// What `commit` gives out as a package: its shared folder, when that has a package.json.
-async fn shared(repo: &Path, commit: &str) -> Option<Shared> {
+pub(crate) async fn shared(repo: &Path, commit: &str) -> Option<Shared> {
     let manifest: serde_json::Value = serde_json::from_str(&text_at(repo, commit, "mandalia.json").await?).ok()?;
     let folder = manifest.get("shares")?.as_str().filter(|f| domain::libraries::is_folder(f))?.to_owned();
     let package: serde_json::Value = serde_json::from_str(&text_at(repo, commit, &format!("{folder}/package.json")).await?).ok()?;

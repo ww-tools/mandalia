@@ -365,7 +365,7 @@ impl Engine {
         let name = shelf.product(library).map_or(library, |l| &l.name);
         let (place, from, tree) = shelf.place(&self.repo(product), looked, library).await;
         let has = git::rev(&from, &tree).await?.is_some().then_some(place.as_str());
-        let package = shelf.address_of(library).await;
+        let package = shelf.address_for(&self.repo(product), looked, library).await;
         // Without a copy the ticket puts the newest one in, so that one is asked about here too.
         if has.is_none() && self.version_refused(shelf, product, library, &seen.finder).await? {
             return Ok(());
