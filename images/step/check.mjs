@@ -1,7 +1,7 @@
 // Runs a product's checks inside a step container. Lines starting with :: are shown to the person.
 // Exit codes: 0 passed, 1 the product fails, 3 the computer or the registry is at fault.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const phase = process.argv[2];
@@ -91,12 +91,23 @@ if (phase === "install") {
 // What a library has, the product does not keep of its own. The library's finder says what that is,
 // from the copy in the product, whatever the product's mandalia.json lists as checks. It runs first,
 // before a check could touch the copy.
-for (const library of plan.libraries ?? []) {
-  const finder = `vendor/${library}/design/drift.mjs`;
+// A copy lies in vendor/, a package where the package.json that names it installed it.
+const libraries = (plan.libraries ?? []).map((name) => [name, `vendor/${name}`]);
+for (const folder of ["", ...readdirSync("/workspace", { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `${e.name}/`)]) {
+  if (folder === "node_modules/" || !existsSync(`/workspace/${folder}package.json`)) continue;
+  const all = JSON.parse(readFileSync(`/workspace/${folder}package.json`, "utf8"));
+  for (const [name, at] of Object.entries({ ...all.dependencies, ...all.devDependencies })) {
+    // As mandalia publishes a library: the packed file of a release.
+    if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\/v/.test(at)) libraries.push([name, `${folder}node_modules/${name}`]);
+  }
+}
+for (const [library, place] of libraries) {
+  const finder = `${place}/design/drift.mjs`;
   if (!existsSync(`/workspace/${finder}`)) continue;
   console.log("::Looking for parts of its own that a library has");
-  const r = await run(`'${process.execPath}' ${finder}`);
-  if (!r.ok) fail(`drift:${library}`, `The product keeps its own of what ${library} has. Use the one in vendor/${library} and remove these (${finder}):`, r.out);
+  const through = fileURLToPath(new URL("./finder.mjs", import.meta.url));
+  const r = await run(`'${process.execPath}' '${through}' ${finder}`);
+  if (!r.ok) fail(`drift:${library}`, `The product keeps its own of what ${library} has. Use the one in ${place} and remove these (${finder}):`, r.out);
 }
 
 for (const c of plan.checks) {

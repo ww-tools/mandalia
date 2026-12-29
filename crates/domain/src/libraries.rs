@@ -16,6 +16,16 @@ pub enum CopyState {
     Gone,
 }
 
+/// How far a product's package is behind the library's published numbers, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct Numbered {
+    pub behind: u32,
+    pub why: Option<String>,
+    /// The key of the ticket that `why` speaks of.
+    pub ticket: Option<String>,
+}
+
 /// A library a product uses.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
@@ -27,6 +37,8 @@ pub struct UsedLibrary {
     pub copy: CopyState,
     /// The number of the library's version the copy holds, when it is one.
     pub version: Option<String>,
+    /// Set when the product has it as a package.
+    pub numbered: Option<Numbered>,
 }
 
 /// A product that uses a library.
@@ -37,6 +49,7 @@ pub struct LibraryUser {
     pub name: String,
     pub copy: CopyState,
     pub version: Option<String>,
+    pub numbered: Option<Numbered>,
 }
 
 /// What one product keeps of its own although a library has it.
@@ -62,6 +75,7 @@ pub struct WatchedProduct {
     pub since: Option<String>,
     /// The number of the version it holds, when it is one.
     pub version: Option<String>,
+    pub numbered: Option<Numbered>,
     pub leftovers: Leftovers,
     /// What it keeps on purpose, each with its reason.
     pub exceptions: Vec<String>,

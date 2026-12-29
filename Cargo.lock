@@ -469,6 +469,7 @@ name = "engine"
 version = "0.14.0"
 dependencies = [
  "anyhow",
+ "base64",
  "chrono",
  "chrono-tz",
  "croner",

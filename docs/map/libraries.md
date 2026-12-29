@@ -2,7 +2,7 @@
 
 **What is there.** A product shares one folder (`"shares"`), others hold a copy in `vendor/<slug>` (`"libraries"`). A version is the folder's Git tree. `crates/engine/src/libraries.rs` says which copies are released ones; A new product starts from `template/`, with the newest released copy in place of the template's when the library is a product here (`Shelf::start`). mandalia's own product names `petal` and keeps it in `vendor/petal`, which `web/` and `crates/app` take from, with a second copy in `template/vendor/petal` for new products; an update ticket puts both. `libraries/updates.rs` puts newer ones into the products through a ticket with `takes` ("Take in the newest ..."), filed after a release and every ten seconds. The look (`plan`) goes by two facts for each product and library: the copy in the version that runs (`Use::runs`, from `released_commit`) beside main's, and whether the person refused the version (`Stands::Refused`).
 
-**How to get there.** A product's page, How it runs: its libraries and how old each copy is. The update ticket is on the using product's board.
+**How to get there.** A product's page, How it runs: its libraries, how old each copy is, and for a package its number ("0.4.2, the newest", or how many versions behind, why, and the ticket). The library's page says the same of every product. The update ticket is on the using product's board.
 
 **Try it.** `node tests/scenarios.mjs` with "a library" against a scripted instance (needs Docker). Without it, the tests in `libraries/updates.rs` drive the look on real repositories. "a library change whose version does not start" is the scenario for a release that fails after the merge.
 
@@ -36,6 +36,22 @@
 - The same repository is the product's copy under On GitHub (`OnGitHub` in `web/src/pages/product/HowItRuns.tsx`). Once the yes is given or a version is out (`package.url`), the choice there reads "Keep a copy on GitHub" without "private", and with a version out the part says "It is public"; this stays after "Stop publishing". Every other product keeps "Keep a private copy on GitHub". Pictures: `node tests/shots.ts library-` in `web/`.
 - Offline: fetched files stay in npm's cache volume; a lock file with checksums installs from it.
 
+## A newer number reaches products by itself
+
+**What is there.** `libraries/packaged.rs`. A product has a package when a `package.json` names a release address of the library's repository; `mandalia.json` does not name it. `plan` is the same as for copies: `Use` holds numbers instead of trees (`Shelf::target`, `Shelf::holds`), and a copy of a library that is being published (`Shelf::moves_to`, never mandalia's own) counts as older, so its one update ticket moves it. `Shelf::raise` rewrites the address in `package.json` and `package-lock.json`, and in the lock file the number and checksum, without npm. For a move the branch is main as it is; the check says it is still a copy (`old_copy_back`), and the builder gets `roles/move.md`. Why a product is behind: `why` in `updates.rs`.
+
+**Try it.** `cargo test -p engine libraries`: two products taking a number, a move, and the table of cases for both kinds. Pages: `tests/browser/package.spec.ts` sets them with `POST /test/detail`.
+
+**What easily goes wrong.**
+- "Was published once" is not "is given out now". The numbers that were sent (`Given::out`) are for products that have the package. Whether a copy moves, and whether a builder is told of a package (`Shelf::address_for`), also asks the switch (`Given::on`) and whether what is out is older than the copy (`Given::coming`: numbers not sent yet or held up). Where the answer is no, the copy gets newer copies at once, without Claude, and the package later.
+- Cancel: "Stop publishing" while a move is open. A waiting, held or set aside ticket is closed or renewed for the copy by the look; one a builder is at starts over from the copy at its next check (`move_is_off`). Products that have the package stay on it. A step may only fetch packages of libraries whose switch is on, or that the product's main has.
+- Only published numbers count, and only of a library that is a product here. A package of any other library is listed with the newest number GitHub names, and no ticket raises it.
+- A library removed from the computer is known by the package's name alone (`package_in`), so that what is merged and does not run keeps its ticket.
+- A version the person refused is not brought back under another name: a library that goes back gives old content a new number. `refused` also asks for every number and tree with that content (`Shelf::same_as`).
+- Both pages ask `Shelf::shown`: the version that runs, and main only where that does not have the library. So until a move runs they show the copy, never "changed or missing" for what main no longer holds.
+- Petal's finder, as released, refuses the release address (its rule 9 takes only a `file:` .tgz). Everything of mandalia's runs finders through `images/step/finder.mjs`, which drops that one finding; a product's own `petal-drift` still fails, so `roles/move.md` has it taken out.
+- The daily look puts the finder where the product has the library (`Shelf::place`): `node_modules/<name>`, which may be a folder down (`web/`).
+
 ## Work noticed for a library
 
 **What is there.** While building, a product notes a part that belongs in a library it uses: `discovered` with `product` (`results.rs`). The ticket lands in the library's backlog, with "... asked for this, while building KEY-1." in its text and as a comment, and is sorted like other noticed work. The briefs in `roles/` and `plugin/skills/mandalia/SKILL.md` say when work belongs in a library.
@@ -51,7 +67,7 @@
 
 ## Parts a product keeps of its own
 
-**What is there.** A library that shares `design/drift.mjs` is watched. The contract with that script: it runs from the folder to look at, with the library in `vendor/<slug>` (or `../vendor/<slug>` for mandalia's web, template, crates and images); one line a finding; `exception: ...` lines are what is kept on purpose, with the reason; it ends with an error when something is left. Checks run it (`images/step/check.mjs`, and `check` for mandalia itself). `libraries/leftovers.rs` looks daily through every other product, keeps the one "Use ... instead of own parts" ticket (label `leftovers:<slug>`), and lists new exceptions for the reviewer in `/in/exceptions.md`.
+**What is there.** A library that shares `design/drift.mjs` is watched. The contract with that script: it runs from the folder to look at, with the library in `vendor/<slug>` (or `../vendor/<slug>` for mandalia's web, template, crates and images); one line a finding; `exception: ...` lines are what is kept on purpose, with the reason; it ends with an error when something is left. It is run through `images/step/finder.mjs` (see above). Checks run it (`images/step/check.mjs`, and `check` for mandalia itself). `libraries/leftovers.rs` looks daily through every other product, keeps the one "Use ... instead of own parts" ticket (label `leftovers:<slug>`), and lists new exceptions for the reviewer in `/in/exceptions.md`.
 
 **How to get there.** The library's page, How it runs: every product, how old its copy is, what is left and why. A product's own page has one line.
 
