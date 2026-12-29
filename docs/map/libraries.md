@@ -16,6 +16,25 @@
 - A library removed from the computer: waiting update tickets are closed, copies stay. One whose copy is on main and does not run yet stays, and is never renewed without a newest version.
 - The table of all cases is the test `the_sweep_goes_by_what_runs_and_what_was_refused`; add a row when a case is added. Its second part has a refused ticket beside an open one: one ticket a row cannot show that a rule is asked in one arm only.
 
+## What the check asks of a new Petal
+
+**What is there.** `web/tests/browser/themes.spec.ts` takes every entry of `lookChoices`, picks it in Settings, reloads and judges it (`theme-judge.ts` beside it):
+- A color theme, except the usual one, has colors of its own by day and by lamplight. Only the variables the usual theme changes with the light count, so button colors alone are not enough.
+- A typeface, except "System", names other fonts than the usual one, and the first of `--serif` and of `--sans` has `@font-face` files that load.
+- A text size, except the usual one, changes the size of the words.
+- No typeface asks for anything outside mandalia.
+
+`tests/scenarios.mjs` ("every theme of Petal is saved") saves each one on a real instance. `figures.spec.ts` (equal digits, and no Averia digits in another typeface) and `milestones.spec.ts` (the bar's colors can be told apart) go through the same list. So does the store's test in `crates/store/src/looks.rs`: a name with no rule at all in `tokens.css` stops there.
+
+**How to get there.** The update ticket that takes in a new Petal runs `sh check --sealed`; `release/update.sh` runs `sh check`. Neither needs anything added for a new theme.
+
+**Try it.** `npm run build && npx playwright test themes` in `web/`.
+
+**What easily goes wrong.**
+- A failure names the theme and what is wrong ("Sage: no colors by lamplight"). The theme is put right in Petal, released there and taken in again: never in `vendor/petal`, and no theme gets an exception here.
+- A failed earlier stage keeps the browser stages from running: put that right first, more may follow.
+- mandalia's pages forbid fetching from elsewhere, so an outside font never leaves the browser: the internet test turns that rule off (`bypassCSP`) to see what a theme asks for.
+
 ## Libraries given out as packages
 
 **What is there.** A library whose shared folder has a `package.json`. `crates/engine/src/github/packages.rs`: `number_package` (after the product's versions, every ten seconds) gives each change of that folder that runs a number: a version that was just finished gives its own, else the last number goes up, with a tag, in a row of `releases` marked `package_only`. `Store::releases` leaves those rows out, so planning, the Releases page and the number on Home go on as without a package; `Store::numbered` has them all. Publishing is the switch `products.publish_package`; `images/step/pack.mjs` runs `npm run pack` (or `npm pack`) and searches the file, `images/step/publish.mjs` searches the history, makes the repository public and puts the release there. `package_sha256` is written before the upload. Steps of products that use such a file reach GitHub through the relay (`uses_package`). The newest number of what a product uses comes from GitHub hourly.

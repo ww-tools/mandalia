@@ -1,9 +1,12 @@
 // The rule that a changing number does not jiggle, measured in mandalia's own pages.
 import { expect, test } from "@playwright/test";
+// Not the library's index: that brings its style sheets, which a test cannot load.
+import { lookChoices } from "../../../vendor/petal/ui/look.ts";
 
 test("every digit of a changing number is equally wide in mandalia's own typefaces", async ({ page, request }) => {
   await request.post("/test/reset", { data: {} });
-  for (const typefaces of ["averia", "alegreya", "clear", "round"]) {
+  // The computer chooses the font of "System".
+  for (const typefaces of Object.keys(lookChoices.type).filter((type) => type !== "system")) {
     await request.post("/test/state", { data: { settings: { typefaces } } });
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute("data-type", typefaces);

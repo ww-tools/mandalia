@@ -1,6 +1,8 @@
 // Every screen, at every width, by day and by lamplight: nothing scrolls sideways, no word is
 // cut in two and every control has a name.
 import { expect, type Page, test } from "@playwright/test";
+// Not the library's index: that brings its style sheets, which a test cannot load.
+import { lookChoices } from "../../../vendor/petal/ui/look.ts";
 import { CANNOT_START } from "../../src/words/words.ts";
 
 // Each test sets up what it needs, on the server of its worker.
@@ -157,7 +159,7 @@ for (const width of WIDTHS)
 // The columns grow with the text, so the widest text is where the title is squeezed first.
 test("the list leaves the title room at every width and text size", async ({ page }) => {
   test.setTimeout(120_000);
-  for (const text_size of ["small", "regular", "large", "largest"])
+  for (const text_size of Object.keys(lookChoices.size))
     for (const width of [...WIDTHS, 701, 820, 900, 1100, 1101]) {
       await page.setViewportSize({ width, height: 844 });
       await open(page, { path: "/list", settings: { text_size } }, "day");

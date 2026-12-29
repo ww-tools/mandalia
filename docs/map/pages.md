@@ -6,7 +6,7 @@ The themes (colors, typefaces, text sizes), their names and their order are `loo
 
 **How to get there.** Settings, the first page, for the look; the welcome page (`/setup`), under "How it looks".
 
-**Try it.** `web/tests/browser/design.spec.ts` holds every address of `web/tests/design-pages.json` to `vendor/petal/DESIGN.md`: add a new screen there. `screens.spec.ts` has what only shows after a press. `look.spec.ts` chooses every theme and compares its sample with the page; `tests/unit/petal-samples.test.tsx` gives the form a made-up theme.
+**Try it.** `web/tests/browser/design.spec.ts` holds every address of `web/tests/design-pages.json` to `vendor/petal/DESIGN.md`: add a new screen there. `screens.spec.ts` has what only shows after a press. `look.spec.ts` chooses every theme and compares its sample with the page; `tests/unit/petal-samples.test.tsx` gives the form a made-up theme. What a new theme of Petal has to have: [libraries.md](libraries.md).
 
 **What easily goes wrong.**
 - Petal's rules are measured, with no exceptions: a link on its own is 36 px high (`app.css` gives it room without moving anything), a control 44 px, and no words are cut off, also at the largest size in every typeface. A new class of link has to be added to that rule.
