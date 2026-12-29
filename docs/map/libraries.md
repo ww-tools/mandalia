@@ -45,8 +45,9 @@
 **What easily goes wrong.**
 - Only published numbers count, and only of a library that is a product here. A package of any other library is listed with the newest number GitHub names, and no ticket raises it.
 - A library removed from the computer is known by the package's name alone (`package_in`), so that what is merged and does not run keeps its ticket.
-- A copy the person refused is not brought back as the number with the same content (`Shelf::minding`).
-- The page tells a package by the version that runs; until a move runs, it shows the copy.
+- A version the person refused is not brought back under another name: a library that goes back gives old content a new number. `refused` also asks for every number and tree with that content (`Shelf::same_as`).
+- Both pages ask `Shelf::shown`: the version that runs, and main only where that does not have the library. So until a move runs they show the copy, never "changed or missing" for what main no longer holds.
+- Petal's finder, as released, refuses the release address (its rule 9 takes only a `file:` .tgz). Everything of mandalia's runs finders through `images/step/finder.mjs`, which drops that one finding; a product's own `petal-drift` still fails, so `roles/move.md` has it taken out.
 - The daily look puts the finder where the product has the library (`Shelf::place`): `node_modules/<name>`, which may be a folder down (`web/`).
 
 ## Work noticed for a library
@@ -64,7 +65,7 @@
 
 ## Parts a product keeps of its own
 
-**What is there.** A library that shares `design/drift.mjs` is watched. The contract with that script: it runs from the folder to look at, with the library in `vendor/<slug>` (or `../vendor/<slug>` for mandalia's web, template, crates and images); one line a finding; `exception: ...` lines are what is kept on purpose, with the reason; it ends with an error when something is left. Checks run it (`images/step/check.mjs`, and `check` for mandalia itself). `libraries/leftovers.rs` looks daily through every other product, keeps the one "Use ... instead of own parts" ticket (label `leftovers:<slug>`), and lists new exceptions for the reviewer in `/in/exceptions.md`.
+**What is there.** A library that shares `design/drift.mjs` is watched. The contract with that script: it runs from the folder to look at, with the library in `vendor/<slug>` (or `../vendor/<slug>` for mandalia's web, template, crates and images); one line a finding; `exception: ...` lines are what is kept on purpose, with the reason; it ends with an error when something is left. It is run through `images/step/finder.mjs` (see above). Checks run it (`images/step/check.mjs`, and `check` for mandalia itself). `libraries/leftovers.rs` looks daily through every other product, keeps the one "Use ... instead of own parts" ticket (label `leftovers:<slug>`), and lists new exceptions for the reviewer in `/in/exceptions.md`.
 
 **How to get there.** The library's page, How it runs: every product, how old its copy is, what is left and why. A product's own page has one line.
 

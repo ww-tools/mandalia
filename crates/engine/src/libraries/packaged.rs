@@ -2,7 +2,7 @@
 //! has it by its tree, and takes a newer one by raising that number. A copy of such a library
 //! counts as older, so that the product's one update ticket moves it to the package.
 use super::updates::why;
-use super::{Known, Shelf, copy_in, manifest_at, places};
+use super::{Known, Shelf, copy_in, manifest_at, places, used};
 use crate::Engine;
 use crate::git::{self, git, must};
 use crate::github::packages::{file_of, release_of, released_at};
@@ -166,12 +166,41 @@ impl Shelf {
     }
 }
 
+/// What a page says of one product's use of one library.
+pub(super) struct Shown {
+    pub copy: CopyState,
+    pub version: Option<String>,
+    pub numbered: Option<Numbered>,
+    /// The tree of its copy, where it has one.
+    pub tree: Option<String>,
+}
+
 impl Shelf {
-    /// What a page says of a product that has `library` as a package in the version that runs.
-    pub(super) async fn standing(&self, p: &Known, library: &str) -> Option<(CopyState, String, Numbered)> {
-        let had = self.package_in(&p.repo, p.released.as_deref()?, library).await?;
-        let behind = self.given(library)?.behind(&had.number);
-        Some((if behind == 0 { CopyState::Newest } else { CopyState::Older }, had.number, Numbered { behind, why: None, ticket: None }))
+    /// By the version that runs, and by main where that does not have the library: merged is not
+    /// running. None when neither has it.
+    pub(super) async fn shown(&self, p: &Known, library: &str) -> Result<Option<Shown>> {
+        for commit in p.released.iter().chain(&p.main) {
+            if let Some(had) = self.package_in(&p.repo, commit, library).await {
+                let behind = self.given(library).map_or(0, |g| g.behind(&had.number));
+                let copy = if behind == 0 { CopyState::Newest } else { CopyState::Older };
+                return Ok(Some(Shown { copy, version: Some(had.number), numbered: Some(Numbered { behind, why: None, ticket: None }), tree: None }));
+            }
+            if used(&p.repo, commit).await.contains(library) {
+                let tree = copy_in(&p.repo, commit, library, &self.newest(library).await?.unwrap_or_default()).await?;
+                let copy = self.compare(self.find(library).await.as_ref(), tree.as_deref()).await?;
+                return Ok(Some(Shown { copy, version: self.number_of(library, tree.as_deref()).await?, numbered: None, tree }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// What else the content of a version of `library` goes by: its tree, and every published
+    /// number with that tree, as when a library goes back to what it was.
+    pub(super) fn same_as(&self, library: &str, version: &str) -> Vec<String> {
+        let Some(given) = self.given(library) else { return vec![] };
+        let tree = given.release(version).and_then(|r| r.package_tree.as_deref()).unwrap_or(version);
+        let numbers = given.out.iter().filter(|r| r.package_tree.as_deref() == Some(tree)).map(|r| r.name.clone());
+        numbers.chain([tree.to_owned()]).collect()
     }
 }
 
@@ -188,7 +217,8 @@ impl Engine {
             let (Some(p), Some(newest)) = (shelf.product(product), shelf.given(library).and_then(|g| g.out.first())) else { continue };
             let mine = filed.iter().filter(|f| f.product == product && f.library == library);
             let main = shelf.package_in(&p.repo, "main", library).await.map(|h| h.number);
-            let (why, ticket) = why(mine, &newest.name, main.as_deref() == Some(&newest.name));
+            let also = shelf.same_as(library, &newest.name);
+            let (why, ticket) = why(mine, &newest.name, &also, main.as_deref() == Some(&newest.name));
             n.why = why.map(str::to_owned);
             if let Some(id) = ticket {
                 n.ticket = Some(self.store.ticket(id).await?.key);

@@ -105,7 +105,8 @@ for (const [library, place] of libraries) {
   const finder = `${place}/design/drift.mjs`;
   if (!existsSync(`/workspace/${finder}`)) continue;
   console.log("::Looking for parts of its own that a library has");
-  const r = await run(`'${process.execPath}' ${finder}`);
+  const through = fileURLToPath(new URL("./finder.mjs", import.meta.url));
+  const r = await run(`'${process.execPath}' '${through}' ${finder}`);
   if (!r.ok) fail(`drift:${library}`, `The product keeps its own of what ${library} has. Use the one in ${place} and remove these (${finder}):`, r.out);
 }
 

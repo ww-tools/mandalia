@@ -287,12 +287,7 @@ impl Shelf {
                 if p.slug != this.slug && name != slug {
                     continue;
                 }
-                let from = self.find(name).await;
-                let tree = copy_in(&p.repo, main, name, &self.newest(name).await?.unwrap_or_default()).await?;
-                let (copy, version, numbered) = match self.standing(p, name).await {
-                    Some((copy, number, numbered)) => (copy, Some(number), Some(numbered)),
-                    None => (self.compare(from.as_ref(), tree.as_deref()).await?, self.number_of(name, tree.as_deref()).await?, None),
-                };
+                let Some(packaged::Shown { copy, version, numbered, .. }) = self.shown(p, name).await? else { continue };
                 if p.slug == this.slug {
                     let library = self.product(name);
                     page.uses.push(UsedLibrary { slug: name.clone(), name: library.map_or_else(|| name.clone(), |l| l.name.clone()), key: library.map(|l| l.key.clone()), copy, version, numbered });

@@ -21,6 +21,8 @@ use store::{Product, Ticket};
 use tokio::fs;
 
 const FINDER: &str = "design/drift.mjs";
+/// What runs a finder in a step, see `images/step/finder.mjs`.
+const THROUGH: &str = "/opt/mandalia/finder.mjs";
 /// Under what the results are kept.
 const KEPT: &str = "leftovers";
 /// What mandalia itself is looked through by, as its own check does.
@@ -134,7 +136,7 @@ fn finder_from(place: &str, folder: &str) -> String {
 fn command(place: &str, folders: &[&str]) -> String {
     match folders {
         // A package is installed beside the package.json that names it, which may be a folder down.
-        _ if place.starts_with("node_modules/") => format!("node $(ls -d {place} */{place} 2>/dev/null | head -n1)/{FINDER}"),
+        _ if place.starts_with("node_modules/") => format!("node {THROUGH} $(ls -d {place} */{place} 2>/dev/null | head -n1)/{FINDER}"),
         [""] => format!("node {}", finder_from(place, "")),
         _ => format!("for d in {}; do (cd $d && node {}) || exit 1; done", folders.join(" "), finder_from(place, "d")),
     }
@@ -244,7 +246,7 @@ impl Engine {
                     cpus: 1,
                     memory_gb: 2,
                     workdir: format!("/workspace/{folder}"),
-                    command: vec!["node".into(), finder_from(&place, folder)],
+                    command: vec!["node".into(), THROUGH.into(), finder_from(&place, folder)],
                     ..Spec::default()
                 };
                 let out = self.docker.run_to_end(&spec, LIMIT).await?;
@@ -365,7 +367,7 @@ impl Engine {
         let has = git::rev(&from, &tree).await?.is_some().then_some(place.as_str());
         let package = shelf.address_of(library).await;
         // Without a copy the ticket puts the newest one in, so that one is asked about here too.
-        if has.is_none() && self.version_refused(product, library, &seen.finder).await? {
+        if has.is_none() && self.version_refused(shelf, product, library, &seen.finder).await? {
             return Ok(());
         }
         let body = words(name, library, &p.name, left, has, package.as_ref().map(|p| p.1.as_str()));
@@ -438,25 +440,17 @@ impl Engine {
             return Ok(());
         }
         for p in &shelf.products {
-            let Some(main) = &p.main else { continue };
-            let Some(m) = manifest_at(&p.repo, main).await else { continue };
-            if p.slug == slug || shelf.reaches(slug, &p.slug).await {
+            if p.main.is_none() || p.slug == slug || shelf.reaches(slug, &p.slug).await {
                 continue;
             }
             let (mut copy, mut since, mut version, mut numbered) = (None, None, None, None);
-            if let Some((state, number, standing)) = shelf.standing(p, slug).await {
-                (copy, version, numbered) = (Some(state), Some(number), Some(standing));
-            } else if m.libraries.iter().any(|l| l == slug) {
-                let from = shelf.find(slug).await;
-                let had = folder_in(&p.repo, main, &format!("vendor/{slug}")).await?;
-                let state = shelf.compare(from.as_ref(), had.as_deref()).await?;
-                version = shelf.number_of(slug, had.as_deref()).await?;
-                if let (CopyState::Older, Some(From::Product(l, released, folder)), Some(had)) = (state, &from, &had)
-                    && let Some(commit) = updates::version(l, released, folder, had).await?
+            if let Some(shown) = shelf.shown(p, slug).await? {
+                if let (None, CopyState::Older, Some(From::Product(l, released, folder)), Some(had)) = (&shown.numbered, shown.copy, shelf.find(slug).await, &shown.tree)
+                    && let Some(commit) = updates::version(l, released, &folder, had).await?
                 {
                     since = Some(must(&l.repo, &["show", "-s", "--format=%cI", &commit]).await?);
                 }
-                copy = Some(state);
+                (copy, version, numbered) = (Some(shown.copy), shown.version, shown.numbered);
             }
             let seen = records.get(&record(&p.slug, slug));
             let exceptions = seen.and_then(|s| s.found.as_ref()).map(|f| f.exceptions.clone()).unwrap_or_default();
