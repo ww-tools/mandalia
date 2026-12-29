@@ -75,10 +75,7 @@ impl Store {
     }
 
     pub async fn release(&self, id: i64) -> Result<Release> {
-        match sqlx::query_as(sqlx::AssertSqlSafe(format!("{RELEASE} r.id = $1"))).bind(id).fetch_optional(&self.pool).await? {
-            Some(r) => Ok(r),
-            None => refuse("not_found", "That version is gone."),
-        }
+        found(sqlx::query_as(sqlx::AssertSqlSafe(format!("{RELEASE} r.id = $1"))).bind(id).fetch_optional(&self.pool).await?, "That version is gone.")
     }
 
     /// The number as it is kept, unless another version has it or a finished one comes after it.

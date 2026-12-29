@@ -93,14 +93,11 @@ impl Store {
 
     pub async fn milestone(&self, id: i64) -> Result<MilestoneRow> {
         let product: Option<i64> = sqlx::query_scalar("select product_id from milestones where id = $1").bind(id).fetch_optional(&self.pool).await?;
-        let found = match product {
+        let row = match product {
             Some(p) => self.milestones(Some(p)).await?.into_iter().find(|m| m.id == id),
             None => None,
         };
-        match found {
-            Some(m) => Ok(m),
-            None => refuse("not_found", "That milestone is gone."),
-        }
+        crate::found(row, "That milestone is gone.")
     }
 
     /// Refuses a milestone that is not this product's.

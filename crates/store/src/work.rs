@@ -45,10 +45,7 @@ impl Store {
     }
 
     pub async fn attempt(&self, id: i64) -> Result<Attempt> {
-        match sqlx::query_as("select * from attempts where id = $1").bind(id).fetch_optional(&self.pool).await? {
-            Some(a) => Ok(a),
-            None => refuse("not_found", "That attempt is gone."),
-        }
+        found(sqlx::query_as("select * from attempts where id = $1").bind(id).fetch_optional(&self.pool).await?, "That attempt is gone.")
     }
 
     pub async fn running(&self) -> Result<Vec<Attempt>> {
