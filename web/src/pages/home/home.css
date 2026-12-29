@@ -74,6 +74,46 @@
   z-index: -1;
   background: var(--tab-hover);
 }
+/* The handle stands before its row, a little into the page's edge. */
+.movable > .product {
+  display: grid;
+  grid-template-columns: var(--control) minmax(0, 1fr);
+  column-gap: var(--s1);
+  align-content: start;
+  margin-left: -12px;
+}
+.movable > .product > .handle {
+  grid-row: 1;
+  margin-top: calc(-1 * var(--s2));
+}
+.movable > .product > :not(.handle) {
+  grid-column: 2;
+}
+.movable > .product:hover::before {
+  left: 0;
+}
+.product.lifted {
+  z-index: 1;
+}
+/* As wide as the hover, so that nothing in the row touches the edge. */
+.product.lifted::before {
+  content: "";
+  position: absolute;
+  inset: 0 -12px;
+  z-index: -1;
+  border-radius: 3px;
+  outline: 1px solid var(--line);
+  background: var(--field);
+}
+.movable > .product.lifted::before {
+  left: 0;
+}
+.sorting {
+  user-select: none;
+}
+.sorting > .product:not(.lifted) {
+  transition: transform 150ms ease;
+}
 .product-row {
   display: grid;
   grid-template-columns: minmax(0, 4fr) minmax(0, 5fr) 9rem 21rem;
@@ -122,6 +162,23 @@
   }
 }
 @media (max-width: 860px) {
+  /* No width to spare: the handle stands at the end of the name's line. */
+  .movable > .product {
+    display: block;
+    margin-left: 0;
+  }
+  .movable > .product:hover::before,
+  .movable > .product.lifted::before {
+    left: -12px;
+  }
+  .movable > .product > .handle {
+    position: absolute;
+    top: var(--s2);
+    right: -8px;
+  }
+  .movable h3 {
+    padding-right: var(--control);
+  }
   .product-row {
     grid-template-columns: minmax(0, 1fr);
   }

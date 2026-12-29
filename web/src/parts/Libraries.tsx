@@ -1,9 +1,11 @@
 import { Link } from "../../../vendor/petal/ui";
+import type { State } from "../api/shapes.ts";
 import type { CopyState } from "../api/types/CopyState.ts";
 import type { Leftovers } from "../api/types/Leftovers.ts";
 import type { Libraries as Uses } from "../api/types/Libraries.ts";
 import type { Numbered } from "../api/types/Numbered.ts";
 import type { WatchedProduct } from "../api/types/WatchedProduct.ts";
+import { dataOf, useQuery } from "../data/cache.ts";
 import { go } from "../data/url.ts";
 import { ago, useMinute } from "../words/time.ts";
 import { Package } from "./Package.tsx";
@@ -146,6 +148,9 @@ export function Libraries({
   onPublish: (on: boolean) => unknown;
 }) {
   const library = shares || used_by.length > 0;
+  // The products stand here as the person put them on Home.
+  const order = dataOf(useQuery<State>("/state"))?.products.map((p) => p.key) ?? [];
+  const inOrder = <T extends { key: string }>(list: readonly T[]): T[] => [...list].sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
   const builds = uses.length > 0 || packages.length > 0;
   return (
     <>
@@ -155,12 +160,12 @@ export function Libraries({
           {pack !== null && <Package pack={pack} ready={ready} onPublish={onPublish} />}
           <h3>{products.length > 0 ? "Products" : "Used by"}</h3>
           {products.length > 0 ? (
-            <Products library={name} products={products} />
+            <Products library={name} products={inOrder(products)} />
           ) : used_by.length === 0 ? (
             <p className="soft">No product yet.</p>
           ) : (
             <ul className="ruled libraries" aria-label="Used by">
-              {used_by.map((u) => (
+              {inOrder(used_by).map((u) => (
                 <Row key={u.key} name={u.name} to={u.key} copy={u.copy} version={u.version} numbered={u.numbered} />
               ))}
             </ul>

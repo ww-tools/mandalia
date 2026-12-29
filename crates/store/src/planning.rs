@@ -17,8 +17,18 @@ pub fn slug(name: &str) -> String {
 
 impl Store {
     pub async fn products(&self) -> Result<Vec<ProductCard>> {
-        Ok(sqlx::query_as(
-            "select p.*, array(select o.key from old_keys o where o.product_id = p.id order by o.key) as old_keys,
+        self.cards("p.id").await
+    }
+
+    /// For the person's eyes. The engine goes through them as `products` gives them, by id.
+    pub async fn products_as_shown(&self) -> Result<Vec<ProductCard>> {
+        self.cards("p.place, p.id").await
+    }
+
+    async fn cards(&self, order: &str) -> Result<Vec<ProductCard>> {
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(
+            [
+                "select p.*, array(select o.key from old_keys o where o.product_id = p.id order by o.key) as old_keys,
               (select count(*) from tickets t where t.product_id = p.id and t.status <> 'done' and t.type <> 'epic') as open,
               (select count(*) from tickets t where t.product_id = p.id and t.status = 'done' and t.resolution = 'done' and t.type <> 'epic') as done,
               (select count(*) from questions q where q.product_id = p.id and q.answered_at is null) as needs_you,
@@ -31,17 +41,23 @@ impl Store {
              from products p left join lateral (select id, state from plans where product_id = p.id and state not in ('approved','replaced') order by id desc limit 1) l on true
                left join lateral (select name, released_at from releases where product_id = p.id and released_at is not null and not package_only and name ~ '^[0-9]{1,9}(\\.[0-9]{1,9}){2}$'
                  order by string_to_array(name, '.')::bigint[] desc limit 1) v on true
-             where p.removed_at is null order by p.id",
-        )
+             where p.removed_at is null order by ",
+                order,
+            ]
+            .concat(),
+        ))
         .fetch_all(&self.pool)
         .await?)
     }
 
+    /// The order the person sees. One that is not named goes to the end. One statement, so the last of two wins.
+    pub async fn order_products(&self, ids: &[i64]) -> Result<()> {
+        sqlx::query("update products set place = array_position($1, id)").bind(ids).execute(&self.pool).await?;
+        Ok(())
+    }
+
     pub async fn product(&self, key: &str) -> Result<Product> {
-        match sqlx::query_as(sqlx::AssertSqlSafe(format!("{PRODUCT} and id = product_of($1)"))).bind(key).fetch_optional(&self.pool).await? {
-            Some(p) => Ok(p),
-            None => refuse("not_found", format!("There is no product {key}.")),
-        }
+        found(sqlx::query_as(sqlx::AssertSqlSafe(format!("{PRODUCT} and id = product_of($1)"))).bind(key).fetch_optional(&self.pool).await?, format!("There is no product {key}."))
     }
 
     pub async fn product_by_id(&self, id: i64) -> Result<Product> {
@@ -106,10 +122,7 @@ impl Store {
     }
 
     pub async fn plan(&self, id: i64) -> Result<PlanRow> {
-        match sqlx::query_as("select * from plans where id = $1").bind(id).fetch_optional(&self.pool).await? {
-            Some(p) => Ok(p),
-            None => refuse("not_found", "That plan is gone."),
-        }
+        found(sqlx::query_as("select * from plans where id = $1").bind(id).fetch_optional(&self.pool).await?, "That plan is gone.")
     }
 
     pub async fn plans(&self, product: i64) -> Result<Vec<PlanRow>> {

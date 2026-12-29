@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Button, Link } from "../../../../vendor/petal/ui";
 import type { Usual } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
@@ -52,14 +52,30 @@ function ChangeForm({ product, onClose }: { product: ProductCard; onClose: () =>
   );
 }
 
-export function ProductRow({ product: p, work, usual }: { product: ProductCard; work: readonly Ticket[]; usual: Usual }) {
+interface Props {
+  product: ProductCard;
+  work: readonly Ticket[];
+  usual: Usual;
+  /** What moves the row, when there is more than one. */
+  handle: ReactNode;
+  /** Picked up, and how far from its place it is shown. */
+  lifted: boolean;
+  by: number;
+}
+
+export function ProductRow({ product: p, work, usual, handle, lifted, by }: Props) {
   const [asking, setAsking] = useState(false);
   const now = useMinute();
   const isNew = p.run_state === "new" && p.plan_id !== null;
   const to = `/products/${p.key}`;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the name inside is the same link for the keyboard
-    <li className="product" onClick={openRow(to)}>
+    <li
+      data-id={p.id}
+      className={lifted ? "product lifted" : "product"}
+      style={{ transform: by || lifted ? `translateY(${by}px)` : undefined }}
+      onClick={openRow(to)}>
+      {handle}
       <div className="product-row">
         <div className="product-name">
           <h3>

@@ -533,6 +533,14 @@ function releaseCall(method: string, id: number, b: Body): unknown {
   return {};
 }
 
+/** As the engine: one that is not named goes to the end. */
+function orderProducts(ids: number[]): unknown {
+  const at = (id: number) => (ids.includes(id) ? ids.indexOf(id) : ids.length);
+  world.state.products = [...world.state.products].sort((a, b) => at(a.id) - at(b.id));
+  tell("state");
+  return {};
+}
+
 /** As the engine: the answer says nothing of what is left; the page asks again. */
 function removeProduct(key: string): unknown {
   world.state.products = world.state.products.filter((p) => p.key !== key);
@@ -558,6 +566,7 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
       state.settings = { ...state.settings, paused: area === "pause" };
       return {};
     case "products":
+      if (id === "order") return orderProducts(b.ids as number[]);
       id = keyNow(id);
       if (method === "PATCH" && typeof b.key === "string") {
         changeKey(id, b.key);
@@ -700,7 +709,12 @@ createServer((request, response) => {
     if (url.pathname.startsWith("/test/")) return json(response, 200, test(url.pathname.slice(6), body));
     if (!url.pathname.startsWith("/api/")) {
       const asset = extname(url.pathname);
-      const bytes = await built(new URL(asset === "" ? "index.html" : url.pathname.slice(1), DIST));
+      const bytes = await built(new URL(asset === "" ? "index.html" : url.pathname.slice(1), DIST)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return null;
+      });
+      // A file the build names and did not write, such as a font a theme lacks: the test of it says which.
+      if (bytes === null) return response.writeHead(404).end();
       response.writeHead(200, { "Content-Type": KINDS[asset] ?? "text/html", "Content-Security-Policy": POLICY });
       return response.end(bytes);
     }
