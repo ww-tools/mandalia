@@ -12,4 +12,8 @@ attempt_id: number | null,
 /**
  * What the picture shows: the criterion in the words the review was given.
  */
-criterion: string | null, };
+criterion: string | null, 
+/**
+ * The comment or answer the file came with.
+ */
+comment_id: number | null, };

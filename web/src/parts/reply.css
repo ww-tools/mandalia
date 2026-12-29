@@ -1,0 +1,32 @@
+.reply {
+  outline: 2px dashed transparent;
+  outline-offset: var(--s1);
+}
+.reply[data-over] {
+  outline-color: var(--line);
+}
+.reply [role="status"]:empty {
+  display: none;
+}
+.reply-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+}
+.reply-files li {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  max-width: 100%;
+}
+.reply-files img {
+  width: 130px;
+  height: 96px;
+  object-fit: contain;
+  border: 1px solid var(--rule-2);
+  border-radius: 3px;
+  background: var(--field);
+}
+.reply-name {
+  overflow-wrap: anywhere;
+}

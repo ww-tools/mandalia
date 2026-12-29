@@ -3,11 +3,7 @@ import { Button } from "../../../../vendor/petal/ui";
 import { API } from "../../api/client.ts";
 import type { Attachment } from "../../api/types/Attachment.ts";
 import { attempt, send } from "../../data/cache.ts";
-
-export function fileSize(bytes: number): string {
-  if (bytes < 1000) return `${bytes} bytes`;
-  return bytes < 1_000_000 ? `${Math.round(bytes / 1000)} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
-}
+import { fileSize } from "../../words/files.ts";
 
 export function Files({ ticketKey, files }: { ticketKey: string; files: readonly Attachment[] }) {
   const input = useRef<HTMLInputElement>(null);

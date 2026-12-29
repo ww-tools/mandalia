@@ -11,9 +11,9 @@ use domain::*;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use store::Settings;
 use store::tickets::GiveUp;
 use store::work::Start;
-use store::{Question, Settings};
 
 struct Beat {
     slow: Instant,
@@ -106,7 +106,7 @@ impl Engine {
 
     async fn advance(self: &Arc<Self>, b: &mut Beat) -> Result<()> {
         for q in self.store.overdue_questions().await? {
-            self.answer(&q, q.ask.recommended as i32, "mandalia").await?;
+            self.answer(&q, Some(q.ask.recommended as i32), "mandalia", "", vec![]).await?;
         }
         // Older versions asked the person what to do with such a ticket. Nobody has to answer that now.
         for q in self.store.questions().await? {
@@ -251,7 +251,7 @@ impl Engine {
     // ---- questions -------------------------------------------------------------------------
 
     /// Every try failed. The ticket is made simpler once, and set aside when that fails too.
-    async fn give_up(&self, id: i64) -> Result<()> {
+    pub(crate) async fn give_up(&self, id: i64) -> Result<()> {
         let t = self.store.ticket(id).await?;
         let last = self.store.attempts_of(id).await?.into_iter().rev().find(|a| a.outcome == Some(Outcome::Work)).and_then(|a| a.detail);
         let last = last.map(|l| format!("\n\nThe last problem was:\n{}", crate::run::tail(&l, 400))).unwrap_or_default();
@@ -310,80 +310,6 @@ impl Engine {
         };
         self.store.usage_question(&ask, until).await?;
         self.tell("state", None, None);
-        Ok(())
-    }
-
-    /// Every answer does something.
-    pub async fn answer(self: &Arc<Self>, q: &Question, option: i32, actor: &str) -> Result<()> {
-        if option < 0 || option as usize >= q.ask.options.len() {
-            return store::refuse("bad_option", "That is not one of the answers.");
-        }
-        // Only the person can let a product reach one more site.
-        if let (QuestionKind::Choice, Some(t), Some(p), Some(adds)) = (q.kind, q.ticket_id, q.product_id, &q.ask.adds)
-            && actor == "person"
-            && adds.option == option as usize
-        {
-            let before = self.store.product_by_id(p).await?;
-            self.store.answer_adding(q, t, option, actor).await.inspect_err(|_| self.tell("state", q.product_id, None))?;
-            self.reach_grown(before).await;
-            self.tell("state", q.product_id, q.ticket_id);
-            self.tell("tickets", q.product_id, q.ticket_id);
-            self.nudge();
-            return Ok(());
-        }
-        if let (QuestionKind::Github, Some(p)) = (q.kind, q.product_id) {
-            self.may_answer_github(p, option).await?;
-        }
-        // Read and take the place first: a yes must not be used up and then not done.
-        let publish = match q.product_id {
-            Some(id) if publishes(q.kind, option) => Some(self.store.product_by_id(id).await?),
-            _ => None,
-        };
-        let place = match &publish {
-            Some(p) => place_for(&self.publisher, q.kind, option, &p.name)?,
-            None => None,
-        };
-        // Someone may have looked while the place was taken, so they are told to look again.
-        self.store.mark_answered(q.id, option, actor).await.inspect_err(|_| self.tell("state", q.product_id, None))?;
-        match (q.kind, q.ticket_id, option) {
-            (QuestionKind::Choice, Some(t), n) if q.ask.drops == Some(n as usize) => self.store.set_status(t, Status::Done, Some(Resolution::Dropped), actor).await?,
-            (QuestionKind::Choice, Some(t), _) => self.store.resume(t, 0, false).await?,
-            // Answered in the moment before it was settled. Its third answer drops the ticket, below.
-            (QuestionKind::Stuck, Some(t), 0 | 1) => self.give_up(t).await?,
-            (QuestionKind::Dependency, Some(t), 0) => {
-                for l in self.store.links(t).await?.into_iter().filter(|l| l.kind == LinkKind::DependsOn && l.outgoing) {
-                    let d = self.store.ticket_by_key(&l.key).await?;
-                    if d.resolution.is_some_and(|r| r != Resolution::Done) {
-                        self.store.unlink(t, d.id, LinkKind::DependsOn, actor).await?;
-                    }
-                }
-                self.store.resume(t, 0, false).await?;
-            }
-            (QuestionKind::Stuck | QuestionKind::Dependency, Some(t), _) => {
-                self.stop_ticket(t).await?;
-                self.store.set_status(t, Status::Done, Some(Resolution::Dropped), actor).await?;
-            }
-            (QuestionKind::Usage, _, 1) => {
-                let mut s = self.store.settings().await?;
-                s.use_reserve_until = q.default_at;
-                self.store.save_settings(&s).await?;
-            }
-            (QuestionKind::Publish | QuestionKind::PublishNew, _, 0) => {
-                if let (Some(place), Some(p)) = (place, publish) {
-                    let p = if q.kind == QuestionKind::PublishNew { crate::artifact::without_old_page(&p) } else { p };
-                    self.publish_in(place, &p);
-                }
-            }
-            (QuestionKind::Github, _, n) => {
-                if let Some(p) = q.product_id {
-                    self.answer_github(p, n).await?;
-                }
-            }
-            (QuestionKind::Usage | QuestionKind::Publish | QuestionKind::PublishNew | QuestionKind::Choice | QuestionKind::Stuck | QuestionKind::Dependency, _, _) => {}
-        }
-        self.tell("state", q.product_id, q.ticket_id);
-        self.tell("tickets", q.product_id, q.ticket_id);
-        self.nudge();
         Ok(())
     }
 
@@ -477,13 +403,13 @@ fn starts_at_checks(t: &store::Ticket) -> bool {
 }
 
 /// Whether this answer is a yes to publishing.
-fn publishes(kind: QuestionKind, option: i32) -> bool {
+pub(crate) fn publishes(kind: QuestionKind, option: i32) -> bool {
     matches!(kind, QuestionKind::Publish | QuestionKind::PublishNew) && option == 0
 }
 
 /// The place for what this answer publishes, if it publishes. Refused while something else is
 /// being published, so that the question stays open.
-fn place_for<'a>(publisher: &'a Publisher, kind: QuestionKind, option: i32, product: &str) -> Result<Option<Place<'a>>> {
+pub(crate) fn place_for<'a>(publisher: &'a Publisher, kind: QuestionKind, option: i32, product: &str) -> Result<Option<Place<'a>>> {
     if !publishes(kind, option) {
         return Ok(None);
     }

@@ -2,6 +2,7 @@ use crate::*;
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::fields::{Has, missing};
 use domain::results::{Ask, Criterion};
+use domain::sources::Source;
 use domain::tickets::{Candidate, can_be_built, cycle, never_starts, person_may_move, with_something_to_try};
 use domain::*;
 use serde::{Deserialize, Deserializer};
@@ -205,9 +206,8 @@ impl Store {
         found(sqlx::query_as("select * from attachments where id = $1").bind(id).fetch_optional(&self.pool).await?, "That file is not here.")
     }
 
-    pub async fn add_attachment(&self, ticket: i64, name: &str, media: &str, size: i64, hash: &str) -> Result<()> {
-        sqlx::query("insert into attachments (ticket_id, name, media_type, size, hash) values ($1,$2,$3,$4,$5)").bind(ticket).bind(name).bind(media).bind(size).bind(hash).execute(&self.pool).await?;
-        Ok(())
+    pub async fn add_attachment(&self, ticket: i64, file: &Kept) -> Result<()> {
+        attach(&mut *self.pool.acquire().await?, ticket, None, file).await
     }
 
     /// Puts a review's pictures in place of older ones, and returns the content that no file of
@@ -560,44 +560,69 @@ impl Store {
         found(sqlx::query_as(sqlx::AssertSqlSafe(format!("{QUESTION} where q.id = $1"))).bind(id).fetch_optional(&self.pool).await?, "That question is gone.")
     }
 
-    pub async fn mark_answered(&self, id: i64, option: i32, actor: &str) -> Result<()> {
-        let done = sqlx::query("update questions set answer = $2, answered_at = now() where id = $1 and answered_at is null").bind(id).bind(option).execute(&self.pool).await?;
-        if done.rows_affected() == 0 {
-            return refuse("answered", "That question was already answered.");
-        }
-        let q = self.question(id).await?;
-        let label = q.ask.options.get(option as usize).map(|o| o.label.clone()).unwrap_or_default();
-        let mut c = self.pool.acquire().await?;
-        event(&mut c, q.product_id, q.ticket_id, actor, "question.answered", json!({ "question": q.ask.text, "answer": label })).await
-    }
-
-    /// A yes that adds a source: the answer, the site and the ticket's return to work, all or none.
-    pub async fn answer_adding(&self, q: &Question, ticket: i64, option: i32, actor: &str) -> Result<()> {
-        let (Some(adds), Some(product)) = (&q.ask.adds, q.product_id) else { return refuse("bad_option", "That is not one of the answers.") };
-        let t = self.ticket(ticket).await?;
+    /// The person's words and files, the end of the question they answer and what becomes of the
+    /// ticket: all saved, or nothing. Without a question it only keeps a comment, or an answer to
+    /// a ticket that waits without one.
+    pub async fn say(&self, q: Option<&Question>, ticket: Option<i64>, option: Option<i32>, actor: &str, said: &Said<'_>, then: Then<'_>) -> Result<()> {
+        let t = match ticket {
+            Some(id) => Some(self.ticket(id).await?),
+            None => None,
+        };
         let mut tx = self.pool.begin().await?;
-        let done = sqlx::query("update questions set answer = $2, answered_at = now() where id = $1 and answered_at is null").bind(q.id).bind(option).execute(&mut *tx).await?;
-        if done.rows_affected() == 0 {
-            return refuse("answered", "That question was already answered.");
+        let chose = q.zip(option).and_then(|(q, n)| q.ask.options.get(n as usize)).map(|o| o.label.as_str());
+        if let Some(q) = q {
+            let done = sqlx::query("update questions set answer = $2, answered_at = now() where id = $1 and answered_at is null").bind(q.id).bind(option).execute(&mut *tx).await?;
+            if done.rows_affected() == 0 {
+                return refuse("answered", "That question was already answered.");
+            }
+            let mut told = json!({ "question": q.ask.text, "answer": chose });
+            if let Then::Resume { adds: Some(source), .. } = &then {
+                told["adds"] = json!(source.host);
+            }
+            event(&mut tx, q.product_id, q.ticket_id, actor, "question.answered", told).await?;
         }
-        let label = q.ask.options.get(option as usize).map(|o| o.label.clone()).unwrap_or_default();
-        event(&mut tx, q.product_id, q.ticket_id, actor, "question.answered", json!({ "question": q.ask.text, "answer": label, "adds": adds.host })).await?;
-        let source = domain::sources::Source { host: adds.host.clone(), purpose: adds.purpose.clone() };
-        crate::planning::add_sources(&mut tx, product, &[source], true).await?;
-        let back: Option<Status> = sqlx::query_scalar("select resume_status from tickets where id = $1").bind(ticket).fetch_one(&mut *tx).await?;
-        set_status(&mut tx, &t, back.unwrap_or(Status::Todo), None, "mandalia").await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
-    /// Puts a ticket back to work after a question. `rung` is where the ladder starts again.
-    pub async fn resume(&self, id: i64, rung: i32, again: bool) -> Result<()> {
-        let t = self.ticket(id).await?;
-        let mut tx = self.pool.begin().await?;
-        let back: Option<Status> = sqlx::query_scalar("select resume_status from tickets where id = $1").bind(id).fetch_one(&mut *tx).await?;
-        set_status(&mut tx, &t, back.unwrap_or(Status::Todo), None, "mandalia").await?;
-        if again {
-            restart(&mut tx, id, rung).await?;
+        let Some(t) = t else {
+            tx.commit().await?;
+            return Ok(());
+        };
+        if !said.words.is_empty() || !said.files.is_empty() {
+            let comment: i64 = sqlx::query_scalar("insert into comments (ticket_id, author, body, asked, chose) values ($1,$2,$3,$4,$5) returning id")
+                .bind(t.id)
+                .bind(actor)
+                .bind(said.words)
+                .bind(said.asked)
+                .bind(chose)
+                .fetch_one(&mut *tx)
+                .await?;
+            for f in said.files {
+                attach(&mut tx, t.id, Some(comment), f).await?;
+            }
+        }
+        match then {
+            Then::Stay => {}
+            Then::Drop => set_status(&mut tx, &t, Status::Done, Some(Resolution::Dropped), actor).await?,
+            Then::Resume { again, unlink_lost, adds } => {
+                if unlink_lost {
+                    let lost: Vec<i64> = sqlx::query_scalar(
+                        "delete from ticket_links l using tickets d where l.from_ticket = $1 and l.kind = 'depends_on' and d.id = l.to_ticket and d.resolution <> 'done' returning l.to_ticket",
+                    )
+                    .bind(t.id)
+                    .fetch_all(&mut *tx)
+                    .await?;
+                    for to in lost {
+                        link_event(&mut tx, t.id, to, LinkKind::DependsOn, actor, "ticket.unlinked").await?;
+                    }
+                }
+                if let Some(source) = adds {
+                    crate::planning::add_sources(&mut tx, t.product_id, std::slice::from_ref(source), true).await?;
+                }
+                let back: Option<Status> = sqlx::query_scalar("select resume_status from tickets where id = $1").bind(t.id).fetch_one(&mut *tx).await?;
+                set_status(&mut tx, &t, back.unwrap_or(Status::Todo), None, "mandalia").await?;
+                if again {
+                    sqlx::query("update tickets set simplified = false where id = $1").bind(t.id).execute(&mut *tx).await?;
+                    restart(&mut tx, t.id, 0).await?;
+                }
+            }
         }
         tx.commit().await?;
         Ok(())
@@ -731,6 +756,48 @@ impl Store {
             .await?;
         Ok(())
     }
+}
+
+async fn attach(c: &mut PgConnection, ticket: i64, comment: Option<i64>, f: &Kept) -> Result<()> {
+    sqlx::query("insert into attachments (ticket_id, comment_id, name, media_type, size, hash) values ($1,$2,$3,$4,$5,$6)")
+        .bind(ticket)
+        .bind(comment)
+        .bind(&f.name)
+        .bind(&f.media_type)
+        .bind(f.size)
+        .bind(&f.hash)
+        .execute(c)
+        .await?;
+    Ok(())
+}
+
+/// A file of the person's whose content is already on disk, under its hash.
+pub struct Kept {
+    pub name: String,
+    pub media_type: String,
+    pub size: i64,
+    pub hash: String,
+}
+
+/// What the person wrote and added, and the question it answers, if any.
+#[derive(Default)]
+pub struct Said<'a> {
+    pub words: &'a str,
+    pub files: &'a [Kept],
+    pub asked: Option<&'a str>,
+}
+
+/// What an answer does to its ticket.
+pub enum Then<'a> {
+    Stay,
+    Drop,
+    /// Back to work. `again` starts its tries from the first, `unlink_lost` stops it waiting for
+    /// dropped tickets, `adds` lets the product reach one more site.
+    Resume {
+        again: bool,
+        unlink_lost: bool,
+        adds: Option<&'a Source>,
+    },
 }
 
 const QUESTION: &str = "select q.*, p.name as product_name, p.key || '-' || t.number as ticket_key, t.title as ticket_title
