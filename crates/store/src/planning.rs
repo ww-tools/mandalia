@@ -1,12 +1,10 @@
 //! Products, plans and the interview.
-use crate::fields::Judged;
 use crate::keys::{rename, taken};
 use crate::tickets::{Insert, insert};
-use crate::*;
-use domain::keys::choose;
+use crate::{fields::Judged, *};
 use domain::results::{Ask, DraftTicket, PLAIN, Plan};
 use domain::sources::{Source, check_host};
-use domain::*;
+use domain::{keys::choose, *};
 use std::collections::HashMap;
 
 const PRODUCT: &str = "select p.*, array(select o.key from old_keys o where o.product_id = p.id order by o.key) as old_keys from products p where removed_at is null ";

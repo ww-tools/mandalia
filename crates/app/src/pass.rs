@@ -7,9 +7,8 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use engine::{Closed, Engine, Way};
 use serde_json::json;
-use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 use tokio::net::TcpListener;
 
 fn refused(c: Closed) -> Response {

@@ -1,18 +1,15 @@
 //! The product without the change: the old code with the branch's new tests. A named test that
 //! passes there proves nothing.
-use crate::Engine;
 use crate::git::{self, must};
-use crate::run::run;
 use crate::steps::{Done, Ran, own, path};
+use crate::{Engine, run::run};
 use anyhow::{Context, Result, bail};
 use domain::*;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::path::Path;
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 use store::{Attempt, Product, Ticket};
-use tokio::fs;
-use tokio::io::AsyncWriteExt;
+use tokio::{fs, io::AsyncWriteExt};
 
 /// First sentence of the one time work is handed back. It is looked for in earlier attempts.
 const HANDED_BACK: &str = "A new test passes without your change, so it proves nothing.";

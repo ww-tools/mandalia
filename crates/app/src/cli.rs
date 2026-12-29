@@ -1,8 +1,7 @@
 //! The command line: a client of the API, run inside the engine's container.
 use anyhow::{Context, Result, bail};
 use axum::body::Body;
-use hyper_util::client::legacy::Client;
-use hyper_util::rt::TokioExecutor;
+use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use serde_json::{Value, json};
 
 const HELP: &str = "mandalia turns ideas into working products.

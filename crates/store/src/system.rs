@@ -17,14 +17,16 @@ use ts_rs::TS;
 impl Store {
     pub async fn settings(&self) -> Result<Settings> {
         let v: Option<Value> = sqlx::query_scalar("select value from settings where key = 'all'").fetch_optional(&self.pool).await?;
-        Ok(match v {
+        let mut s: Settings = match v {
             Some(v) => serde_json::from_value(v).context("The saved settings could not be read")?,
             None => Settings::default(),
-        })
+        };
+        s.keep_to(&looks::LOOKS);
+        Ok(s)
     }
 
     pub async fn save_settings(&self, s: &Settings) -> Result<()> {
-        if let Err(why) = s.check() {
+        if let Err(why) = s.check(&looks::LOOKS) {
             return refuse("bad_setting", why);
         }
         sqlx::query("insert into settings values ('all', $1) on conflict (key) do update set value = excluded.value").bind(Json(s)).execute(&self.pool).await?;

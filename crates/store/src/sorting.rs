@@ -1,7 +1,6 @@
 //! What was noticed while building: which of it waits to be sorted, and what sorting decided.
-use crate::fields::Judged;
 use crate::tickets::{Insert, insert, insert_link, set_status};
-use crate::*;
+use crate::{fields::Judged, *};
 use domain::results::{Criterion, Sorted, Verdict};
 use domain::*;
 

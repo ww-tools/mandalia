@@ -2,10 +2,9 @@
 //! command line. Other pages and the products themselves may not.
 use anyhow::Result;
 use axum::http::{HeaderMap, Method, header};
-use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use std::{collections::HashMap, path::Path};
 
 pub const COOKIE: &str = "mandalia";
 const LINK_LIFE: Duration = Duration::from_secs(600);

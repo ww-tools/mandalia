@@ -3,22 +3,16 @@
 //! What someone changed there comes into the product only after the person's yes.
 use super::{Gh, Record};
 use crate::products::{TakenIn, bring_in, is_own_way};
-use crate::run::Out;
 use crate::steps::{own, path};
-use crate::{Engine, git, locked};
+use crate::{Engine, git, locked, run::Out};
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{TimeDelta, Utc};
-use domain::ladder::FROM_GITHUB;
 use domain::results::{Ask, Choice, Criterion};
-use domain::{CriterionKind, Priority, Status, TicketType};
+use domain::{CriterionKind, Priority, Status, TicketType, ladder::FROM_GITHUB};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
-use store::github::Mirror;
-use store::rows::Time;
-use store::tickets::NewTicket;
-use store::{Product, Release};
+use std::{sync::Arc, time::Duration};
+use store::{Product, Release, github::Mirror, rows::Time, tickets::NewTicket};
 
 /// What stopped a copy. The settings show these, so they are in plain words.
 pub const GONE: &str = "mandalia cannot find the repository on GitHub any more. If you deleted it, choose “Only on this computer” and then keep a copy again to get a new one.";
