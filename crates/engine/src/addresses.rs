@@ -97,8 +97,7 @@ impl Engine {
     pub async fn rename_preview(&self, p: &Product, name: &str) -> Result<Renaming> {
         let (address, taken) = match self.store.new_address(p, name).await? {
             Some((new, true)) => (new, None),
-            Some((new, false)) => (p.slug.clone(), Some(new)),
-            None => (p.slug.clone(), None),
+            other => (p.slug.clone(), other.map(|w| w.0)),
         };
         let mut browser = false;
         if let Some(commit) = &p.released_commit

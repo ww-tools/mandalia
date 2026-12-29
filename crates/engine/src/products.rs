@@ -955,6 +955,51 @@ mod tests {
         fs::remove_dir_all(&w.base).await.unwrap();
     }
 
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_renamed_library_keeps_who_uses_it_its_publishing_and_the_guard_against_circles() {
+        let w = World::new("renamed_library").await;
+        let manifest = |more: &str| format!(r#"{{"schema":1,{more}{RUN}"#);
+        let petal = w.product("petal", "PET", &manifest(r#""shares":"petal","#), false).await;
+        w.commit("petal", "petal/design/drift.mjs", "", "A finder").await;
+        w.commit("petal", "petal/package.json", r#"{"name":"petal"}"#, "A package").await;
+        let finder = w.commit("petal", "petal/a.ts", "a", "A part").await;
+        w.e.store.released(petal.id, &finder).await.unwrap();
+        crate::libraries::keep_released(&w.e.repo("petal"), &finder).await.unwrap();
+        fs::create_dir_all(w.work("shop").join("vendor/petal")).await.unwrap();
+        fs::write(w.work("shop").join("vendor/petal/a.ts"), "a").await.unwrap();
+        let shop = w.product("shop", "SH", &manifest(r#""libraries":["petal"],"#), false).await;
+        w.e.store.rename_product(petal.id, "Bloom", Some("bloom")).await.unwrap();
+        w.e.store.rename_product(shop.id, "Store", Some("store")).await.unwrap();
+        w.e.watch_leftovers().await.unwrap();
+
+        // Both pages, asked as the browser asks, by the name each has now.
+        let page = w.e.libraries_of("bloom").await.unwrap();
+        assert!(page.shares && page.package.is_some() && page.own.is_empty(), "{page:?}");
+        assert_eq!(page.used_by.iter().map(|u| u.key.as_str()).collect::<Vec<_>>(), ["SH"]);
+        assert_eq!(page.products.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), ["SH"]);
+        let page = w.e.libraries_of("store").await.unwrap();
+        assert_eq!((page.uses.len(), page.own.len()), (1, 1), "{page:?}");
+
+        // Published: a product that still calls it by the old name may fetch the package.
+        w.e.store.set_publishing(petal.id, Some(true), None).await.unwrap();
+        sqlx::query("update products set github_name = 'me/petal' where id = $1").bind(petal.id).execute(&w.e.store.pool).await.unwrap();
+        assert!(w.e.fetches_packages(0, shop.id, true).await.unwrap());
+
+        // By either name, what uses it may not be used by it.
+        let back = manifest(r#""shares":"petal","libraries":["shop"],"#);
+        let commit = w.commit("petal", "mandalia.json", &back, "Use the shop").await;
+        must(&w.e.repo("petal"), &["update-ref", "refs/heads/main", &finder]).await.unwrap();
+        for named in ["petal", "bloom"] {
+            let mine = w.commit("shop", "mandalia.json", &manifest(&format!(r#""shares":"vendor","libraries":["{named}"],"#)), named).await;
+            w.e.store.released(shop.id, &mine).await.unwrap();
+            sqlx::query("update products set main_commit = $2 where id = $1").bind(shop.id).bind(&mine).execute(&w.e.store.pool).await.unwrap();
+            let why = w.e.library_refusal("petal", &commit, &crate::manifest::read(&back).unwrap()).await.unwrap();
+            assert!(why.as_deref().is_some_and(|w| w.contains("circle")), "{named}: {why:?}");
+        }
+        fs::remove_dir_all(&w.base).await.unwrap();
+    }
+
     /// The person's folder of a product, looked at again after a rename.
     async fn settled(w: &World, id: i64) -> Product {
         w.e.settle_folder(id).await.unwrap();

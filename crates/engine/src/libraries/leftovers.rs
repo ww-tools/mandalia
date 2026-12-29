@@ -296,7 +296,7 @@ impl Engine {
         let shelf = self.shelf().await?;
         let mut records = self.records().await?;
         let mut watched = vec![];
-        for library in shelf.names().await? {
+        for library in shelf.each().await? {
             let Some(finder) = shelf.finder(&library).await? else { continue };
             for p in &shelf.products {
                 let Some(main) = &p.main else { continue };
@@ -430,7 +430,7 @@ impl Engine {
     pub(super) async fn add_leftovers(&self, shelf: &Shelf, slug: &str, page: &mut Libraries) -> Result<()> {
         let records = self.records().await?;
         let Some(this) = shelf.product(slug) else { return Ok(()) };
-        for library in shelf.names().await? {
+        for library in shelf.each().await? {
             if let Some(seen) = records.get(&record(slug, &library)) {
                 let name = shelf.product(&library).map_or_else(|| library.clone(), |l| l.name.clone());
                 page.own.push(OwnParts { library: name, leftovers: self.leftovers(Some(seen), &this.key, &library).await? });

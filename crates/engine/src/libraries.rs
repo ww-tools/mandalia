@@ -213,12 +213,12 @@ impl Shelf {
 
     /// Whether `from` uses `to`, itself or through other libraries.
     async fn reaches(&self, from: &str, to: &str) -> bool {
-        let (mut next, mut seen) = (vec![from.to_owned()], BTreeSet::new());
-        while let Some(slug) = next.pop() {
-            if slug == to {
+        let (to, mut next, mut seen) = (self.known_as(to), vec![from.to_owned()], BTreeSet::new());
+        while let Some(name) = next.pop() {
+            if self.known_as(&name) == to {
                 return true;
             }
-            let Some(p) = self.product(&slug).filter(|_| seen.insert(slug.clone())) else { continue };
+            let Some(p) = self.product(&name).filter(|p| seen.insert(p.slug.clone())) else { continue };
             if let Some(main) = &p.main
                 && let Some(m) = manifest_at(&p.repo, main).await
             {
@@ -319,6 +319,11 @@ impl Shelf {
         Ok(names)
     }
 
+    /// Each of those libraries once, by its one name.
+    async fn each(&self) -> Result<BTreeSet<String>> {
+        Ok(self.names().await?.iter().map(|n| self.known_as(n).to_owned()).collect())
+    }
+
     /// Puts the released shared folder of a library into the new folder `dest`, if it is one.
     async fn put(&self, name: &str, dest: &Path) -> Result<()> {
         match self.find(name).await {
@@ -345,10 +350,10 @@ impl Shelf {
         crate::products::from_template(&self.template, work, slug, name).await?;
         for library in manifest::load(work).await?.libraries {
             // The library itself, made anew: it does not use itself, and keeps what came as its own.
-            if library == slug {
+            if self.known_as(&library) == self.known_as(slug) {
                 let at = work.join("mandalia.json");
                 let text = fs::read_to_string(&at).await?;
-                fs::write(&at, text.replace(&format!("  \"libraries\": [\"{slug}\"],\n"), "")).await?;
+                fs::write(&at, text.replace(&format!("  \"libraries\": [\"{library}\"],\n"), "")).await?;
             } else if let Some(From::Product(p, released, folder)) = self.find(&library).await
                 && let Some(tree) = folder_in(&p.repo, released, &folder).await?
             {
@@ -403,7 +408,7 @@ impl Engine {
         let mut named: Vec<String> = shelf.used(&repo, "main").await.into_iter().collect();
         named.extend(manifest::load(work).await.map(|m| m.libraries).unwrap_or_default());
         named.extend(shelf.packages_in(&repo, "main").await);
-        Ok(shelf.with_backlog(&p.slug, named).await)
+        Ok(shelf.with_backlog(p.home(), named).await)
     }
 
     pub(crate) async fn library_refusal(&self, slug: &str, commit: &str, m: &manifest::Manifest) -> Result<Option<String>> {
@@ -412,6 +417,8 @@ impl Engine {
 
     pub async fn libraries_of(&self, slug: &str) -> Result<Libraries> {
         let shelf = self.shelf().await?;
+        // Asked by the name it has now; records and tickets go by its first one.
+        let slug = shelf.known_as(slug);
         let mut page = shelf.page(slug).await?;
         self.add_leftovers(&shelf, slug, &mut page).await?;
         self.add_packages(slug, &mut page).await?;
