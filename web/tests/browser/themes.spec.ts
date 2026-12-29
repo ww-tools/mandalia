@@ -160,6 +160,8 @@ test.describe(() => {
       },
     );
     await page.request.post("/test/reset", { data: {} });
+    // A page first wears the typeface the browser remembers, the one before: its fonts would be laid to this one.
+    await page.addInitScript(() => localStorage.clear());
     for (const [key, name] of Object.entries(lookChoices.type)) {
       worn = name;
       await page.request.post("/test/state", { data: { settings: { typefaces: key } } });

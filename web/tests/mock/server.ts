@@ -644,7 +644,12 @@ createServer((request, response) => {
     if (url.pathname.startsWith("/test/")) return json(response, 200, test(url.pathname.slice(6), body));
     if (!url.pathname.startsWith("/api/")) {
       const asset = extname(url.pathname);
-      const bytes = await built(new URL(asset === "" ? "index.html" : url.pathname.slice(1), DIST));
+      const bytes = await built(new URL(asset === "" ? "index.html" : url.pathname.slice(1), DIST)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return null;
+      });
+      // A file the build names and did not write, such as a font a theme lacks: the test of it says which.
+      if (bytes === null) return response.writeHead(404).end();
       response.writeHead(200, { "Content-Type": KINDS[asset] ?? "text/html", "Content-Security-Policy": POLICY });
       return response.end(bytes);
     }
