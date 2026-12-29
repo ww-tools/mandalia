@@ -17,7 +17,10 @@ pub(crate) use updates::set_aside;
 
 /// A product on this computer, as far as libraries are concerned.
 struct Known {
+    /// `Product::home`: what tickets and records call it, which renaming leaves.
     slug: String,
+    /// Every short name it has or had.
+    names: Vec<String>,
     key: String,
     name: String,
     repo: PathBuf,
@@ -54,43 +57,6 @@ async fn folder_in(repo: &Path, commit: &str, folder: &str) -> Result<Option<Str
         Some(id) if must(repo, &["cat-file", "-t", &id]).await? == "tree" => Some(id),
         _ => None,
     })
-}
-
-/// The copies of libraries `commit` holds: each library's name and folder. mandalia itself, which has
-/// `release/auto.mjs`, also has them where a new product and its pages need them, without naming them.
-async fn copies(repo: &Path, commit: &str) -> BTreeSet<(String, String)> {
-    let named = manifest_at(repo, commit).await.map(|m| m.libraries).unwrap_or_default();
-    let mut found: BTreeSet<_> = named.into_iter().map(|n| (n.clone(), format!("vendor/{n}"))).collect();
-    let own = ["release/auto.mjs", "template/vendor/", "web/vendor/"];
-    let listed = must(repo, &[&["ls-tree", "--name-only", commit, "--"][..], &own].concat()).await.unwrap_or_default();
-    if listed.lines().any(|l| l == own[0]) {
-        let folders = listed.lines().filter_map(|at| Some((at.strip_prefix(own[1]).or_else(|| at.strip_prefix(own[2]))?, at)));
-        found.extend(folders.filter(|(n, _)| is_slug(n)).map(|(n, at)| (n.to_owned(), at.to_owned())));
-    }
-    found
-}
-
-/// The libraries `commit` has a copy of, or names.
-async fn used(repo: &Path, commit: &str) -> BTreeSet<String> {
-    copies(repo, commit).await.into_iter().map(|(name, _)| name).collect()
-}
-
-/// The folders where `commit` keeps `library`; where it would go when it has none.
-async fn places(repo: &Path, commit: &str, library: &str) -> Vec<String> {
-    let found: Vec<String> = copies(repo, commit).await.into_iter().filter(|(n, _)| n == library).map(|(_, at)| at).collect();
-    if found.is_empty() { vec![format!("vendor/{library}")] } else { found }
-}
-
-/// The tree of the copy of `library` in `commit`. Of several, one that is not `want` speaks for all.
-async fn copy_in(repo: &Path, commit: &str, library: &str, want: &str) -> Result<Option<String>> {
-    let mut found = None;
-    for at in places(repo, commit, library).await {
-        match folder_in(repo, commit, &at).await? {
-            Some(tree) if tree != want => return Ok(Some(tree)),
-            tree => found = found.or(tree),
-        }
-    }
-    Ok(found)
 }
 
 /// The folder the product shared in one of its versions. Only this is read, so that an old
@@ -137,8 +103,50 @@ pub(crate) async fn keep_history(repo: &Path, commit: &str) -> Result<()> {
 }
 
 impl Shelf {
+    /// The one name of a library that may be called by an older or a newer one.
+    fn known_as<'a>(&'a self, name: &'a str) -> &'a str {
+        self.product(name).map_or(name, |p| &p.slug)
+    }
+
+    /// The copies of libraries `commit` holds: each library's name and folder. mandalia itself, which has
+    /// `release/auto.mjs`, also has them where a new product and its pages need them, without naming them.
+    async fn copies(&self, repo: &Path, commit: &str) -> BTreeSet<(String, String)> {
+        let named = manifest_at(repo, commit).await.map(|m| m.libraries).unwrap_or_default();
+        let mut found: BTreeSet<_> = named.into_iter().map(|n| (self.known_as(&n).to_owned(), format!("vendor/{n}"))).collect();
+        let own = ["release/auto.mjs", "template/vendor/", "web/vendor/"];
+        let listed = must(repo, &[&["ls-tree", "--name-only", commit, "--"][..], &own].concat()).await.unwrap_or_default();
+        if listed.lines().any(|l| l == own[0]) {
+            let folders = listed.lines().filter_map(|at| Some((at.strip_prefix(own[1]).or_else(|| at.strip_prefix(own[2]))?, at)));
+            found.extend(folders.filter(|(n, _)| is_slug(n)).map(|(n, at)| (self.known_as(n).to_owned(), at.to_owned())));
+        }
+        found
+    }
+
+    /// The libraries `commit` has a copy of, or names.
+    async fn used(&self, repo: &Path, commit: &str) -> BTreeSet<String> {
+        self.copies(repo, commit).await.into_iter().map(|(name, _)| name).collect()
+    }
+
+    /// The folders where `commit` keeps `library`; where it would go when it has none.
+    async fn places(&self, repo: &Path, commit: &str, library: &str) -> Vec<String> {
+        let found: Vec<String> = self.copies(repo, commit).await.into_iter().filter(|(n, _)| n == self.known_as(library)).map(|(_, at)| at).collect();
+        if found.is_empty() { vec![format!("vendor/{library}")] } else { found }
+    }
+
+    /// The tree of the copy of `library` in `commit`. Of several, one that is not `want` speaks for all.
+    async fn copy_in(&self, repo: &Path, commit: &str, library: &str, want: &str) -> Result<Option<String>> {
+        let mut found = None;
+        for at in self.places(repo, commit, library).await {
+            match folder_in(repo, commit, &at).await? {
+                Some(tree) if tree != want => return Ok(Some(tree)),
+                tree => found = found.or(tree),
+            }
+        }
+        Ok(found)
+    }
+
     fn product(&self, slug: &str) -> Option<&Known> {
-        self.products.iter().find(|p| p.slug == slug)
+        self.products.iter().find(|p| p.slug == slug || p.names.iter().any(|n| n == slug))
     }
 
     /// The product wins over the copy that came with mandalia.
@@ -158,8 +166,9 @@ impl Shelf {
     async fn with_backlog(&self, slug: &str, named: Vec<String>) -> Vec<String> {
         let mut found = BTreeSet::new();
         for library in named {
-            if library != slug && matches!(self.find(&library).await, Some(From::Product(..))) {
-                found.insert(library);
+            if self.known_as(&library) != slug && matches!(self.find(&library).await, Some(From::Product(..))) {
+                // A builder may call it by any name it has had.
+                found.extend(self.product(&library).into_iter().flat_map(|p| p.names.clone()));
             }
         }
         found.into_iter().collect()
@@ -228,7 +237,7 @@ impl Shelf {
         }
         let main = manifest_at(repo, "main").await.map(|m| m.libraries).unwrap_or_default();
         for name in &m.libraries {
-            if name == slug {
+            if self.known_as(name) == slug {
                 return Ok(Some(format!("mandalia.json names {name} under \"libraries\", which is this product itself. A product cannot use itself.")));
             }
             let at = format!("vendor/{name}");
@@ -243,7 +252,7 @@ impl Shelf {
                     None => format!("mandalia.json names the library {name}, and there is no library with that name on this computer."),
                 }));
             }
-            if self.reaches(name, slug).await {
+            if self.reaches(self.known_as(name), slug).await {
                 return Ok(Some(format!("{called} already uses this product, so using {called} would go in a circle.")));
             }
             if copy.is_none() {
@@ -259,7 +268,7 @@ impl Shelf {
             }
         }
         // mandalia's other copies, which nothing names.
-        for (name, at) in copies(repo, commit).await {
+        for (name, at) in self.copies(repo, commit).await {
             let copy = folder_in(repo, commit, &at).await?;
             if at.starts_with("vendor/") || folder_in(repo, "main", &at).await? == copy {
                 continue;
@@ -281,7 +290,7 @@ impl Shelf {
         let mut page = Libraries { shares: matches!(shared, Some(From::Product(..))), ..Libraries::default() };
         for p in &self.products {
             let Some(main) = &p.main else { continue };
-            let mut named = used(&p.repo, main).await;
+            let mut named = self.used(&p.repo, main).await;
             named.extend(self.packages_in(&p.repo, main).await);
             for name in &named {
                 if p.slug != this.slug && name != slug {
@@ -301,7 +310,7 @@ impl Shelf {
 
     /// The short names that may be libraries: the products here and what came with mandalia.
     async fn names(&self) -> Result<BTreeSet<String>> {
-        let mut names: BTreeSet<String> = self.products.iter().map(|p| p.slug.clone()).collect();
+        let mut names: BTreeSet<String> = self.products.iter().flat_map(|p| p.names.clone()).collect();
         if let Ok(mut came) = fs::read_dir(self.template.join("vendor")).await {
             while let Some(e) = came.next_entry().await? {
                 names.extend(e.file_name().into_string().ok().filter(|n| is_slug(n)));
@@ -355,7 +364,7 @@ impl Shelf {
 
     /// Puts the released shared folder of each library, but not of `but`, into `to`.
     async fn lay_out(&self, to: &Path, but: &str) -> Result<()> {
-        for name in self.names().await?.iter().filter(|n| *n != but) {
+        for name in self.names().await?.iter().filter(|n| self.known_as(n) != self.known_as(but)) {
             let dest = to.join(name);
             // One library that cannot be read does not stop the work on every product.
             if let Err(why) = self.put(name, &dest).await {
@@ -377,7 +386,8 @@ impl Engine {
             let coming = all.iter().take_while(|r| r.package_sent_at.is_none()).filter_map(|r| r.package_tree.clone()).collect();
             let on = published.iter().any(|(slug, _)| *slug == p.slug);
             let given = at.map(|repo| packaged::Given { repo: repo.to_owned(), out: all.into_iter().filter(|r| r.package_sent_at.is_some()).collect(), on, coming });
-            products.push(Known { repo: self.repo(&p.slug), slug: p.slug, key: p.key, name: p.name, main: p.main_commit, released: p.released_commit, versions, given });
+            let (slug, names) = (p.home().to_owned(), p.slugs().map(str::to_owned).collect());
+            products.push(Known { repo: self.repo(&slug), slug, names, key: p.key, name: p.name, main: p.main_commit, released: p.released_commit, versions, given });
         }
         Ok(Shelf { products, template: self.config.template.clone() })
     }
@@ -389,8 +399,8 @@ impl Engine {
 
     /// The libraries with a backlog here that a ticket's work uses, on main or in `work`.
     pub(crate) async fn library_backlogs(&self, p: &store::Product, work: &Path) -> Result<Vec<String>> {
-        let (shelf, repo) = (self.shelf().await?, self.repo(&p.slug));
-        let mut named: Vec<String> = used(&repo, "main").await.into_iter().collect();
+        let (shelf, repo) = (self.shelf().await?, self.repo(p.home()));
+        let mut named: Vec<String> = shelf.used(&repo, "main").await.into_iter().collect();
         named.extend(manifest::load(work).await.map(|m| m.libraries).unwrap_or_default());
         named.extend(shelf.packages_in(&repo, "main").await);
         Ok(shelf.with_backlog(&p.slug, named).await)
@@ -472,7 +482,7 @@ pub(super) mod tests {
         keep_released(&repo, &head).await.unwrap();
         let key = slug.to_uppercase();
         let name = format!("{}{}", &key[..1], &slug[1..]);
-        shelf.products.push(Known { slug: slug.into(), key, name, repo, main: Some(head.clone()), released: Some(head), versions: vec![], given: None });
+        shelf.products.push(Known { names: vec![slug.into()], slug: slug.into(), key, name, repo, main: Some(head.clone()), released: Some(head), versions: vec![], given: None });
     }
 
     /// Releases `commit` of a product, as a release does.
@@ -493,6 +503,30 @@ pub(super) mod tests {
     }
 
     pub(super) const USES_PETAL: &str = r#""libraries":["petal"],"#;
+
+    #[tokio::test]
+    async fn a_renamed_library_is_used_by_its_old_name_and_by_its_new_one() {
+        let (base, mut shelf) = shelf("renamed").await;
+        add(&base, &mut shelf, "petal", r#""shares":"petal","#, &[("petal/a.ts", "a")]).await;
+        add(&base, &mut shelf, "shop", "", &[]).await;
+        shelf.products[0].names = vec!["bloom".into(), "petal".into()];
+        for (named, at) in [("petal", "vendor/petal/a.ts"), ("bloom", "vendor/bloom/a.ts")] {
+            let uses = format!(r#""libraries":["{named}"],"#);
+            assert_eq!(said(&shelf, "shop", &uses, &[(at, "a")]).await, None, "{named}");
+            let repo = shelf.product("shop").unwrap().repo.clone();
+            let head = must(&repo, &["rev-parse", "t/1"]).await.unwrap();
+            assert_eq!(shelf.used(&repo, &head).await, BTreeSet::from(["petal".to_owned()]), "{named}");
+            assert!(shelf.places(&repo, &head, "petal").await.contains(&at.trim_end_matches("/a.ts").to_owned()), "{named}");
+        }
+        let to = base.join("in");
+        shelf.lay_out(&to, "shop").await.unwrap();
+        assert!(to.join("petal/a.ts").is_file() && to.join("bloom/a.ts").is_file());
+        // Under neither name is it a library of its own.
+        let own = base.join("own");
+        shelf.lay_out(&own, "bloom").await.unwrap();
+        assert!(!own.join("petal").exists() && !own.join("bloom").exists());
+        let _ = fs::remove_dir_all(base).await;
+    }
 
     #[tokio::test]
     async fn work_noticed_for_a_library_is_filed_there() {

@@ -122,7 +122,7 @@ impl Engine {
     }
 
     async fn keep_version(self: &Arc<Self>, p: &Product) -> Result<()> {
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         if is_own_way(&repo).await? {
             return Ok(());
         }
@@ -156,7 +156,7 @@ impl Engine {
     /// A version that was finished before mandalia wrote numbers: tagged where it was, nothing
     /// rewritten.
     async fn tag_past(&self, p: &Product, due: &Due) -> Result<()> {
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let commit = match place_of(&repo, due).await? {
             Ok(commit) => match &p.released_commit {
                 // It waits until the product runs with the work.
@@ -188,7 +188,7 @@ impl Engine {
     pub(crate) async fn version_step(self: &Arc<Self>, a: &Attempt) -> Result<Done> {
         let _turn = self.turn(a.product_id).await;
         let before = self.store.product_by_id(a.product_id).await?;
-        let repo = self.repo(&before.slug);
+        let repo = self.repo(before.home());
         self.take_in(&before).await?;
         let mut p = self.store.product_by_id(a.product_id).await?;
         let main = must(&repo, &["rev-parse", "main"]).await?;
@@ -222,7 +222,7 @@ impl Engine {
                             eprintln!("versions: {} {} was not written: {}", p.name, due.number, d.end.detail.as_deref().unwrap_or(""));
                             self.store
                                 .problem(
-                                    &format!("version-{}", p.slug),
+                                    &format!("version-{}", p.home()),
                                     &format!("{} could not be given the number {}: its checks fail with it.", p.name, due.number),
                                     "mandalia tries again after the next change.",
                                 )
@@ -248,7 +248,7 @@ impl Engine {
         let main = must(&repo, &["rev-parse", "main"]).await?;
         self.store.main_commit(p.id, &main).await?;
         self.store.finish_release(due.id, &due.notes, Some(&commit), None).await?;
-        self.store.solved(&format!("version-{}", p.slug)).await?;
+        self.store.solved(&format!("version-{}", p.home())).await?;
         self.version_told(&p);
         if p.released_commit.as_deref() == Some(main.as_str()) {
             return Ok(Done::ok());

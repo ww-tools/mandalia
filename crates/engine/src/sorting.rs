@@ -41,7 +41,7 @@ impl Engine {
             self.folders(a).await?;
             self.plan_files(a, &p).await?;
             let dir = self.run_dir(a.id).join("product");
-            must(&self.config.data, &["clone", "-q", "--no-hardlinks", "-b", "main", path(&self.repo(&p.slug))?, path(&dir)?]).await?;
+            must(&self.config.data, &["clone", "-q", "--no-hardlinks", "-b", "main", path(&self.repo(p.home()))?, path(&dir)?]).await?;
             own(&dir).await?;
             let waiting = self.store.unsorted(p.id).await?;
             if waiting.is_empty() {

@@ -464,9 +464,9 @@ impl Engine {
         }
     }
 
-    fn work(&self, p: &Product, t: &Ticket) -> (String, PathBuf) {
-        let name = begun(&self.config.data.join("work").join(&p.slug), &names(p, t));
-        let rel = format!("work/{}/{name}", p.slug);
+    pub(crate) fn work(&self, p: &Product, t: &Ticket) -> (String, PathBuf) {
+        let name = begun(&self.config.data.join("work").join(p.home()), &names(p, t));
+        let rel = format!("work/{}/{name}", p.home());
         (rel.clone(), self.config.data.join(rel))
     }
 
@@ -510,12 +510,12 @@ impl Engine {
         uses.extend(plan.and_then(|x| x.document).map(|d| d.0.uses).unwrap_or_default());
         uses.sort();
         uses.dedup();
-        uses.retain(|u| *u != p.slug);
+        uses.retain(|u| p.slugs().all(|s| s != u));
         Ok(if p.kind == ProductKind::App { uses } else { vec![] })
     }
 
     async fn build(&self, a: &Attempt, adopted: bool, t: &Ticket, p: &Product) -> Result<Done> {
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let (rel, work) = self.work(p, t);
         let branch = format!("t/{}", t.key);
         let earlier = self.store.attempts_of(t.id).await?;
@@ -577,7 +577,7 @@ impl Engine {
             }
             trouble.push_str(brief::HELPERS);
             trouble.push_str(&brief::sources(&p.sources));
-            trouble.push_str(&self.library_brief(&p.slug).await?);
+            trouble.push_str(&self.library_brief(p.home()).await?);
             if let Some(library) = &t.takes {
                 trouble.push_str(&self.library_change(a, p, library, &work).await?);
             }
@@ -671,7 +671,7 @@ impl Engine {
 
     /// Tree, checks and their fingerprint for a commit. The same content is never checked twice.
     async fn check(&self, a: &Attempt, t: &Ticket, p: &Product) -> Result<Done> {
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let earlier = self.store.attempts_of(t.id).await?;
         let from_github = t.labels.iter().any(|l| l == FROM_GITHUB);
         let taken = match &t.takes {
@@ -733,7 +733,7 @@ impl Engine {
 
     /// Brings a ticket's branch up to the newest version, without a working copy of its own.
     async fn join_main(&self, t: &Ticket, p: &Product, head: &str, main: &str) -> Result<Merged> {
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let (_, work) = self.work(p, t);
         let newer = self.newer_copies(&repo, head, main).await?;
         let merged = git::merge(&repo, head, main, "Join in the newest version", &newer).await?;
@@ -750,7 +750,7 @@ impl Engine {
     }
 
     pub(crate) async fn check_commit(&self, a: &Attempt, p: &Product, commit: &str, criteria: &[results::Criterion]) -> Result<(Done, Option<String>)> {
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let tree = must(&repo, &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
         let dir = self.tree_dir(&tree);
         let text = must(&repo, &["show", &format!("{commit}:mandalia.json")]).await;
@@ -759,7 +759,7 @@ impl Engine {
             Err(why) => return Ok((Done::work("check", format!("{why:#}")), None)),
         };
         // Before what is kept from earlier runs: the answer also depends on what each library has released.
-        if let Some(why) = self.library_refusal(&p.slug, commit, &m).await? {
+        if let Some(why) = self.library_refusal(p.home(), commit, &m).await? {
             return Ok((Done::work("check", why), None));
         }
         if let Some(why) = self.uses_refusal(&p.slug, p.kind, &m.uses).await? {
@@ -837,7 +837,7 @@ impl Engine {
     }
 
     async fn review(&self, a: &Attempt, adopted: bool, t: &Ticket, p: &Product) -> Result<Done> {
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let head = t.branch_commit.clone().context("nothing was built")?;
         let tree = must(&repo, &["rev-parse", &format!("{head}^{{tree}}")]).await?;
         let past = self.store.attempts_of(t.id).await?;
@@ -872,7 +872,7 @@ impl Engine {
             }
             previous.push_str(&Self::handed_back(&earlier, StepKind::Review));
             previous.push_str(&self.used_notes(a, &self.uses_at(p, Some(&head)).await, true).await?);
-            if let Some(list) = self.new_exceptions(&p.slug, &head).await {
+            if let Some(list) = self.new_exceptions(p.home(), &head).await {
                 self.put(a, "exceptions.md", &list).await?;
             }
             if let Some(list) = self.found_before(t).await? {
@@ -953,7 +953,7 @@ impl Engine {
     async fn merge(&self, a: &Attempt, t: &Ticket, p: &Product) -> Result<Done> {
         // Tickets of one product take turns here, however many are built side by side.
         let _turn = self.turn(p.id).await;
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         self.take_in(p).await?;
         let head = t.branch_commit.clone().context("nothing was built")?;
         let main = must(&repo, &["rev-parse", "main"]).await?;

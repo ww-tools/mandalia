@@ -205,8 +205,12 @@ impl Engine {
         }
         let mut ids = vec![];
         for slug in uses {
-            let id = self.store.product_by_slug(slug).await?.map_or(0, |p| p.id);
-            s.env.push((variable(slug), format!("http://engine:{}", port(id))));
+            let used = self.store.product_by_slug(slug).await?;
+            let id = used.as_ref().map_or(0, |p| p.id);
+            // Its code may know the used one by an older name or by a newer one: it is told all.
+            for name in used.iter().flat_map(Product::slugs).chain([slug.as_str()]) {
+                s.env.push((variable(name), format!("http://engine:{}", port(id))));
+            }
             ids.push(id);
         }
         if label {
@@ -250,12 +254,15 @@ impl Engine {
         if uses.is_empty() {
             return Ok(None);
         }
+        let products = self.store.products().await?;
+        // Each by the short name it has now, whichever a `mandalia.json` calls it.
+        let now = |name: &str| products.iter().find(|c| c.product.slugs().any(|s| s == name)).map_or(name, |c| &c.product.slug).to_owned();
         let mut all = BTreeMap::new();
-        for c in self.store.products().await? {
-            let p = c.product;
-            all.insert(p.slug.clone(), self.uses_at(&p, p.main_commit.as_deref()).await);
+        for c in &products {
+            let p = &c.product;
+            all.insert(p.slug.clone(), self.uses_at(p, p.main_commit.as_deref()).await.iter().map(|u| now(u)).collect());
         }
-        Ok(refusal(slug, kind, uses, &all))
+        Ok(refusal(&now(slug), kind, &uses.iter().map(|u| now(u)).collect::<Vec<_>>(), &all))
     }
 
     /// The products whose running version uses this one.
@@ -263,7 +270,7 @@ impl Engine {
         let mut names = vec![];
         for c in self.store.products_as_shown().await? {
             let p = c.product;
-            if p.id != used.id && self.uses_at(&p, p.released_commit.as_deref()).await.contains(&used.slug) {
+            if p.id != used.id && self.uses_at(&p, p.released_commit.as_deref()).await.iter().any(|u| used.slugs().any(|s| s == u)) {
                 names.push(p.name);
             }
         }
@@ -296,7 +303,7 @@ impl Engine {
     pub(crate) async fn used_versions(&self, uses: &[String]) -> Result<String> {
         let mut all = String::new();
         for p in self.named(uses).await? {
-            all.push_str(&format!(" {}@{}", p.slug, p.released_commit.as_deref().unwrap_or("-")));
+            all.push_str(&format!(" {}@{}", p.home(), p.released_commit.as_deref().unwrap_or("-")));
         }
         Ok(all)
     }
@@ -340,7 +347,7 @@ impl Engine {
     async fn start_one_beside(&self, a: &Attempt, p: &Product, commit: &str) -> Result<Option<String>> {
         let name = self.beside_name(a.id, p.id);
         self.docker.remove(&name).await;
-        let tree = must(&self.repo(&p.slug), &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
+        let tree = must(&self.repo(p.home()), &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
         if !self.tree_dir(&tree).exists() {
             return Ok(Some("The built files of its released version are gone.".into()));
         }
@@ -401,7 +408,7 @@ impl Engine {
         for p in self.named(uses).await? {
             let file = format!("uses/{}.md", p.slug);
             let docs = match &p.released_commit {
-                Some(commit) => Some(git::git(&self.repo(&p.slug), &["show", &format!("{commit}:docs/api.md")]).await?),
+                Some(commit) => Some(git::git(&self.repo(p.home()), &["show", &format!("{commit}:docs/api.md")]).await?),
                 None => None,
             };
             let what = match &docs {

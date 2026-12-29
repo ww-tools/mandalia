@@ -229,7 +229,7 @@ impl Engine {
         if past.iter().any(|x| x.kind == StepKind::Check && x.outcome == Some(Outcome::Ok) && x.id > written && x.id > t.tried_since) {
             return Ok(Done::ok());
         }
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let m = self.manifest(p, head).await?;
         let image = m.tools.image(&self.config.step_image);
         let plan = json!({ "test": m.test, "build": m.build, "tests": tests }).to_string();

@@ -438,7 +438,7 @@ impl Engine {
         let mut open = HashSet::new();
         for c in self.store.products().await? {
             let p = c.product;
-            let repo = self.repo(&p.slug);
+            let repo = self.repo(p.home());
             let live = self.store.tickets(&store::tickets::Filter { product: Some(p.key.clone()), ..Default::default() }).await?;
             let commits = [p.main_commit.clone(), p.released_commit.clone()].into_iter().chain(live.iter().filter(|t| t.status != Status::Done).map(|t| t.branch_commit.clone())).flatten();
             for commit in commits {
@@ -447,7 +447,7 @@ impl Engine {
                 }
             }
             let unfinished = live.iter().filter(|t| t.status != Status::Done);
-            open.extend(unfinished.flat_map(|t| crate::steps::names(&p, t)).map(|name| (p.slug.clone(), name)));
+            open.extend(unfinished.flat_map(|t| crate::steps::names(&p, t)).map(|name| (p.home().to_owned(), name)));
         }
         if !locked(&self.live).is_empty() {
             return Ok(());

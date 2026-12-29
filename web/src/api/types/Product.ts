@@ -7,7 +7,19 @@ export type Product = { id: number, key: string,
 /**
  * Keys it had before, which lead to it still.
  */
-old_keys: Array<string>, slug: string, name: string, kind: ProductKind, run_state: RunState, idea: string, internet: boolean, 
+old_keys: Array<string>, 
+/**
+ * The short name in its address.
+ */
+slug: string, 
+/**
+ * Short names it had before, which lead to it still.
+ */
+old_slugs: Array<string>, 
+/**
+ * The person's folder, where it is not named like the product.
+ */
+folder: string | null, folder_due: boolean, name: string, kind: ProductKind, run_state: RunState, idea: string, internet: boolean, 
 /**
  * The outside sites the steps that build it may reach.
  */

@@ -50,7 +50,7 @@ export function lock(folder, name, busy) {
 /** The key mandalia's own product has, and after it those it had, out of `mandalia status --json`.
  *  A commit or a ticket from before a change of key names an old one. None when there is no such product. */
 export function ownKeys(status) {
-  const own = status?.products?.find((p) => p.slug === 'mandalia');
+  const own = status?.products?.find((p) => p.slug === 'mandalia' || p.old_slugs?.includes('mandalia'));
   return own ? [own.key, ...(own.old_keys ?? [])] : [];
 }
 

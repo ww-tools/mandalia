@@ -7,13 +7,13 @@ import type { Question } from "../../api/types/Question.ts";
 import type { Schedule } from "../../api/types/Schedule.ts";
 import { attempt, put, send, sends } from "../../data/cache.ts";
 import { go } from "../../data/url.ts";
-import { focusFirst } from "../../parts/focusFirst.ts";
 import { Libraries, stillUsed } from "../../parts/Libraries.tsx";
 import { QuestionView } from "../../parts/QuestionView.tsx";
 import { Section } from "../../parts/Section.tsx";
 import { Sites } from "../../parts/Sites.tsx";
 import { ago, until, useMinute } from "../../words/time.ts";
 import { changedThere, whoUses } from "../../words/words.ts";
+import { Name } from "./Name.tsx";
 import "./parts.css";
 
 const INTERNET = { no: "It cannot reach the internet", yes: "It may use the internet" } as const;
@@ -166,30 +166,6 @@ function OnGitHub({
   );
 }
 
-/** Its name; renaming puts a field in its place. */
-function Name({ product: p }: { product: Product }) {
-  const [name, setName] = useState<string | null>(null);
-  const rename = async (): Promise<void> => {
-    const to = name?.trim() ?? "";
-    if (to === "" || to === p.name) return setName(null);
-    await send("PATCH", `/products/${p.key}`, { name: to }, ["state"]);
-    setName(null);
-  };
-  if (name !== null)
-    return (
-      <form className="across add-named unnamed" ref={focusFirst} onSubmit={sends(rename)}>
-        <Field label="Name of the product" value={name} onChange={setName} />
-        <Button submit>Save name</Button>
-      </form>
-    );
-  return (
-    <div className="across">
-      <p>{p.name}</p>
-      <Button onPress={() => setName(p.name)}>Rename</Button>
-    </div>
-  );
-}
-
 /** The letters in front of its ticket numbers; changing them puts a field in their place. */
 function Letters({ product: p }: { product: Product }) {
   const [letters, setLetters] = useState<string | null>(null);
@@ -237,7 +213,7 @@ export function HowItRuns({ detail, connected, questions }: { detail: ProductDet
   return (
     <>
       <Section name="Name">
-        <Name product={p} />
+        <Name detail={detail} />
         <Letters product={p} />
       </Section>
       <Section name="Internet" unnamed>

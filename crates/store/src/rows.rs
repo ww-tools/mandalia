@@ -18,7 +18,21 @@ pub struct Product {
     /// Keys it had before, which lead to it still.
     #[sqlx(default)]
     pub old_keys: Vec<String>,
+    /// The short name in its address.
     pub slug: String,
+    /// Short names it had before, which lead to it still.
+    #[sqlx(default)]
+    pub old_slugs: Vec<String>,
+    /// The first short name, once it has another: what is stored is stored under it.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub home: Option<String>,
+    /// The person's folder, where it is not named like the product.
+    pub folder: Option<String>,
+    pub folder_due: bool,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub published_as: Option<String>,
     pub name: String,
     pub kind: ProductKind,
     pub run_state: RunState,
@@ -41,6 +55,18 @@ pub struct Product {
     pub crashes: i32,
     pub created_at: Time,
     pub updated_at: Time,
+}
+
+impl Product {
+    /// The name of what is stored for it, on disk and in Docker. Renaming leaves it.
+    pub fn home(&self) -> &str {
+        self.home.as_deref().unwrap_or(&self.slug)
+    }
+
+    /// Every short name it has or had, the present one first.
+    pub fn slugs(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.slug).chain(&self.old_slugs).map(String::as_str)
+    }
 }
 
 /// A product with the figures the portal shows.

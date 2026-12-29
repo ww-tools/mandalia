@@ -145,19 +145,22 @@ impl Engine {
         }
         self.say(p, "publishing", None, None);
         let commit = p.released_commit.as_deref().context("nothing to publish")?;
-        let tree = git::must(&self.repo(&p.slug), &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
+        let tree = git::must(&self.repo(p.home()), &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
         let pages = self.manifest(p, commit).await?.run.pages;
         ensure!(self.tree_dir(&tree).join(&pages).is_dir(), "The finished pages are missing.");
         let site = format!("{}:trees/{tree}/{pages}", self.volume("data"));
-        let made = self.wrangler(None, &["pages", "project", "create", &p.slug, "--production-branch", "main"], Duration::from_secs(90)).await?;
+        // A published address stays, whatever the product is called since.
+        let project = p.published_as.as_deref().unwrap_or(&p.slug);
+        let made = self.wrangler(None, &["pages", "project", "create", project, "--production-branch", "main"], Duration::from_secs(90)).await?;
         let said = made.stdout + &made.stderr;
         if !made.ok && !said.contains("already exists") {
             bail!("Cloudflare did not accept it: {}", plain(&said));
         }
-        let sent = self.wrangler(Some(&site), &["pages", "deploy", "/site", "--project-name", &p.slug, "--branch", "main", "--commit-dirty=true"], Duration::from_secs(600)).await?;
+        let sent = self.wrangler(Some(&site), &["pages", "deploy", "/site", "--project-name", project, "--branch", "main", "--commit-dirty=true"], Duration::from_secs(600)).await?;
         let said = sent.stdout + &sent.stderr;
         ensure!(sent.ok, "Cloudflare did not accept it: {}", plain(&said));
         let address = address(&said).context("Cloudflare gave no address")?;
+        self.store.published_as(p.id, project).await?;
         self.store.publish_state(p.id, &address).await?;
         Ok(address)
     }

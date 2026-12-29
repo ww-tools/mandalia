@@ -1,7 +1,7 @@
 // Stands in for the engine: the calls of docs/api.md over the fixtures, the built page, and a few switches for tests.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname } from "node:path";
-import type { GitHub, ProductDetail, StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
+import type { GitHub, ProductDetail, Renaming, StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
 import type { NewTicket } from "../../src/api/types/NewTicket.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
 import { keeper } from "./files.ts";
@@ -483,6 +483,31 @@ function orderProducts(ids: number[]): unknown {
 }
 
 /** As the engine: the answer says nothing of what is left; the page asks again. */
+/** As the engine: the address follows the name, when no other product has or had that one. */
+function renaming(key: string, name: string): Renaming {
+  const p = world.state.products.find((one) => one.key === key);
+  if (p === undefined) throw new Refused(404, "not_found", "There is no such product.");
+  const fit = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  const taken = world.state.products.some((one) => one !== p && (one.slug === fit || one.old_slugs.includes(fit)));
+  const address = taken ? p.slug : fit;
+  return { address, taken: taken ? fit : null, browser: p.id === 1, folder: [p.folder ?? p.slug, p.folder_note === null] };
+}
+
+function rename(key: string, name: string): void {
+  const will = renaming(key, name);
+  world.state.products = world.state.products.map((p) => {
+    if (p.key !== key) return p;
+    if (will.address === p.slug) return { ...p, name };
+    const [folder = p.slug, free] = will.folder ?? [];
+    const old_slugs = [...p.old_slugs.filter((s) => s !== will.address), p.slug];
+    return { ...p, name, slug: will.address, old_slugs, folder: free ? null : folder };
+  });
+  tell("state");
+}
+
 function removeProduct(key: string): unknown {
   world.state.products = world.state.products.filter((p) => p.key !== key);
   tell("state");
@@ -513,6 +538,8 @@ function answer(method: string, url: URL, b: Body): unknown {
         changeKey(id, b.key);
         return state.products.find((p) => p.key === b.key);
       }
+      if (what === "rename") return renaming(id, url.searchParams.get("name") ?? "");
+      if (method === "PATCH" && typeof b.name === "string") rename(id, b.name);
       if (what === "sources") return sourceCall(method, id, last, b);
       if (what === "releases") return addRelease(id, String(b.name));
       if (what === "milestones" && last === "order") {
