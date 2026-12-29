@@ -13,9 +13,7 @@ use engine::Engine;
 use futures_util::{Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
-use std::convert::Infallible;
-use std::net::SocketAddr;
-use std::sync::Arc;
+use std::{convert::Infallible, net::SocketAddr, sync::Arc};
 use tokio_stream::wrappers::BroadcastStream;
 use tower_http::services::{ServeDir, ServeFile};
 

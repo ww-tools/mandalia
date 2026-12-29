@@ -1,6 +1,5 @@
 //! A product's releases: its versions, and what mandalia needs to place tickets in them.
-use crate::tickets::given;
-use crate::*;
+use crate::{tickets::given, *};
 use chrono::NaiveDate;
 use domain::versions::{Item, Number};
 use domain::*;

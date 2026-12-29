@@ -2,6 +2,7 @@
 pub mod fields;
 pub mod github;
 pub mod keys;
+pub mod looks;
 pub mod milestones;
 pub mod planning;
 pub mod repeats;

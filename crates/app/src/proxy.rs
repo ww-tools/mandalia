@@ -1,15 +1,12 @@
 //! `http://<product>.localhost:7700` goes to that product.
-use axum::body::Body;
-use axum::extract::Request;
 use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::{body::Body, extract::Request};
 use domain::RunState;
-use engine::Engine;
-use engine::manifest::PORT;
+use engine::{Engine, manifest::PORT};
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::{sync::OnceLock, time::Duration};
 use store::Product;
 
 static CLIENT: OnceLock<Client<HttpConnector, Body>> = OnceLock::new();

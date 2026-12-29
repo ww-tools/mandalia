@@ -1,18 +1,14 @@
 //! One product using another. The engine is on every product's network already and passes the
 //! requests on, so no two products share a network: the used one gets no way to the other.
-use crate::docker::Spec;
 use crate::git::{self, must};
 use crate::manifest::{PORT, Tools};
-use crate::run::tail;
-use crate::steps::own;
-use crate::{Engine, locked};
+use crate::{Engine, docker::Spec, locked, run::tail, steps::own};
 use anyhow::Result;
 use domain::uses::{refusal, variable};
 use domain::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{net::IpAddr, time::Duration};
 use store::{Attempt, Product};
 use tokio::fs;
 

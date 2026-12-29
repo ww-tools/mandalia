@@ -1,13 +1,11 @@
 //! Filling in every ticket's fields: what code can work out, and what Claude answered. None of it
 //! is written into a ticket's history or raises its version, so nothing someone is typing is
 //! refused. Nothing here starts, stops, moves or reorders a ticket.
-use crate::milestones::NewMilestone;
-use crate::*;
+use crate::{milestones::NewMilestone, *};
 use chrono::{NaiveDate, TimeDelta, Utc};
 use domain::fields::{Field, Known, Pick, Plan, due, pace, passed};
-use domain::results::Criterion;
 use domain::versions::{Item, Number, To, Version};
-use domain::*;
+use domain::{results::Criterion, *};
 use std::collections::{HashMap, HashSet};
 
 /// The most tickets one look by Claude takes.

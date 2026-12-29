@@ -1,23 +1,15 @@
 //! Every ticket gets every field: code fills what it can at once, and a small Claude step judges
 //! the rest, several tickets together. Neither starts, stops, moves or reorders a ticket, and no
 //! ticket waits for either.
-use crate::Engine;
 use crate::brief::{self, fill};
-use crate::git::must;
-use crate::products::is_own_way;
-use crate::sorting::rests;
 use crate::steps::{Done, Said, own, path};
+use crate::{Engine, git::must, products::is_own_way, sorting::rests};
 use anyhow::Result;
-use domain::fields::Field;
 use domain::results::{Answer, FillAnswer, Filling};
-use domain::*;
+use domain::{fields::Field, *};
 use serde_json::json;
-use std::collections::HashSet;
-use std::sync::Arc;
-use store::fields::Judged;
-use store::tickets::Filter;
-use store::work::Start;
-use store::{Attempt, Product, ProductCard, Ticket};
+use std::{collections::HashSet, sync::Arc};
+use store::{Attempt, Product, ProductCard, Ticket, fields::Judged, tickets::Filter, work::Start};
 
 impl Engine {
     /// What code can fill in, for all products or those of `only`.

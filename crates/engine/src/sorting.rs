@@ -1,18 +1,14 @@
 //! The backlog empties itself: what was noticed while building is sorted, and what can be done is done.
-use crate::Engine;
 use crate::brief::{self, fill};
-use crate::git::must;
-use crate::run::tail;
 use crate::steps::{Done, Said, own, path};
+use crate::{Engine, git::must, run::tail};
 use anyhow::Result;
 use chrono::{Duration, Utc};
 use domain::results::{Answer, SortAnswer, Sorted, Verdict};
 use domain::*;
 use serde_json::json;
-use std::collections::HashSet;
-use std::sync::Arc;
-use store::work::Start;
-use store::{Attempt, Product, Ticket};
+use std::{collections::HashSet, sync::Arc};
+use store::{Attempt, Product, Ticket, work::Start};
 
 /// This many are worth a look of their own while other tickets are still being built.
 const ENOUGH: usize = 5;

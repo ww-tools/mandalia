@@ -1,14 +1,11 @@
 //! Rows as the rest of the program and the browser see them.
+use crate::looks::{LOOKS, Looks};
 use chrono::{DateTime, NaiveDate, Utc};
-use domain::fields::Field;
-use domain::milestones::MilestoneState;
 use domain::results::{Ask, Criterion, Finding, Plan};
-use domain::sources::Source;
-use domain::*;
+use domain::{fields::Field, milestones::MilestoneState, sources::Source, *};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::FromRow;
-use sqlx::types::Json;
+use sqlx::{FromRow, types::Json};
 use ts_rs::TS;
 
 pub type Time = DateTime<Utc>;
@@ -463,10 +460,10 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             person_name: String::new(),
-            colors: "pink-and-cream".into(),
+            colors: LOOKS.colors.usual.clone(),
             light: "system".into(),
-            typefaces: "averia".into(),
-            text_size: "regular".into(),
+            typefaces: LOOKS.typefaces.usual.clone(),
+            text_size: LOOKS.text_size.usual.clone(),
             still: false,
             reserve_percent: 20,
             tickets_at_once: 0,
@@ -479,12 +476,12 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub fn check(&self) -> Result<(), String> {
-        let one = |what: &str, v: &str, all: &[&str]| if all.contains(&v) { Ok(()) } else { Err(format!("{v} is not one of the choices for {what}.")) };
-        one("colors", &self.colors, &["pink-and-cream", "gold-and-rose", "strawberries", "sage", "plum", "linen"])?;
-        one("light", &self.light, &["system", "day", "lamplight"])?;
-        one("typefaces", &self.typefaces, &["averia", "alegreya", "clear", "round", "system"])?;
-        one("text size", &self.text_size, &["small", "regular", "large", "largest"])?;
+    pub fn check(&self, petal: &Looks) -> Result<(), String> {
+        let one = |what: &str, v: &String, all: &[String]| if all.contains(v) { Ok(()) } else { Err(format!("{v} is not one of the choices for {what}.")) };
+        one("colors", &self.colors, &petal.colors.all)?;
+        one("light", &self.light, &["system", "day", "lamplight"].map(String::from))?;
+        one("typefaces", &self.typefaces, &petal.typefaces.all)?;
+        one("text size", &self.text_size, &petal.text_size.all)?;
         if !(0..=80).contains(&self.reserve_percent) {
             return Err("The part kept free must be from 0 to 80 percent.".into());
         }
