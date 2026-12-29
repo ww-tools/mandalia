@@ -2,8 +2,10 @@ import { Button, EditableText, Link, toast, When } from "../../../../vendor/peta
 import type { ProductDetail, State, TicketDetail } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { dataOf, fetched, send, useQuery } from "../../data/cache.ts";
+import { useDraft } from "../../data/draft.ts";
 import { go } from "../../data/url.ts";
 import { QuestionView } from "../../parts/QuestionView.tsx";
+import { Reply } from "../../parts/Reply.tsx";
 import { TicketWork } from "../../parts/TicketWork.tsx";
 import { CANNOT_START, listed } from "../../words/words.ts";
 import { Attempts } from "./Attempts.tsx";
@@ -51,6 +53,23 @@ function Outcome({ ticket: t, product, own }: { ticket: Ticket; product: Product
   );
 }
 
+/** A ticket that waits for the person without asking anything: what they bring puts it back to work. */
+function Waiting({ ticketKey }: { ticketKey: string }) {
+  const draft = useDraft(`answer-${ticketKey}`);
+  return (
+    <div className="need-box ticket-question">
+      <h3>This ticket waits for you</h3>
+      <Reply
+        draft={draft}
+        label="Answer in your own words"
+        send="Send answer"
+        kind="main"
+        onSend={(body) => send("POST", `/tickets/${ticketKey}/answer`, body, ["state", "tickets"])}
+      />
+    </div>
+  );
+}
+
 type Layout = "panel" | "page";
 
 interface ViewProps {
@@ -64,6 +83,7 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
   const { ticket: t } = detail;
   const edits = useEdits(t);
   const own = state.products.some((p) => p.id === t.product_id && p.itself);
+  const waiting = t.status === "needs_you" && detail.question === null;
   const fields = <Fields ticket={t} product={product} edits={edits} />;
   return (
     <div className="ticket" key={edits.round}>
@@ -82,9 +102,10 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         <ConflictNote ticket={t} edits={edits} />
         {detail.question !== null && (
           <div className="need-box ticket-question">
-            <QuestionView question={detail.question} source={false} />
+            <QuestionView key={detail.question.id} question={detail.question} source={false} />
           </div>
         )}
+        {waiting && <Waiting key={`waiting-${t.key}`} ticketKey={t.key} />}
         <TicketWork ticket={t} usual={state.usual} detailed />
         {t.status !== "done" && t.waits_for.length > 0 && <p className="stuck">Waits for {listed(t.waits_for)}.</p>}
         {t.cannot_start && <p className="stuck">{CANNOT_START}</p>}
@@ -95,7 +116,13 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         {layout === "panel" && fields}
         <Criteria ticket={t} edits={edits} />
         <Children tickets={detail.children} />
-        <Comments ticketKey={t.key} comments={detail.comments} main={detail.question === null && edits.conflict.kind === "none"} />
+        <Comments
+          key={t.key}
+          ticketKey={t.key}
+          comments={detail.comments}
+          files={detail.attachments}
+          main={detail.question === null && !waiting && edits.conflict.kind === "none"}
+        />
       </div>
       <div className="ticket-side">
         {layout === "page" && fields}

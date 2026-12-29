@@ -1,18 +1,44 @@
-import { useState } from "react";
-import { Button } from "../../../../vendor/petal/ui";
+import { API } from "../../api/client.ts";
+import type { Attachment } from "../../api/types/Attachment.ts";
 import type { Comment } from "../../api/types/Comment.ts";
-import { send, sends } from "../../data/cache.ts";
+import { send } from "../../data/cache.ts";
+import { useDraft } from "../../data/draft.ts";
+import { Reply } from "../../parts/Reply.tsx";
 import { actorName } from "../../words/events.ts";
+import { fileSize, isPicture } from "../../words/files.ts";
 import { ago, useMinute } from "../../words/time.ts";
+import { Pictures } from "./Pictures.tsx";
 
-/** `main` when nothing else on the ticket waits to be pressed. */
-export function Comments({ ticketKey, comments, main }: { ticketKey: string; comments: readonly Comment[]; main: boolean }) {
-  const [body, setBody] = useState("");
+/** The files that came with a comment or an answer. */
+function Attached({ files }: { files: readonly Attachment[] }) {
+  const others = files.filter((f) => !isPicture(f.media_type));
+  return (
+    <>
+      <Pictures pictures={files.filter((f) => isPicture(f.media_type))} />
+      {others.map((f) => (
+        <p key={f.id}>
+          <a href={`${API}/attachments/${f.id}`} target="_blank" rel="noreferrer">
+            {f.name}
+          </a>{" "}
+          <span className="soft small">{fileSize(f.size)}</span>
+        </p>
+      ))}
+    </>
+  );
+}
+
+interface Props {
+  ticketKey: string;
+  comments: readonly Comment[];
+  files: readonly Attachment[];
+  /** When nothing else on the ticket waits to be pressed. */
+  main: boolean;
+}
+
+/** What was said on the ticket, answers to its questions among it. */
+export function Comments({ ticketKey, comments, files, main }: Props) {
+  const draft = useDraft(`comment-${ticketKey}`);
   const now = useMinute();
-  const add = async (): Promise<void> => {
-    await send("POST", `/tickets/${ticketKey}/comments`, { body }, ["tickets"]);
-    setBody("");
-  };
   return (
     <section>
       <div className="head">
@@ -24,22 +50,22 @@ export function Comments({ ticketKey, comments, main }: { ticketKey: string; com
             <p className="soft small figures">
               {actorName(c.author)}, {ago(c.created_at, now)}
             </p>
-            <p className="as-written">{c.body}</p>
+            {c.asked !== null && <p className="soft">Answer to “{c.asked}”</p>}
+            {c.chose !== null && <p>Chose “{c.chose}”</p>}
+            {c.body !== "" && <p className="as-written">{c.body}</p>}
+            <Attached files={files.filter((f) => f.comment_id === c.id)} />
           </li>
         ))}
       </ul>
-      <form className="comment-form" onSubmit={sends(add)}>
-        <textarea /* petal: Field has no placeholder */
-          className="field"
-          aria-label="Write a comment"
-          placeholder="A comment for Claude"
-          value={body}
-          onChange={(event) => setBody(event.target.value)}
+      <div className="comment-form">
+        <Reply
+          draft={draft}
+          label="A comment for Claude"
+          send="Add comment"
+          kind={main ? "main" : "second"}
+          onSend={(body) => send("POST", `/tickets/${ticketKey}/comments`, body, ["tickets"])}
         />
-        <Button submit kind={main ? "main" : "second"}>
-          Add comment
-        </Button>
-      </form>
+      </div>
     </section>
   );
 }

@@ -485,20 +485,33 @@ impl Engine {
         Ok(())
     }
 
-    /// What the person wrote under the ticket and the files they added to it.
-    async fn persons_files(&self, a: &Attempt, t: &Ticket) -> Result<()> {
-        let said: Vec<String> = self.store.comments(t.id).await?.into_iter().filter(|c| c.author == "person").map(|c| c.body).collect();
+    /// What the person wrote, answered and added to the ticket. Says whether there is anything.
+    pub(crate) async fn persons_files(&self, a: &Attempt, t: &Ticket) -> Result<bool> {
+        // A review's pictures are not from the person.
+        let files: Vec<_> = self.store.attachments(t.id).await?.into_iter().filter(|f| f.added_by == "person").collect();
+        let named = |f: &store::Attachment| format!("{}-{}", f.id, f.name.chars().map(|c| if c.is_alphanumeric() || ".-_ ".contains(c) { c } else { '_' }).collect::<String>());
+        let mut said = vec![];
+        for c in self.store.comments(t.id).await?.into_iter().filter(|c| c.author == "person") {
+            let mut o = c.asked.map_or_else(String::new, |q| format!("## Answer to: {q}\n"));
+            if let Some(chose) = c.chose {
+                o.push_str(&format!("Chose: {chose}\n"));
+            }
+            o.push_str(&c.body);
+            let with: Vec<String> = files.iter().filter(|f| f.comment_id == Some(c.id)).map(|f| format!("in/files/{}", named(f))).collect();
+            if !with.is_empty() {
+                o.push_str(&format!("\nFiles: {}", with.join(", ")));
+            }
+            said.push(o);
+        }
         if !said.is_empty() {
             self.put(a, "person.md", &said.join("\n\n")).await?;
         }
-        // A review's pictures are not from the person.
-        for f in self.store.attachments(t.id).await?.into_iter().filter(|f| f.added_by == "person") {
-            let name: String = f.name.chars().map(|c| if c.is_alphanumeric() || ".-_ ".contains(c) { c } else { '_' }).collect();
+        for f in &files {
             let to = self.run_dir(a.id).join("in/files");
             fs::create_dir_all(&to).await?;
-            fs::copy(self.config.data.join("attachments").join(&f.hash), to.join(format!("{}-{name}", f.id))).await?;
+            fs::copy(self.config.data.join("attachments").join(&f.hash), to.join(named(f))).await?;
         }
-        Ok(())
+        Ok(!said.is_empty() || !files.is_empty())
     }
 
     /// What a build may use: what the product uses on main and in the work so far, and what the
@@ -892,7 +905,8 @@ impl Engine {
                     ("rules", &ReviewAnswer::rules(&[])),
                 ],
             );
-            self.put(a, "brief.md", &(text + brief::HELPERS + &brief::data(&p.sources))).await?;
+            let persons = if self.persons_files(a, t).await? { brief::PERSONS } else { "" };
+            self.put(a, "brief.md", &(text + persons + brief::HELPERS + &brief::data(&p.sources))).await?;
             // The numbers in `seen` are those of the brief, whatever is edited meanwhile.
             self.put(a, "criteria.json", &serde_json::to_string(&t.criteria.0)?).await?;
         }
@@ -1014,7 +1028,8 @@ impl Engine {
                     ("rules", &DiagnoseAnswer::rules(&brief::names(&p.sources))),
                 ],
             );
-            self.put(a, "brief.md", &(text + brief::HELPERS + &brief::data(&p.sources))).await?;
+            let persons = if self.persons_files(a, t).await? { brief::PERSONS } else { "" };
+            self.put(a, "brief.md", &(text + persons + brief::HELPERS + &brief::data(&p.sources))).await?;
         }
         let r = match self.ask_claude::<DiagnoseAnswer>(a, adopted, &rel, true, 0).await? {
             Said::Done(d) => return Ok(d),

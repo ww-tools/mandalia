@@ -4,8 +4,8 @@ import { call } from "../../api/client.ts";
 import type { Backup, State, Update } from "../../api/shapes.ts";
 import { attempt, dataOf, fetched, refreshAll, send, useQuery } from "../../data/cache.ts";
 import { Section } from "../../parts/Section.tsx";
+import { fileSize } from "../../words/files.ts";
 import { clockTime, day } from "../../words/time.ts";
-import { fileSize } from "../ticket/Files.tsx";
 
 /** Version numbers are compared as numbers: 0.10.0 is newer than 0.9.0. */
 const newer = (a: string, b: string): boolean => a.localeCompare(b, "en", { numeric: true }) > 0;

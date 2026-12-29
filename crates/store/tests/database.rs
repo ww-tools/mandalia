@@ -14,7 +14,7 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 use store::fields::Judged;
 use store::milestones::{MilestoneEdit, NewMilestone};
 use store::planning::slug;
-use store::tickets::{Edit, Filter, GiveUp, NewTicket, Shown, Update};
+use store::tickets::{Edit, Filter, GiveUp, Kept, NewTicket, Said, Shown, Then, Update};
 use store::versions::ReleaseEdit;
 use store::work::{End, Spent, Start};
 use store::{Action, Rule, Settings, Store, Trigger};
@@ -300,7 +300,7 @@ async fn the_commands_of_tickets() {
     s.comment(a, "person", " words ").await.unwrap();
     assert_eq!(s.comments(a).await.unwrap()[0].body, "words");
 
-    s.add_attachment(a, "a.txt", "text/plain", 3, "h1").await.unwrap();
+    s.add_attachment(a, &Kept { name: "a.txt".into(), media_type: "text/plain".into(), size: 3, hash: "h1".into() }).await.unwrap();
     let attempt = s.start(&start(&t, StepKind::Review)).await.unwrap().unwrap().id;
     let shown = |hash: &str| Shown { name: "shot.png".into(), media_type: "image/png", size: 4, hash: hash.into(), criterion: "seen".into() };
     assert!(s.replace_pictures(a, attempt, &[shown("h2")]).await.unwrap().is_empty());
@@ -320,17 +320,18 @@ async fn the_commands_of_tickets() {
     let q = s.questions().await.unwrap().remove(0);
     assert_eq!((q.ticket_key.as_deref(), q.product_name.as_deref(), q.why.as_str()), (Some("KEY-3"), Some("Name"), "why"));
     assert_eq!(s.question(q.id).await.unwrap().ask.text, "Which?");
-    s.mark_answered(q.id, 1, "person").await.unwrap();
-    assert!(s.mark_answered(q.id, 1, "person").await.is_err());
-    s.resume(c.id, 1, true).await.unwrap();
-    assert_eq!((s.ticket(c.id).await.unwrap().status, s.ticket(c.id).await.unwrap().start_rung), (Status::InProgress, 1));
+    let back = |again, adds| Then::Resume { again, unlink_lost: false, adds };
+    s.say(Some(&q), Some(c.id), Some(1), "person", &Said::default(), back(true, None)).await.unwrap();
+    assert!(s.say(Some(&q), Some(c.id), Some(1), "person", &Said::default(), Then::Stay).await.is_err());
+    assert_eq!((s.ticket(c.id).await.unwrap().status, s.ticket(c.id).await.unwrap().start_rung), (Status::InProgress, 0));
     assert_eq!(s.decisions(c.id).await.unwrap(), [("Which?".to_string(), "No".to_string())]);
 
     let mut more = ask("Reach it?");
     more.adds = Some(Adds { option: 0, host: "example.com".into(), purpose: "to read".into() });
     s.ask(c.id, QuestionKind::Choice, &more, "").await.unwrap();
     let q = s.questions().await.unwrap().remove(0);
-    s.answer_adding(&q, c.id, 0, "person").await.unwrap();
+    let source = Source { host: "example.com".into(), purpose: "to read".into() };
+    s.say(Some(&q), Some(c.id), Some(0), "person", &Said::default(), back(false, Some(&source))).await.unwrap();
     assert_eq!(s.product("KEY").await.unwrap().sources.0[0].host, "example.com");
     assert_eq!(s.ticket(c.id).await.unwrap().status, Status::InProgress);
 

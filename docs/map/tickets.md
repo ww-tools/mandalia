@@ -6,11 +6,15 @@
 
 **Try it with Playwright.** `npx playwright test app.spec.ts` in `web/` runs against the mock server in `web/tests/mock/`, open a ticket at `/?ticket=PDF-4`.
 
+**Answering.** A ticket's question (top of the ticket, and on Home) has its buttons and, under them, "Or answer in your own words" with "Add files", drop and paste (`parts/Reply.tsx`, also the comment box). A ticket in Needs you without a question has the same field. What is not sent yet is a draft in the browser (`data/draft.ts`: words in localStorage, files in IndexedDB). Server: `engine/src/answers.rs`, `Store::say`. An answer is a comment with `asked` and `chose`; `persons_files` hands all of it to build, review and the search for a cause as `in/person.md` and `in/files`. To try it: mock server, `/ticket/PDF-10`; `npx playwright test answer.spec.ts`.
+
 **Every field.** `domain::fields::missing` says what a ticket lacks (`Ticket.lacks`, `ticket list --missing`). `Store::settle` fills what code can (due date, version, milestone and area from the ticket it came from, an epic from its tickets) after every ticket event and every ten seconds; a `fill` step (`crates/engine/src/fields.rs`, `roles/fill.md`) judges size, milestone, area and a missing description. To try it: add a ticket with only a title in the mock server, it fills after a moment.
 
 **Tickets of mandalia itself.** A finished one says "Comes with the next version of mandalia" or "Came with mandalia x.y.z" (`arrival` in `pages/ticket/LoadedTicket.tsx`), and "How it was made" says it tried that the new version starts. To see it: `POST /test/itself` on the mock server, then `/ticket/MDL-2`; `PATCH /api/v1/releases/91` with `released_at` stands in for the update.
 
 **What easily goes wrong.**
+- A new way of closing a question goes through `Store::say`, which saves words, files, the question and the ticket in one transaction. Words and files must never stand in for a button: check `drops`, `adds` and questions without a ticket.
+- A new way of making a ticket out of another (as a split does) has to take the person's comments and files along.
 - A new way of making a ticket needs nothing for its fields, but a new field needs: `missing`, `settle` or the Claude answers, and `set_by_person` if the person can set it.
 - What the person set is named in `tickets.set_by_person`; only a write made as `"person"` adds to it, and a field that becomes empty leaves it by itself (trigger `empty_is_nobodys`): emptying a field hands it back to mandalia. mandalia's own writes of these fields raise no `version` and write no event.
 - A due date mandalia worked out is never left in the past (`domain::fields::passed`, except after its milestone's date), and only one the person set writes `ticket.overdue`, which the "due date passes" rules act on. Dates are UTC days: the Timeline says "late" only once the day is over in UTC too.

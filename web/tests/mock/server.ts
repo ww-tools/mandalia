@@ -31,6 +31,8 @@ const POLICY =
   "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 type Body = Record<string, unknown>;
+/** The files the person sent, by the id of their attachment. */
+const sent = new Map<number, { type: string; bytes: Uint8Array }>();
 interface Seen {
   method: string;
   path: string;
@@ -377,17 +379,74 @@ function planCall(id: number, what: string, b: Body): unknown {
   return what === "approve" ? world.state.products.find((x) => x.id === p.plan.product_id) : {};
 }
 
-function ticketCall(method: string, written: string, what: string, b: Body): unknown {
+/** As the engine: words and files are kept together, as a comment unless they are only added under Files. */
+async function keep(key: string, b: Body, about: { asked: string | null; chose: string | null } | null): Promise<void> {
+  const known = detail(key);
+  const words = String(b.words ?? b.body ?? "").trim();
+  const files = (b.files as File[] | undefined) ?? [];
+  const at = new Date().toISOString();
+  const comment = about === null ? null : Date.now();
+  const attachments = [];
+  for (const [n, file] of files.entries()) {
+    const id = Date.now() + n + 1;
+    sent.set(id, { type: file.type, bytes: new Uint8Array(await file.arrayBuffer()) });
+    attachments.push({
+      id,
+      name: file.name,
+      media_type: file.type,
+      size: file.size,
+      hash: `h${id}`,
+      created_at: at,
+      added_by: "person",
+      attempt_id: null,
+      criterion: null,
+      comment_id: comment,
+    });
+  }
+  const { links, comments, attempts, events, attachments: before } = known;
+  world.details.set(key, {
+    links,
+    attempts,
+    events,
+    comments: comment === null || about === null ? comments : [...comments, { id: comment, author: "person", body: words, created_at: at, ...about }],
+    attachments: [...before, ...attachments],
+  });
+  tell("tickets");
+}
+
+/** As the engine: only a choice says yes to anything; words and files need a ticket. */
+async function answerQuestion(id: number, b: Body): Promise<void> {
+  const asked = world.state.questions.find((q) => q.id === id);
+  if (asked === undefined) return;
+  const chose = typeof b.option === "number" ? (asked.ask.options[b.option]?.label ?? null) : null;
+  const own = String(b.words ?? "").trim() !== "" || ((b.files as File[] | undefined) ?? []).length > 0;
+  if (own && asked.ticket_key === null) throw new Refused(400, "choose", "This question is answered with one of its buttons.");
+  if (own && asked.ticket_key !== null) {
+    await keep(asked.ticket_key, b, { asked: asked.ask.text, chose });
+    if (find(asked.ticket_key).status === "needs_you") change(asked.ticket_key, { status: "todo" });
+  }
+  const adds = asked.ask.adds;
+  const key = world.state.products.find((p) => p.id === asked.product_id)?.key;
+  if (adds !== undefined && adds.option === b.option && key !== undefined) {
+    addSource(key, adds.host, adds.purpose);
+    switchInternetOn(key);
+  }
+  world.state.questions = world.state.questions.filter((q) => q.id !== id);
+  countProducts(world);
+  tell("state");
+}
+
+async function ticketCall(method: string, written: string, what: string, b: Body): Promise<unknown> {
   const key = find(written).key;
   if (method === "GET") return detail(key);
   if (method === "PATCH") return editTicket(key, b);
   if (what === "move") return moveTicket(key, b);
-  const known = detail(key);
-  if (what === "comments")
-    world.details.set(key, {
-      ...known,
-      comments: [...known.comments, { id: Date.now(), author: "person", body: String(b.body), created_at: new Date().toISOString() }],
-    });
+  if (what === "comments") await keep(key, b, { asked: null, chose: null });
+  if (what === "attachments") await keep(key, b, null);
+  if (what === "answer") {
+    await keep(key, b, { asked: null, chose: null });
+    change(key, { status: "todo" });
+  }
   if (what === "undo") return { ...find(key), key: "PDF-18" };
   tell("tickets");
   return {};
@@ -481,7 +540,7 @@ function removeProduct(key: string): unknown {
   return {};
 }
 
-function answer(method: string, url: URL, b: Body): unknown {
+async function answer(method: string, url: URL, b: Body): Promise<unknown> {
   const [, , , area = "", given = "", what = "", last = ""] = url.pathname.split("/");
   let id = given;
   const { state } = world;
@@ -548,19 +607,9 @@ function answer(method: string, url: URL, b: Body): unknown {
       }
       if (id !== "") return ticketCall(method, id, what, b);
       return method === "GET" ? listTickets(url.searchParams) : addTicket(b as unknown as NewTicket);
-    case "questions": {
-      const asked = state.questions.find((q) => q.id === Number(id));
-      const adds = asked?.ask.adds;
-      const key = state.products.find((p) => p.id === asked?.product_id)?.key;
-      if (adds !== undefined && adds.option === b.option && key !== undefined) {
-        addSource(key, adds.host, adds.purpose);
-        switchInternetOn(key);
-      }
-      state.questions = state.questions.filter((q) => q.id !== Number(id));
-      countProducts(world);
-      tell("state");
+    case "questions":
+      await answerQuestion(Number(id), b);
       return {};
-    }
     case "reports":
       return days(world, state.products.find((p) => p.key === id)?.id ?? 0, Number(url.searchParams.get("days") ?? 30));
     case "views":
@@ -597,6 +646,12 @@ function mark(key: string): string {
 async function bodyOf(request: IncomingMessage): Promise<Body> {
   const parts: Buffer[] = [];
   for await (const part of request) parts.push(part as Buffer);
+  const type = request.headers["content-type"] ?? "";
+  if (type.startsWith("multipart/")) {
+    const form = await new Response(Buffer.concat(parts), { headers: { "content-type": type } }).formData();
+    const option = form.get("option");
+    return { words: form.get("words") ?? "", ...(option === null ? {} : { option: Number(option) }), files: form.getAll("file") };
+  }
   const text = Buffer.concat(parts).toString();
   return text.startsWith("{") ? (JSON.parse(text) as Body) : {};
 }
@@ -611,6 +666,7 @@ function test(what: string, b: Body): unknown {
     filling.clear();
     world = newWorld();
     seen = [];
+    sent.clear();
     mode = "up";
     signIn = { state: "idle", link: null, message: null };
     tell("state");
@@ -658,6 +714,8 @@ createServer((request, response) => {
     if (url.pathname.includes("/screens/")) return response.writeHead(200, { "Content-Type": "text/html" }).end(SCREENS[url.pathname.split("/").at(-1) ?? ""]);
     const marked = /\/products\/([^/]+)\/icon$/.exec(url.pathname)?.[1];
     if (marked !== undefined) return response.writeHead(200, { "Content-Type": "image/svg+xml" }).end(mark(marked));
+    const file = method === "GET" ? sent.get(Number(/\/attachments\/(\d+)$/.exec(url.pathname)?.[1])) : undefined;
+    if (file !== undefined) return response.writeHead(200, { "Content-Type": file.type, "Content-Security-Policy": POLICY }).end(file.bytes);
     const image = method === "GET" ? picture(url.pathname) : null;
     if (image !== null)
       return response.writeHead(200, { "Content-Type": "image/png", "Content-Disposition": "inline", "Content-Security-Policy": POLICY }).end(image);
@@ -665,7 +723,7 @@ createServer((request, response) => {
       return response.writeHead(200, { "Content-Type": "text/plain" }).end("Reading the ticket\nRunning the tests\n52 passed\n");
     if (method !== "GET") seen.push({ method, path: url.pathname.replace("/api/v1", ""), body });
     try {
-      json(response, 200, answer(method, url, body));
+      json(response, 200, await answer(method, url, body));
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
       json(response, error.status, { code: error.code, message: error.message, fix: "" });

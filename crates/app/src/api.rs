@@ -1,16 +1,16 @@
 //! The API of docs/api.md.
 use crate::server::App;
 use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request as Incoming, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use chrono::Utc;
 use domain::{sources::Source, *};
+use engine::answers::Upload;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use store::milestones::{MilestoneEdit, NewMilestone};
 use store::tickets::{Edit, Filter, NewTicket};
 use store::{Product, Refused, Rule, Settings, Ticket, versions::ReleaseEdit};
@@ -92,11 +92,12 @@ pub fn routes() -> Router<App> {
         .route("/tickets/{key}", get(ticket).patch(edit_ticket))
         .route("/tickets/{key}/move", post(move_ticket))
         .route("/tickets/{key}/links", post(link).delete(unlink))
-        .route("/tickets/{key}/comments", post(comment))
-        .route("/tickets/{key}/attachments", post(attach).layer(DefaultBodyLimit::max(21_000_000)))
+        .route("/tickets/{key}/comments", post(comment).layer(DefaultBodyLimit::max(UPLOAD)))
+        .route("/tickets/{key}/answer", post(answer_ticket).layer(DefaultBodyLimit::max(UPLOAD)))
+        .route("/tickets/{key}/attachments", post(attach).layer(DefaultBodyLimit::max(UPLOAD)))
         .route("/tickets/{key}/undo", post(undo))
         .route("/attachments/{id}", get(attachment))
-        .route("/questions/{id}/answer", post(answer))
+        .route("/questions/{id}/answer", post(answer).layer(DefaultBodyLimit::max(UPLOAD)))
         .route("/attempts/{id}/log", get(log))
         .route("/reports/{key}", get(report))
         .route("/views", get(views).post(save_view))
@@ -570,31 +571,62 @@ async fn unlink(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
     nothing()
 }
 
-#[derive(Deserialize)]
-struct Words {
-    body: String,
+/// Ten files of 20 MB, and what is written with them.
+const UPLOAD: usize = 201_000_000;
+
+/// What the person sends: JSON, or a form with `words`, `option` and any number of files.
+#[derive(Default)]
+struct Sent {
+    option: Option<i32>,
+    words: String,
+    files: Vec<Upload>,
 }
-async fn comment(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+
+impl<S: Send + Sync> FromRequest<S> for Sent {
+    type Rejection = Response;
+    async fn from_request(req: Incoming, a: &S) -> Result<Sent, Response> {
+        if !req.headers().get(header::CONTENT_TYPE).is_some_and(|v| v.as_bytes().starts_with(b"multipart/")) {
+            let Json(v) = Json::<Value>::from_request(req, a).await.map_err(IntoResponse::into_response)?;
+            let words = v["words"].as_str().or(v["body"].as_str()).unwrap_or("").to_owned();
+            return Ok(Sent { option: v["option"].as_i64().and_then(|n| n.try_into().ok()), words, files: vec![] });
+        }
+        let mut form = Multipart::from_request(req, a).await.map_err(IntoResponse::into_response)?;
+        let mut sent = Sent::default();
+        while let Some(f) = form.next_field().await.map_err(IntoResponse::into_response)? {
+            let field = f.name().unwrap_or("").to_owned();
+            if let Some(name) = f.file_name().map(|n| n.rsplit(['/', '\\']).next().unwrap_or("file").chars().take(200).collect()) {
+                let media_type = f.content_type().unwrap_or("application/octet-stream").to_owned();
+                let bytes = f.bytes().await.map_err(IntoResponse::into_response)?.into();
+                sent.files.push(Upload { name, media_type, bytes });
+                continue;
+            }
+            let text = f.text().await.map_err(IntoResponse::into_response)?;
+            match field.as_str() {
+                "words" | "body" => sent.words = text,
+                "option" => sent.option = text.parse().ok(),
+                _ => {}
+            }
+        }
+        Ok(sent)
+    }
+}
+
+async fn comment(State(a): S, Path(key): Path<String>, sent: Sent) -> Out {
     let t = a.engine.store.ticket_by_key(&key).await?;
-    a.engine.store.comment(t.id, PERSON, &body::<Words>(v)?.body).await?;
+    a.engine.remark(t.id, &sent.words, sent.files).await?;
     ticket_changed(&a, &t);
     nothing()
 }
 
-async fn attach(State(a): S, Path(key): Path<String>, mut form: Multipart) -> Out {
+async fn answer_ticket(State(a): S, Path(key): Path<String>, sent: Sent) -> Out {
     let t = a.engine.store.ticket_by_key(&key).await?;
-    while let Some(f) = form.next_field().await? {
-        let Some(name) = f.file_name().map(|n| n.rsplit(['/', '\\']).next().unwrap_or("file").chars().take(200).collect::<String>()) else { continue };
-        let media = f.content_type().unwrap_or("application/octet-stream").to_owned();
-        let bytes = f.bytes().await?;
-        if bytes.len() > 20_000_000 {
-            return Err(refused("too_big", "A file can be at most 20 MB.").into());
-        }
-        let hash: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-        let _files = a.engine.files.lock().await;
-        tokio::fs::write(a.engine.config.data.join("attachments").join(&hash), &bytes).await?;
-        a.engine.store.add_attachment(t.id, &name, &media, bytes.len() as i64, &hash).await?;
-    }
+    a.engine.answer_ticket(t.id, &sent.words, sent.files).await?;
+    nothing()
+}
+
+async fn attach(State(a): S, Path(key): Path<String>, sent: Sent) -> Out {
+    let t = a.engine.store.ticket_by_key(&key).await?;
+    a.engine.add_files(t.id, sent.files).await?;
     ticket_changed(&a, &t);
     nothing()
 }
@@ -619,13 +651,9 @@ async fn undo(State(a): S, Path(key): Path<String>) -> Out {
     out(new)
 }
 
-#[derive(Deserialize)]
-struct Pick {
-    option: i32,
-}
-async fn answer(State(a): S, Path(id): Path<i64>, Json(v): In) -> Out {
+async fn answer(State(a): S, Path(id): Path<i64>, sent: Sent) -> Out {
     let q = a.engine.store.question(id).await?;
-    a.engine.answer(&q, body::<Pick>(v)?.option, PERSON).await?;
+    a.engine.answer(&q, sent.option, PERSON, &sent.words, sent.files).await?;
     nothing()
 }
 
@@ -769,4 +797,23 @@ async fn install_update(State(a): S) -> Out {
 async fn dismiss_update(State(a): S) -> Out {
     a.engine.dismiss_update().await;
     nothing()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[tokio::test]
+    async fn what_the_command_sends_is_read_as_words_a_choice_and_files() {
+        let body = crate::cli::form("E", &[("words", "Blue"), ("option", "1")], &[("shots/a.png".into(), vec![0, 13, 10, 255]), ("b.txt".into(), b"two".to_vec())]);
+        let req = Incoming::builder().header("content-type", "multipart/form-data; boundary=E").body(Body::from(body)).unwrap();
+        let sent = Sent::from_request(req, &()).await.ok().unwrap();
+        assert_eq!((sent.words.as_str(), sent.option), ("Blue", Some(1)));
+        let files: Vec<_> = sent.files.iter().map(|f| (f.name.as_str(), f.media_type.as_str(), f.bytes.as_slice())).collect();
+        assert_eq!(files, [("a.png", "image/png", &[0, 13, 10, 255][..]), ("b.txt", "application/octet-stream", &b"two"[..])]);
+        let json = Incoming::builder().header("content-type", "application/json").body(Body::from(r#"{"option":0}"#)).unwrap();
+        let sent = Sent::from_request(json, &()).await.ok().unwrap();
+        assert_eq!((sent.words.as_str(), sent.option, sent.files.len()), ("", Some(0), 0));
+    }
 }
