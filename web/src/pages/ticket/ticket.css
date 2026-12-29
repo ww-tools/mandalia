@@ -103,11 +103,21 @@
   grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
   gap: 0 var(--s4);
 }
+/* Between what the ticket needs and what it says: one block, set off from both. */
+.ticket-main > .ticket-fields {
+  padding-block: var(--s2);
+  border-block: var(--light-rule);
+}
 .ticket-field {
   display: grid;
-  grid-template-columns: 6rem minmax(0, 1fr);
+  grid-template-columns: 6rem minmax(0, 1fr) auto;
   align-items: center;
   min-height: var(--control);
+}
+/* The way to the chosen version stands beside it, so that its row is no higher than the others. */
+.ticket-field > a {
+  grid-column: 3;
+  margin-left: var(--s2);
 }
 .ticket-fields input[type="date"] {
   padding-inline: var(--s2);
@@ -116,6 +126,13 @@
 }
 .ticket-field .ticket-labels {
   margin: 0;
+}
+/* No box around no labels, among details that have none: "None" is there to press on. A finger keeps the box. */
+@media (hover: hover) {
+  .ticket-fields .ticket-labels [data-words=""] > textarea:not(:hover, :focus) {
+    border-color: transparent;
+    background: none;
+  }
 }
 .ticket-plain {
   padding-left: 12px;

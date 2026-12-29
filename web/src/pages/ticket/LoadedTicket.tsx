@@ -16,6 +16,7 @@ import { Fields } from "./Fields.tsx";
 import { Files } from "./Files.tsx";
 import { History } from "./History.tsx";
 import { Children, Links } from "./Links.tsx";
+import { useBeside } from "./useBeside.ts";
 import { useEdits } from "./useEdits.ts";
 
 /** Of a change to mandalia itself: the version that brings it. It is in use only once that one is installed. */
@@ -84,6 +85,8 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
   const edits = useEdits(t);
   const own = state.products.some((p) => p.id === t.product_id && p.itself);
   const waiting = t.status === "needs_you" && detail.question === null;
+  // Asked in script, not only in CSS: the details move in the document, so the keyboard follows what is on screen.
+  const beside = useBeside() && layout === "page";
   const fields = <Fields ticket={t} product={product} edits={edits} />;
   return (
     <div className="ticket" key={edits.round}>
@@ -109,11 +112,11 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         <TicketWork ticket={t} usual={state.usual} detailed />
         {t.status !== "done" && t.waits_for.length > 0 && <p className="stuck">Waits for {listed(t.waits_for)}.</p>}
         {t.cannot_start && <p className="stuck">{CANNOT_START}</p>}
+        {!beside && fields}
         <Outcome ticket={t} product={product} own={own} />
         <div className="ticket-body">
           <EditableText long label="Description" value={t.body} version={t.version} onSave={(body, version) => edits.save({ body }, version)} />
         </div>
-        {layout === "panel" && fields}
         <Criteria ticket={t} edits={edits} />
         <Children tickets={detail.children} />
         <Comments
@@ -125,7 +128,7 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         />
       </div>
       <div className="ticket-side">
-        {layout === "page" && fields}
+        {beside && fields}
         <Links ticketKey={t.key} links={detail.links} />
         <Files ticketKey={t.key} files={detail.attachments} />
         <Attempts attempts={detail.attempts} files={detail.attachments} own={own} />
