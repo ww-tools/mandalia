@@ -69,3 +69,29 @@ test("a library whose repository became public is not said to have a private cop
   await page.goto("/products/PDF/how-it-runs");
   await expect(page.getByRole("radio", { name: "Keep a private copy on GitHub" })).toBeChecked();
 });
+
+test("a product's page and the library's page name a package's versions by number", async ({ page, request }) => {
+  const behind = { behind: 2, why: "the newest one does not fit here yet", ticket: "PDF-1" };
+  const none = { count: null, failed: false, ticket: null };
+  const empty = { shares: false, uses: [], used_by: [], own: [], products: [], package: null, packages: [] };
+  const petal = { slug: "petal", name: "Petal", key: "BOOK", copy: "newest", version: "0.4.2", numbered: { behind: 0, why: null, ticket: null } };
+  await request.post("/test/detail", { data: { key: "PDF", part: { libraries: { ...empty, uses: [petal] } } } });
+  await page.goto("/products/PDF/how-it-runs");
+  const used = page.getByRole("list", { name: "It uses" });
+  await expect(used.getByRole("listitem")).toHaveText("Petal0.4.2, the newest");
+
+  const user = { key: "PDF", name: "PDF Binder", copy: "older", version: "0.4.0", numbered: behind };
+  const watched = { ...user, since: null, leftovers: none, exceptions: [] };
+  await request.post("/test/detail", {
+    data: { key: "PDF", part: { libraries: { ...empty, uses: [{ ...petal, ...user, slug: "petal", name: "Petal", key: "BOOK" }] } } },
+  });
+  await request.post("/test/detail", { data: { key: "BOOK", part: { libraries: { ...empty, shares: true, used_by: [user], products: [watched] } } } });
+  await page.reload();
+  await expect(used.getByRole("listitem")).toContainText("Petal0.4.0, 2 versions behind: the newest one does not fit here yet. PDF-1");
+  await expect(used.getByRole("link", { name: "PDF-1" })).toBeVisible();
+
+  await page.goto("/products/BOOK/how-it-runs");
+  const row = page.getByRole("list", { name: "Products" }).getByRole("listitem");
+  await expect(row).toContainText("0.4.0, 2 versions behind: the newest one does not fit here yet");
+  await expect(row).not.toContainText("copy");
+});

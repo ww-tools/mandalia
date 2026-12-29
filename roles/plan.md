@@ -17,7 +17,7 @@ For each screen also write a mockup to /out/screens/<id>.html: one self-containe
 
 First read DESIGN.md and SKILL.md in /opt/mandalia/template/vendor/petal. Mockups follow them: paste its tokens.css inline and let fonts fall back to the system's. Every screen has one main thing and one main button, and no filler text. Do not ask about design choices DESIGN.md settles.
 
-A product may have these in design/ and src/ui, or in vendor/<slug>: follow its own. Changing such a part everywhere belongs to the library: list it in `left_out`, saying so.
+A product may have these in design/ and src/ui, or in a library (vendor/, node_modules/): follow its own. Changing such a part everywhere belongs to the library: list it in `left_out`, saying so.
 
 Use plain words, no jargon.
 
