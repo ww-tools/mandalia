@@ -7,6 +7,8 @@ interface Seen {
 }
 
 const seen = async (request: APIRequestContext): Promise<Seen[]> => (await (await request.get("/test/seen")).json()) as Seen[];
+/** Alerts that say something: a form keeps an empty one for its refusals. */
+const said = (page: Page) => page.getByRole("alert").filter({ hasText: /./ });
 /** A column by its name, which on a wide screen ends in how many tickets it holds. */
 const column = (page: Page, name: string) => page.getByRole("region", { name: new RegExp(`^${name}( \\d+)?$`) });
 
@@ -115,10 +117,10 @@ test("words typed over a ticket that changed meanwhile are neither lost nor forc
   await request.post("/test/ticket", { data: { key: "PDF-12", part: { title: "Show the size before saving" } } });
   await expect(page.getByText("Changed the title")).toHaveCount(0);
   await title.blur();
-  await expect(page.getByRole("alert")).toContainText("Show the size before saving");
+  await expect(said(page)).toContainText("Show the size before saving");
   await expect(title).toHaveValue("Say how large it will be");
   await page.getByRole("button", { name: "Use my change" }).click();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(said(page)).toHaveCount(0);
   await page.reload();
   await expect(title).toHaveValue("Say how large it will be");
 });
@@ -140,10 +142,10 @@ test("when the engine stops answering the page says since when, and recovers by 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "PDF Binder" })).toBeVisible();
   await request.post("/test/mode", { data: { mode: "down" } });
-  await expect(page.getByRole("alert")).toContainText("mandalia has not answered since");
+  await expect(said(page)).toContainText("mandalia has not answered since");
   await expect(page.getByRole("heading", { name: "PDF Binder" })).toBeVisible();
   await request.post("/test/mode", { data: { mode: "up" } });
-  await expect(page.getByRole("alert")).toHaveCount(0, { timeout: 15_000 });
+  await expect(said(page)).toHaveCount(0, { timeout: 15_000 });
 });
 
 test("setup goes from terms to sign-in to the first idea", async ({ page, request }) => {
@@ -205,7 +207,7 @@ test("a_newer_version_is_installed_from_the_settings", async ({ page, request })
     await expect(line).toContainText("mandalia-now.tar.gz");
     await page.evaluate(() => Object.assign(window, { before: true }));
     await request.post("/test/mode", { data: { mode: "down" } });
-    await expect(page.getByRole("alert")).toContainText("mandalia has not answered since");
+    await expect(said(page)).toContainText("mandalia has not answered since");
     await step(how, more);
     await request.post("/test/mode", { data: { mode: "up" } });
     await expect.poll(loadedAnew, { timeout: 15_000 }).toBe(true);

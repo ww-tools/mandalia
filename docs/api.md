@@ -48,11 +48,12 @@ Each product in `GET /state` has `version` (its newest finished one, or null) an
 | `POST /tickets/bulk` | `{ tickets: string[], edit?: Edit, move?: Status }` | `{ failed: { ticket, message }[] }` |
 | `POST /tickets/{ticket}/links` | `{ to, kind }` | `{}` |
 | `DELETE /tickets/{ticket}/links` | `{ to, kind }` | `{}` |
-| `POST /tickets/{ticket}/comments` | `{ body }` | `{}` |
-| `POST /tickets/{ticket}/attachments` | multipart, field `file`, 20 MB at most | `{}` |
-| `GET /attachments/{id}` | | the file. `attachments` of a ticket holds the person's files (`added_by: "person"`) and the pictures of its newest accepted review (`added_by: "review"`, with the review's `attempt_id` and the `criterion` each shows) |
+| `POST /tickets/{ticket}/comments` | `{ body }`, or a form (below) | `{}` |
+| `POST /tickets/{ticket}/answer` | a form (below), or `{ words }` | `{}`. For a ticket in `needs_you` that has no question: it goes back to work and its tries start over. Else `not_waiting` |
+| `POST /tickets/{ticket}/attachments` | a form with `file`, any number up to 10 | `{}` |
+| `GET /attachments/{id}` | | the file: PNG, JPEG, GIF and WebP to show, everything else (SVG and HTML too) as a download. `attachments` of a ticket holds the person's files (`added_by: "person"`, with `comment_id` when they came with a comment or an answer) and the pictures of its newest accepted review (`added_by: "review"`, with the review's `attempt_id` and the `criterion` each shows) |
 | `POST /tickets/{ticket}/undo` | | `Ticket` |
-| `POST /questions/{id}/answer` | `{ option }` (position from 0) | `{}`. A question of kind `github` is about something that looks like a key in a product's files: 0 switches its copy off, 1 sends it and remembers these findings. A yes to publishing (`publish` or `publish_new`, option 0) is refused with `busy` while something is being published; the question stays open. A question with `ask.adds` (`{ option, host, purpose }`, from a builder) lets the product reach `host`: choosing that option adds it, switches the internet on and resumes the ticket, all at once. Show the person `host` itself, not only the option's words |
+| `POST /questions/{id}/answer` | `{ option }` (position from 0), or a form (below) with `option`, `words`, `file` | `{}`. A question about a ticket (`ticket_id`) also takes words and files, with a choice or alone; they never count as a choice, so nothing is published, sent, dropped or allowed by them. A question without a ticket refuses them (`choose`). All is saved together or not at all. A question of kind `github` is about something that looks like a key in a product's files: 0 switches its copy off, 1 sends it and remembers these findings. A yes to publishing (`publish` or `publish_new`, option 0) is refused with `busy` while something is being published; the question stays open. A question with `ask.adds` (`{ option, host, purpose }`, from a builder) lets the product reach `host`: choosing that option adds it, switches the internet on and resumes the ticket, all at once. Show the person `host` itself, not only the option's words |
 | `GET /attempts/{id}/log` | | plain text, last 200 KB |
 | `GET /reports/{key}?milestone&days` | | `Day[]` |
 | `GET, POST /views` | `{ name, query }` | `SavedView[]` |
@@ -77,6 +78,10 @@ Each product in `GET /state` has `version` (its newest finished one, or null) an
 | `DELETE /update` | | `{}`. Puts away the line about a finished or failed update |
 
 A running product is at `http://<slug>.localhost:7700` (`address` above).
+
+## Words and files
+
+A form is `multipart/form-data` with `words` (or `body`), `option`, and up to 10 parts with a file name, 20 MB each (`too_many`, `too_big`). A comment or answer with its files is a `Comment`; an answer to a question has `asked` (the question) and `chose` (the choice, or null).
 
 ## Milestones
 

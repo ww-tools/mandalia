@@ -188,9 +188,6 @@
   white-space: pre-wrap;
 }
 .comment-form {
-  display: grid;
-  justify-items: start;
-  gap: var(--s2);
   padding-top: var(--s3);
 }
 .history li {

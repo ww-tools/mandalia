@@ -80,7 +80,7 @@ export function sentence(e: Event): string {
     case "ticket.overdue":
       return "The due date passed.";
     case "question.answered":
-      return `${who} answered “${str(p.question)}” with “${str(p.answer)}”.`;
+      return `${who} answered “${str(p.question)}” ${str(p.answer) === "" ? "in their own words" : `with “${str(p.answer)}”`}.`;
     case "product.key_changed":
       return `${who} changed the letters on its tickets from ${str(p.from)} to ${str(p.to)}.`;
     case "product.created":

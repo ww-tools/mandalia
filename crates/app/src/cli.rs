@@ -20,14 +20,16 @@ const HELP: &str = "mandalia turns ideas into working products.
       add and edit also take [--size 1|2|3|5|8] [--milestone name] [--release 0.2.0] [--area name] [--due 2027-01-31]
   mandalia ticket move <KEY-n> backlog|todo|done
   mandalia ticket link <KEY-n> depends_on|relates_to|duplicates <KEY-n>
-  mandalia ticket comment <KEY-n> \"...\"
+  mandalia ticket comment <KEY-n> \"...\" [--file name]
+  mandalia ticket answer <KEY-n> [--text \"...\"] [--file name]   for one that waits for you without a question
   mandalia questions
-  mandalia answer <id> <option, counted from 1>
+  mandalia answer <id> [option, counted from 1] [--text \"...\"] [--file name]
   mandalia pause | resume | backup | doctor
 
 Add --json for the full answer as data. A ticket is built as soon as it can be, unless --later sets it aside in the backlog.
 Every ticket gets every field: what you leave out mandalia fills in within a minute or so, and what you set it never changes.
 --missing lists the tickets that still lack one.
+--file names a file in your products folder, and can be given up to 10 times.
 ";
 
 struct Args {
@@ -61,13 +63,17 @@ impl Args {
 struct Down;
 
 async fn call(method: &str, path: &str, body: Option<Value>) -> Result<Result<Value, Down>> {
+    send(method, path, "application/json", body.map_or_else(Vec::new, |b| b.to_string().into_bytes())).await
+}
+
+async fn send(method: &str, path: &str, kind: &str, body: Vec<u8>) -> Result<Result<Value, Down>> {
     let token = tokio::fs::read_to_string("/data/secrets/cli").await.unwrap_or_default();
     let req = axum::http::Request::builder()
         .method(method)
         .uri(format!("http://127.0.0.1:7700/api/v1{path}"))
         .header("authorization", format!("Bearer {token}"))
-        .header("content-type", "application/json")
-        .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))?;
+        .header("content-type", kind)
+        .body(Body::from(body))?;
     let Ok(res) = Client::builder(TokioExecutor::new()).build_http::<Body>().request(req).await else { return Ok(Err(Down)) };
     let ok = res.status().is_success();
     let bytes = axum::body::to_bytes(Body::new(res.into_body()), 50_000_000).await?;
@@ -133,6 +139,31 @@ fn version_of(p: &Value) -> String {
     p["version"].as_str().map_or_else(String::new, |v| format!("  {}", domain::versions::label(v, p["later"].as_i64().unwrap_or(0))))
 }
 
+/// What the person says, as a form: fields, then the files by name.
+pub(crate) fn form(edge: &str, fields: &[(&str, &str)], files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut body = vec![];
+    let mut part = |head: String, content: &[u8]| {
+        body.extend(format!("--{edge}\r\nContent-Disposition: form-data; {head}\r\n\r\n").into_bytes());
+        body.extend(content);
+        body.extend(b"\r\n");
+    };
+    for (name, value) in fields {
+        part(format!("name=\"{name}\""), value.as_bytes());
+    }
+    for (name, content) in files {
+        let kind = match name.rsplit_once('.').map(|x| x.1.to_lowercase()).as_deref() {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("gif") => "image/gif",
+            Some("webp") => "image/webp",
+            _ => "application/octet-stream",
+        };
+        part(format!("name=\"file\"; filename=\"{}\"\r\nContent-Type: {kind}", name.replace(['"', '\r', '\n'], "_")), content);
+    }
+    body.extend(format!("--{edge}--\r\n").into_bytes());
+    body
+}
+
 /// What is said, and the code to end with, when nothing answers.
 fn not_running() -> Result<u8> {
     eprintln!("mandalia is not running.");
@@ -155,6 +186,8 @@ pub async fn run(args: &[String]) -> Result<u8> {
         },
         None => Value::Null,
     };
+    // What goes as a form instead of `body`.
+    let mut said: Vec<(&str, String)> = a.flag("text").map(|t| ("words", t.to_owned())).into_iter().collect();
     let (method, path, body): (&str, String, Option<Value>) = match w[..] {
         [] | ["help"] => {
             print!("{HELP}");
@@ -200,12 +233,19 @@ pub async fn run(args: &[String]) -> Result<u8> {
         }
         ["ticket", "move", key, to] => ("POST", format!("/tickets/{}/move", enc(key)), Some(json!({ "status": to }))),
         ["ticket", "link", key, kind, to] => ("POST", format!("/tickets/{}/links", enc(key)), Some(json!({ "kind": kind, "to": to }))),
-        ["ticket", "comment", key, text] => ("POST", format!("/tickets/{}/comments", enc(key)), Some(json!({ "body": text }))),
+        ["ticket", "comment", key, text] => {
+            said.push(("words", text.to_owned()));
+            ("POST", format!("/tickets/{}/comments", enc(key)), None)
+        }
+        ["ticket", "answer", key] => ("POST", format!("/tickets/{}/answer", enc(key)), None),
         // For `release/auto.mjs`, so not in the help.
         ["release", "done", key, version, ref tickets @ ..] => ("POST", format!("/products/{}/releases/done", enc(&key.to_uppercase())), Some(json!({ "version": version, "tickets": tickets }))),
-        ["answer", id, option] => {
-            let n: i32 = option.parse().context("Give the number of the answer")?;
-            ("POST", format!("/questions/{}/answer", enc(id)), Some(json!({ "option": n - 1 })))
+        ["answer", id, ref option @ ..] if option.len() < 2 => {
+            for option in option {
+                let n: i32 = option.parse().context("Give the number of the answer")?;
+                said.push(("option", (n - 1).to_string()));
+            }
+            ("POST", format!("/questions/{}/answer", enc(id)), None)
         }
         [verb @ ("pause" | "resume" | "backup")] => ("POST", format!("/{verb}"), None),
         _ => {
@@ -213,7 +253,21 @@ pub async fn run(args: &[String]) -> Result<u8> {
             return Ok(1);
         }
     };
-    let Ok(mut v) = call(method, &path, body).await? else { return not_running() };
+    let answers = matches!(w[..], ["answer", ..] | ["ticket", "answer" | "comment", ..]);
+    let answered = if answers {
+        let mut files = vec![];
+        for (_, name) in a.flags.iter().filter(|(k, _)| k == "file") {
+            let file = std::path::Path::new("/products").join(name);
+            let content = tokio::fs::read(&file).await.with_context(|| format!("{name} could not be read. It has to be in your products folder."))?;
+            files.push((file.file_name().map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned()), content));
+        }
+        let edge = crate::access::secret();
+        let fields: Vec<(&str, &str)> = said.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        send(method, &path, &format!("multipart/form-data; boundary={edge}"), form(&edge, &fields, &files)).await?
+    } else {
+        call(method, &path, body).await?
+    };
+    let Ok(mut v) = answered else { return not_running() };
     if w == ["ticket", "list"]
         && a.flag("missing").is_some()
         && let Some(all) = v.as_array_mut()
@@ -289,6 +343,13 @@ pub async fn run(args: &[String]) -> Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_and_files_go_as_a_form() {
+        let body = String::from_utf8(form("E", &[("words", "Blue")], &[("a.PNG".into(), b"x".to_vec())])).unwrap_or_default();
+        assert!(body.contains("name=\"words\"\r\n\r\nBlue\r\n--E"), "{body}");
+        assert!(body.contains("filename=\"a.PNG\"\r\nContent-Type: image/png\r\n\r\nx\r\n--E--"), "{body}");
+    }
 
     #[test]
     fn fields_are_set_by_name() {
