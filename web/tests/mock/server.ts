@@ -474,6 +474,14 @@ function releaseCall(method: string, id: number, b: Body): unknown {
   return {};
 }
 
+/** As the engine: one that is not named goes to the end. */
+function orderProducts(ids: number[]): unknown {
+  const at = (id: number) => (ids.includes(id) ? ids.indexOf(id) : ids.length);
+  world.state.products = [...world.state.products].sort((a, b) => at(a.id) - at(b.id));
+  tell("state");
+  return {};
+}
+
 /** As the engine: the answer says nothing of what is left; the page asks again. */
 function removeProduct(key: string): unknown {
   world.state.products = world.state.products.filter((p) => p.key !== key);
@@ -499,6 +507,7 @@ function answer(method: string, url: URL, b: Body): unknown {
       state.settings = { ...state.settings, paused: area === "pause" };
       return {};
     case "products":
+      if (id === "order") return orderProducts(b.ids as number[]);
       id = keyNow(id);
       if (method === "PATCH" && typeof b.key === "string") {
         changeKey(id, b.key);
