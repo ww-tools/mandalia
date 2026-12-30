@@ -21,7 +21,7 @@ impl Engine {
         if waiting == 0 || p.main_commit.is_none() || (busy && waiting < ENOUGH) {
             return Ok(false);
         }
-        let earlier = self.store.sorts(p.id).await?;
+        let earlier = self.store.steps_of(p.id, StepKind::Sort).await?;
         if earlier.last().is_some_and(|a| a.state == AttemptState::Running) {
             return Ok(false);
         }
@@ -35,7 +35,7 @@ impl Engine {
 
     pub(crate) async fn sort_step(&self, a: &Attempt, adopted: bool) -> Result<Done> {
         let p = self.store.product_by_id(a.product_id).await?;
-        let earlier = self.store.sorts(p.id).await?;
+        let earlier = self.store.steps_of(p.id, StepKind::Sort).await?;
         let list = self.run_dir(a.id).join("in/waiting.json");
         if !(adopted && self.docker.exists(&self.step_name(a.id)).await?) {
             self.folders(a).await?;
@@ -86,7 +86,8 @@ impl Engine {
 
     /// Says so when sorting failed often enough to rest for hours.
     pub(crate) async fn sorting_failed(&self, a: &Attempt, detail: &str) -> Result<()> {
-        let n = self.store.sorts(a.product_id).await?.iter().rev().take_while(|x| x.outcome != Some(Outcome::Ok)).filter(|x| x.outcome == Some(Outcome::Work) && !x.returned).count();
+        let n =
+            self.store.steps_of(a.product_id, StepKind::Sort).await?.iter().rev().take_while(|x| x.outcome != Some(Outcome::Ok)).filter(|x| x.outcome == Some(Outcome::Work) && !x.returned).count();
         if n < 3 {
             return Ok(());
         }

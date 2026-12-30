@@ -209,6 +209,26 @@ const all = {
     same((await settled((await find("Noticed choice")).key)).ticket.resolution, "done", "chosen");
     same((await find("Noticed choice two")).resolution, "dropped", "refused");
   },
+  async "a performance hunt files what it measured as ranked tickets"() {
+    // A product of its own: the stand-in finds something only where a ticket says so.
+    const p = await product("Show a list of words");
+    const refused = async () => post(`/products/${p.key}/hunt`).then(() => "started", (e) => e.code);
+    const { key } = await post("/tickets", { product: p.key, title: "SPEEDUP", status: "todo", priority: "highest" });
+    await settled(key);
+    await until("a finished version", async () => (await get(`/products/${p.key}`)).releases.some((r) => r.released_at), 200);
+    await post("/pause");
+    try {
+      same(await refused(), "started", "the first round");
+      same(await refused(), "busy", "a second one meanwhile");
+    } finally {
+      await post("/resume");
+    }
+    const found = async () => (await get(`/tickets?product=${p.key}`)).filter((t) => t.labels.includes("10WH"));
+    const [t] = await until("its ticket", async () => (await found()).length && found(), 200);
+    same([(await found()).length, t.title, t.priority], [1, "Replace the slow word list query", "highest"], "the measured one alone");
+    const body = (await ticket(t.key)).ticket.body;
+    if (!body.startsWith("10WH (10x Win Hunt)") || !body.includes("Today: 900 ms")) throw new Error(body);
+  },
   async "a ticket with only a title gets every field"() {
     const p = await ready();
     const { key } = await post("/tickets", { product: p.key, title: "Only a title", status: "backlog" });

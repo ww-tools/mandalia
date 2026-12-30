@@ -1,5 +1,6 @@
 //! The loop. Every phase stands alone: one that fails is recorded and the others still run.
 use crate::publish::{Place, Publisher};
+use crate::room::holds_a_place;
 use crate::steps::{held, written};
 use crate::{Engine, locked};
 use anyhow::Result;
@@ -15,11 +16,17 @@ use store::Settings;
 use store::tickets::GiveUp;
 use store::work::Start;
 
-struct Beat {
+pub(crate) struct Beat {
     slow: Instant,
     hourly: Option<Instant>,
     event: i64,
     idle: u32,
+}
+
+impl Beat {
+    pub(crate) fn new(event: i64) -> Beat {
+        Beat { slow: Instant::now(), hourly: None, event, idle: 0 }
+    }
 }
 
 impl Engine {
@@ -31,7 +38,7 @@ impl Engine {
         self.look_at_sign_in().await?;
         self.restore_github().await?;
         self.tend_github();
-        let mut b = Beat { slow: Instant::now(), hourly: None, event: self.store.last_event().await?, idle: 0 };
+        let mut b = Beat::new(self.store.last_event().await?);
         for a in self.store.running().await? {
             self.look_after(a, true);
         }
@@ -104,7 +111,7 @@ impl Engine {
         Ok(held(&self.store.usage().await?, &self.store.settings().await?, Utc::now()))
     }
 
-    async fn advance(self: &Arc<Self>, b: &mut Beat) -> Result<()> {
+    pub(crate) async fn advance(self: &Arc<Self>, b: &mut Beat) -> Result<()> {
         for q in self.store.overdue_questions().await? {
             self.answer(&q, Some(q.ask.recommended as i32), "mandalia", "", vec![]).await?;
         }
@@ -151,12 +158,15 @@ impl Engine {
                 wants.push(Want { product: c.product.id, work: Work::Plan(id) });
             }
         }
+        // The person started these, and no other is under way for the product.
+        let hunts = self.store.open_hunts().await?;
+        wants.extend(hunts.iter().filter(|h| !running.iter().any(|a| a.kind == StepKind::Hunt && a.product_id == h.product_id)).map(|h| Want { product: h.product_id, work: Work::Hunt }));
         let tickets = ready(&all, &edges);
         wants.extend(tickets.iter().map(|t| Want { product: t.product, work: Work::Ticket(t.id) }));
         wants.extend(products.iter().map(|c| Want { product: c.product.id, work: Work::Sort }));
         // The product of every place in use.
         let mut taken: Vec<i64> = all.values().filter(|t| t.under_way()).map(|t| t.product).collect();
-        taken.extend(running.iter().filter(|a| a.plan_id.is_some() || a.kind == StepKind::Sort).map(|a| a.product_id));
+        taken.extend(running.iter().filter(|a| holds_a_place(a)).map(|a| a.product_id));
         // No new ticket while apps leave little memory free. What is being built goes on, above.
         let tight = self.memory_tight(&s);
         let some_ready = !tight && taken.is_empty() && !tickets.is_empty();
@@ -180,6 +190,14 @@ impl Engine {
                     taken.push(product);
                     if self.step(id, may(claude), &mut claude).await? {
                         started += 1;
+                    }
+                }
+                Work::Hunt => {
+                    let Some(h) = hunts.iter().find(|h| h.product_id == product) else { continue };
+                    if may(claude) && self.hunt_next(h).await? {
+                        claude += 1;
+                        started += 1;
+                        taken.push(product);
                     }
                 }
                 Work::Sort => {

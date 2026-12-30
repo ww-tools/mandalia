@@ -1,0 +1,17 @@
+# Performance hunt
+
+One round measures a product and files what is slow as tickets. No screen of its own yet.
+
+## What is there
+- Start: `mandalia product hunt KEY` or `POST /api/v1/products/{key}/hunt`, only by the person. Refused without a finished version (`no_version`) and while a round is going on (`busy`).
+- The round: a row of `hunts`; its step is `StepKind::Hunt` (`engine/src/hunt.rs`, brief `roles/hunt.md`), on a copy of main under `runs/<attempt>/product` that is removed with the step. What it found is in `hunt_findings`, filed or not (`store/src/hunts.rs`).
+- The answer and its limits: `HuntAnswer` in `domain/src/results.rs`. Measuring helper in the step: `images/step/measure.mjs`.
+- The result: tickets in To do, labelled `10WH`. The product's events say that a round was asked for and how many tickets it brought.
+
+## Trying it
+It needs a whole instance, so Playwright alone cannot: the scenario "a performance hunt files what it measured as ranked tickets" (`tests/scenarios.mjs`). The stand-in finds something only where a ticket's title says `SPEEDUP`. Without Docker: `sh tools/database-tests.sh --sealed hunt`.
+
+## What easily goes wrong
+- A round stays open until its step gave an answer, or failed for good (a second refused answer, too long, six troubles in a row). It waits through the usage limit, a pause and a restart. There is no way to cancel one.
+- A library's ticket covers a finding too: the hunter is given those boards in `/in/tickets.md`. Without them each round files the same work there again.
+- A finding that breaks a rule is left out alone and noted in `hunts.note`; only an answer of the wrong shape is handed back.

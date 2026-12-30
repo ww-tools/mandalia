@@ -10,7 +10,7 @@ use store::{Attempt, Product};
 
 /// The steps that are given their product's sources. Checks and merges never are.
 fn reads(kind: StepKind) -> bool {
-    matches!(kind, StepKind::Plan | StepKind::Build | StepKind::Diagnose | StepKind::Review | StepKind::Sort)
+    matches!(kind, StepKind::Plan | StepKind::Build | StepKind::Diagnose | StepKind::Review | StepKind::Sort | StepKind::Hunt)
 }
 
 /// The sources of each running step that has some, by the name of its network.
@@ -93,8 +93,8 @@ mod tests {
 
     #[test]
     fn only_the_steps_that_read_are_given_sources_and_only_their_own() {
-        use StepKind::{Build, Check, Diagnose, Merge, Plan, Release, Review, Sort, Tickets};
-        for kind in [Plan, Build, Diagnose, Review, Sort] {
+        use StepKind::{Build, Check, Diagnose, Hunt, Merge, Plan, Release, Review, Sort, Tickets};
+        for kind in [Plan, Build, Diagnose, Review, Sort, Hunt] {
             assert!(reads(kind), "{kind:?}");
         }
         for kind in [Check, Merge, Release, Tickets] {

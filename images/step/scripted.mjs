@@ -1,7 +1,8 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
 // PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, MAKES-LIBRARY, USES-LIBRARY,
-// CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY, BRINGS-FINDER, KEEPS-OWN, HELPERS, LEAVES-SERVER.
+// CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY, BRINGS-FINDER, KEEPS-OWN, HELPERS, LEAVES-SERVER,
+// SPEEDUP (in a ticket's title: a performance hunt of that product finds two speed-ups, one without a number).
 // Sorting, tickets and filling answer the fields that take judgement.
 import { execSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -184,6 +185,15 @@ if (kind === "build") {
     result();
     await new Promise(() => {});
   }
+  end();
+}
+if (kind === "hunt") {
+  const found = (title, today) => ({
+    title, place: "database", measured: "Time to list the words", method: "node /opt/mandalia/measure.mjs run -- node list.js", today, unit: "ms", expected: 60,
+    bad_conditions: "4 s on a slow processor", why_risk: "One query changes.", lower_risk: "A test of the list.", win: "high", risk: "low", body: "Read the words once.", criteria, ...judged(),
+  });
+  const wanted = says(readFileSync("/in/tickets.md", "utf8"), "SPEEDUP");
+  give({ findings: wanted ? [found("Replace the slow word list query", 900), found("Cache the words", null)] : [] });
   end();
 }
 if (kind === "sort") {

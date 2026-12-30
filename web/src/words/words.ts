@@ -47,6 +47,7 @@ export const STEP: Words<StepKind> = {
   diagnose: "Finding out what went wrong",
   sort: "Sorting the backlog",
   fill: "Filling in what tickets lack",
+  hunt: "Looking for speed-ups",
 };
 
 export const STEP_DONE: Words<StepKind> = {
@@ -61,6 +62,7 @@ export const STEP_DONE: Words<StepKind> = {
   diagnose: "Looked for what went wrong",
   sort: "Sorted the backlog",
   fill: "Filled in what tickets lacked",
+  hunt: "Looked for speed-ups",
 };
 
 export const OUTCOME: Words<Outcome> = {

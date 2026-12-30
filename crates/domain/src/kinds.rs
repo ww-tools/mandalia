@@ -40,9 +40,10 @@ kind!(
     /// What an attempt does.
     StepKind {
         Plan = "plan", Tickets = "tickets", Build = "build", Check = "check", Review = "review",
-        Merge = "merge", Release = "release", Version = "version", Diagnose = "diagnose", Sort = "sort", Fill = "fill",
+        Merge = "merge", Release = "release", Version = "version", Diagnose = "diagnose", Sort = "sort", Fill = "fill", Hunt = "hunt",
     }
 );
+
 kind!(AttemptState { Running = "running", Finished = "finished" });
 kind!(
     /// How an attempt ended. Only `Work` counts against a ticket.
@@ -80,14 +81,14 @@ impl StepKind {
         match self {
             StepKind::Plan | StepKind::Tickets | StepKind::Review | StepKind::Sort => (20, 5),
             StepKind::Fill => (10, 5),
-            StepKind::Build => (60, 10),
+            StepKind::Build | StepKind::Hunt => (60, 10),
             StepKind::Check | StepKind::Diagnose | StepKind::Merge | StepKind::Version => (15, 5),
             StepKind::Release => (5, 5),
         }
     }
     pub fn uses_claude(self) -> bool {
         match self {
-            StepKind::Plan | StepKind::Tickets | StepKind::Build | StepKind::Review | StepKind::Diagnose | StepKind::Sort | StepKind::Fill => true,
+            StepKind::Plan | StepKind::Tickets | StepKind::Build | StepKind::Review | StepKind::Diagnose | StepKind::Sort | StepKind::Fill | StepKind::Hunt => true,
             StepKind::Check | StepKind::Merge | StepKind::Release | StepKind::Version => false,
         }
     }

@@ -2,6 +2,7 @@
 mod addresses;
 pub mod fields;
 pub mod github;
+pub mod hunts;
 pub mod keys;
 pub mod looks;
 pub mod milestones;

@@ -740,7 +740,7 @@ async fn the_commands_of_sorting_and_repeats() {
     assert_eq!(is(found[3]).await.resolution, Some(Resolution::Dropped));
     assert_eq!(is(check).await.body, "rewritten\n\n## The two cases\nboth");
     assert_eq!(s.comments(found[0]).await.unwrap().len(), 1);
-    assert_eq!(s.sorts(p.id).await.unwrap()[0].outcome, Some(Outcome::Ok));
+    assert_eq!(s.steps_of(p.id, StepKind::Sort).await.unwrap()[0].outcome, Some(Outcome::Ok));
 
     let review = s.start(&start(&from, StepKind::Review)).await.unwrap().unwrap();
     let finding = Finding { blocking: false, claim: "c".into(), proof: "p".into(), same_as: Some("1.0".into()), name: None };

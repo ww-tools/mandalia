@@ -21,6 +21,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `GET /products/{key}/icon` | | The product's picture, as bytes: the one its built `index.html` names, else mandalia's drawing from its name |
 | `POST /products/{key}/start` | | `{}`. Also starts the products it uses, and starts this one even when one of those does not |
 | `POST /products/{key}/stop` | | `{ used_by }`: the names of the products that use this one |
+| `POST /products/{key}/hunt` | | `{}`. Starts one round of a performance hunt: a step measures the product and files what it measured to be slow as tickets in To do, labelled `10WH`. Refused with `no_version` before a version is finished, and with `busy` while a round is going on. It uses much of the Claude plan and never starts by itself |
 | `POST /products/{key}/publish` | nothing, or `{ new_page? }` | `{}`. With `new_page`, for a published artifact only, it asks whether to publish it as a new page (a question of kind `publish_new`) and publishes nothing before the yes. For a product that is already published it publishes at once, and is refused with `busy` while something is being published |
 | `POST /products/{key}/plans` | `{ request }` | `{ id }` |
 | `POST /products/{key}/components` | `{ name }` | `{ id }` |

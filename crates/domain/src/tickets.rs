@@ -151,6 +151,7 @@ pub enum Work {
     Plan(i64),
     Ticket(i64),
     Sort,
+    Hunt,
 }
 
 /// Which of `wants` gets the next free place; none when no place is free. `wants` is in the order

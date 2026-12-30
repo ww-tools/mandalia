@@ -91,6 +91,7 @@ impl Engine {
             let done = match a.plan_id {
                 Some(_) => e.plan_step(&a, adopted).await,
                 None if a.kind == StepKind::Sort => e.sort_step(&a, adopted).await,
+                None if a.kind == StepKind::Hunt => e.hunt_step(&a, adopted).await,
                 None if a.kind == StepKind::Version => e.version_step(&a).await,
                 None if a.kind == StepKind::Fill => e.fill_step(&a, adopted).await,
                 None => e.ticket_step(&a, adopted).await,
@@ -143,6 +144,9 @@ impl Engine {
             eprintln!("attempt {}: the review's pictures were not kept: {why:#}", a.id);
         }
         let detail = d.end.detail.unwrap_or_default();
+        if a.kind == StepKind::Hunt {
+            self.hunt_ended_badly(a, d.outcome, d.end.returned, &detail).await?;
+        }
         match d.outcome {
             Outcome::Environment => {
                 let in_a_row = match a.ticket_id {
@@ -307,7 +311,7 @@ impl Engine {
     }
 
     /// As `ask_claude`, with the used products running beside the step.
-    async fn ask_claude_beside<A: Answer>(&self, a: &Attempt, adopted: bool, work: &str, read_only: bool, n: usize, uses: &[String]) -> Result<Said<A>> {
+    pub(crate) async fn ask_claude_beside<A: Answer>(&self, a: &Attempt, adopted: bool, work: &str, read_only: bool, n: usize, uses: &[String]) -> Result<Said<A>> {
         let model = a.model.context("a Claude step without a model")?;
         let name = self.step_name(a.id);
         if adopted && self.docker.exists(&name).await? {
@@ -394,7 +398,7 @@ impl Engine {
         let libraries = if a.kind == StepKind::Build { self.library_backlogs(&self.store.product_by_id(a.product_id).await?, &self.config.data.join(work)).await? } else { vec![] };
         let known = match a.kind {
             StepKind::Sort | StepKind::Tickets | StepKind::Fill => self.store.known(a.product_id).await?,
-            StepKind::Plan | StepKind::Build | StepKind::Check | StepKind::Review | StepKind::Merge | StepKind::Release | StepKind::Version | StepKind::Diagnose => Default::default(),
+            StepKind::Plan | StepKind::Build | StepKind::Check | StepKind::Review | StepKind::Merge | StepKind::Release | StepKind::Version | StepKind::Diagnose | StepKind::Hunt => Default::default(),
         };
         let path = self.run_dir(a.id).join("out/result.json");
         let big = fs::metadata(&path).await.map(|m| m.len() > 5_000_000).unwrap_or(false);
@@ -408,7 +412,7 @@ impl Engine {
         let earlier = match (a.ticket_id, a.plan_id) {
             (Some(t), _) => self.store.attempts_of(t).await?,
             (_, Some(p)) => self.store.attempts_of_plan(p).await?,
-            _ => self.store.sorts(a.product_id).await?,
+            _ => self.store.steps_of(a.product_id, a.kind).await?,
         };
         let second = earlier.iter().rev().find(|x| x.id < a.id).is_some_and(|x| x.returned && x.kind == a.kind && !showed_nothing(x.fingerprint.as_deref()));
         let mut d = Done::work("answer", format!("The answer broke these rules: {}", why.join(" ")));
@@ -460,7 +464,7 @@ impl Engine {
                 self.release(&self.to_release(newest, own).await?).await
             }
             StepKind::Diagnose => self.diagnose(a, adopted, &t, &p).await,
-            StepKind::Plan | StepKind::Tickets | StepKind::Sort | StepKind::Version | StepKind::Fill => anyhow::bail!("not a step of one ticket"),
+            StepKind::Plan | StepKind::Tickets | StepKind::Sort | StepKind::Version | StepKind::Fill | StepKind::Hunt => anyhow::bail!("not a step of one ticket"),
         }
     }
 
