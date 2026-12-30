@@ -599,7 +599,8 @@ impl Engine {
                 trouble.push_str(brief::ARTIFACT);
             }
             if hunted {
-                trouble.push_str(brief::MEASURE);
+                let base = self.store.main_before(t.id).await?.unwrap_or_else(|| "origin/main".into());
+                trouble.push_str(&fill(brief::MEASURE, &[("base", &base)]));
             }
             trouble.push_str(brief::HELPERS);
             trouble.push_str(&brief::sources(&p.sources));
@@ -923,7 +924,7 @@ impl Engine {
                 previous.push_str("\n## An earlier review did not show what it saw\nIt was not accepted. Save the pictures as you go and name each one in `seen`.\n");
             }
             if let Some(Some(m)) = self.store.from_hunt(t).await? {
-                let base = must(&repo, &["merge-base", "main", &head]).await?;
+                let base = self.store.main_before(t.id).await?.unwrap_or(must(&repo, &["merge-base", "main", &head]).await?);
                 previous.push_str(&fill(brief::MEASURE_REVIEW, &[("base", &base), ("measured", &serde_json::to_string(&m)?)]));
             }
             previous.push_str(&Self::handed_back(&earlier, StepKind::Review));

@@ -58,6 +58,13 @@ impl Store {
         Ok(found.map(|m| m.map(|m| m.0)))
     }
 
+    /// Main as it was before anything of the ticket was merged, which its speed-up is measured against
+    /// ever after. None while nothing was. A repair is merged too, so `merged_commit` does not say it.
+    pub async fn main_before(&self, ticket: i64) -> Result<Option<String>> {
+        let sql = "select payload->>'commit' || '^1' from events where ticket_id = $1 and kind = 'ticket.merged' order by id limit 1";
+        Ok(sqlx::query_scalar(sql).bind(ticket).fetch_optional(&self.pool).await?)
+    }
+
     pub async fn keep_measured(&self, ticket: i64, m: &Measured) -> Result<()> {
         sqlx::query("update hunt_findings set measured = $2 where ticket_id = $1 and filed").bind(ticket).bind(Json(m)).execute(&self.pool).await?;
         Ok(())

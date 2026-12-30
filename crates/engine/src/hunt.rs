@@ -14,6 +14,7 @@ use store::hunts::Hunt;
 use store::work::End;
 
 const NO_WIN: &str = "Measured, and it did not make it faster.";
+const WIN_LOST: &str = "It is no longer faster than before this ticket. Its change is in the product already, so repair it and keep it fast.";
 use store::{Attempt, Product, refuse, work::Start};
 
 /// Trouble that was nobody's fault, this often in a row, ends a round: each try costs much.
@@ -87,11 +88,16 @@ impl Engine {
     }
 
     /// What becomes of a hunt's ticket whose builder is done, by what it measured. None: it goes on
-    /// to the checks and the review.
+    /// to the checks and the review. One that was merged and is being repaired is never dropped, since
+    /// its change would stay, and the numbers of what was merged are kept until better ones go on.
     pub(crate) async fn weigh(&self, t: &Ticket, m: &Measured) -> Result<Option<Done>> {
-        self.store.keep_measured(t.id, m).await?;
-        if m.won() {
-            return Ok(m.holds_back().map(|why| Done::work("build", why)));
+        let merged = self.store.main_before(t.id).await?.is_some();
+        let back = if m.won() { m.holds_back() } else { merged.then(|| WIN_LOST.into()) };
+        if !merged || back.is_none() {
+            self.store.keep_measured(t.id, m).await?;
+        }
+        if m.won() || merged {
+            return Ok(back.map(|why| Done::work("build", why)));
         }
         self.store.drop_unproven(t.id, NO_WIN, NO_WIN).await?;
         self.tell("tickets", Some(t.product_id), Some(t.id));
@@ -100,9 +106,10 @@ impl Engine {
     }
 
     /// A hunt's ticket whose tries are used up over its risk or its second measurement is dropped:
-    /// a simpler version of a speed-up is none, and the matter is technical. False for any other.
+    /// a simpler version of a speed-up is none, and the matter is technical. False for any other, and
+    /// for one whose change is in the product already.
     pub(crate) async fn drop_at_the_end(&self, t: &Ticket) -> Result<bool> {
-        if self.store.from_hunt(t).await?.is_none() {
+        if self.store.from_hunt(t).await?.is_none() || self.store.main_before(t.id).await?.is_some() {
             return Ok(false);
         }
         let Some(last) = self.store.attempts_of(t.id).await?.into_iter().rev().find(|a| a.id > t.tried_since && a.outcome == Some(Outcome::Work)) else { return Ok(false) };
@@ -125,9 +132,7 @@ impl Engine {
     async fn library_boards(&self, p: &Product, dir: &std::path::Path) -> Result<Vec<(String, Product)>> {
         let mut all = vec![];
         for slug in self.library_backlogs(p, dir).await? {
-            if let Some(library) = self.store.product_by_slug(&slug).await? {
-                all.push((slug, library));
-            }
+            all.extend(self.store.product_by_slug(&slug).await?.map(|library| (slug, library)));
         }
         Ok(all)
     }
@@ -161,16 +166,8 @@ impl Engine {
         Ok(all
             .iter()
             .map(|(f, key)| {
-                format!(
-                    "- {} ({}): {}, then {} {}, expected {}. Measured with: {}\n",
-                    f.title,
-                    key.as_deref().unwrap_or("no ticket"),
-                    f.measured,
-                    number(f.today),
-                    f.unit,
-                    number(f.expected),
-                    f.method
-                )
+                let (key, today, expected) = (key.as_deref().unwrap_or("no ticket"), number(f.today), number(f.expected));
+                format!("- {} ({key}): {}, then {today} {}, expected {expected}. Measured with: {}\n", f.title, f.measured, f.unit, f.method)
             })
             .collect())
     }
@@ -310,6 +307,55 @@ pub(crate) mod tests {
         let mut hand = e.store.ticket(ticket(&e, &p, "By hand").await).await.unwrap();
         hand.labels = vec!["10WH".into()];
         assert!(e.store.from_hunt(&hand).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_merged_win_that_does_not_start_is_repaired_and_never_dropped() {
+        let e = engine("merged_win").await;
+        let t = hunted(&e, "ONE").await;
+        let (repo, file) = (e.config.data.join("speed"), e.config.data.join("speed/f"));
+        let _ = tokio::fs::remove_dir_all(&repo).await;
+        tokio::fs::create_dir_all(&repo).await.unwrap();
+        crate::git::prepare().await.unwrap();
+        let git = async |args: &[&str]| must(&repo, args).await.unwrap();
+        git(&["init", "-q", "-b", "main"]).await;
+        let save = async |text: &str| {
+            tokio::fs::write(&file, text).await.unwrap();
+            git(&["add", "-A"]).await;
+            git(&["commit", "-q", "-m", text]).await;
+        };
+        save("slow").await;
+        git(&["checkout", "-q", "-b", "work"]).await;
+        assert_eq!(e.store.main_before(t.id).await.unwrap(), None);
+        built(&e, &t, &measured((2.1, 0.3), (4.0, 3.0), "low")).await;
+        // Merged, and it does not start; so is its first repair. The second is measured like the first.
+        for text in ["fast", "fast, repaired"] {
+            save(text).await;
+            let crate::git::Merged::Commit(merged) = crate::git::merge(&repo, "main", "work", text, &[]).await.unwrap() else { panic!("a conflict") };
+            git(&["update-ref", "refs/heads/main", &merged]).await;
+            e.store.merged(t.id, t.product_id, &merged).await.unwrap();
+            let start = Start { product: t.product_id, plan: None, ticket: Some(t.id), kind: StepKind::Release, model: None, fresh: false };
+            let a = e.store.start(&start).await.unwrap().unwrap();
+            e.store.finish(a.id, Outcome::Work, &Done::work("release", "The new version did not start.").end).await.unwrap();
+            assert!(matches!(next(&e, &t).await, Next::Build { .. }));
+            let base = e.store.main_before(t.id).await.unwrap().unwrap();
+            assert_eq!(git(&["show", &format!("{base}:f")]).await, "slow");
+        }
+        // A repair that lost the win goes back, and the numbers of what was merged stay.
+        let t = e.store.ticket(t.id).await.unwrap();
+        let lost = built(&e, &t, &measured((2.1, 2.1), (4.0, 4.0), "low")).await.unwrap();
+        assert_eq!((lost.outcome, lost.end.detail.as_deref()), (Outcome::Work, Some(WIN_LOST)));
+        let kept = async || e.store.from_hunt(&t).await.unwrap().unwrap().unwrap().conditions[0].after;
+        assert_eq!(kept().await, 0.3);
+        built(&e, &t, &measured((2.1, 0.2), (4.0, 3.0), "high")).await.unwrap();
+        assert_eq!(kept().await, 0.3);
+        e.give_up(t.id).await.unwrap();
+        assert_eq!(e.store.ticket(t.id).await.unwrap().resolution, None);
+        // One that kept it goes on as before.
+        assert!(built(&e, &t, &measured((2.1, 0.4), (4.0, 3.0), "low")).await.is_none());
+        assert_eq!((next(&e, &t).await, kept().await), (Next::Check, 0.4));
+        tokio::fs::remove_dir_all(&repo).await.unwrap();
     }
 
     fn refused(r: Result<()>) -> &'static str {

@@ -8,6 +8,7 @@ One round measures a product and files what is slow as tickets, which then have 
 - The answer and its limits: `HuntAnswer` in `domain/src/results.rs`. Measuring helper in the step: `images/step/measure.mjs`.
 - The result: tickets in To do, labelled `10WH`. The product's events say that a round was asked for and how many tickets it brought.
 - Building such a ticket (`Store::from_hunt`): the builder also gets `roles/measure.md` and answers `measured` (`Measured` in `domain/src/results.rs`). `Engine::weigh` keeps it in `hunt_findings.measured` and drops the ticket ("Measured, and it did not make it faster."), sends it back (worse, or high risk) or lets it go on. The reviewer gets `roles/measure-review.md` and measures again against main.
+- "Before" is main without the ticket's change: once it was merged and is back for a repair (the version did not start), main from before its first merge (`Store::main_before`). From then on it is never dropped, only sent back or set aside, and its numbers change only when a repair goes on.
 - Where the numbers show: a finished ticket's "What changed" (`speed` in `pages/ticket/LoadedTicket.tsx`), and the top of its pull request (`hunted` in `release/github.mjs`). A ticket added by hand with the label `10WH` is an ordinary one.
 
 ## Trying it
