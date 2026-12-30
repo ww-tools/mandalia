@@ -1141,12 +1141,47 @@ async fn sorting_keeps_what_was_added_to_a_ticket() {
     assert!(body.starts_with("Rewritten.\n\n## Also noticed\n") && body.contains("on phones"), "{body}");
 }
 
+/// The body of a ticket for a check, as the engine writes it.
+fn cases(one: &str, two: &str) -> String {
+    format!("{}\n\n## The two cases\n\n### Found in KEY-3\n{one}\n\n### Found in KEY-9\n{two}\n", domain::repeats::ASKS)
+}
+
 #[tokio::test]
 #[ignore = "needs a database"]
-async fn a_check_that_has_an_open_ticket_is_added_to_it() {
+async fn a_check_that_names_the_same_mistake_is_added_to_its_ticket_with_its_cases() {
     let (s, _, from, _) = noticing("found_check").await;
-    let first = s.file_repeat(&from, "1.0", "Add an automatic check for unlabelled export buttons", "one").await.unwrap().unwrap();
+    let first = s.file_repeat(&from, "1.0", "Add an automatic check for unlabelled export buttons", &cases("On the word list.", "On the start page.")).await.unwrap().unwrap();
     let before = count(&s).await;
-    assert_eq!(s.file_repeat(&from, "2.0", "Add an automatic check for unlabelled export button", "two").await.unwrap(), Some(first));
+    let again = async |kind: &str, text: &str| s.file_repeat(&from, kind, "Add an automatic check for unlabelled export button", text).await.unwrap();
+    let more = cases("On the print page.", "In the settings.");
+    assert_eq!(again("2.0", &more).await, Some(first));
     assert_eq!((count(&s).await, s.filed_kinds(from.product_id).await.unwrap().len()), (before, 2));
+    // The builder is given the body and the conditions, not mandalia's comments.
+    let t = s.ticket(first).await.unwrap();
+    for case in ["On the word list.", "On the start page.", "On the print page.", "In the settings."] {
+        assert!(t.body.contains(case), "{case} is not in {}", t.body);
+    }
+    assert!(t.criteria.0.len() == 2 && t.criteria.0[1].text.contains("cases noticed while building KEY-1"));
+    // Under way, it changes no more.
+    s.start(&start(&t, StepKind::Build)).await.unwrap().unwrap();
+    assert_eq!(again("3.0", &cases("On a phone.", "By lamplight.")).await, Some(first));
+    let now = s.ticket(first).await.unwrap();
+    assert_eq!((now.body, now.criteria.0.len()), (t.body, 2));
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn found_checks_for_unrelated_mistakes_each_get_a_ticket_with_their_cases() {
+    let (s, _, from, _) = noticing("found_checks").await;
+    let mut ids = vec![];
+    for (kind, key, one, two) in [("1.0", 12, "The Due field forgets a half typed date.", "So does Start."), ("2.0", 31, "Publishing pushes passwords to GitHub.", "So does the backup.")] {
+        let title = format!("Add an automatic check for a repeated review finding (KEY-{key})");
+        let id = s.file_repeat(&from, kind, &title, &cases(one, two)).await.unwrap().unwrap();
+        let t = s.ticket(id).await.unwrap();
+        assert_eq!((t.title, t.body, t.criteria.0.len()), (title, cases(one, two), 1));
+        assert!(s.links(id).await.unwrap().is_empty());
+        ids.push(id);
+    }
+    assert_ne!(ids[0], ids[1]);
+    assert!(!s.ticket(ids[0]).await.unwrap().body.contains("passwords"));
 }

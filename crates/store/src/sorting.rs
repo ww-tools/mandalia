@@ -78,10 +78,20 @@ async fn add_to(c: &mut PgConnection, from: &Ticket, id: i64, title: &str, body:
     let held = if far { "\n\nThis came up too far from what was planned, so it changes nothing here until you add it yourself." } else { "" };
     note(c, id, &format!("{by} noticed this too, while building {}: {title}\n\n{}{held}", from.key, body.trim())).await?;
     let heading = if t.body.contains(ALSO) { String::new() } else { format!("\n\n{ALSO}") };
-    let longer = format!("{}{heading}\n- {title} (while building {})", t.body.trim_end(), from.key);
-    if t.untouched && !far && Said::new(&t.title, &told(&t.body, &t.criteria)).lacks(new) && longer.chars().count() <= results::BODY {
+    let mut longer = format!("{}{heading}\n- {title} (while building {})", t.body.trim_end(), from.key);
+    let mut condition = title.to_owned();
+    // The cases of a check have to reach its builder, who is not given this comment.
+    let cases = body.split_once(CASES).map(|(_, cases)| cases.trim()).filter(|_| new.check);
+    let adds = if let Some(cases) = cases {
+        longer = format!("{longer}: the check has to fail for these cases too.\n\n{cases}");
+        condition = format!("{title}: it also fails for the cases noticed while building {}", from.key);
+        !t.body.contains(cases)
+    } else {
+        Said::new(&t.title, &told(&t.body, &t.criteria)).lacks(new) && longer.chars().count() <= results::BODY
+    };
+    if t.untouched && !far && adds {
         let mut criteria = t.criteria.0.clone();
-        criteria.push(Criterion { kind: CriterionKind::Screen, text: title.to_owned(), run: None });
+        criteria.push(Criterion { kind: CriterionKind::Screen, text: condition, run: None });
         sqlx::query("update tickets set body = $2, criteria = $3, version = version + 1, updated_at = now() where id = $1").bind(id).bind(&longer).bind(Json(&criteria)).execute(&mut *c).await?;
         let changes = [changed("body", json!(t.body), json!(longer)), changed("criteria", json!(t.criteria.0), json!(criteria))];
         event(c, Some(t.product_id), Some(id), "mandalia", "ticket.edited", json!({ "changes": changes })).await?;

@@ -1,12 +1,11 @@
 //! Whether found work is in an open ticket already, judged by the words of the titles and by the
 //! files and parts both name. Careful about `Clear`: a finding added to a ticket gets none of its own.
+use crate::repeats::{ASKS, CHECK, UNNAMED};
 use std::collections::BTreeSet;
 
 /// Words that say nothing about what a ticket is for. "no" and "not" do.
 const COMMON: &str =
     " a an and are as at be been by can does for from has have in into is it its of on one or so than that the their them then there they this to too was when where which while who will with ";
-/// How the title of a ticket for a check begins, the same on every one (`engine/src/repeats.rs`).
-const CHECK: &str = "Add an automatic check for ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fit {
@@ -17,6 +16,8 @@ pub enum Fit {
 
 /// What a title and its text say.
 pub struct Said {
+    /// Whether it is the ticket for a check of a mistake that came back.
+    pub check: bool,
     title: BTreeSet<String>,
     all: BTreeSet<String>,
     /// Files and parts: `steps.rs`, `web/src`, `found_depth`, `BackToTop`.
@@ -47,9 +48,11 @@ fn set<'a>(all: impl Iterator<Item = &'a str>) -> BTreeSet<String> {
 
 impl Said {
     pub fn new(title: &str, text: &str) -> Said {
-        let title = title.strip_prefix(CHECK).unwrap_or(title);
-        let both = format!("{title}\n{text}");
-        Said { title: set(words(title)), all: set(words(&both)), names: words(&both).filter(|w| a_name(w)).map(plain).collect() }
+        let mistake = title.strip_prefix(CHECK);
+        // What mandalia writes on every such ticket says nothing about the mistake.
+        let title = mistake.map_or(title, |m| if m.starts_with(UNNAMED) { "" } else { m });
+        let both = format!("{title}\n{}", text.replace(ASKS, ""));
+        Said { check: mistake.is_some(), title: set(words(title)), all: set(words(&both)), names: words(&both).filter(|w| a_name(w)).map(plain).collect() }
     }
 
     /// Whether the title of `new` says something this one does not.
@@ -65,7 +68,10 @@ impl Said {
         let named = !self.names.is_disjoint(&new.names);
         let same = !new.title.is_empty() && self.title == new.title;
         let close = titles >= 0.75 || named && titles >= 0.65 || titles >= 0.5 && texts >= 0.5 && new.all.len() >= 8;
-        let fit = if same || shared >= 3 && close {
+        // A reviewer already told the mistakes of two checks apart, so only one and the same name
+        // makes them one. A check for a mistake and the mending of it are two pieces of work.
+        let clear = if self.check || new.check { same && self.check == new.check } else { same || shared >= 3 && close };
+        let fit = if clear {
             Fit::Clear
         } else if shared >= 2 && titles >= 0.3 || shared >= 1 && named {
             Fit::Unclear
@@ -100,6 +106,20 @@ mod tests {
         assert_eq!(fit(("Fix BackToTop covering the Save button", ""), ("Fix BackToTop hiding the last card", "")), Fit::Unclear);
         assert_eq!(fit(("Add an automatic check for unlabelled buttons", ""), ("Add an automatic check for unsaved drafts", "")), Fit::Nothing);
         assert_eq!(fit(("Fix the export button", "In web/src/App.tsx."), ("Speed up the word list", "In web/src/App.tsx.")), Fit::Nothing);
+    }
+
+    #[test]
+    fn checks_are_one_only_when_they_name_the_same_mistake() {
+        let check = |name: &str| format!("{CHECK}{name}");
+        let fits = |old: &str, new: &str| fit((old, ASKS), (new, ASKS));
+        // Without a name nothing is known, not even that two are related.
+        let (one, two) = (check(&format!("{UNNAMED} (KEY-12)")), check(&format!("{UNNAMED} (KEY-31)")));
+        assert_eq!((fits(&one, &two), fits(&one, &one)), (Fit::Nothing, Fit::Nothing));
+        assert_eq!(fits(&check("half typed dates lost on reload"), &check("half typed names lost on reload")), Fit::Unclear);
+        assert_eq!(fits(&check("dates lost on reload"), &check("passwords in reload logs")), Fit::Nothing);
+        assert_eq!(fits(&check("unlabelled export buttons"), &check("unlabelled export button")), Fit::Clear);
+        assert_eq!(fits("Fix the unlabelled export button", &check("unlabelled export button")), Fit::Unclear);
+        assert_eq!(fits(&check("unlabelled export button"), "Fix the unlabelled export button"), Fit::Unclear);
     }
 
     #[test]
