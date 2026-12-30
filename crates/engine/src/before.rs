@@ -260,7 +260,7 @@ impl Engine {
                 self.starting_one(self.docker.start(&s)).await?;
                 // Following starts the log afresh; what the checks said stays in front.
                 let mut log = fs::read(self.log_path(a.id)).await.unwrap_or_default();
-                let ran = self.follow(a, &name, |l| l.strip_prefix("::").map(str::to_owned)).await?;
+                let ran = self.follow_from(a.started_at, a, &name, |l| l.strip_prefix("::").map(str::to_owned)).await?;
                 log.extend(fs::read(self.log_path(a.id)).await.unwrap_or_default());
                 fs::write(self.log_path(a.id), log).await?;
                 let report = fs::read_to_string(self.run_dir(a.id).join("out/before.json")).await.ok();
