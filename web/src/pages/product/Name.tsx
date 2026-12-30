@@ -5,10 +5,12 @@ import type { ProductDetail, Renaming } from "../../api/shapes.ts";
 import type { Product } from "../../api/types/Product.ts";
 import { attempt, dataOf, send, sends, useQuery } from "../../data/cache.ts";
 import { focusFirst } from "../../parts/focusFirst.ts";
-import { addressOf } from "../../parts/ProductRun.tsx";
 import { listed } from "../../words/words.ts";
 
-const shown = (slug: string): string => addressOf(slug).slice("http://".length);
+// The short name is the address on the computer. At the phone a product keeps its port, whatever its name.
+const phone = (): boolean => location.protocol === "https:";
+const shown = (slug: string): string => (phone() ? `${slug}.localhost` : `${slug}.localhost:${location.port}`);
+const where = (): string => (phone() ? " on your computer" : "");
 const previewOf = (p: Product, name: string): string => `/products/${p.key}/rename?name=${encodeURIComponent(name)}`;
 
 /** What a new name changes and what stays, read before the yes. */
@@ -23,7 +25,8 @@ function Consequences({ detail, name, will }: { detail: ProductDetail; name: str
         {name !== p.name && <li>mandalia calls it {name}.</li>}
         {moves && (
           <li>
-            Its address becomes <b>{shown(will.address)}</b>. The old one, {shown(p.slug)}, goes on leading to it.
+            Its address{where()} becomes <b>{shown(will.address)}</b>. The old one, {shown(p.slug)}, goes on leading to it.
+            {phone() && " On your phone it stays the same."}
           </li>
         )}
         {moves && folder !== null && folder !== will.address && free && <li>Its folder on this computer is renamed to {will.address}.</li>}
@@ -32,7 +35,7 @@ function Consequences({ detail, name, will }: { detail: ProductDetail; name: str
       <ul>
         {!moves && (
           <li>
-            Its address stays {shown(p.slug)}
+            Its address{where()} stays {shown(p.slug)}
             {will.taken === null ? "." : `, because ${will.taken} is or was another product’s.`}
           </li>
         )}
@@ -94,7 +97,9 @@ export function Name({ detail }: { detail: ProductDetail }) {
       )}
       {misfit && name === null && (
         <div className="across">
-          <p>Its address is still {shown(p.slug)}.</p>
+          <p>
+            Its address{where()} is still {shown(p.slug)}.
+          </p>
           <Button onPress={() => attempt(ask(p.name))}>Change its address</Button>
         </div>
       )}
