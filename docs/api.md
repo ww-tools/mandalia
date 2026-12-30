@@ -44,7 +44,7 @@ Each product in `GET /state` has `version` (its newest finished one, or null) an
 | `POST /plans/{id}/retry` `/cancel` | | `{}` |
 | `GET /tickets?product&status&type&priority&assignee&label&milestone&q` | | `Ticket[]`. `status`, `type`, `priority` take comma lists |
 | `POST /tickets` | `NewTicket` | `Ticket`. Fields left out are filled in within a minute or so; `Ticket.lacks` names those still empty. `status: "backlog"` sets it aside (`parked`); without a status mandalia sorts it and starts it itself |
-| `GET /tickets/{ticket}` | | `{ ticket: Ticket, links: Link[], comments: Comment[], attachments: Attachment[], attempts: Attempt[], events: Event[], children: Ticket[], question: Question \| null }` |
+| `GET /tickets/{ticket}` | | `{ ticket: Ticket, links: Link[], comments: Comment[], attachments: Attachment[], attempts: Attempt[], events: Event[], children: Ticket[], question: Question \| null, measured: Measured \| null }` (`measured`: what the builder of a performance hunt's ticket measured) |
 | `PATCH /tickets/{ticket}` | `Edit` | `Ticket` |
 | `POST /tickets/{ticket}/move` | `{ status, resolution?, before? }` (`before`: ticket key to sit above) | `Ticket` |
 | `POST /tickets/bulk` | `{ tickets: string[], edit?: Edit, move?: Status }` | `{ failed: { ticket, message }[] }` |

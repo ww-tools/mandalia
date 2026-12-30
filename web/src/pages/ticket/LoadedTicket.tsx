@@ -1,5 +1,6 @@
 import { Button, EditableText, Link, toast, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State, TicketDetail } from "../../api/shapes.ts";
+import type { Measured } from "../../api/types/Measured.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { dataOf, fetched, send, useQuery } from "../../data/cache.ts";
 import { useDraft } from "../../data/draft.ts";
@@ -25,8 +26,14 @@ function arrival(t: Ticket, product: ProductDetail): string {
   return version === undefined || version.released_at === null ? "Comes with the next version of mandalia" : `Came with mandalia ${version.name}`;
 }
 
+/** What a performance hunt's ticket won, in one sentence. */
+function speed({ conditions: [own] }: Measured): string | null {
+  const n = (x: number) => x.toLocaleString("en-US", { maximumSignificantDigits: 3 });
+  return own === undefined ? null : `${own.condition.replace(/\.$/, "")} takes ${n(own.after)} ${own.unit}. It took ${n(own.before)}.`;
+}
+
 /** What the finished ticket changed, and the way back. `own` is a ticket of mandalia itself. */
-function Outcome({ ticket: t, product, own }: { ticket: Ticket; product: ProductDetail | null; own: boolean }) {
+function Outcome({ ticket: t, measured, product, own }: { ticket: Ticket; measured: Measured | null; product: ProductDetail | null; own: boolean }) {
   const undo = async (): Promise<void> => {
     const made = await send<Ticket>("POST", `/tickets/${t.key}/undo`, undefined, ["tickets"]);
     toast(`${made.key} will take this change back.`);
@@ -34,9 +41,12 @@ function Outcome({ ticket: t, product, own }: { ticket: Ticket; product: Product
   // A change that needed nothing merged, such as a newer library, is finished all the same.
   const changed = t.merged_commit !== null || (t.resolution === "done" && t.plain_summary !== null);
   if (t.plain_summary === null && t.merged_commit === null) return null;
+  // Only what went in is faster now: not what was dropped, nor what still waits.
+  const won = t.resolution === "done" && measured !== null ? speed(measured) : null;
   return (
     <section className="outcome">
       <h2>What changed</h2>
+      {won !== null && <p>{won}</p>}
       {own ? (
         <>
           {t.plain_summary !== null && <p>{t.plain_summary}</p>}
@@ -113,7 +123,7 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         {t.status !== "done" && t.waits_for.length > 0 && <p className="stuck">Waits for {listed(t.waits_for)}.</p>}
         {t.cannot_start && <p className="stuck">{CANNOT_START}</p>}
         {!beside && fields}
-        <Outcome ticket={t} product={product} own={own} />
+        <Outcome ticket={t} measured={detail.measured} product={product} own={own} />
         <div className="ticket-body">
           <EditableText long label="Description" value={t.body} version={t.version} onSave={(body, version) => edits.save({ body }, version)} />
         </div>

@@ -5,11 +5,15 @@ use crate::sorting::rests;
 use crate::steps::{Done, Said, own, path};
 use crate::{Engine, git::must, run::tail};
 use anyhow::Result;
-use domain::results::{Answer, HuntAnswer};
+use domain::results::{Answer, HuntAnswer, Measured, STILL_HIGH};
 use domain::*;
 use std::sync::Arc;
+use store::Ticket;
 use store::fields::Judged;
 use store::hunts::Hunt;
+use store::work::End;
+
+const NO_WIN: &str = "Measured, and it did not make it faster.";
 use store::{Attempt, Product, refuse, work::Start};
 
 /// Trouble that was nobody's fault, this often in a row, ends a round: each try costs much.
@@ -82,6 +86,41 @@ impl Engine {
         Ok(Done::ok())
     }
 
+    /// What becomes of a hunt's ticket whose builder is done, by what it measured. None: it goes on
+    /// to the checks and the review.
+    pub(crate) async fn weigh(&self, t: &Ticket, m: &Measured) -> Result<Option<Done>> {
+        self.store.keep_measured(t.id, m).await?;
+        if m.won() {
+            return Ok(m.holds_back().map(|why| Done::work("build", why)));
+        }
+        self.store.drop_unproven(t.id, NO_WIN, NO_WIN).await?;
+        self.tell("tickets", Some(t.product_id), Some(t.id));
+        // Stopped counts for nothing: should the person bring the ticket back, it is built again.
+        Ok(Some(Done { outcome: Outcome::Stopped, end: End { detail: Some(NO_WIN.into()), ..End::default() }, pictures: None }))
+    }
+
+    /// A hunt's ticket whose tries are used up over its risk or its second measurement is dropped:
+    /// a simpler version of a speed-up is none, and the matter is technical. False for any other.
+    pub(crate) async fn drop_at_the_end(&self, t: &Ticket) -> Result<bool> {
+        if self.store.from_hunt(t).await?.is_none() {
+            return Ok(false);
+        }
+        let Some(last) = self.store.attempts_of(t.id).await?.into_iter().rev().find(|a| a.id > t.tried_since && a.outcome == Some(Outcome::Work)) else { return Ok(false) };
+        let said = last.detail.unwrap_or_default();
+        let why = if said.contains(STILL_HIGH) {
+            "Dropped: after several tries the risk of this speed-up was still high."
+        } else if last.findings.is_some_and(|f| f.0.iter().any(|f| f.blocking)) {
+            "Dropped: after several tries this speed-up still did not pass its review."
+        } else {
+            return Ok(false);
+        };
+        self.store.drop_unproven(t.id, why, &format!("{why}\n\nThe last problem was:\n{}", tail(&said, 400))).await?;
+        self.tell("state", Some(t.product_id), Some(t.id));
+        self.tell("tickets", Some(t.product_id), Some(t.id));
+        self.nudge();
+        Ok(true)
+    }
+
     /// The libraries of `p` whose boards a hunt files on, each under the name `product` takes.
     async fn library_boards(&self, p: &Product, dir: &std::path::Path) -> Result<Vec<(String, Product)>> {
         let mut all = vec![];
@@ -145,11 +184,12 @@ fn problem(product: i64) -> String {
 mod tests {
     use super::*;
     use crate::tick::Beat;
+    use domain::ladder::{self, Next};
     use domain::results::HuntFinding;
+    use domain::{Resolution, Status};
     use std::sync::atomic::Ordering;
     use store::Store;
     use store::tickets::{Filter, NewTicket};
-    use store::work::End;
 
     /// An engine over an empty database. No step of it gets as far as a container.
     async fn engine(name: &str) -> Arc<Engine> {
@@ -184,6 +224,92 @@ mod tests {
 
     async fn hunting(e: &Engine, p: &Product) -> Attempt {
         e.store.start(&Start { product: p.id, plan: None, ticket: None, kind: StepKind::Hunt, model: Some(Model::Opus), fresh: false }).await.unwrap().unwrap()
+    }
+
+    /// A ticket that a hunt filed, under way, and what its builder measured: (before, after) of the
+    /// ticket's own condition and of a bad one, and the risk left.
+    async fn hunted(e: &Engine, key: &str) -> Ticket {
+        let p = finished(e, key).await;
+        e.start_hunt(&p).await.unwrap();
+        let a = hunting(e, &p).await;
+        let finding: HuntFinding = serde_json::from_value(serde_json::json!({ "title": "Load the board faster", "body": "10WH", "win": "high", "risk": "low" })).unwrap();
+        let filed = e.store.file_hunt(&a, &[(finding, p.id)], &[], &[]).await.unwrap();
+        e.store.set_status(filed[0].0, Status::InProgress, None, "mandalia").await.unwrap();
+        e.store.ticket(filed[0].0).await.unwrap()
+    }
+
+    fn measured(own: (f64, f64), bad: (f64, f64), risk: &str) -> Measured {
+        let one = |condition: &str, (before, after): (f64, f64)| serde_json::json!({ "condition": condition, "before": before, "after": after, "unit": "seconds", "variation": 0.1 });
+        serde_json::from_value(serde_json::json!({ "conditions": [one("Opening the board", own), one("On a slow processor", bad)], "risk": risk, "why_risk": "The order could change." })).unwrap()
+    }
+
+    /// What the engine records when a builder is done with those numbers.
+    async fn built(e: &Engine, t: &Ticket, m: &Measured) -> Option<Done> {
+        let start = Start { product: t.product_id, plan: None, ticket: Some(t.id), kind: StepKind::Build, model: Some(Model::Sonnet), fresh: false };
+        let a = e.store.start(&start).await.unwrap().unwrap();
+        let done = e.weigh(t, m).await.unwrap();
+        let (outcome, end) = done.as_ref().map_or((Outcome::Ok, End::default()), |d| (d.outcome, d.end.clone()));
+        e.store.finish(a.id, outcome, &end).await.unwrap();
+        done
+    }
+
+    /// What the ticket does next.
+    async fn next(e: &Engine, t: &Ticket) -> Next {
+        ladder::next_measured(&e.store.past(t).await.unwrap(), 0)
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_change_without_a_win_is_not_merged() {
+        let e = engine("no_win").await;
+        let t = hunted(&e, "ONE").await;
+        // Faster by less than two runs of the same code lie apart, however risky.
+        built(&e, &t, &measured((2.1, 2.05), (4.0, 1.0), "high")).await.unwrap();
+        let after = e.store.ticket(t.id).await.unwrap();
+        assert_eq!((after.status, after.resolution), (Status::Done, Some(Resolution::Dropped)));
+        assert_eq!(after.plain_summary.as_deref(), Some("Measured, and it did not make it faster."));
+        assert_eq!(after.merged_commit, None);
+        assert_eq!(e.store.from_hunt(&after).await.unwrap().unwrap().unwrap().conditions[0].after, 2.05);
+        // Nothing more happens to it, on this model or a stronger one, and the person is not asked.
+        e.advance(&mut Beat::new(0)).await.unwrap();
+        assert!(e.store.running().await.unwrap().is_empty() && e.store.questions().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_high_risk_goes_back_to_the_builder() {
+        let e = engine("high_risk").await;
+        let t = hunted(&e, "ONE").await;
+        let done = built(&e, &t, &measured((2.1, 0.3), (4.0, 4.0), "high")).await.unwrap();
+        assert_eq!(done.outcome, Outcome::Work);
+        assert_eq!(done.end.detail.as_deref(), Some("The risk is still high: The order could change."));
+        assert!(matches!(next(&e, &t).await, Next::Build { .. }));
+        // A bad condition that got worse goes back too.
+        let worse = built(&e, &t, &measured((2.1, 0.3), (4.0, 6.0), "low")).await.unwrap();
+        assert_eq!(worse.end.detail.as_deref(), Some("It got worse here: On a slow processor."));
+        // Once the tries are used up it is dropped, with the reason and without a question.
+        built(&e, &t, &measured((2.1, 0.3), (4.0, 4.0), "high")).await.unwrap();
+        e.give_up(t.id).await.unwrap();
+        let after = e.store.ticket(t.id).await.unwrap();
+        assert_eq!((after.status, after.resolution), (Status::Done, Some(Resolution::Dropped)));
+        assert_eq!(after.plain_summary.as_deref(), Some("Dropped: after several tries the risk of this speed-up was still high."));
+        assert!(e.store.questions().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn numbers_before_and_after_are_kept() {
+        let e = engine("numbers_kept").await;
+        let t = hunted(&e, "ONE").await;
+        assert!(built(&e, &t, &measured((2.1, 0.3), (4.0, 3.0), "low")).await.is_none(), "a win goes on");
+        assert_eq!(next(&e, &t).await, Next::Check);
+        let kept = e.store.from_hunt(&t).await.unwrap().unwrap().unwrap();
+        assert_eq!(kept.conditions.iter().map(|c| (c.before, c.after)).collect::<Vec<_>>(), [(2.1, 0.3), (4.0, 3.0)]);
+        // A ticket the person added by hand has no finding, label or not: it is built like any other.
+        let p = e.store.product_by_id(t.product_id).await.unwrap();
+        let mut hand = e.store.ticket(ticket(&e, &p, "By hand").await).await.unwrap();
+        hand.labels = vec!["10WH".into()];
+        assert!(e.store.from_hunt(&hand).await.unwrap().is_none());
     }
 
     fn refused(r: Result<()>) -> &'static str {

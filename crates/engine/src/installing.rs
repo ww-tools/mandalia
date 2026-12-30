@@ -499,6 +499,21 @@ esac"#;
     }
 
     #[test]
+    fn a_performance_hunts_numbers_head_its_pull_request() {
+        let w = World::new("hunted");
+        w.good("MDL-4");
+        let file = w.t.join("tickets/MDL-4.json");
+        let mut answer: serde_json::Value = serde_json::from_str(&read(&file)).unwrap();
+        answer["measured"] = serde_json::json!({ "conditions": [{ "condition": "Opening the board", "before": 2.1, "after": 0.3, "unit": "seconds", "variation": 0.1 }], "risk": "low", "why_risk": "One query changes." });
+        put(&file, &answer.to_string());
+        w.finished("MDL-4: Load the board faster", "fast.txt", "fast\n");
+        let (code, out) = w.send();
+        assert_eq!(code, 0, "{out}");
+        let text = w.pulls()[0]["text"].as_str().unwrap().to_owned();
+        assert!(text.starts_with("10WH (10x Win Hunt)\n\n- Opening the board: 0.3 seconds, before 2.1\nRisk left: low. One query changes.\n\nSomething is different now."), "{text}");
+    }
+
+    #[test]
     fn a_broken_off_run_goes_on_where_it_stopped() {
         for at in ["pushed", "opened", "merged"] {
             let w = World::new(at);

@@ -8,6 +8,9 @@ pub const TICKETS: &str = include_str!("../../../roles/tickets.md");
 pub const BUILD: &str = include_str!("../../../roles/build.md");
 /// Added to the build brief of an update ticket whose checks failed.
 pub const UPDATE: &str = include_str!("../../../roles/update.md");
+/// Added to the briefs of a ticket from a performance hunt.
+pub const MEASURE: &str = include_str!("../../../roles/measure.md");
+pub const MEASURE_REVIEW: &str = include_str!("../../../roles/measure-review.md");
 /// Added instead when the product is to move from its copy of a library to the package.
 pub const MOVE: &str = include_str!("../../../roles/move.md");
 /// Added to the build brief of a product that is published as a Claude artifact.
@@ -176,7 +179,19 @@ mod tests {
 
     #[test]
     fn every_brief_stays_short() {
-        for (name, b) in [("plan", PLAN), ("tickets", TICKETS), ("build", BUILD), ("review", REVIEW), ("diagnose", DIAGNOSE), ("sort", SORT), ("helpers", HELPERS), ("fill", FILL), ("hunt", HUNT)] {
+        for (name, b) in [
+            ("plan", PLAN),
+            ("tickets", TICKETS),
+            ("build", BUILD),
+            ("review", REVIEW),
+            ("diagnose", DIAGNOSE),
+            ("sort", SORT),
+            ("helpers", HELPERS),
+            ("fill", FILL),
+            ("hunt", HUNT),
+            ("measure", MEASURE),
+            ("measure-review", MEASURE_REVIEW),
+        ] {
             assert!(b.len() <= 2600, "{name} has {} bytes", b.len());
         }
     }

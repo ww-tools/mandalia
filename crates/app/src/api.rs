@@ -519,6 +519,7 @@ async fn ticket(State(a): S, Path(key): Path<String>) -> Out {
         "attempts": s.attempts_of(t.id).await?,
         "events": s.ticket_events(t.id).await?,
         "children": children,
+        "measured": s.from_hunt(&t).await?.flatten(),
         "question": question,
         "ticket": t,
     }))

@@ -304,6 +304,7 @@ function detail(key: string): TicketDetail {
   };
   return {
     ticket: t,
+    measured: null,
     ...known,
     children: world.tickets.filter((x) => x.parent_id === t.id),
     question: world.state.questions.find((q) => q.ticket_key === key) ?? null,
@@ -745,6 +746,11 @@ function test(what: string, b: Body): unknown {
   if (what === "github-changes") changedOnGitHub(String(b.key), String(b.note), b.ask === true);
   if (what === "artifact") publishedArtifact(world, String(b.key));
   if (what === "ticket") change(String(b.key), b.part as Partial<Ticket>);
+  // What the builder of a performance hunt's ticket measured.
+  if (what === "measured") {
+    const { links, comments, attachments, attempts, events } = detail(String(b.key));
+    world.details.set(String(b.key), { links, comments, attachments, attempts, events, measured: b.measured as TicketDetail["measured"] });
+  }
   if (what === "itself") {
     addItself(world);
     tell("state");
