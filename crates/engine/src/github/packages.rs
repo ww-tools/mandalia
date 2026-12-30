@@ -97,12 +97,15 @@ pub(crate) async fn released_at(repo: &Path, commit: &str) -> BTreeSet<(String, 
 
 /// Publishes what waits of a library, the oldest first: an upload that stopped, then the newest
 /// number. Returns why something was not sent, when that is for the person to know. `to` says where
-/// the releases go: the product's repository, or with `alone` the package's.
+/// the releases go: the product's repository, or with `alone` the package's. The newest number that
+/// was sent to the other of the two waits again, so a change of way is carried out at once.
 async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, mut to: Value, allowed: &[String], main: &str) -> Result<Option<String>> {
     let (repo, releases) = (engine.repo(p.home()), engine.store.numbered(p.id).await?);
     let (mut waiting, mut versions, mut said, mut name) = (vec![], vec![], None, String::new());
     for (i, r) in releases.iter().filter(|r| r.package_tree.is_some()).enumerate().collect::<Vec<_>>().into_iter().rev() {
-        let (Some(commit), None) = (&r.commit_hash, r.package_sent_at) else { continue };
+        // Sent counts only where numbers now go, for the newest: after a change of way it is sent there too.
+        let there = r.package_sent_at.is_some() && (i > 0 || r.package_also || r.package_repo.is_some() != to["alone"].is_null());
+        let (Some(commit), false) = (&r.commit_hash, there) else { continue };
         // Only what GitHub already has the files of.
         if (i > 0 && r.package_sha256.is_none()) || !git::is_ancestor(&repo, commit, main).await? {
             continue;
@@ -348,9 +351,10 @@ impl Engine {
             let (publish, note, only, _, repo) = self.store.publishing(p.id).await?;
             let newest = releases.iter().find(|r| r.package_tree.is_some()).map(|r| r.name.clone());
             let published = releases.iter().find(|r| r.package_sent_at.is_some()).map(|r| r.name.clone());
-            let sent = |alone: bool| releases.iter().any(|r| r.package_sent_at.is_some() && r.package_repo.is_some() == alone);
-            let at = if only { repo.map(|r| format!("https://github.com/{r}")) } else { p.github_url.clone() };
-            let url = at.filter(|_| sent(only)).map(|u| format!("{u}/releases"));
+            let sent = |alone: bool| releases.iter().any(|r| r.package_sent_at.is_some() && (r.package_also || r.package_repo.is_some() == alone));
+            // Where numbers now go once one is there, until then where the published ones are.
+            let at = if sent(only) == only { repo.map(|r| format!("https://github.com/{r}")) } else { p.github_url.clone() };
+            let url = at.filter(|_| published.is_some()).map(|u| format!("{u}/releases"));
             page.package = Some(Package { publish, only, open: sent(false), url, newest, published, note });
         }
         let cached: BTreeMap<String, String> = self.store.kept(NEWEST).await?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();

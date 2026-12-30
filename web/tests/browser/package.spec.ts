@@ -90,9 +90,12 @@ test("publishing only the package keeps the product private, and switching asks 
   await expect(on.getByRole("radio", { name: "Keep a private copy on GitHub" })).toBeChecked();
   await expect(on.getByText("It is public")).toHaveCount(0);
 
+  // The version that is out already is spoken of only for the way it is not published in.
   await part.getByRole("button", { name: "Stop publishing" }).click();
   await open.click();
+  await expect(dialog).not.toContainText("is published already");
   await dialog.getByRole("radio", { name: "The whole product" }).check();
+  await expect(dialog).toContainText("Version 0.2.1 is published already. It stays where it is, and is put in the new place too, right away.");
   await dialog.getByRole("button", { name: "Publish it", exact: true }).click();
   await expect(part).toContainText("The whole product is public, with its history.");
   await expect(on.getByText("It is public: anyone can read and copy it.")).toBeVisible();
@@ -102,6 +105,32 @@ test("publishing only the package keeps the product private, and switching asks 
   await open.click();
   await expect(dialog.getByRole("radio", { name: "The whole product" })).toBeChecked();
   await expect(dialog).toContainText("The product's repository is public already and stays so.");
+});
+
+test("after a change of way the page goes on naming where the published version is", async ({ page }) => {
+  // What the engine says between the yes and the sending, which waits while the copy on GitHub is held back.
+  const say = (pack: object) =>
+    page.route("**/api/v1/products/BOOK", async (route) => {
+      const answer = await route.fetch();
+      const body = await answer.json();
+      await route.fulfill({ response: answer, json: { ...body, libraries: { ...body.libraries, package: pack } } });
+    });
+  const part = libraries(page);
+  const shown = { publish: true, newest: "0.2.1", published: "0.2.1", note: null };
+  await say({ ...shown, only: false, open: false, url: "https://github.com/wren/book-club-cards/releases" });
+  await page.goto("/products/BOOK/how-it-runs");
+  await expect(part.getByRole("link", { name: "github.com/wren/book-club-cards/releases" })).toBeVisible();
+  await expect(part).not.toContainText("Nothing is published yet");
+  await expect(part).toContainText(
+    "The whole product becomes public, with its history, once its copy on GitHub is up to date. Version 0.2.1 is then put there too.",
+  );
+
+  await page.unrouteAll();
+  await say({ ...shown, only: true, open: true, url: "https://github.com/wren/book-club-votes/releases" });
+  await page.reload();
+  await expect(part.getByRole("link", { name: "github.com/wren/book-club-votes/releases" })).toBeVisible();
+  await expect(part).not.toContainText("Nothing is published yet");
+  await expect(part).toContainText("Only the package is put out. The product's repository is public from before.");
 });
 
 test("a product whose copy is held back can still publish only the package", async ({ page, request }) => {

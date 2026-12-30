@@ -476,6 +476,65 @@ async fn published_as_only_the_package_a_number_is_a_release_of_the_package_s_ow
     assert!(l.private() && l.there().is_empty());
 }
 
+/// The usual state: the newest number is out already when the person changes the way.
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn a_change_of_way_is_carried_out_at_once_for_the_number_that_is_published_already() {
+    let first = async |l: &Library| l.e.store.numbered(l.id).await.unwrap().swap_remove(0);
+    let l = Library::with_cards("way_to_whole").await;
+    l.only_the_package(true).await;
+    assert_eq!(l.publish().await, None);
+    l.only_the_package(false).await;
+    l.e.publish_package_switch(l.id, true, false).await.unwrap();
+    // Until it is done, the page names the place where the number is.
+    let page = l.page().await;
+    assert!(!page.only && !page.open && page.published.as_deref() == Some("0.0.2"));
+    assert_eq!(page.url.as_deref(), Some("https://github.com/test-person/tips-cards/releases"));
+    assert_eq!(l.publish().await, None);
+    assert!(!l.private(), "the whole product is public without waiting for another version");
+    assert_eq!(l.there(), [cards("0.0.2")]);
+    assert_eq!(l.releases_of("tips-cards"), [cards("0.0.2")], "what was there stays");
+    let page = l.page().await;
+    assert!(!page.only && page.open);
+    assert_eq!(page.url.as_deref(), Some("https://github.com/test-person/tips/releases"));
+    // Its address for products is the first one, and it is not sent a third time.
+    let r = first(&l).await;
+    assert_eq!((r.package_repo.as_deref(), r.package_also), (Some("test-person/tips-cards"), true));
+    let sent = r.package_sent_at;
+    assert_eq!(l.publish().await, None);
+    assert_eq!(first(&l).await.package_sent_at, sent);
+    // And back: the number is in both places, so nothing waits.
+    l.only_the_package(true).await;
+    assert_eq!(l.publish().await, None);
+    assert_eq!(first(&l).await.package_sent_at, sent);
+    let page = l.page().await;
+    assert!(page.only && page.open, "what became public is still said to be");
+    assert_eq!(page.url.as_deref(), Some("https://github.com/test-person/tips-cards/releases"));
+
+    // The other direction: from the whole product to only the package.
+    let l = Library::with_cards("way_to_package").await;
+    l.e.publish_package_switch(l.id, true, false).await.unwrap();
+    assert_eq!(l.publish().await, None);
+    assert_eq!(l.there(), [cards("0.0.2")]);
+    l.only_the_package(true).await;
+    let page = l.page().await;
+    assert!(page.only && page.open);
+    assert_eq!(page.url.as_deref(), Some("https://github.com/test-person/tips/releases"));
+    assert_eq!(l.publish().await, None);
+    assert_eq!(l.releases_of("tips-cards"), [cards("0.0.2")], "the package's repository is made and has the number");
+    assert_eq!(l.there(), [cards("0.0.2")]);
+    let page = l.page().await;
+    assert!(page.only && page.open && !l.private());
+    assert_eq!(page.url.as_deref(), Some("https://github.com/test-person/tips-cards/releases"));
+    let r = first(&l).await;
+    assert_eq!((r.package_repo, r.package_also), (None, true));
+    // A number after the change goes to the new place alone.
+    l.change("export default 2;\n").await;
+    assert_eq!(l.publish().await, None);
+    assert_eq!(l.releases_of("tips-cards"), [cards("0.0.2"), cards("0.0.3")]);
+    assert_eq!(l.there(), [cards("0.0.2")]);
+}
+
 #[tokio::test]
 #[ignore = "needs a database"]
 async fn a_key_in_the_product_s_history_does_not_stop_only_the_package_a_key_in_the_packed_file_does() {

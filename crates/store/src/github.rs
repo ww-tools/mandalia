@@ -100,9 +100,9 @@ impl Store {
 
     /// What a version is as a package: the folder it holds and its file's checksum, each written
     /// once so that a number never gets other content, and whether that file is published, with the
-    /// package's own repository when it went there.
+    /// package's own repository when it first went there. Sent a second time, it is in both places.
     pub async fn package(&self, release: i64, tree: Option<&str>, sha256: Option<&str>, sent: bool, repo: Option<&str>) -> Result<()> {
-        let sql = "update releases set package_tree = coalesce(package_tree, $2), package_sha256 = coalesce(package_sha256, $3), package_sent_at = case when $4 then now() else package_sent_at end, package_repo = coalesce($5, package_repo) where id = $1";
+        let sql = "update releases set package_tree = coalesce(package_tree, $2), package_sha256 = coalesce(package_sha256, $3), package_sent_at = case when $4 then now() else package_sent_at end, package_repo = case when $4 and package_sent_at is null then $5 else package_repo end, package_also = package_also or ($4 and package_sent_at is not null) where id = $1";
         sqlx::query(sql).bind(release).bind(tree).bind(sha256).bind(sent).bind(repo).execute(&self.pool).await?;
         Ok(())
     }

@@ -456,6 +456,8 @@ export interface World {
   /** The libraries the person said yes to publishing, by key, and whether only the package. */
   publishing: Record<string, boolean>;
   alone: Record<string, boolean>;
+  /** The libraries whose own repository became public. */
+  whole: Record<string, boolean>;
 }
 
 /** What the engine stores of a milestone. */
@@ -561,12 +563,13 @@ export function days(world: World, product_id: number, n: number): Day[] {
 
 function packageOf(world: World, p: ProductCard): ProductDetail["libraries"]["package"] {
   const publish = world.publishing[p.key] ?? false;
-  // As the engine: once a version is out, the address stays, also after "Stop publishing".
+  // As the engine: once a version is out, the address stays, also after "Stop publishing". A change of
+  // way is carried out at once, and a repository that became public stays so.
   const out = p.key in world.publishing;
   const only = world.alone[p.key] ?? false;
   const own = p.github_url ?? `https://github.com/example/${p.slug}`;
   const url = out ? `${only ? own.replace(/[^/]+$/, "book-club-cards") : own}/releases` : null;
-  return { publish, only, open: out && !only, url, newest: "0.2.1", published: out ? "0.2.1" : null, note: null };
+  return { publish, only, open: world.whole[p.key] ?? false, url, newest: "0.2.1", published: out ? "0.2.1" : null, note: null };
 }
 
 /** The second product looks for what the others keep of their own: one has leftovers, one is clean. */
@@ -893,6 +896,7 @@ export function newWorld(): World {
     views: [{ id: 1, name: "Urgent for me", query: "priority=high" }],
     publishing: {},
     alone: {},
+    whole: {},
     rules: [
       {
         id: 1,

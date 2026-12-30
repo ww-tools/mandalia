@@ -35,7 +35,7 @@ export function Package({ pack, ready, onPublish }: { pack: Shown; ready: boolea
             {!only
               ? open
                 ? "The whole product is public, with its history."
-                : "The whole product becomes public, with its history, once its copy on GitHub is up to date."
+                : `The whole product becomes public, with its history, once its copy on GitHub is up to date.${published === null ? "" : ` Version ${published} is then put there too.`}`
               : open
                 ? "Only the package is put out. The product's repository is public from before."
                 : "Only the package is public. The product's repository stays private."}{" "}
@@ -86,6 +86,9 @@ export function Package({ pack, ready, onPublish }: { pack: Shown; ready: boolea
           {open ? "The product's repository is public already and stays so." : "The product's repository stays private."}
         </p>
         <p>Anyone can read and copy what is public. From then on, every new version is put there by itself.</p>
+        {published !== null && (way === "package") !== only && (
+          <p>Version {published} is published already. It stays where it is, and is put in the new place too, right away.</p>
+        )}
         <p>
           mandalia first searches {way === "whole" ? "the product and its history" : "the packed file"} for keys and personal data. If it finds any, nothing is
           published and you are told.
