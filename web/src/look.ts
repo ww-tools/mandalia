@@ -13,8 +13,21 @@ export function lightNow(light: string): "day" | "lamplight" {
   return computer().matches ? "lamplight" : "day";
 }
 
+/** The bar above the page on a phone's home screen takes the page's own ground. */
+function colorPhoneBar(): void {
+  const ground = getComputedStyle(document.documentElement).getPropertyValue("--ground").trim();
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", ground);
+}
+
 /** Dresses the whole page. The choice is remembered so that the next visit opens in it at once. */
 export function useChosenLook(chosen: Chosen | null): void {
+  // Petal puts a choice on the page a moment later, inside its wipe: the bar follows what the page then wears.
+  useEffect(() => {
+    colorPhoneBar();
+    const worn = new MutationObserver(colorPhoneBar);
+    worn.observe(document.documentElement, { attributes: true });
+    return () => worn.disconnect();
+  }, []);
   useEffect(() => {
     if (chosen === null) return;
     const { colors, light, typefaces, text_size, still } = chosen;

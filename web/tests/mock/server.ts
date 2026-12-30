@@ -24,7 +24,15 @@ import { SCREENS, thinking } from "./plans.ts";
 
 const DIST = new URL("../../dist/", import.meta.url);
 const built = keeper();
-const KINDS: Record<string, string> = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html" };
+const KINDS: Record<string, string> = {
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+  ".html": "text/html",
+  ".png": "image/png",
+  ".webmanifest": "application/manifest+json",
+};
 
 /** The engine's own, so that a page it would refuse is refused here too. */
 const POLICY =
