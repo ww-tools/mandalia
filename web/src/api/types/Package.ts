@@ -9,6 +9,14 @@ export type Package = {
  */
 publish: boolean, 
 /**
+ * Only the package is published, in a repository of its own, and not the whole product.
+ */
+only: boolean, 
+/**
+ * The product's own repository was made public.
+ */
+open: boolean, 
+/**
  * Where its releases are, once one is out.
  */
 url: string | null, 

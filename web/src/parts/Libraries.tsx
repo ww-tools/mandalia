@@ -145,7 +145,7 @@ export function Libraries({
   libraries: Uses;
   /** A copy of it can be sent to GitHub. */
   ready: boolean;
-  onPublish: (on: boolean) => unknown;
+  onPublish: (on: boolean, only?: boolean) => unknown;
 }) {
   const library = shares || used_by.length > 0;
   // The products stand here as the person put them on Home.

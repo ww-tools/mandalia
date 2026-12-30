@@ -138,7 +138,11 @@ impl Library {
     }
 
     fn there(&self) -> Vec<There> {
-        let Ok(text) = std::fs::read_to_string(self.w.at("test-person/tips").join("releases.json")) else { return vec![] };
+        self.releases_of("tips")
+    }
+
+    fn releases_of(&self, repo: &str) -> Vec<There> {
+        let Ok(text) = std::fs::read_to_string(self.w.at(&format!("test-person/{repo}")).join("releases.json")) else { return vec![] };
         let all: Vec<Value> = serde_json::from_str(&text).unwrap();
         let word = |v: &Value| v.as_str().unwrap().to_owned();
         all.iter().map(|r| (word(&r["tag_name"]), r["draft"].as_bool().unwrap(), r["assets"].as_array().unwrap().iter().map(|a| (word(&a["name"]), word(&a["state"]))).collect())).collect()
@@ -147,6 +151,28 @@ impl Library {
     fn private(&self) -> bool {
         self.w.about("tips")["private"].as_bool().unwrap()
     }
+
+    /// A library whose package is not named like its repository, with GitHub connected.
+    async fn with_cards(name: &str) -> Library {
+        let l = Library::new(name, "Splits a tip.\n").await;
+        l.e.store.keep("github", Some(&json!({ "account": "test-person", "place": "test-person" }))).await.unwrap();
+        l.w.commit("lib/package.json", r#"{"name":"tips-cards","files":["a.js","notes.md"]}"#).await;
+        l.released().await;
+        l
+    }
+
+    async fn only_the_package(&self, on: bool) {
+        self.e.publish_package_switch(self.id, on, true).await.unwrap();
+    }
+
+    async fn page(&self) -> domain::libraries::Package {
+        self.e.libraries_of("tips").await.unwrap().package.unwrap()
+    }
+}
+
+fn cards(version: &str) -> There {
+    let file = format!("tips-cards-{version}.tgz");
+    (format!("v{version}"), false, vec![(file.clone(), "uploaded".into()), (format!("{file}.sha256"), "uploaded".into())])
 }
 
 fn whole(version: &str) -> There {
@@ -166,7 +192,7 @@ async fn tests_with_a_stand_in_for_github_cover_a_finished_change_becomes_a_vers
     assert_eq!(l.publish().await, None);
     assert!(l.private() && l.there().is_empty() && !l.w.t.join("packed").exists());
 
-    l.e.publish_package_switch(l.id, true).await.unwrap();
+    l.e.publish_package_switch(l.id, true, false).await.unwrap();
     assert_eq!(l.publish().await, None);
     assert!(!l.private());
     assert_eq!(l.there(), [whole("0.0.1")]);
@@ -211,7 +237,7 @@ async fn tests_with_a_stand_in_for_github_cover_a_finished_change_becomes_a_vers
     let l = Library::new("publishing_held", &format!("Ask {address}\n")).await;
     l.w.commit("lib/notes.md", "Ask nobody.\n").await;
     l.released().await;
-    l.e.publish_package_switch(l.id, true).await.unwrap();
+    l.e.publish_package_switch(l.id, true, false).await.unwrap();
     let why = l.publish().await.unwrap();
     assert!(why.contains("an email address in lib/notes.md") && !why.contains(&address), "{why}");
     assert!(l.private() && l.there().is_empty());
@@ -222,7 +248,7 @@ async fn tests_with_a_stand_in_for_github_cover_a_finished_change_becomes_a_vers
 async fn petal_itself_is_published_with_the_licences_of_its_fonts() {
     let petal = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/petal");
     let l = Library::with("publishing_petal", "Parts.\n", Some(&petal)).await;
-    l.e.publish_package_switch(l.id, true).await.unwrap();
+    l.e.publish_package_switch(l.id, true, false).await.unwrap();
     assert_eq!(l.publish().await, None);
     assert!(!l.private());
     assert_eq!(l.there(), [whole("0.0.1")]);
@@ -260,7 +286,7 @@ async fn tried_scan(w: &World, main: &str) -> Vec<String> {
 #[ignore = "needs a database"]
 async fn what_the_person_allowed_in_the_product_is_allowed_in_its_packed_file() {
     let l = Library::new("publishing_allowed", &format!("Ask ada{}company.com\n", '\u{40}')).await;
-    l.e.publish_package_switch(l.id, true).await.unwrap();
+    l.e.publish_package_switch(l.id, true, false).await.unwrap();
     assert!(l.publish().await.unwrap().contains("The packed file of 0.0.1 has an email address in notes.md"));
     let main = must(&l.w.repo, &["rev-parse", "main"]).await.unwrap();
     let mut m = l.e.store.mirror(l.id).await.unwrap();
@@ -358,7 +384,7 @@ impl User<'_> {
 #[ignore = "needs a database"]
 async fn a_library_whose_publishing_is_stopped_or_waits_reaches_copies_as_a_copy() {
     let l = Library::new("publishing_stopped", "Splits a tip.\n").await;
-    l.e.publish_package_switch(l.id, true).await.unwrap();
+    l.e.publish_package_switch(l.id, true, false).await.unwrap();
     assert_eq!(l.publish().await, None);
     let user = User::new(&l).await;
     let tree = async || must(&l.w.repo, &["rev-parse", "main:lib"]).await.unwrap();
@@ -367,7 +393,7 @@ async fn a_library_whose_publishing_is_stopped_or_waits_reaches_copies_as_a_copy
     let (t, version) = user.ticket().await.unwrap();
     assert_eq!(version, "0.0.1");
     assert!(user.told_of_a_package().await && !l.e.move_is_off(&t, &user.1, "tips").await.unwrap());
-    l.e.publish_package_switch(l.id, false).await.unwrap();
+    l.e.publish_package_switch(l.id, false, false).await.unwrap();
     assert!(!user.told_of_a_package().await);
     assert!(l.e.move_is_off(&t, &user.1, "tips").await.unwrap(), "also when a builder is at it");
     assert!(user.ticket().await.is_none());
@@ -384,7 +410,7 @@ async fn a_library_whose_publishing_is_stopped_or_waits_reaches_copies_as_a_copy
     assert!(user.ticket().await.is_none());
 
     // Published again, and 0.0.2 is not there yet: 0.0.1 is older than the copy, so it is no move.
-    l.e.publish_package_switch(l.id, true).await.unwrap();
+    l.e.publish_package_switch(l.id, true, false).await.unwrap();
     assert!(user.ticket().await.is_none() && !user.told_of_a_package().await);
     l.change("export default 3;\n").await;
     assert_eq!(user.ticket().await.unwrap().1, tree().await, "a copy between the two goes on as a copy");
@@ -401,9 +427,128 @@ async fn a_library_whose_publishing_is_stopped_or_waits_reaches_copies_as_a_copy
     must(&at, &["add", "-A"]).await.unwrap();
     must(&at, &["commit", "-q", "-m", "work"]).await.unwrap();
     user.runs().await;
-    l.e.publish_package_switch(l.id, false).await.unwrap();
+    l.e.publish_package_switch(l.id, false, false).await.unwrap();
     l.change("export default 4;\n").await;
     assert!(user.ticket().await.is_none() && user.told_of_a_package().await);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn published_as_only_the_package_a_number_is_a_release_of_the_package_s_own_public_repository_and_the_product_s_repository_stays_private() {
+    let l = Library::with_cards("only_package").await;
+    l.only_the_package(true).await;
+    assert_eq!(l.publish().await, None);
+    assert!(l.private() && l.there().is_empty(), "the product's repository is as before");
+    assert_eq!(l.w.about("tips-cards")["private"], json!(false));
+    assert_eq!(l.releases_of("tips-cards"), [cards("0.0.2")]);
+    // It holds a README and nothing of the product's code or history.
+    let there = l.w.at("test-person/tips-cards");
+    assert_eq!(must(&there, &["ls-tree", "-r", "--name-only", "main"]).await.unwrap(), "README.md");
+    assert_eq!(must(&there, &["rev-list", "--all", "--count"]).await.unwrap(), "1");
+    let page = l.page().await;
+    assert!(page.only && !page.open);
+    assert_eq!(page.url.as_deref(), Some("https://github.com/test-person/tips-cards/releases"));
+
+    // The next number goes to the same repository. Stopped, it stays and gets no more.
+    l.change("export default 2;\n").await;
+    assert_eq!(l.publish().await, None);
+    l.only_the_package(false).await;
+    l.change("export default 3;\n").await;
+    assert_eq!(l.publish().await, None);
+    assert_eq!(l.releases_of("tips-cards"), [cards("0.0.2"), cards("0.0.3")]);
+    assert_eq!(l.w.about("tips-cards")["private"], json!(false));
+
+    // Asked again, for the whole product: from then on the releases are the product's own.
+    l.e.publish_package_switch(l.id, true, false).await.unwrap();
+    assert_eq!(l.publish().await, None);
+    assert!(!l.private());
+    assert_eq!(l.there(), [cards("0.0.4")]);
+    assert_eq!(l.releases_of("tips-cards").len(), 2);
+    let page = l.page().await;
+    assert!(!page.only && page.open);
+    assert_eq!(page.url.as_deref(), Some("https://github.com/test-person/tips/releases"));
+
+    // A repository of that name that someone else made is left alone.
+    let l = Library::new("only_package_taken", "Splits a tip.\n").await;
+    l.e.store.keep("github", Some(&json!({ "account": "test-person", "place": "test-person" }))).await.unwrap();
+    l.only_the_package(true).await;
+    assert!(l.publish().await.unwrap().contains("mandalia did not make it"));
+    assert!(l.private() && l.there().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn a_key_in_the_product_s_history_does_not_stop_only_the_package_a_key_in_the_packed_file_does() {
+    let l = Library::with_cards("only_package_key").await;
+    let key = format!("gh{}_{}", "p", "Ab1".repeat(12));
+    l.w.commit("keys.txt", &format!("{key}\n")).await;
+    let main = l.w.commit("keys.txt", "gone\n").await;
+    l.e.store.main_commit(l.id, &main).await.unwrap();
+    // The private copy is held back and asks about it, so GitHub never gets this main.
+    let about = About { slug: "tips", account: "test-person", place: "test-person", purpose: "Tips", tags: &[] };
+    let mut m = l.e.store.mirror(l.id).await.unwrap();
+    let (ask, why) = tried(&l.w, &l.w.repo, &about, &mut m, &main, true, Utc::now()).await.unwrap().unwrap();
+    l.e.store.save_mirror(l.id, &m).await.unwrap();
+    l.e.store.github_question(l.id, &ask, &why).await.unwrap();
+    l.only_the_package(true).await;
+    assert!(l.e.store.publishers().await.unwrap().iter().any(|p| p.id == l.id));
+    l.e.store.released(l.id, &main).await.unwrap();
+    crate::libraries::keep_released(&l.w.repo, &main).await.unwrap();
+    assert_eq!(l.publish().await, None);
+    assert_eq!(l.releases_of("tips-cards"), [cards("0.0.2")]);
+    assert!(l.private());
+
+    let main = l.w.commit("lib/a.js", &format!("export default \"{key}\";\n")).await;
+    l.e.store.main_commit(l.id, &main).await.unwrap();
+    l.e.store.released(l.id, &main).await.unwrap();
+    crate::libraries::keep_released(&l.w.repo, &main).await.unwrap();
+    l.e.number_package(&l.product().await).await.unwrap();
+    let why = l.publish().await.unwrap();
+    assert!(why.starts_with("The packed file of 0.0.3 has") && why.contains("a.js") && !why.contains(&key), "{why}");
+    assert_eq!(l.releases_of("tips-cards"), [cards("0.0.2")]);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn a_product_that_names_the_package_s_release_address_gets_the_next_number_by_itself() {
+    let l = Library::with_cards("only_package_user").await;
+    l.only_the_package(true).await;
+    assert_eq!(l.publish().await, None);
+    let user = User::new(&l).await;
+    let at = l.e.repo("shop");
+    let address = |v: &str| format!("https://github.com/test-person/tips-cards/releases/download/v{v}/tips-cards-{v}.tgz");
+    std::fs::remove_dir_all(at.join("vendor")).unwrap();
+    std::fs::write(at.join("mandalia.json"), format!(r#"{{"schema":1,{RUN}"#)).unwrap();
+    std::fs::write(at.join("package.json"), format!(r#"{{"dependencies":{{"tips-cards":"{}"}}}}"#, address("0.0.2"))).unwrap();
+    must(&at, &["add", "-A"]).await.unwrap();
+    must(&at, &["commit", "-q", "-m", "work"]).await.unwrap();
+    user.runs().await;
+    assert!(user.ticket().await.is_none() && user.told_of_a_package().await);
+    let main = must(&at, &["rev-parse", "main"]).await.unwrap();
+    assert!(l.e.uses_package(&user.1, &main).await.unwrap());
+
+    // A number that waits is not given to anyone yet.
+    l.change("export default 2;\n").await;
+    assert!(user.ticket().await.is_none());
+    assert!(l.e.library_brief("shop").await.unwrap().contains(&address("0.0.2")));
+
+    assert_eq!(l.publish().await, None);
+    let (t, version) = user.ticket().await.unwrap();
+    assert_eq!(version, "0.0.3");
+    let head = l.e.take_library(&t, &user.1, "tips").await.unwrap().unwrap();
+    assert!(text_at(&at, &head, "package.json").await.unwrap().contains(&address("0.0.3")));
+
+    // Switched off, it stays on the package and is told where it is, and no new product comes to it.
+    l.only_the_package(false).await;
+    assert!(user.told_of_a_package().await);
+    assert!(!l.e.library_brief("new").await.unwrap().contains("tips is a package"));
+
+    // Published whole after that, its old address is still known as this library's.
+    l.e.publish_package_switch(l.id, true, false).await.unwrap();
+    l.change("export default 3;\n").await;
+    assert_eq!(l.publish().await, None);
+    assert_eq!(user.ticket().await.unwrap().1, "0.0.4");
+    assert!(l.e.library_brief("shop").await.unwrap().contains("https://github.com/test-person/tips/releases/download/v0.0.4/tips-cards-0.0.4.tgz"));
 }
 
 /// Gives the packed file the way GitHub does: the address sends the download on to another.

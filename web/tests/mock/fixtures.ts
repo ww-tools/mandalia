@@ -453,8 +453,9 @@ export interface World {
   areas: { id: number; product_id: number; name: string }[];
   views: SavedView[];
   rules: RuleRow[];
-  /** The libraries the person said yes to publishing, by key. */
+  /** The libraries the person said yes to publishing, by key, and whether only the package. */
   publishing: Record<string, boolean>;
+  alone: Record<string, boolean>;
 }
 
 /** What the engine stores of a milestone. */
@@ -562,8 +563,10 @@ function packageOf(world: World, p: ProductCard): ProductDetail["libraries"]["pa
   const publish = world.publishing[p.key] ?? false;
   // As the engine: once a version is out, the address stays, also after "Stop publishing".
   const out = p.key in world.publishing;
-  const url = out ? `${p.github_url ?? `https://github.com/example/${p.slug}`}/releases` : null;
-  return { publish, url, newest: "0.2.1", published: out ? "0.2.1" : null, note: null };
+  const only = world.alone[p.key] ?? false;
+  const own = p.github_url ?? `https://github.com/example/${p.slug}`;
+  const url = out ? `${only ? own.replace(/[^/]+$/, "book-club-cards") : own}/releases` : null;
+  return { publish, only, open: out && !only, url, newest: "0.2.1", published: out ? "0.2.1" : null, note: null };
 }
 
 /** The second product looks for what the others keep of their own: one has leftovers, one is clean. */
@@ -889,6 +892,7 @@ export function newWorld(): World {
     ],
     views: [{ id: 1, name: "Urgent for me", query: "priority=high" }],
     publishing: {},
+    alone: {},
     rules: [
       {
         id: 1,

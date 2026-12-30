@@ -121,6 +121,9 @@ pub struct Release {
     pub package_sha256: Option<String>,
     #[serde(skip)]
     pub package_sent_at: Option<Time>,
+    /// The repository it was sent to, when that is one for the package alone.
+    #[serde(skip)]
+    pub package_repo: Option<String>,
     pub tickets: i64,
 }
 

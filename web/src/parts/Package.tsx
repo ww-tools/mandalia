@@ -1,11 +1,15 @@
 import { useState } from "react";
-import { Button, Dialog } from "../../../vendor/petal/ui";
+import { Button, Dialog, Radios } from "../../../vendor/petal/ui";
 import type { Package as Shown } from "../api/types/Package.ts";
 
+const WAYS = { whole: "The whole product", package: "Only the package" } as const;
+
 /** A library given out as a package: where it is published, its newest version, and the switch. */
-export function Package({ pack, ready, onPublish }: { pack: Shown; ready: boolean; onPublish: (on: boolean) => unknown }) {
-  const { publish, url, newest, published, note } = pack;
+export function Package({ pack, ready, onPublish }: { pack: Shown; ready: boolean; onPublish: (on: boolean, only?: boolean) => unknown }) {
+  const { publish, only, open, url, newest, published, note } = pack;
   const [asking, setAsking] = useState(false);
+  // What is public already cannot be taken back here, so that is offered first. Else the way that shows less.
+  const [way, setWay] = useState<keyof typeof WAYS>("package");
   return (
     <>
       <h3>Publishing</h3>
@@ -27,13 +31,21 @@ export function Package({ pack, ready, onPublish }: { pack: Shown; ready: boolea
       {publish ? (
         <>
           {!ready && <p className="stuck">Nothing is sent until GitHub is connected and a copy is kept there (under On GitHub).</p>}
-          <p>Every new version is put there by itself.</p>
+          <p>
+            {!only
+              ? "The whole product is public, with its history."
+              : open
+                ? "Only the package is put out. The product's repository is public from before."
+                : "Only the package is public. The product's repository stays private."}{" "}
+            Every new version is put there by itself.
+          </p>
           <div>
             <Button onPress={() => onPublish(false)}>Stop publishing</Button>
           </div>
           <p className="soft small">
-            Stopping sends no new versions. What is public stays public, and the copy on GitHub goes on until you choose “Only on this computer”. To hide it
-            all, make the repository private on GitHub.
+            {only
+              ? "Stopping sends no new versions. The package's repository stays as it is. To hide it, make that repository private on GitHub."
+              : "Stopping sends no new versions. What is public stays public, and the copy on GitHub goes on until you choose “Only on this computer”. To hide it all, make the repository private on GitHub."}
           </p>
         </>
       ) : (
@@ -42,11 +54,17 @@ export function Package({ pack, ready, onPublish }: { pack: Shown; ready: boolea
           {ready ? (
             <>
               <p>
-                Publishing makes its repository on GitHub public, with its whole history, and puts every new version there by itself. Anyone can read it.
-                mandalia first searches it for keys and personal data.
+                Publish the whole product or only the package. Anyone can read what is published, and every new version is put there by itself. mandalia first
+                searches it for keys and personal data.
               </p>
               <div>
-                <Button onPress={() => setAsking(true)}>Publish it for everyone</Button>
+                <Button
+                  onPress={() => {
+                    setWay(open ? "whole" : "package");
+                    setAsking(true);
+                  }}>
+                  Publish it for everyone
+                </Button>
               </div>
             </>
           ) : (
@@ -56,15 +74,26 @@ export function Package({ pack, ready, onPublish }: { pack: Shown; ready: boolea
       )}
       {/* The yes to making it public. Outside the branches above, so that it can leave after the answer changed them. */}
       <Dialog title="Publish it for everyone?" open={asking} onClose={() => setAsking(false)}>
-        <p>Its repository on GitHub becomes public, with its whole history. Anyone can read and copy it.</p>
-        <p>From then on, every new version is put there by itself.</p>
-        <p>mandalia first searches it for keys and personal data. If it finds any, nothing becomes public and you are told.</p>
+        <Radios label="What becomes public?" words={WAYS} value={way} onChoose={setWay} />
+        <p>
+          <strong>The whole product:</strong> its repository on GitHub becomes public, with all its code and its whole history.
+        </p>
+        <p>
+          <strong>Only the package:</strong> a new public repository, named after the package, holds a short README and the packed file of each version. None of
+          the product's code or history goes there.{" "}
+          {open ? "The product's repository is public already and stays so." : "The product's repository stays private."}
+        </p>
+        <p>Anyone can read and copy what is public. From then on, every new version is put there by itself.</p>
+        <p>
+          mandalia first searches {way === "whole" ? "the product and its history" : "the packed file"} for keys and personal data. If it finds any, nothing is
+          published and you are told.
+        </p>
         <div className="across">
           <Button
             kind="main"
             onPress={() => {
               setAsking(false);
-              return onPublish(true);
+              return onPublish(true, way === "package");
             }}>
             Publish it
           </Button>

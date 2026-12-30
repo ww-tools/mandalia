@@ -37,8 +37,9 @@ impl Given {
         u32::try_from(self.out.iter().filter(|r| Number::parse(&r.name) > had).count()).unwrap_or(u32::MAX)
     }
 
-    fn address(&self, package: &str, number: &str) -> String {
-        format!("https://github.com/{}/releases/download/v{number}/{}", self.repo, file_of(package, number))
+    fn address(&self, package: &str, release: &Release) -> String {
+        let (repo, number) = (release.package_repo.as_ref().unwrap_or(&self.repo), &release.name);
+        format!("https://github.com/{repo}/releases/download/v{number}/{}", file_of(package, number))
     }
 }
 
@@ -57,13 +58,13 @@ impl Shelf {
     /// The package of `library` that `commit` has: the lowest number, where package.json files differ.
     /// A library that is no longer here is known by the package's name alone.
     pub(super) async fn package_in(&self, repo: &Path, commit: &str, library: &str) -> Option<Had> {
-        let of = self.given(library).map(|g| g.repo.as_str());
+        let of = self.given(library);
         if of.is_none() && self.product(library).is_some() {
             return None;
         }
         let had = released_at(repo, commit).await.into_iter().filter_map(|(name, address)| {
             let (from, number) = release_of(&address)?;
-            of.map_or(name == library, |of| from == of).then(|| Had { number: number.to_owned(), name, address: address.clone() })
+            of.map_or(name == library, |g| from == g.repo || g.out.iter().any(|r| r.package_repo.as_deref() == Some(from))).then(|| Had { number: number.to_owned(), name, address: address.clone() })
         });
         had.min_by_key(|h| Number::parse(&h.number))
     }
@@ -136,7 +137,7 @@ impl Shelf {
         }
         let sum = new.package_sha256.as_deref().context("its checksum is not known")?;
         let bytes: Vec<u8> = (0..sum.len() / 2).filter_map(|i| u8::from_str_radix(sum.get(2 * i..2 * i + 2)?, 16).ok()).collect();
-        let (address, integrity) = (given.address(&had.name, &new.name), format!("sha256-{}", STANDARD.encode(bytes)));
+        let (address, integrity) = (given.address(&had.name, new), format!("sha256-{}", STANDARD.encode(bytes)));
         let mut files = vec![];
         for line in must(repo, &["ls-tree", "-r", main]).await?.lines() {
             let Some((entry, file)) = line.split_once('\t') else { continue };
@@ -171,7 +172,7 @@ impl Shelf {
         }
         let newest = given.out.first()?;
         let name = shared(&product.repo, newest.commit_hash.as_deref()?).await?.name;
-        Some((name.clone(), given.address(&name, &newest.name)))
+        Some((name.clone(), given.address(&name, newest)))
     }
 }
 

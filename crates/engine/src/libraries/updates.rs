@@ -1037,6 +1037,7 @@ mod tests {
             package_tree: tree,
             package_sha256: Some(format!("{:02x}", sum(number)).repeat(32)),
             package_sent_at: Some(chrono::Utc::now()),
+            package_repo: None,
             tickets: 0,
         };
         let at = shelf.products.iter_mut().find(|p| p.slug == "petal").unwrap();

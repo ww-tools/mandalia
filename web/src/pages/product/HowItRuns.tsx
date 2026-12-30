@@ -114,8 +114,8 @@ function OnGitHub({
   onChoose: (keep: boolean) => void;
 }) {
   const now = useMinute();
-  // A release is out: the repository was made public, and stopping the publishing does not hide it again.
-  const open = pack !== null && pack.url !== null;
+  // A release is out there: the repository was made public, and stopping the publishing does not hide it again.
+  const open = pack !== null && pack.open;
   return (
     <Section name="On GitHub" unnamed>
       <p className="soft">A repository is a place on GitHub that holds one product’s files and their history.</p>
@@ -143,7 +143,7 @@ function OnGitHub({
       )}
       <Radios
         label="Keep a copy on GitHub?"
-        words={open || pack?.publish ? KEEP_OPEN : KEEP}
+        words={open || (pack?.publish && !pack.only) ? KEEP_OPEN : KEEP}
         value={p.github ? "on" : "off"}
         onChoose={(v) => onChoose(v === "on")}
       />
@@ -208,7 +208,7 @@ export function HowItRuns({ detail, connected, questions }: { detail: ProductDet
   const own = questions.filter((q) => q.product_id === p.id);
   const asked = own.find((q) => q.kind === "publish" || q.kind === "publish_new");
   const path = `/products/${p.key}`;
-  const save = (change: Partial<Pick<Product, "internet" | "publish_auto" | "github">> & { publish_package?: boolean }) =>
+  const save = (change: Partial<Pick<Product, "internet" | "publish_auto" | "github">> & { publish_package?: boolean; package_only?: boolean }) =>
     attempt(send<Product>("PATCH", path, change, ["state"]));
   return (
     <>
@@ -266,7 +266,7 @@ export function HowItRuns({ detail, connected, questions }: { detail: ProductDet
           name={p.name}
           libraries={detail.libraries}
           ready={connected && p.github && p.github_url !== null}
-          onPublish={(publish_package) => save({ publish_package })}
+          onPublish={(publish_package, package_only) => save({ publish_package, package_only })}
         />
       </Section>
       <Section name="Things it does by the clock">

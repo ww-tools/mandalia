@@ -222,6 +222,7 @@ struct ProductEdit {
     publish_auto: Option<bool>,
     github: Option<bool>,
     publish_package: Option<bool>,
+    package_only: Option<bool>,
 }
 async fn edit_product(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
     let e: ProductEdit = body(v)?;
@@ -241,7 +242,7 @@ async fn edit_product(State(a): S, Path(key): Path<String>, Json(v): In) -> Out 
         a.engine.tend_copies();
     }
     if let Some(on) = e.publish_package {
-        a.engine.publish_package_switch(p.id, on).await?;
+        a.engine.publish_package_switch(p.id, on, e.package_only == Some(true)).await?;
     }
     a.engine.tell("state", Some(p.id), None);
     out(a.engine.store.product(&key).await?)
