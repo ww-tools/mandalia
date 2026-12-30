@@ -1,8 +1,10 @@
 //! What was noticed while building: which of it waits to be sorted, and what sorting decided.
 use crate::tickets::{Insert, insert, insert_link, set_status};
 use crate::{fields::Judged, *};
-use domain::results::{Criterion, Sorted, Verdict};
+use domain::matching::{Fit, Said};
+use domain::results::{self, Criterion, Sorted, Verdict};
 use domain::*;
+use std::cmp::Ordering;
 
 /// Work noticed this far from the plan is kept, but only a person starts it. Without an end, every
 /// ticket could bring new ones for ever.
@@ -11,11 +13,95 @@ pub const FARTHEST: i32 = 2;
 /// The heading in a ticket for a check, above what sorting must not lose.
 pub const CASES: &str = "## The two cases";
 
+/// The heading in a ticket above what was found later and added to it, which sorting keeps too.
+const ALSO: &str = "## Also noticed";
+
+/// Where found work went: a new ticket, or one that was open already, then with the words that say so.
+pub struct Found {
+    pub id: i64,
+    pub added: Option<String>,
+}
+
+/// The open ticket of `into` that fits this best, and how well. Never the one it was found in, a
+/// group, or one whose work mandalia does itself.
+async fn open_match(c: &mut PgConnection, from: i64, into: i64, new: &Said) -> Result<(Fit, i64)> {
+    let open: Vec<(i64, String, String, Json<Vec<Criterion>>)> = sqlx::query_as(
+        "select id, title, body, criteria from tickets
+         where product_id = $1 and id <> $2 and status <> 'done' and type <> 'epic' and takes is null and reverts is null order by id desc",
+    )
+    .bind(into)
+    .bind(from)
+    .fetch_all(c)
+    .await?;
+    let fits = open.iter().map(|(id, title, body, criteria)| (Said::new(title, &told(body, criteria)).fit(new), *id));
+    Ok(fits.max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal)).map_or((Fit::Nothing, 0), |(fit, id)| (fit.0, id)))
+}
+
+fn told(body: &str, criteria: &[Criterion]) -> String {
+    criteria.iter().fold(body.to_owned(), |all, c| all + "\n" + &c.text)
+}
+
+/// A comment from mandalia, once: a step that is tried again finds the same things.
+async fn note(c: &mut PgConnection, ticket: i64, body: &str) -> Result<()> {
+    sqlx::query("insert into comments (ticket_id, author, body) select $1,'mandalia',$2 where not exists (select 1 from comments where ticket_id = $1 and body = $2)")
+        .bind(ticket)
+        .bind(body)
+        .execute(c)
+        .await?;
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct Open {
+    key: String,
+    product_id: i64,
+    title: String,
+    body: String,
+    criteria: Json<Vec<Criterion>>,
+    parked: bool,
+    untouched: bool,
+}
+
+/// Puts a finding into the open ticket `id`. Its body and conditions change only while nobody has
+/// begun on it, and by work too far from the plan only while it waits for the person anyway.
+async fn add_to(c: &mut PgConnection, from: &Ticket, id: i64, title: &str, body: &str, new: &Said) -> Result<String> {
+    let t: Open = sqlx::query_as(
+        "select p.key || '-' || t.number as key, t.product_id, t.title, t.body, t.criteria, t.parked,
+           t.status in ('backlog','todo') and t.branch_commit is null and not exists (select 1 from attempts a where a.ticket_id = t.id and a.state = 'running') as untouched
+         from tickets t join products p on p.id = t.product_id where t.id = $1 for update of t",
+    )
+    .bind(id)
+    .fetch_one(&mut *c)
+    .await?;
+    let by: String = sqlx::query_scalar("select name from products where id = $1").bind(from.product_id).fetch_one(&mut *c).await?;
+    let far = from.found_depth >= FARTHEST && !t.parked;
+    let held = if far { "\n\nThis came up too far from what was planned, so it changes nothing here until you add it yourself." } else { "" };
+    note(c, id, &format!("{by} noticed this too, while building {}: {title}\n\n{}{held}", from.key, body.trim())).await?;
+    let heading = if t.body.contains(ALSO) { String::new() } else { format!("\n\n{ALSO}") };
+    let longer = format!("{}{heading}\n- {title} (while building {})", t.body.trim_end(), from.key);
+    if t.untouched && !far && Said::new(&t.title, &told(&t.body, &t.criteria)).lacks(new) && longer.chars().count() <= results::BODY {
+        let mut criteria = t.criteria.0.clone();
+        criteria.push(Criterion { kind: CriterionKind::Screen, text: title.to_owned(), run: None });
+        sqlx::query("update tickets set body = $2, criteria = $3, version = version + 1, updated_at = now() where id = $1").bind(id).bind(&longer).bind(Json(&criteria)).execute(&mut *c).await?;
+        let changes = [changed("body", json!(t.body), json!(longer)), changed("criteria", json!(t.criteria.0), json!(criteria))];
+        event(c, Some(t.product_id), Some(id), "mandalia", "ticket.edited", json!({ "changes": changes })).await?;
+    }
+    let said = format!("Noticed while building this: “{title}”. It was added to {} “{}”, which was already open.", t.key, t.title);
+    note(c, from.id, &said).await?;
+    Ok(said)
+}
+
 /// `add_found` as part of a larger change. `into` is the product whose backlog it goes to.
-pub(crate) async fn insert_found(c: &mut PgConnection, from: &Ticket, into: i64, title: &str, body: &str) -> Result<i64> {
+pub(crate) async fn insert_found(c: &mut PgConnection, from: &Ticket, into: i64, title: &str, body: &str) -> Result<Found> {
     let title = title.trim();
     if title.is_empty() {
         return refuse("empty_title", "Give the ticket a title.");
+    }
+    let new = Said::new(title, body);
+    let (fit, near) = open_match(c, from.id, into, &new).await?;
+    if fit == Fit::Clear {
+        let added = add_to(c, from, near, title, body, &new).await?;
+        return Ok(Found { id: near, added: Some(added) });
     }
     // Filed in another product, it says who asked: in the text for sorting, and in a comment that
     // stays when sorting rewrites the text.
@@ -51,16 +137,20 @@ pub(crate) async fn insert_found(c: &mut PgConnection, from: &Ticket, into: i64,
         .bind(from.id)
         .execute(&mut *c)
         .await?;
-    Ok(id)
+    if fit == Fit::Unclear {
+        insert_link(c, id, near, LinkKind::RelatesTo, "mandalia").await?;
+    }
+    Ok(Found { id, added: None })
 }
 
 impl Store {
-    /// Files something noticed while building `from` in the backlog of the product `into`.
-    pub async fn add_found(&self, from: &Ticket, into: i64, title: &str, body: &str) -> Result<i64> {
+    /// Files something noticed while building `from` in the backlog of the product `into`, or adds
+    /// it to the open ticket there that covers it.
+    pub async fn add_found(&self, from: &Ticket, into: i64, title: &str, body: &str) -> Result<Found> {
         let mut tx = self.pool.begin().await?;
-        let id = insert_found(&mut tx, from, into, title, body).await?;
+        let found = insert_found(&mut tx, from, into, title, body).await?;
         tx.commit().await?;
-        Ok(id)
+        Ok(found)
     }
 
     /// Everything in the backlog that nobody set aside, by product.
@@ -109,6 +199,11 @@ impl Store {
                 // A check for a mistake that came back keeps both cases and their proof, however it was rewritten.
                 let repeat: bool = sqlx::query_scalar("select exists (select 1 from repeated_findings where ticket_id = $1)").bind(t.id).fetch_one(&mut *tx).await?;
                 if let Some(at) = t.body.find(CASES).filter(|at| repeat && !body.contains(&t.body[*at..])) {
+                    body = format!("{}\n\n{}", body.trim_end(), &t.body[at..]);
+                }
+                // What was found later and added here is not sorting's to leave out, also what came
+                // in while it ran: `t` is read now.
+                if let Some(at) = t.body.find(ALSO).filter(|at| !body.contains(&t.body[*at..])) {
                     body = format!("{}\n\n{}", body.trim_end(), &t.body[at..]);
                 }
                 sqlx::query("update tickets set body = $2, criteria = $3, priority = $4, title = coalesce($5, title) where id = $1")

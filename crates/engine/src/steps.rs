@@ -624,6 +624,7 @@ impl Engine {
             Said::Answer(r) => r,
             Said::Done(d) => return Ok(d),
         };
+        let mut summary = r.summary;
         for d in &r.discovered {
             // A library removed since the answer was read leaves it with the product that asked.
             let library = match &d.product {
@@ -631,18 +632,19 @@ impl Engine {
                 None => None,
             };
             let into = library.map_or(p.id, |l| l.id);
-            self.store.add_found(t, into, &d.title, &d.body).await?;
-            if into != p.id {
-                self.tell("tickets", Some(into), None);
+            let found = self.store.add_found(t, into, &d.title, &d.body).await?;
+            if let Some(added) = &found.added {
+                summary = summary + "\n" + added;
             }
+            self.tell("tickets", Some(into), Some(found.id));
         }
-        let end = End { output_commit: Some(head.clone()), detail: Some(r.summary.clone()), ..End::default() };
+        let end = End { output_commit: Some(head.clone()), detail: Some(summary.clone()), ..End::default() };
         match (r.outcome, r.question) {
             (BuildOutcome::Blocked, Some(q)) => {
                 self.store.ask(t.id, QuestionKind::Choice, &q, &r.plain_summary).await?;
                 Ok(Done { outcome: Outcome::Question, end, pictures: None })
             }
-            (BuildOutcome::Failed, _) | (BuildOutcome::Blocked, None) => Ok(Done::work("build", r.summary)),
+            (BuildOutcome::Failed, _) | (BuildOutcome::Blocked, None) => Ok(Done::work("build", summary)),
             (BuildOutcome::Done, _) => {
                 self.store.plain_summary(t.id, &r.plain_summary).await?;
                 Ok(Done { outcome: Outcome::Ok, end, pictures: None })

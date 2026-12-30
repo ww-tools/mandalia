@@ -32,3 +32,11 @@
 - Stopping, restarting (`tried_since`) and an engine restart: decide from the stored attempts, never from memory.
 - A restarted ticket keeps its branch and its working copy unless something replaces both.
 - Ticket titles have one rule, `TITLE_RULE` (`crates/domain/src/results.rs`): a new answer with a title puts it into its brief. Some titles written by code are also read by their words: `release/auto.mjs` (its open ticket, under the earlier title too), `images/step/scripted.mjs` (the repair) and `tests/scenarios.mjs` (updates). Change both sides together.
+
+## Work noticed while building
+
+**What is there.** What a builder puts in `discovered`, and the ticket for a check after a review, go through one place, `insert_found` (`crates/store/src/sorting.rs`). It compares the finding with the open tickets of the product it is for (`domain/src/matching.rs`: title words, files and parts named, text). Clear match: a comment there, no new ticket, and on the ticket it was noticed in a comment saying where it went. While that ticket is in Backlog or To do and nothing was built for it, a finding with something new in its title also gets a line under "Also noticed" and a condition. Unclear: a new ticket, linked "relates to". Nothing: a new ticket, as before.
+
+**Try it.** No screen of its own, and Playwright's mock server files nothing: `sh tools/database-tests.sh --sealed found_work`, and the scenario "work noticed again goes into the open ticket instead of a new one" (stand-in word `TWICE`). On screen it is the comments, the description and the links of a ticket.
+
+**What easily goes wrong.** Never matched: the ticket it was noticed in, finished tickets, groups, library updates and undos. A match by work two steps from the plan only comments, unless the ticket is set aside anyway. A step tried again must add nothing twice. A comment reaches no builder, so what is noticed about a ticket under way waits there for a person to read it.

@@ -697,9 +697,9 @@ async fn the_commands_of_sorting_and_repeats() {
     let from = ticket(&s, "Built").await;
     let mut found = vec![];
     for title in ["build it", "ask it", "same thing", "drop it"] {
-        found.push(s.add_found(&from, p.id, title, "noticed").await.unwrap());
+        found.push(s.add_found(&from, p.id, title, "noticed").await.unwrap().id);
     }
-    let elsewhere = s.add_found(&from, other.id, "for the library", "noticed").await.unwrap();
+    let elsewhere = s.add_found(&from, other.id, "for the library", "noticed").await.unwrap().id;
     assert!(s.comments(elsewhere).await.unwrap()[0].body.contains("KEY-1"));
     assert_eq!(s.unsorted(p.id).await.unwrap().len(), 5, "what was found and what it was found in");
 
@@ -757,7 +757,7 @@ async fn sorting_can_correct_a_title() {
     let from = ticket(&s, "Built").await;
     let mut keys = vec![];
     for title in ["build it", "ask it", "keep it", "drop it"] {
-        let id = s.add_found(&from, p.id, title, "noticed").await.unwrap();
+        let id = s.add_found(&from, p.id, title, "noticed").await.unwrap().id;
         keys.push(s.ticket(id).await.unwrap().key);
     }
     let question = r#""question":{"text":"a","options":[{"label":"x","effect":""},{"label":"y","effect":""}],"recommended":0}"#;
@@ -1013,4 +1013,140 @@ async fn tests_cover_a_new_product_a_removed_one_two_changes_at_the_same_moment_
     // A window that does not know of a product yet, or still knows a removed one.
     s.order_products(&[two, one]).await.unwrap();
     assert_eq!(shown().await, [one, six, new]);
+}
+
+/// A product with the ticket being built that noticed something, and an open one in To do.
+async fn noticing(name: &str) -> (Store, store::Product, store::Ticket, store::Ticket) {
+    let s = store(name).await;
+    let (p, _) = product(&s).await;
+    // Built at least once, as every product is that something was noticed in.
+    sqlx::query("update products set main_commit = 'c0'").execute(&s.pool).await.unwrap();
+    let from = ticket(&s, "Built").await;
+    let n = NewTicket { body: Some("It does nothing.".into()), criteria: Some(vec![criterion("The file is there")]), ..new_ticket("KEY", "Fix the export button on the word list") };
+    let id = s.add_ticket(&n, "person").await.unwrap();
+    let old = s.ticket(id).await.unwrap();
+    (s, p, from, old)
+}
+
+async fn said(s: &Store, ticket: i64) -> Vec<String> {
+    s.comments(ticket).await.unwrap().into_iter().map(|c| c.body).collect()
+}
+
+async fn count(s: &Store) -> usize {
+    s.tickets(&Filter::default()).await.unwrap().len()
+}
+
+const AGAIN: &str = "Fix the export button on the word list by lamplight";
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn found_work_that_matches_an_open_ticket_of_the_product_adds_a_comment_there_and_files_no_ticket() {
+    let (s, p, from, old) = noticing("found_match").await;
+    let before = count(&s).await;
+    let found = s.add_found(&from, p.id, AGAIN, "Seen in the dark.").await.unwrap();
+    assert_eq!((found.id, count(&s).await), (old.id, before));
+    let comments = said(&s, old.id).await;
+    assert!(comments[0].contains("while building KEY-1") && comments[0].contains("Seen in the dark."), "{comments:?}");
+    let now = s.ticket(old.id).await.unwrap();
+    assert!(now.body.starts_with("It does nothing.\n\n## Also noticed\n- ") && now.body.contains(AGAIN), "{}", now.body);
+    assert_eq!(now.criteria.0.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["The file is there", AGAIN]);
+    // Both tickets say where it went, the one it was noticed in too.
+    let told = found.added.unwrap();
+    assert!(told.contains(&old.key) && said(&s, from.id).await == [told.clone()], "{told}");
+    // A step tried again adds nothing twice, and what says nothing new leaves the text alone.
+    s.add_found(&from, p.id, AGAIN, "Seen in the dark.").await.unwrap();
+    assert_eq!((said(&s, old.id).await.len(), said(&s, from.id).await.len(), s.ticket(old.id).await.unwrap().criteria.0.len()), (1, 1, 2));
+    // Another product's ticket is no match.
+    let other = s.adopt_product("LIB", "library", "Library", "c0").await.unwrap();
+    assert_ne!(s.add_found(&from, other.id, AGAIN, "").await.unwrap().id, old.id);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn found_work_that_matches_nothing_is_filed_as_before_with_every_field_filled() {
+    let (s, p, from, old) = noticing("found_new").await;
+    let before = count(&s).await;
+    let found = s.add_found(&from, p.id, "Speed up the start page", "It takes 4 seconds.").await.unwrap();
+    assert!(found.added.is_none() && count(&s).await == before + 1);
+    let t = s.ticket(found.id).await.unwrap();
+    assert_eq!((t.title.as_str(), t.body.as_str(), t.status, t.priority, t.reporter.as_str()), ("Speed up the start page", "It takes 4 seconds.", Status::Backlog, Priority::Low, "claude"));
+    assert_eq!((t.criteria.0.len(), t.found_depth, t.parked, t.labels.clone()), (1, 1, false, vec!["found-while-building".to_string()]));
+    assert_eq!((s.links(t.id).await.unwrap().len(), said(&s, old.id).await.len()), (0, 0));
+    // Sorted, as noticed work is, it has every field.
+    let a = s.start(&Start { product: p.id, plan: None, ticket: None, kind: StepKind::Sort, model: None, fresh: true }).await.unwrap().unwrap();
+    let item = format!(
+        r#"{{"ticket":"{}","verdict":"build","why":"w","size":1,"milestone":"Later","release":"0.3.0","area":"Words","body":"b","criteria":[{{"kind":"screen","text":"t","run":null}}]}}"#,
+        t.key
+    );
+    s.apply_sorting(&a, &results::read::<SortAnswer>(&format!(r#"{{"items":[{item}]}}"#), 1, &[], &Default::default()).unwrap().items).await.unwrap();
+    s.settle(p.id, 1).await.unwrap();
+    assert_eq!(s.ticket(t.id).await.unwrap().lacks, []);
+    // One that may be the same is filed too, and linked.
+    let near = s.add_found(&from, p.id, "Fix the export button on the print page", "").await.unwrap();
+    assert!(near.added.is_none() && near.id != old.id);
+    let links = s.links(near.id).await.unwrap();
+    assert_eq!(links.iter().map(|l| (l.kind, l.key.clone())).collect::<Vec<_>>(), [(LinkKind::RelatesTo, old.key.clone())]);
+    assert_eq!(s.ticket(old.id).await.unwrap().body, old.body);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn found_work_that_matches_a_ticket_being_built_changes_neither_its_body_nor_its_conditions() {
+    let (s, p, from, old) = noticing("found_built").await;
+    let before = count(&s).await;
+    let a = s.start(&start(&old, StepKind::Build)).await.unwrap().unwrap();
+    let unchanged = async || {
+        let now = s.ticket(old.id).await.unwrap();
+        assert_eq!((now.body, now.criteria.0.len(), now.version), (old.body.clone(), 1, s.ticket(old.id).await.unwrap().version));
+    };
+    s.add_found(&from, p.id, AGAIN, "While it is built.").await.unwrap();
+    unchanged().await;
+    // Between its steps and in review too.
+    s.finish(a.id, Outcome::Ok, &End::default()).await.unwrap();
+    s.branch(old.id, "c1").await.unwrap();
+    s.start(&start(&old, StepKind::Review)).await.unwrap().unwrap();
+    s.add_found(&from, p.id, "Fix the export button on the word list on phones", "In review.").await.unwrap();
+    unchanged().await;
+    assert_eq!((said(&s, old.id).await.len(), count(&s).await), (2, before));
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn work_too_far_from_the_plan_changes_no_ticket_that_would_be_built() {
+    let (s, p, mut from, old) = noticing("found_far").await;
+    from.found_depth = 2;
+    s.add_found(&from, p.id, AGAIN, "").await.unwrap();
+    assert_eq!(s.ticket(old.id).await.unwrap().body, old.body);
+    assert!(said(&s, old.id).await[0].contains("until you add it yourself"));
+    // Matching nothing, it waits for the person, as before.
+    let new = s.add_found(&from, p.id, "Speed up the start page", "").await.unwrap();
+    assert!(s.ticket(new.id).await.unwrap().parked);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn sorting_keeps_what_was_added_to_a_ticket() {
+    let (s, p, from, _) = noticing("found_sorted").await;
+    let first = s.add_found(&from, p.id, "Speed up the start page", "").await.unwrap().id;
+    let a = s.start(&Start { product: p.id, plan: None, ticket: None, kind: StepKind::Sort, model: None, fresh: true }).await.unwrap().unwrap();
+    // Added while sorting runs, after it read the ticket.
+    s.add_found(&from, p.id, "Speed up the start page on phones", "").await.unwrap();
+    let key = s.ticket(first).await.unwrap().key;
+    let item = format!(
+        r#"{{"ticket":"{key}","verdict":"build","why":"w","size":1,"milestone":"Later","release":"0.3.0","area":"Words","body":"Rewritten.","criteria":[{{"kind":"screen","text":"t","run":null}}]}}"#
+    );
+    let items = results::read::<SortAnswer>(&format!(r#"{{"items":[{item}]}}"#), 1, &[], &Default::default()).unwrap().items;
+    s.apply_sorting(&a, &items).await.unwrap();
+    let body = s.ticket(first).await.unwrap().body;
+    assert!(body.starts_with("Rewritten.\n\n## Also noticed\n") && body.contains("on phones"), "{body}");
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn a_check_that_has_an_open_ticket_is_added_to_it() {
+    let (s, _, from, _) = noticing("found_check").await;
+    let first = s.file_repeat(&from, "1.0", "Add an automatic check for unlabelled export buttons", "one").await.unwrap().unwrap();
+    let before = count(&s).await;
+    assert_eq!(s.file_repeat(&from, "2.0", "Add an automatic check for unlabelled export button", "two").await.unwrap(), Some(first));
+    assert_eq!((count(&s).await, s.filed_kinds(from.product_id).await.unwrap().len()), (before, 2));
 }
