@@ -158,6 +158,8 @@ test('"Back to top" appears after one window height, goes to the top, moves the 
 
 // Cards that lie unseen behind the panel do not move its button aside, nor leave it no place on a phone.
 test("The open ticket's way back to the top is at the same place over the board as over the list.", async ({ page, request }) => {
+  // Four windows, two pages each, with smooth scrolls: about 19 s of the usual 20 with nothing else running.
+  test.slow();
   await fill(request);
   for (let n = 1; n <= 40; n++) await request.post("/api/v1/tickets/PDF-4/comments", { data: { body: `Comment number ${n}` } });
   const panel = page.getByRole("complementary");
