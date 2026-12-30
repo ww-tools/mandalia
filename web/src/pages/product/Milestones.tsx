@@ -1,5 +1,5 @@
 import { type DragEvent, useRef, useState } from "react";
-import { Button, Check, Confirm, Dialog, EditableText, Labeled, Link, Menu, type MenuItem, Select, When } from "../../../../vendor/petal/ui";
+import { Button, Check, Confirm, DateField, Dialog, EditableText, Labeled, Link, Menu, type MenuItem, Select, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail } from "../../api/shapes.ts";
 import type { MilestoneEdit } from "../../api/types/MilestoneEdit.ts";
 import type { MilestoneRow } from "../../api/types/MilestoneRow.ts";
@@ -10,7 +10,6 @@ import type { Ticket } from "../../api/types/Ticket.ts";
 import { attempt, fetched, send, sends, useQuery } from "../../data/cache.ts";
 import { bulk } from "../../data/tickets.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
-import { DateField } from "../../parts/DateField.tsx";
 import { openRow } from "../../parts/openRow.ts";
 import { day } from "../../words/time.ts";
 import { count, listed, STATUS } from "../../words/words.ts";
@@ -132,8 +131,8 @@ function Opened({
         <Labeled name="What it brings">
           <EditableText label={`What ${m.name} brings`} value={m.description} version={0} onSave={(description) => save({ description })} />
         </Labeled>
-        <DateField label="First day" value={m.starts_on ?? ""} onSave={(starts_on) => save({ starts_on })} />
-        <DateField label="Last day" value={m.due_on ?? ""} onSave={(due_on) => save({ due_on })} />
+        <DateField label="First day" value={m.starts_on ?? ""} onSave={(day) => change(m, { starts_on: day || null })} />
+        <DateField label="Last day" value={m.due_on ?? ""} onSave={(day) => change(m, { due_on: day || null })} />
       </div>
       {m.try_it !== "" && <p>To try when it is done: {m.try_it}</p>}
       <InTheWay tickets={tickets} address={address} />

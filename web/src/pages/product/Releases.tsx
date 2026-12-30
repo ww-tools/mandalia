@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Check, Confirm, EditableText, Labeled, Link, Select, When } from "../../../../vendor/petal/ui";
+import { Button, Check, Confirm, DateField, EditableText, Labeled, Link, Select, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail } from "../../api/shapes.ts";
 import type { Release } from "../../api/types/Release.ts";
 import type { ReleaseEdit } from "../../api/types/ReleaseEdit.ts";
@@ -8,7 +8,6 @@ import type { Ticket } from "../../api/types/Ticket.ts";
 import { attempt, fetched, send, sends, useQuery } from "../../data/cache.ts";
 import { bulk } from "../../data/tickets.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
-import { DateField } from "../../parts/DateField.tsx";
 import { openRow } from "../../parts/openRow.ts";
 import { count, listed, STATUS } from "../../words/words.ts";
 import {
@@ -171,7 +170,9 @@ function About({ version: v, passed }: { version: Release; passed: boolean }) {
       <Labeled name="What it brings">
         <EditableText label={`What version ${v.name} brings`} value={v.description} version={0} onSave={(description) => save({ description })} />
       </Labeled>
-      {!passed && <DateField label="Expected day" value={v.due_on ?? ""} onSave={(due_on) => save({ due_on })} />}
+      {!passed && (
+        <DateField label="Expected day" value={v.due_on ?? ""} onSave={(day) => send("PATCH", `/releases/${v.id}`, { due_on: day || null }, ["state"])} />
+      )}
     </div>
   );
 }

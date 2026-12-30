@@ -169,23 +169,6 @@
     padding-right: calc(var(--control) + var(--s3) + var(--s1) - var(--edge));
   }
 }
-/* Wide, a long column has its way back to the top on a line of its own under its cards (ColumnToTop.tsx). */
-.column-to-top {
-  display: flex;
-  flex: none;
-  justify-content: flex-end;
-  padding: var(--s1);
-  border-top: var(--light-rule);
-}
-.column-to-top > .to-top /* petal: BackToTop cannot be given a place */ {
-  position: static;
-}
-@media (min-width: 701px) {
-  .board .column-body > .to-top-room /* petal: or a long column would end in two ways back */ {
-    display: none;
-  }
-}
-
 /* As high as the usual line whatever it says, so that the cards below stay where they are. */
 .sorts {
   display: grid;

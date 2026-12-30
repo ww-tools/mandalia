@@ -282,7 +282,7 @@ test("On a wide board each long column has its own way back to the top.", async 
   const shown = () =>
     todo.evaluate((body) => {
       const column = body.parentElement?.getBoundingClientRect() ?? new DOMRect();
-      return [...document.querySelectorAll(".to-top")].filter((e) => {
+      return [...document.querySelectorAll(".to-top, .column-top > button")].filter((e) => {
         const r = e.getBoundingClientRect();
         return e.checkVisibility({ visibilityProperty: true }) && r.width > 1 && r.left < column.right && r.right > column.left;
       }).length;
@@ -329,8 +329,8 @@ test("On a wide board each long column has its own way back to the top.", async 
     const lines = await page.locator(".column").evaluateAll((all) =>
       all.map((column) => {
         const body = column.querySelector(".column-body");
-        const line = column.querySelector<HTMLElement>(".column-to-top");
-        return [line !== null, (body?.scrollHeight ?? 0) > 2 * ((body?.clientHeight ?? 0) + (line?.offsetHeight ?? 0))];
+        const line = column.querySelector<HTMLElement>(".column-top");
+        return [line !== null && !line.hidden, (body?.scrollHeight ?? 0) > 2 * ((body?.clientHeight ?? 0) + (line?.offsetHeight ?? 0))];
       }),
     );
     for (const [has, long] of lines) expect(has, String(size.width)).toBe(long);
