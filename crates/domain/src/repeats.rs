@@ -4,6 +4,13 @@ use crate::results::Finding;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
+/// How the title of the ticket for a check begins, before the name of the mistake.
+pub const CHECK: &str = "Add an automatic check for ";
+/// What stands there, before a ticket's key, for a mistake without a name that fits.
+pub const UNNAMED: &str = "a repeated review finding";
+/// How the body of each such ticket begins.
+pub const ASKS: &str = "Reviews of two tickets found the same kind of mistake. Add an automatic check (a test, a lint rule or a small script) that would fail for both cases below and passes now. Run it as part of the checks in `mandalia.json`, in the smallest form that works. If such a check is there already, this ticket is not needed.";
+
 /// The most earlier findings a reviewer is shown.
 pub const SHOWN: usize = 60;
 /// The most of each claim that is shown.

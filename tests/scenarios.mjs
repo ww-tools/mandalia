@@ -209,6 +209,17 @@ const all = {
     same((await settled((await find("Noticed choice")).key)).ticket.resolution, "done", "chosen");
     same((await find("Noticed choice two")).resolution, "dropped", "refused");
   },
+  async "work noticed again goes into the open ticket instead of a new one"() {
+    const p = await product("Show a list of words");
+    const title = "Noticed the slow word list";
+    const { key: open } = await post("/tickets", { product: p.key, title, status: "todo" });
+    await post(`/tickets/${open}/move`, { status: "backlog" });
+    const t = await settled((await post("/tickets", { product: p.key, title: "TWICE", status: "todo" })).key);
+    const said = (await ticket(open)).comments.map((c) => c.body).join(" ");
+    if (!said.includes(`while building ${t.ticket.key}`)) throw new Error(said);
+    same((await get(`/tickets?product=${p.key}`)).filter((x) => x.title === title).length, 1, "no second ticket");
+    await post(`/tickets/${open}/move`, { status: "done" });
+  },
   async "a performance hunt files what it measured as ranked tickets"() {
     // A product of its own: the stand-in finds something only where a ticket says so.
     const p = await product("Show a list of words");
