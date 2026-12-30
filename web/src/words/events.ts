@@ -85,6 +85,10 @@ export function sentence(e: Event): string {
       return `${who} changed the letters on its tickets from ${str(p.from)} to ${str(p.to)}.`;
     case "product.created":
       return `${who} asked for this product.`;
+    case "product.hunt_asked":
+      return `${who} started a performance hunt.`;
+    case "product.hunted":
+      return `A performance hunt finished. New tickets: ${Number(p.filed)}.`;
     case "product.crashed":
       return "It stopped by itself.";
     case "product.main_fails":

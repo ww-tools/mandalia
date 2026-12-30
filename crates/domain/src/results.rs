@@ -24,6 +24,8 @@ pub const POINTS: [i32; 5] = [1, 2, 3, 5, 8];
 /// The most entries sorted in one go.
 pub const SORT: usize = 40;
 pub const ROUNDS: i64 = 4;
+/// The most findings of one performance hunt that become tickets.
+pub const FINDINGS: usize = 10;
 /// The most pictures one review shows (more only to have one for each screen criterion), and the
 /// largest of them.
 pub const PICTURES: usize = 10;
@@ -284,6 +286,165 @@ pub struct Filling {
 #[serde(deny_unknown_fields)]
 pub struct FillAnswer {
     pub items: Vec<Filling>,
+}
+
+/// How much a speed-up wins or risks. Declared from the most to the least, which is how it is ranked.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    High,
+    Medium,
+    Low,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    Startup,
+    Rendering,
+    Network,
+    Database,
+    Memory,
+    Background,
+}
+
+/// One speed-up a performance hunt found. Every field may be missing in what Claude returns, so that
+/// one bad finding is refused alone (`sort_out`) and the hour spent on the others is not lost.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HuntFinding {
+    pub title: String,
+    pub place: Option<Place>,
+    /// What was measured, and the command or script that measures it again.
+    pub measured: String,
+    pub method: String,
+    pub today: Option<f64>,
+    pub unit: String,
+    pub expected: Option<f64>,
+    pub bad_conditions: String,
+    pub win: Option<Level>,
+    pub risk: Option<Level>,
+    pub why_risk: String,
+    pub lower_risk: String,
+    pub body: String,
+    pub criteria: Vec<Criterion>,
+    pub size: Option<i32>,
+    pub milestone: Option<Pick>,
+    pub release: Option<Pick>,
+    pub area: Option<Pick>,
+    /// The key of an open or finished ticket that already covers it.
+    pub covered_by: Option<String>,
+    /// The library whose board it belongs on.
+    pub product: Option<String>,
+}
+
+impl HuntFinding {
+    /// Where it stands among the others, from 0: the higher win first, then the lower risk.
+    fn rank(&self) -> usize {
+        let win = self.win.unwrap_or(Level::Low) as usize;
+        win * 3 + (Level::Low as usize - self.risk.unwrap_or(Level::High) as usize)
+    }
+
+    pub fn priority(&self) -> Priority {
+        use Priority::{High, Highest, Low, Lowest, Medium};
+        [Highest, High, Medium, Medium, Low, Low, Lowest, Lowest, Lowest][self.rank()]
+    }
+
+    /// The description of its ticket, with the numbers and the way to measure them.
+    pub fn ticket_body(&self) -> String {
+        let number = |n: Option<f64>| n.map_or_else(String::new, |n| format!("{n} {}", self.unit.trim()));
+        let word = |l: Option<Level>| l.map_or_else(String::new, |l| format!("{l:?}").to_lowercase());
+        format!(
+            "10WH (10x Win Hunt)\n\n{}\n\n- Place: {}\n- Measured: {}\n- Today: {}\n- Expected: {}\n- Under bad conditions: {}\n- Win: {}. Risk: {}, because {}\n- To lower the risk: {}\n\n## How to measure it again\n```\n{}\n```",
+            self.body.trim(),
+            self.place.map_or_else(String::new, |p| format!("{p:?}").to_lowercase()),
+            self.measured.trim(),
+            number(self.today),
+            number(self.expected),
+            self.bad_conditions.trim(),
+            word(self.win),
+            word(self.risk),
+            self.why_risk.trim(),
+            self.lower_risk.trim(),
+            self.method.trim()
+        )
+    }
+
+    /// Why it does not become a ticket. `libraries` are those it may be filed in.
+    fn refusals(&self, libraries: &[String]) -> Vec<String> {
+        let mut p = Problems::default();
+        p.text("title", &self.title, TITLE);
+        p.text("measured", &self.measured, PLAIN);
+        p.text("method", &self.method, BODY / 4);
+        p.text("unit", &self.unit, NAME);
+        p.text("body", &self.body, BODY / 2);
+        for (what, s) in [("bad_conditions", &self.bad_conditions), ("why_risk", &self.why_risk), ("lower_risk", &self.lower_risk)] {
+            p.text(what, s, PLAIN);
+        }
+        for (what, n) in [("today", self.today), ("expected", self.expected)] {
+            if !n.is_some_and(f64::is_finite) {
+                p.0.push(format!("`{what}` has no number."));
+            }
+        }
+        if self.place.is_none() || self.win.is_none() || self.risk.is_none() {
+            p.0.push("`place`, `win` or `risk` is missing.".into());
+        }
+        p.criteria("it", &self.criteria);
+        p.size("its", self.size.unwrap_or(0));
+        if self.product.as_ref().is_some_and(|x| !libraries.contains(x)) {
+            p.0.push("`product` is not a library this product uses that has a backlog here.".into());
+        }
+        p.0
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HuntAnswer {
+    pub findings: Vec<HuntFinding>,
+}
+
+impl HuntAnswer {
+    /// The findings that become tickets, the best ranked first, and why each other one does not.
+    pub fn sort_out(self, libraries: &[String]) -> (Vec<HuntFinding>, Vec<String>) {
+        let (mut good, mut refused) = (vec![], vec![]);
+        for f in self.findings {
+            let why = f.refusals(libraries);
+            if why.is_empty() {
+                good.push(f);
+            } else {
+                refused.push(format!("{}: {}", f.title.chars().take(TITLE).collect::<String>(), why.join(" ")));
+            }
+        }
+        good.sort_by_key(HuntFinding::rank);
+        refused.extend(good.split_off(good.len().min(FINDINGS)).iter().map(|f| format!("{}: only {FINDINGS} are taken.", f.title)));
+        (good, refused)
+    }
+}
+
+impl Answer for HuntAnswer {
+    /// Each finding is judged alone, by `sort_out`.
+    fn check(&self, _: usize) -> Result<(), Vec<String>> {
+        Ok(())
+    }
+    fn rules(_: &[&str]) -> String {
+        let mut o = format!("{{ \"findings\": [ ... ] }} with at most {FINDINGS} findings. An empty list is a good answer.\n");
+        o.push_str("- A finding: { \"title\", \"place\", \"measured\", \"method\", \"today\", \"unit\", \"expected\", \"bad_conditions\", \"win\", \"risk\", \"why_risk\", \"lower_risk\", \"body\", \"criteria\", \"size\", \"milestone\", \"release\", \"area\", \"covered_by\", \"product\" }.\n");
+        o.push_str("- `place` is startup, rendering, network, database, memory or background. `win` and `risk` are high, medium or low.\n");
+        o.push_str("- `today` and `expected` are plain numbers in `unit`. `today` is one you measured: a finding without it is refused, as is any that breaks a rule here.\n");
+        let _ = writeln!(
+            o,
+            "- `title` at most {TITLE} characters, `unit` at most {NAME}, `body` at most {}, `method` (the command or script that measures it again) at most {}; `measured`, `bad_conditions`, `why_risk` and `lower_risk` at most {PLAIN}. None is empty.",
+            BODY / 2,
+            BODY / 4
+        );
+        let _ = writeln!(o, "- Every finding has `size` (one of {POINTS:?}), `milestone`, `release` and `area` (the part of the product it is about).");
+        o.push_str("- `covered_by` is the key of a ticket in /in/tickets.md (of this product or of a library) that already covers it, otherwise null: it is then not filed again.\n");
+        o.push_str("- `product` is null, or the slug of the library under vendor/ or node_modules/ that holds the slow part, when that library is a product here.\n");
+        o.push_str(TITLE_RULE);
+        criteria_rules(&mut o);
+        o
+    }
 }
 
 /// Problems found, in words that can be handed straight back to Claude.
@@ -750,6 +911,45 @@ mod tests {
             assert!(all[1].contains(word), "{word}");
         }
         assert!(all[0].contains("2 or 3 capital letters") && all[0].contains("a-z, 0-9"));
+    }
+
+    fn finding(title: &str, win: &str, risk: &str) -> serde_json::Value {
+        serde_json::json!({
+            "title": title, "place": "database", "measured": "Time to list 10000 rows", "method": "node measure.mjs run -- node list.js",
+            "today": 900, "unit": "ms", "expected": 60, "bad_conditions": "4 s on a slow processor", "win": win, "risk": risk,
+            "why_risk": "one query", "lower_risk": "a test", "body": "Add an index.", "size": 2,
+            "criteria": [{ "kind": "screen", "text": "The list is there", "run": null }],
+        })
+    }
+
+    #[test]
+    fn a_finding_without_a_measured_number_is_refused() {
+        let mut none = finding("No number", "high", "low");
+        none.as_object_mut().unwrap().remove("today");
+        let mut empty = finding("Null", "high", "low");
+        empty["today"] = serde_json::Value::Null;
+        let mut how = finding("Not measurable again", "high", "low");
+        how["method"] = " ".into();
+        let all = serde_json::json!({ "findings": [none, empty, how, finding("Measured", "low", "high")] });
+        let answer = read::<HuntAnswer>(&all.to_string(), 0, &[], &Known::default()).unwrap();
+        let (good, refused) = answer.sort_out(&[]);
+        assert_eq!(good.iter().map(|f| f.title.as_str()).collect::<Vec<_>>(), ["Measured"]);
+        assert_eq!(refused.len(), 3);
+        assert!(refused[0].contains("`today` has no number"), "{refused:?}");
+    }
+
+    #[test]
+    fn findings_are_ranked_by_win_then_risk_and_only_ten_are_taken() {
+        let levels = ["low", "medium", "high"];
+        let mut all: Vec<_> = levels.iter().flat_map(|w| levels.iter().map(move |r| finding(&format!("{w} {r}"), w, r))).rev().collect();
+        all.extend([finding("one more", "low", "high"), finding("and one", "low", "high")]);
+        let answer: HuntAnswer = serde_json::from_value(serde_json::json!({ "findings": all })).unwrap();
+        let (good, refused) = answer.sort_out(&[]);
+        let titles: Vec<&str> = good.iter().map(|f| f.title.as_str()).collect();
+        assert_eq!(titles[..4], ["high low", "high medium", "high high", "medium low"]);
+        assert_eq!((good.len(), refused.len()), (FINDINGS, 1));
+        assert!(good.windows(2).all(|w| w[0].priority() <= w[1].priority()));
+        assert_eq!((good[0].priority(), good[9].priority()), (Priority::Highest, Priority::Lowest));
     }
 
     fn rules_of_those_who_ask() -> [String; 4] {
