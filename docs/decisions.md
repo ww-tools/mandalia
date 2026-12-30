@@ -146,5 +146,5 @@
 
 - **A finding that breaks a rule is left out alone**, not handed back with the whole answer: another hour of Opus for one missing number is not worth it. The best ten are taken and the rest noted.
 - **A finding for a library goes to To do on the library's board**, with a note who asked, not to its backlog: sorting would rewrite the description and with it the numbers. It gets no milestone, version or area from the hunt, which knows only the measured product's.
-- **Covered means** the hunter named a ticket of the product in `covered_by`, or a ticket there already has the same title. Dropped tickets count too, so that what the person turned down does not come back.
+- **Covered means** the hunter named a ticket of the product or of a library it uses in `covered_by`, or a ticket on the board it would be filed on already has the same title. Dropped tickets count too, so that what the person turned down does not come back.
 - **The scale is high, medium and low for win and risk.** Priority: high win is highest, high or medium as the risk rises; medium win medium, low, low; low win lowest.

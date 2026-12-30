@@ -439,7 +439,7 @@ impl Answer for HuntAnswer {
             BODY / 4
         );
         let _ = writeln!(o, "- Every finding has `size` (one of {POINTS:?}), `milestone`, `release` and `area` (the part of the product it is about).");
-        o.push_str("- `covered_by` is the key of a ticket in /in/tickets.md that already covers it, otherwise null: it is then not filed again.\n");
+        o.push_str("- `covered_by` is the key of a ticket in /in/tickets.md (of this product or of a library) that already covers it, otherwise null: it is then not filed again.\n");
         o.push_str("- `product` is null, or the slug of the library under vendor/ or node_modules/ that holds the slow part, when that library is a product here.\n");
         o.push_str(TITLE_RULE);
         criteria_rules(&mut o);

@@ -49,14 +49,14 @@ impl Store {
 
     /// Files what a round found, each in the product named beside it, and ends the round and its
     /// attempt, all at once: a restart can neither lose nor repeat it. What a ticket already covers,
-    /// by its own word or by the title, is kept without a new one. Returns each new ticket with the
+    /// by its own word (on this board or one of `libraries`) or by the title, is kept without a new one. Returns each new ticket with the
     /// position of its finding.
-    pub async fn file_hunt(&self, a: &Attempt, found: &[(HuntFinding, i64)], refused: &[String]) -> Result<Vec<(i64, usize)>> {
+    pub async fn file_hunt(&self, a: &Attempt, found: &[(HuntFinding, i64)], libraries: &[i64], refused: &[String]) -> Result<Vec<(i64, usize)>> {
         let asker = self.product_by_id(a.product_id).await?;
         let mut covered = vec![];
         for (f, _) in found {
             covered.push(match &f.covered_by {
-                Some(key) => self.ticket_by_key(key).await.ok().filter(|t| t.product_id == a.product_id).map(|t| t.id),
+                Some(key) => self.ticket_by_key(key).await.ok().filter(|t| t.product_id == a.product_id || libraries.contains(&t.product_id)).map(|t| t.id),
                 None => None,
             });
         }

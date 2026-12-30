@@ -47,7 +47,8 @@ impl Engine {
             must(&self.config.data, &["clone", "-q", "--no-hardlinks", "-b", "main", path(&self.repo(p.home()))?, path(&dir)?]).await?;
             self.store.input_commit(a.id, &must(&dir, &["rev-parse", "HEAD"]).await?).await?;
             own(&dir).await?;
-            self.put(a, "tickets.md", &self.ticket_list(&p).await?).await?;
+            let libraries = self.library_boards(&p, &dir).await?;
+            self.put(a, "tickets.md", &self.hunt_tickets(&p, &libraries).await?).await?;
             self.put(a, "found-before.md", &self.found_list(&p).await?).await?;
             let rules = HuntAnswer::rules(&[]) + &self.store.known(p.id).await?.rules(true);
             let text = fill(brief::HUNT, &[("name", &p.name), ("slug", &p.slug), ("rules", &rules)]) + &brief::data(&p.sources);
@@ -59,16 +60,17 @@ impl Engine {
             Said::Done(d) => return Ok(d),
             Said::Answer(r) => r,
         };
-        let (good, refused) = answer.sort_out(&self.library_backlogs(&p, &dir).await?);
-        let mut found = vec![];
-        for f in good {
-            let library = match &f.product {
-                Some(slug) => self.store.product_by_slug(slug).await?,
-                None => None,
-            };
-            found.push((f, library.map_or(p.id, |l| l.id)));
-        }
-        for (ticket, at) in self.store.file_hunt(a, &found, &refused).await? {
+        let libraries = self.library_boards(&p, &dir).await?;
+        let (good, refused) = answer.sort_out(&libraries.iter().map(|l| l.0.clone()).collect::<Vec<_>>());
+        let found: Vec<_> = good
+            .into_iter()
+            .map(|f| {
+                let into = libraries.iter().find(|l| f.product.as_ref() == Some(&l.0)).map_or(p.id, |l| l.1.id);
+                (f, into)
+            })
+            .collect();
+        let used: Vec<i64> = libraries.iter().map(|l| l.1.id).collect();
+        for (ticket, at) in self.store.file_hunt(a, &found, &used, &refused).await? {
             let (f, into) = &found[at];
             // The milestones, releases and areas named are those of the product that was measured.
             if *into == p.id {
@@ -78,6 +80,26 @@ impl Engine {
         }
         self.tell("state", Some(p.id), None);
         Ok(Done::ok())
+    }
+
+    /// The libraries of `p` whose boards a hunt files on, each under the name `product` takes.
+    async fn library_boards(&self, p: &Product, dir: &std::path::Path) -> Result<Vec<(String, Product)>> {
+        let mut all = vec![];
+        for slug in self.library_backlogs(p, dir).await? {
+            if let Some(library) = self.store.product_by_slug(&slug).await? {
+                all.push((slug, library));
+            }
+        }
+        Ok(all)
+    }
+
+    /// The tickets that may cover a finding: the product's, then those of each of its libraries.
+    async fn hunt_tickets(&self, p: &Product, libraries: &[(String, Product)]) -> Result<String> {
+        let mut all = self.ticket_list(p).await?;
+        for (slug, library) in libraries {
+            all += &format!("\n## Tickets of the library {slug}\n{}", self.ticket_list(library).await?);
+        }
+        Ok(all)
     }
 
     /// Ends the round, and says so, when its step failed for good.
@@ -188,27 +210,44 @@ mod tests {
         e.start_hunt(&p).await.unwrap();
     }
 
+    fn finding(title: &str, win: &str, risk: &str) -> HuntFinding {
+        serde_json::from_value(serde_json::json!({
+            "title": title, "place": "database", "measured": "Time to list the words", "method": "node list.js", "today": 900.5, "unit": "ms",
+            "expected": 60, "bad_conditions": "4 s", "win": win, "risk": risk, "why_risk": "w", "lower_risk": "l", "body": "Add an index.", "size": 2,
+            "criteria": [{ "kind": "screen", "text": "The list is there", "run": null }],
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn what_a_librarys_ticket_covers_is_not_filed_again() {
+        let e = engine("hunt_library").await;
+        let (p, library) = (finished(&e, "APP").await, product(&e, "PET").await);
+        let old = e.store.ticket(ticket(&e, &library, "Draw only visible rows").await).await.unwrap().key;
+        let libraries = [("pet".to_string(), library)];
+        assert!(e.hunt_tickets(&p, &libraries).await.unwrap().contains(&format!("## Tickets of the library pet\n- {old} (")));
+        e.start_hunt(&p).await.unwrap();
+        let a = hunting(&e, &p).await;
+        let mut covered = finding("Render the visible rows only", "high", "low");
+        covered.covered_by = Some(old);
+        let into = libraries[0].1.id;
+        assert!(e.store.file_hunt(&a, &[(covered, into)], &[into], &[]).await.unwrap().is_empty());
+    }
+
     #[tokio::test]
     #[ignore = "needs a database"]
     async fn a_finding_becomes_a_ranked_ticket() {
         let e = engine("ranked").await;
         let p = finished(&e, "APP").await;
         let old = ticket(&e, &p, "Cache the Word list").await;
-        let finding = |title: &str, win: &str, risk: &str| -> HuntFinding {
-            serde_json::from_value(serde_json::json!({
-                "title": title, "place": "database", "measured": "Time to list the words", "method": "node list.js", "today": 900.5, "unit": "ms",
-                "expected": 60, "bad_conditions": "4 s", "win": win, "risk": risk, "why_risk": "w", "lower_risk": "l", "body": "Add an index.", "size": 2,
-                "criteria": [{ "kind": "screen", "text": "The list is there", "run": null }],
-            }))
-            .unwrap()
-        };
         e.start_hunt(&p).await.unwrap();
         let a = hunting(&e, &p).await;
         let mut covered = finding("Said to be covered", "high", "low");
         covered.covered_by = Some(e.store.ticket(old).await.unwrap().key);
         let found = [finding("Index the words", "high", "low"), finding("Shrink the page", "high", "medium"), finding("cache the word list", "low", "low"), covered].map(|f| (f, p.id));
-        assert_eq!(e.store.file_hunt(&a, &found, &[]).await.unwrap().len(), 2);
-        assert!(e.store.file_hunt(&a, &found, &[]).await.unwrap().is_empty(), "filed once");
+        assert_eq!(e.store.file_hunt(&a, &found, &[], &[]).await.unwrap().len(), 2);
+        assert!(e.store.file_hunt(&a, &found, &[], &[]).await.unwrap().is_empty(), "filed once");
 
         let all = e.store.tickets(&Filter { product: Some(p.key.clone()), ..Filter::default() }).await.unwrap();
         let new: Vec<_> = all.iter().filter(|t| t.labels.iter().any(|l| l == "10WH")).map(|t| (t.title.as_str(), t.status, t.priority)).collect();

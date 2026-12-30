@@ -13,4 +13,5 @@ It needs a whole instance, so Playwright alone cannot: the scenario "a performan
 
 ## What easily goes wrong
 - A round stays open until its step gave an answer, or failed for good (a second refused answer, too long, six troubles in a row). It waits through the usage limit, a pause and a restart. There is no way to cancel one.
+- A library's ticket covers a finding too: the hunter is given those boards in `/in/tickets.md`. Without them each round files the same work there again.
 - A finding that breaks a rule is left out alone and noted in `hunts.note`; only an answer of the wrong shape is handed back.
