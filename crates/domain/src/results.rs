@@ -8,6 +8,10 @@ use std::fmt::Write;
 use ts_rs::TS;
 
 pub const TITLE: usize = 90;
+/// The longest name of a repeated mistake: with what stands before it, its title is not cut off.
+pub const NAME: usize = 60;
+/// How a ticket is named, in every brief whose answer has a title.
+pub const TITLE_RULE: &str = "- A ticket title names the change and the part it is made to, starting with a verb (\"Fix ...\", \"Add ...\", \"Replace ...\", \"Test ...\"); for a bug, name the fault that is fixed. Use the ordinary technical word where there is one (API, favicon, database migration, timeout, component), and the exact name of a component, page, file or command the work is about. One thing has one name, the one the product, its code and earlier tickets use: no synonym for variety. No slogans, riddles or sentences that only say how things should feel. Good: \"Fix the ticket's Due field saving incomplete dates\". Bad: \"Typing a ticket's Due date erases the day that was there\".\n";
 pub const PLAIN: usize = 500;
 pub const BODY: usize = 6000;
 pub const QUESTIONS: usize = 5;
@@ -181,6 +185,8 @@ pub struct Finding {
     /// The id of an earlier finding, from another ticket, that is the same kind of mistake.
     #[serde(default, deserialize_with = "text_or_nothing")]
     pub same_as: Option<String>,
+    #[serde(default, deserialize_with = "text_or_nothing")]
+    pub name: Option<String>,
 }
 
 /// A wrong kind of value is as good as none: it is no reason to hand a whole review back.
@@ -239,6 +245,7 @@ pub struct Sorted {
     pub verdict: Verdict,
     pub why: String,
     pub into: Option<String>,
+    pub title: Option<String>,
     pub body: Option<String>,
     pub priority: Option<Priority>,
     #[serde(default)]
@@ -435,6 +442,7 @@ fn sites_rule(fixed: &[&str], sources: &[&str], builder: bool) -> String {
 const DROPS: &str = "  - Add \"drops\" with its position when choosing one of the options means that this is not done at all, not when only a part is left out.\n";
 
 fn ticket_rules(out: &mut String) {
+    out.push_str(TITLE_RULE);
     let _ = writeln!(out, "- A ticket: {{ \"title\", \"type\", \"epic\", \"body\", \"priority\", \"estimate\", \"milestone\", \"depends_on\", \"criteria\" }}.");
     out.push_str("- `estimate` is the size, judged from the work itself.\n");
     let _ = writeln!(
@@ -581,7 +589,7 @@ impl Answer for BuildAnswer {
         let _ = writeln!(o, "- `plain_summary`: what is different now and how to see it, for someone who does not read code. At most {PLAIN} characters.");
         let _ = writeln!(o, "- `summary` at most {BODY} characters. `question` is null unless the outcome is blocked. A discovered `title` is at most {TITLE} characters.");
         ask_rules(&mut o, sources, true);
-        o.push_str(DROPS);
+        o.push_str(&[DROPS, TITLE_RULE].concat());
         o
     }
 }
@@ -596,7 +604,7 @@ impl Answer for ReviewAnswer {
     }
     fn rules(_: &[&str]) -> String {
         format!(
-            "{{ \"findings\": [ {{ \"blocking\": true | false, \"claim\", \"proof\", \"same_as\" }} ], \"seen\": [ {{ \"criterion\", \"picture\" }} ] }}. No findings means it passes.\n- `claim` at most {BODY} characters.\n- `proof` is a command you ran with its output, or a file and line with the criterion it breaks. A blocking finding with an empty `proof` is treated as a note.\n- `same_as` is an id from /in/found-before.md, as a string, when both are the same kind of mistake AND one automatic check (a test, a lint rule, a small script) could have caught both. Otherwise null.\n- `seen` shows that you opened the product. `criterion` is the number of a criterion above, `picture` the name alone of a file you saved directly in /out/screens: a real PNG or JPEG, not a link, at most {} MB each and {PICTURES} in all, or as many as there are criteria of kind `screen` when that is more.\n- With no blocking finding, every criterion of kind `screen` needs at least one picture.\n",
+            "{{ \"findings\": [ {{ \"blocking\": true | false, \"claim\", \"proof\", \"same_as\", \"name\" }} ], \"seen\": [ {{ \"criterion\", \"picture\" }} ] }}. No findings means it passes.\n- `claim` at most {BODY} characters.\n- `proof` is a command you ran with its output, or a file and line with the criterion it breaks. A blocking finding with an empty `proof` is treated as a note.\n- `same_as` is an id from /in/found-before.md, as a string, when both are the same kind of mistake AND one automatic check (a test, a lint rule, a small script) could have caught both. Otherwise null.\n- `name`, only with `same_as`, is a short name of the mistake, at most {NAME} characters. It ends the title \"Add an automatic check for <name>\".\n{TITLE_RULE}- `seen` shows that you opened the product. `criterion` is the number of a criterion above, `picture` the name alone of a file you saved directly in /out/screens: a real PNG or JPEG, not a link, at most {} MB each and {PICTURES} in all, or as many as there are criteria of kind `screen` when that is more.\n- With no blocking finding, every criterion of kind `screen` needs at least one picture.\n",
             PICTURE_BYTES / 1_000_000
         )
     }
@@ -662,6 +670,7 @@ impl Answer for SortAnswer {
             if matches!(i.verdict, Verdict::Build | Verdict::Ask) {
                 p.text(&format!("{what} body"), i.body.as_deref().unwrap_or(""), BODY);
                 p.criteria(what, &i.criteria);
+                i.title.iter().for_each(|t| p.text(&format!("{what} title"), t, TITLE));
             }
             match i.size {
                 Some(s) => p.size(what, s),
@@ -675,14 +684,14 @@ impl Answer for SortAnswer {
     }
     fn rules(sources: &[&str]) -> String {
         let mut o = String::from(
-            "{ \"items\": [ { \"ticket\", \"verdict\", \"why\", \"into\", \"body\", \"priority\", \"criteria\", \"depends_on\", \"question\", \"size\", \"milestone\", \"release\", \"area\" } ] } with exactly one item for each entry.\n",
+            "{ \"items\": [ { \"ticket\", \"verdict\", \"why\", \"into\", \"title\", \"body\", \"priority\", \"criteria\", \"depends_on\", \"question\", \"size\", \"milestone\", \"release\", \"area\" } ] } with exactly one item for each entry.\n",
         );
         let _ =
             writeln!(o, "- Every item, whatever its verdict, has `size` (one of {POINTS:?}, judged from the work itself), `milestone`, `release` and `area` (the part of the product it is about).");
         let _ = writeln!(o, "- `ticket`, `into` and `depends_on` hold keys such as PDF-12. `why` is plain words for someone who does not read code, at most {PLAIN} characters.");
         let _ = writeln!(
             o,
-            "- `build` and `ask` need `body` (at most {BODY} characters), `priority` (highest, high, medium, low or lowest) and `criteria`. Only `same` has `into`. Only `ask` has `question`."
+            "- `build` and `ask` need `body` (at most {BODY} characters), `priority` (highest, high, medium, low or lowest) and `criteria`. Only `same` has `into`. Only `ask` has `question`.\n- `build` and `ask` may give `title` (at most {TITLE} characters) where the ticket's own does not fit what will be built.\n{TITLE_RULE}"
         );
         criteria_rules(&mut o);
         ask_rules(&mut o, sources, false);

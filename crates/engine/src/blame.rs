@@ -80,8 +80,8 @@ pub(crate) fn was_excused(past: &[Attempt], now: i64) -> bool {
 /// A check's name in words.
 fn plain(name: &str) -> &str {
     match name {
-        "install" => "installing its packages",
-        "start" => "starting it",
+        "install" => "package installation",
+        "start" => "startup",
         other => other.strip_prefix("check:").unwrap_or(other),
     }
 }
@@ -164,7 +164,7 @@ impl Engine {
         }
     }
 
-    async fn file_repair(&self, p: &Product, base: &str, failed: &str, main: &[Failure]) -> Result<i64> {
+    pub(crate) async fn file_repair(&self, p: &Product, base: &str, failed: &str, main: &[Failure]) -> Result<i64> {
         let repo = self.repo(p.home());
         let log = must(&repo, &["log", "--first-parent", "-n", "30", "--format=%h%x09%T%x09%s", base]).await?;
         let mut changes = String::new();
@@ -191,7 +191,7 @@ impl Engine {
             .add_ticket(
                 &NewTicket {
                     product: p.key.clone(),
-                    title: format!("Changes made by hand broke a check: {}", plain(failed)),
+                    title: format!("Fix the {} check after manual changes", plain(failed)),
                     body: Some(body),
                     kind: Some(TicketType::Bug),
                     priority: Some(Priority::Highest),

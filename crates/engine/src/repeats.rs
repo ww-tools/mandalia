@@ -3,7 +3,7 @@ use crate::Engine;
 use crate::run::tail;
 use anyhow::{Context, Result};
 use domain::repeats::{self, Earlier, Repeat};
-use domain::results::{Finding, TITLE};
+use domain::results::{Finding, NAME};
 use std::collections::HashMap;
 use store::repeats::Reviewed;
 use store::sorting::CASES;
@@ -18,9 +18,10 @@ fn others(all: &[Reviewed], ticket: i64) -> impl Iterator<Item = (String, i64, &
     all.iter().filter(move |r| r.1 != ticket).flat_map(|r| r.2.0.iter().enumerate().filter(|(_, f)| f.blocking).map(move |(i, f)| (format!("{}.{i}", r.0), r.1, f)))
 }
 
-fn title(claim: &str) -> String {
-    let all = format!("Add a check for a mistake that came back: {}", claim.split_whitespace().collect::<Vec<_>>().join(" "));
-    if all.chars().count() <= TITLE { all } else { format!("{}…", all.chars().take(TITLE - 1).collect::<String>()) }
+/// `key` is the ticket whose review found it again, for a mistake without a name that fits.
+pub(crate) fn title(name: Option<&str>, key: &str) -> String {
+    let name = name.map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|n| !n.is_empty() && n.chars().count() <= NAME);
+    name.map_or_else(|| format!("Add an automatic check for a repeated review finding ({key})"), |n| format!("Add an automatic check for {n}"))
 }
 
 fn case(key: &str, f: &Finding) -> String {
@@ -58,7 +59,7 @@ impl Engine {
             let text = body(&case(&then.key, was), &case(&now.key, &found[i]));
             // The one nearer to the plan, so that follow-ups of follow-ups still come to an end.
             let from = if then.found_depth < now.found_depth { &then } else { &now };
-            if let Some(new) = self.store.file_repeat(from, &first, &title(&found[i].claim), &text).await? {
+            if let Some(new) = self.store.file_repeat(from, &first, &title(found[i].name.as_deref(), &now.key), &text).await? {
                 self.tell("tickets", Some(a.product_id), Some(new));
                 self.tell("state", Some(a.product_id), None);
             }
@@ -73,8 +74,8 @@ mod tests {
 
     #[test]
     fn the_ticket_for_a_check_fits_its_limits() {
-        assert_eq!(title(&"word ".repeat(100)).chars().count(), TITLE);
-        let long = Finding { blocking: true, claim: "é".repeat(6000), proof: "é".repeat(6000), same_as: None };
+        assert!(title(Some(&"é".repeat(NAME)), "ABC-100000").chars().count() <= domain::results::TITLE);
+        let long = Finding { blocking: true, claim: "é".repeat(6000), proof: "é".repeat(6000), same_as: None, name: None };
         let text = body(&case("A-1", &long), &case("A-2", &long));
         assert!(text.chars().count() <= domain::results::BODY, "{}", text.len());
     }

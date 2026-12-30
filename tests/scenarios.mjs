@@ -458,7 +458,7 @@ const all = {
     const user = await product("Takes in the changes");
     await settled(await add("Takes the parts in", `USES-LIBRARY LIBRARY=${library.slug}`, { product: user.key }));
     await settled(await add("Changes what it shares", "NEW-PARTS", { product: library.key }));
-    const title = (t) => t.title.startsWith("Take in the newest");
+    const title = (t) => t.title.startsWith("Update ") && t.title.endsWith(" to the latest version");
     const update = await until("the update ticket", async () => (await get(`/tickets?product=${user.key}`)).find(title));
     const t = await settled(update.key);
     same(kinds(t), ["check:ok", "merge:ok", "release:ok"], "steps");
@@ -476,7 +476,7 @@ const all = {
     const data = (c) => sh(`docker run --rm --user 0 --label mandalia.name=${name} -v ${name}-app-${user.slug}:/data mandalia/step sh -c "${c}"`);
     data("touch /data/stop");
     await settled(await add("Changes what it shares", "NEW-PARTS", { product: library.key }));
-    const title = (t) => t.title.startsWith("Take in the newest");
+    const title = (t) => t.title.startsWith("Update ") && t.title.endsWith(" to the latest version");
     const update = await until("the update ticket", async () => (await get(`/tickets?product=${user.key}`)).find(title));
     const aside = async () => { const t = await ticket(update.key); return t.ticket.status === "backlog" && t.ticket.parked && t; };
     const t = await until("it to be set aside", aside, 300);

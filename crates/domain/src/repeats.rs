@@ -84,7 +84,7 @@ mod tests {
     use crate::results::{ReviewAnswer, read};
 
     fn found(same_as: Option<&str>) -> Finding {
-        Finding { blocking: true, claim: "c".into(), proof: "p".into(), same_as: same_as.map(Into::into) }
+        Finding { blocking: true, claim: "c".into(), proof: "p".into(), same_as: same_as.map(Into::into), name: None }
     }
 
     fn before(all: &[(&str, i64, Option<&str>)]) -> HashMap<String, Earlier> {

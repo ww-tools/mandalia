@@ -148,7 +148,7 @@ mod tests {
         let screens = d.join("screens");
         fs::write(screens.join("a.png"), PNG).unwrap();
         let all = criteria(&[CriterionKind::Screen, CriterionKind::Test, CriterionKind::Screen]);
-        let finding = |blocking| Finding { blocking, claim: "c".into(), proof: "p".into(), same_as: None };
+        let finding = |blocking| Finding { blocking, claim: "c".into(), proof: "p".into(), same_as: None, name: None };
         let judged = |findings: &[Finding], criteria: &[Criterion], seen: &[Picture]| judge(findings, criteria, look(&screens, seen, criteria));
 
         let why = judged(&[], &all, &[]).unwrap_err();

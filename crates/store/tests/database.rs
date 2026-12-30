@@ -5,7 +5,7 @@
 
 use chrono::{Duration, NaiveDate, Utc};
 use domain::fields::Pick;
-use domain::results::{Adds, Ask, Choice, Criterion, DraftTicket, Finding, Milestone, Plan, Sorted, Verdict};
+use domain::results::{self, Adds, Ask, Choice, Criterion, DraftTicket, Finding, Milestone, Plan, SortAnswer, Sorted, Verdict};
 use domain::sources::Source;
 use domain::tickets::{Want, Work, next_place, ready};
 use domain::versions::Number;
@@ -483,7 +483,7 @@ async fn the_commands_of_work() {
     let end = End {
         detail: Some("d".into()),
         fingerprint: Some("f".into()),
-        findings: Some(vec![Finding { blocking: true, claim: "c".into(), proof: "p".into(), same_as: None }]),
+        findings: Some(vec![Finding { blocking: true, claim: "c".into(), proof: "p".into(), same_as: None, name: None }]),
         output_commit: Some("out".into()),
         returned: false,
     };
@@ -714,6 +714,7 @@ async fn the_commands_of_sorting_and_repeats() {
         verdict,
         why: "because".into(),
         into: None,
+        title: None,
         body: None,
         priority: None,
         criteria: vec![criterion("so")],
@@ -742,10 +743,42 @@ async fn the_commands_of_sorting_and_repeats() {
     assert_eq!(s.sorts(p.id).await.unwrap()[0].outcome, Some(Outcome::Ok));
 
     let review = s.start(&start(&from, StepKind::Review)).await.unwrap().unwrap();
-    let finding = Finding { blocking: false, claim: "c".into(), proof: "p".into(), same_as: Some("1.0".into()) };
+    let finding = Finding { blocking: false, claim: "c".into(), proof: "p".into(), same_as: Some("1.0".into()), name: None };
     s.finish(review.id, Outcome::Ok, &End { findings: Some(vec![finding]), ..End::default() }).await.unwrap();
     let (attempt, of, findings) = s.reviews(p.id).await.unwrap().remove(0);
     assert_eq!((attempt, of, findings.0[0].same_as.as_deref()), (review.id, from.id, Some("1.0")));
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn sorting_can_correct_a_title() {
+    let s = store("sorted_title").await;
+    let (p, _) = product(&s).await;
+    let from = ticket(&s, "Built").await;
+    let mut keys = vec![];
+    for title in ["build it", "ask it", "keep it", "drop it"] {
+        let id = s.add_found(&from, p.id, title, "noticed").await.unwrap();
+        keys.push(s.ticket(id).await.unwrap().key);
+    }
+    let question = r#""question":{"text":"a","options":[{"label":"x","effect":""},{"label":"y","effect":""}],"recommended":0}"#;
+    let item = |i: usize, more: &str| {
+        format!(r#"{{"ticket":"{}","why":"w","size":1,"milestone":"Later","release":"0.3.0","area":"Words","body":"b","criteria":[{{"kind":"screen","text":"t","run":null}}],{more}}}"#, keys[i])
+    };
+    let answer = |first: &str| {
+        let items = [item(0, first), item(1, &format!(r#""verdict":"ask","title":"Add an export",{question}"#)), item(2, r#""verdict":"build""#), item(3, r#""verdict":"drop","title":"Not taken""#)];
+        results::read::<SortAnswer>(&format!(r#"{{"items":[{}]}}"#, items.join(",")), 4, &[], &Default::default())
+    };
+    for bad in [String::new(), "x".repeat(results::TITLE + 1)] {
+        assert!(answer(&format!(r#""verdict":"build","title":"{bad}""#)).is_err());
+    }
+    let items = answer(r#""verdict":"build","title":" Fix the export button ""#).unwrap().items;
+    let a = s.start(&Start { product: p.id, plan: None, ticket: None, kind: StepKind::Sort, model: None, fresh: true }).await.unwrap().unwrap();
+    s.apply_sorting(&a, &items).await.unwrap();
+    let mut titles = vec![];
+    for k in &keys {
+        titles.push(s.ticket_by_key(k).await.unwrap().title);
+    }
+    assert_eq!(titles, ["Fix the export button", "Add an export", "keep it", "drop it"]);
 }
 
 #[tokio::test]
