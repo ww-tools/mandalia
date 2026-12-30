@@ -936,7 +936,9 @@ mod tests {
         crate::libraries::keep_released(&w.e.repo("petal"), &newer).await.unwrap();
 
         w.e.update_libraries().await.unwrap();
-        w.e.file_repair(&shop, shop.main_commit.as_deref().unwrap(), "t", &[]).await.unwrap();
+        for failed in ["check:t", "install", "start"] {
+            w.e.file_repair(&shop, shop.main_commit.as_deref().unwrap(), failed, &[]).await.unwrap();
+        }
         for _ in 0..3 {
             w.e.store.crash(shop.id).await.unwrap();
         }
@@ -945,7 +947,16 @@ mod tests {
         let all = w.e.store.tickets(&store::tickets::Filter { product: Some("SH".into()), ..Default::default() }).await.unwrap();
         let mut titles: Vec<&str> = all.iter().map(|t| t.title.as_str()).collect();
         titles.sort_unstable();
-        assert_eq!(titles, ["Fix shop crashing repeatedly", "Fix the t check after manual changes", "Update petal to the latest version"]);
+        assert_eq!(
+            titles,
+            [
+                "Fix shop crashing repeatedly",
+                "Fix the package installation check after manual changes",
+                "Fix the startup check after manual changes",
+                "Fix the t check after manual changes",
+                "Update petal to the latest version",
+            ]
+        );
 
         use crate::repeats::title;
         assert_eq!(title(Some(" lost input\non reload "), "SH-4"), "Add an automatic check for lost input on reload");

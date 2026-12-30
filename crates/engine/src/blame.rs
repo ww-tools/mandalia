@@ -80,8 +80,8 @@ pub(crate) fn was_excused(past: &[Attempt], now: i64) -> bool {
 /// A check's name in words.
 fn plain(name: &str) -> &str {
     match name {
-        "install" => "installing its packages",
-        "start" => "starting it",
+        "install" => "package installation",
+        "start" => "startup",
         other => other.strip_prefix("check:").unwrap_or(other),
     }
 }
