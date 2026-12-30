@@ -66,6 +66,7 @@ pub fn routes() -> Router<App> {
         .route("/products/adopt", post(adopt))
         .route("/products/order", post(order_products))
         .route("/products/{key}", get(product).patch(edit_product).delete(remove_product))
+        .route("/products/{key}/rename", get(rename_preview))
         .route("/products/{key}/sources", post(add_source))
         .route("/products/{key}/sources/{host}", delete(remove_source))
         .route("/products/{key}/icon", get(icon))
@@ -196,16 +197,25 @@ async fn product(State(a): S, Path(key): Path<String>) -> Out {
         "schedules": s.schedules(Some(p.id)).await?,
         "events": s.product_events(p.id).await?,
         "libraries": a.engine.libraries_of(&p.slug).await?,
-        "address": format!("http://{}.localhost:{}", p.slug, a.engine.config.port),
+        "address": a.engine.address_of(&p.slug),
         "used_by": a.engine.users_of(&p).await?,
         "product": p,
     }))
 }
 
 #[derive(Deserialize)]
+struct NewName {
+    name: String,
+}
+async fn rename_preview(State(a): S, Path(key): Path<String>, Query(q): Query<NewName>) -> Out {
+    out(a.engine.rename_preview(&a.engine.store.product(&key).await?, &q.name).await?)
+}
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProductEdit {
     name: Option<String>,
+    /// The short name the person was told a new name gives.
+    address: Option<String>,
     key: Option<String>,
     internet: Option<bool>,
     publish_auto: Option<bool>,
@@ -220,7 +230,10 @@ async fn edit_product(State(a): S, Path(key): Path<String>, Json(v): In) -> Out 
         a.engine.store.set_key(p.id, new).await?;
         a.engine.tell("tickets", Some(p.id), None);
     }
-    a.engine.store.edit_product(p.id, e.name.as_deref(), e.internet, e.publish_auto).await?;
+    if let Some(name) = &e.name {
+        a.engine.rename(p.id, name, e.address.as_deref()).await?;
+    }
+    a.engine.store.edit_product(p.id, e.internet, e.publish_auto).await?;
     a.engine.internet_changed(&p, &a.engine.store.product(&key).await?).await?;
     if let Some(on) = e.github {
         a.engine.store.switch_github(p.id, on, engine::github::GONE).await?;

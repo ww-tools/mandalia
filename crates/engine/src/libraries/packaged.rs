@@ -3,7 +3,7 @@
 //! published, a copy of it counts as older, so that the product's one update ticket moves it to the
 //! package (`Shelf::moves_to`). Otherwise a copy is kept up to date as a copy.
 use super::updates::why;
-use super::{Known, Shelf, copy_in, manifest_at, places, used};
+use super::{Known, Shelf, manifest_at};
 use crate::Engine;
 use crate::git::{self, git, must};
 use crate::github::packages::{file_of, release_of, released_at, shared};
@@ -81,7 +81,8 @@ impl Shelf {
         {
             return (format!("node_modules/{}", had.name), l.repo.clone(), tree);
         }
-        (format!("vendor/{library}"), repo.to_owned(), format!("{commit}:vendor/{library}"))
+        let at = self.places(repo, commit, library).await.swap_remove(0);
+        (at.clone(), repo.to_owned(), format!("{commit}:{at}"))
     }
 
     /// The libraries `commit` has as packages.
@@ -100,11 +101,11 @@ impl Shelf {
     /// mandalia's own copies stay too: they are in more places than `vendor/`.
     pub(super) async fn moves_to(&self, repo: &Path, commit: &str, library: &str) -> Result<Option<&Release>> {
         let Some(given) = self.given(library).filter(|g| g.on) else { return Ok(None) };
-        let named = manifest_at(repo, commit).await.is_some_and(|m| m.libraries.iter().any(|l| l == library));
-        if !named || places(repo, commit, library).await.len() != 1 || self.package_in(repo, commit, library).await.is_some() {
+        let named = manifest_at(repo, commit).await.is_some_and(|m| m.libraries.iter().any(|l| self.known_as(l) == library));
+        if !named || self.places(repo, commit, library).await.len() != 1 || self.package_in(repo, commit, library).await.is_some() {
             return Ok(None);
         }
-        let copy = copy_in(repo, commit, library, "").await?;
+        let copy = self.copy_in(repo, commit, library, "").await?;
         let newer = copy == self.newest(library).await? || copy.as_ref().is_some_and(|c| given.coming.contains(c));
         Ok(given.out.first().filter(|out| copy == out.package_tree || !newer))
     }
@@ -113,7 +114,7 @@ impl Shelf {
     pub(super) async fn holds(&self, repo: &Path, commit: &str, library: &str, want: &str) -> Result<Option<String>> {
         match self.package_in(repo, commit, library).await {
             Some(had) => Ok(Some(had.number)),
-            None => copy_in(repo, commit, library, want).await,
+            None => self.copy_in(repo, commit, library, want).await,
         }
     }
 
@@ -165,7 +166,7 @@ impl Shelf {
     pub(super) async fn address_for(&self, repo: &Path, commit: &str, library: &str) -> Option<(String, String)> {
         let (given, product) = (self.given(library)?, self.product(library)?);
         let has = self.package_in(repo, commit, library).await.is_some();
-        if !has && (!given.on || used(repo, commit).await.contains(library) && self.moves_to(repo, commit, library).await.ok()?.is_none()) {
+        if !has && (!given.on || self.used(repo, commit).await.contains(library) && self.moves_to(repo, commit, library).await.ok()?.is_none()) {
             return None;
         }
         let newest = given.out.first()?;
@@ -193,8 +194,8 @@ impl Shelf {
                 let copy = if behind == 0 { CopyState::Newest } else { CopyState::Older };
                 return Ok(Some(Shown { copy, version: Some(had.number), numbered: Some(Numbered { behind, why: None, ticket: None }), tree: None }));
             }
-            if used(&p.repo, commit).await.contains(library) {
-                let tree = copy_in(&p.repo, commit, library, &self.newest(library).await?.unwrap_or_default()).await?;
+            if self.used(&p.repo, commit).await.contains(library) {
+                let tree = self.copy_in(&p.repo, commit, library, &self.newest(library).await?.unwrap_or_default()).await?;
                 let copy = self.compare(self.find(library).await.as_ref(), tree.as_deref()).await?;
                 return Ok(Some(Shown { copy, version: self.number_of(library, tree.as_deref()).await?, numbered: None, tree }));
             }

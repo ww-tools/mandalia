@@ -276,7 +276,7 @@ pub struct VersionPages {
 impl Engine {
     pub async fn version_pages(&self, p: &Product, versions: &[Release]) -> Result<VersionPages> {
         let mut pages = VersionPages::default();
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         if p.main_commit.is_none() {
             return Ok(pages);
         }
@@ -461,7 +461,7 @@ impl Helpers {
         for e in env {
             a.extend(["-e".into(), (*e).into()]);
         }
-        a.extend(["--mount".into(), format!("type=volume,src={},dst=/repo,volume-subpath=repos/{}.git,readonly", self.engine.volume("data"), self.product.slug)]);
+        a.extend(["--mount".into(), format!("type=volume,src={},dst=/repo,volume-subpath=repos/{}.git,readonly", self.engine.volume("data"), self.product.home())]);
         a.extend(more.iter().cloned());
         a.extend(["-w".into(), "/repo".into(), c.step_image.clone()]);
         a.extend(command.iter().map(|x| (*x).to_owned()));
@@ -485,7 +485,7 @@ impl Helpers {
 
 impl Hub for Helpers {
     async fn fetched(&self, url: &str) -> Result<PathBuf> {
-        let at = format!("github/{}", self.product.slug);
+        let at = format!("github/{}", self.product.home());
         let dir = self.engine.config.data.join(&at);
         let _ = tokio::fs::remove_dir_all(&dir).await;
         tokio::fs::create_dir_all(&dir).await?;
@@ -549,7 +549,7 @@ impl Engine {
     async fn send_copies(self: &Arc<Self>) -> Result<()> {
         for product in self.store.mirrored().await? {
             let Some(Record { account: Some(account), place: Some(place) }) = self.record().await?.filter(|_| self.github.connected()) else { break };
-            let repo = self.repo(&product.slug);
+            let repo = self.repo(product.home());
             let Some(main) = git::rev(&repo, "main").await? else { continue };
             let mut m = self.store.mirror(product.id).await?;
             // Once after a start, also with nothing to send: after a restored backup GitHub has more.
@@ -631,7 +631,7 @@ impl Engine {
         let _turn = self.turn(p.id).await;
         // What waits in the folder comes first, as before every other change to main.
         self.take_in(p).await?;
-        if let TakenIn::Took(commit) | TakenIn::Joined(commit) = agreed(&hub, &self.repo(&p.slug), m, theirs, Utc::now()).await? {
+        if let TakenIn::Took(commit) | TakenIn::Joined(commit) = agreed(&hub, &self.repo(p.home()), m, theirs, Utc::now()).await? {
             self.changed_by_hand(p, &commit).await?;
             self.check_github_changes(p).await?;
             self.hand_over(p).await?;

@@ -266,9 +266,10 @@ test("a product is renamed where the list of products names it", async ({ page, 
   await page.goto("/products/PDF/how-it-runs");
   await page.getByRole("button", { name: "Rename" }).click();
   await page.getByLabel("Name of the product").fill("PDF Joiner");
-  await page.getByRole("button", { name: "Save name" }).click();
-  await expect(page.getByRole("button", { name: "Rename" })).toBeVisible();
-  expect(await seen(request)).toEqual([{ method: "PATCH", path: "/products/PDF", body: { name: "PDF Joiner" } }]);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Rename" }).click();
+  await expect(page.getByRole("heading", { name: "PDF Joiner", exact: true })).toBeVisible();
+  expect(await seen(request)).toEqual([{ method: "PATCH", path: "/products/PDF", body: { name: "PDF Joiner", address: "pdf-joiner" } }]);
 });
 
 test("a ticket that can never start says so", async ({ page, request }) => {

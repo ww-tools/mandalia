@@ -111,7 +111,7 @@ impl Engine {
         if failed == "asked" || failed.starts_with("drift:") {
             return Ok(None);
         }
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let base = must(&repo, &["merge-base", "main", head]).await?;
         let Some(main) = self.main_failures(a, p, &base).await else { return Ok(None) };
         let names: Vec<String> = main.iter().map(|f| f.name.clone()).collect();
@@ -165,7 +165,7 @@ impl Engine {
     }
 
     async fn file_repair(&self, p: &Product, base: &str, failed: &str, main: &[Failure]) -> Result<i64> {
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let log = must(&repo, &["log", "--first-parent", "-n", "30", "--format=%h%x09%T%x09%s", base]).await?;
         let mut changes = String::new();
         for line in log.lines() {
@@ -222,7 +222,7 @@ impl Engine {
     }
 
     async fn run_main(&self, a: &Attempt, p: &Product, commit: &str) -> Result<Option<Vec<Failure>>> {
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let tree = must(&repo, &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
         if self.store.passed_before(&tree).await? {
             return Ok(Some(vec![]));

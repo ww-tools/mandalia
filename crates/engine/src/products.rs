@@ -104,7 +104,7 @@ impl Engine {
 
     async fn own_icon(&self, p: &Product) -> Option<(&'static str, Vec<u8>)> {
         let commit = p.released_commit.as_ref().or(p.main_commit.as_ref())?;
-        let tree = must(&self.repo(&p.slug), &["rev-parse", &format!("{commit}^{{tree}}")]).await.ok()?;
+        let tree = must(&self.repo(p.home()), &["rev-parse", &format!("{commit}^{{tree}}")]).await.ok()?;
         let pages = self.tree_dir(&tree).join(self.manifest(p, commit).await.ok()?.run.pages);
         let pages = fs::canonicalize(pages).await.ok()?;
         let named = icon::named_in(&fs::read_to_string(pages.join("index.html")).await.ok()?)?.trim_start_matches('/').to_owned();
@@ -120,16 +120,16 @@ impl Engine {
     }
 
     pub fn app_name(&self, p: &Product) -> String {
-        format!("{}-app-{}", self.config.name, p.slug)
+        format!("{}-app-{}", self.config.name, p.home())
     }
 
     /// The repository, started from the template, and the person's folder. Safe to repeat.
     pub(crate) async fn create_product(&self, p: &Product) -> Result<()> {
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         if git::rev(&repo, "main").await.ok().flatten().is_none() {
             let _ = fs::remove_dir_all(&repo).await;
             must(&self.config.data, &["init", "-q", "--bare", "-b", "main", path(&repo)?]).await?;
-            let work = self.config.data.join("work").join(format!("{}-start", p.slug));
+            let work = self.config.data.join("work").join(format!("{}-start", p.home()));
             let _ = fs::remove_dir_all(&work).await;
             must(&self.config.data, &["clone", "-q", path(&repo)?, path(&work)?]).await?;
             self.start_files(&work, p).await?;
@@ -175,13 +175,9 @@ impl Engine {
         }
     }
 
-    fn folder(&self, p: &Product) -> std::path::PathBuf {
-        self.config.products.join(&p.slug)
-    }
-
     /// Brings the person's folder up to date, unless they have unsaved changes in it.
     pub(crate) async fn hand_over(&self, p: &Product) -> Result<()> {
-        let (repo, dir) = (self.repo(&p.slug), self.folder(p));
+        let (repo, dir) = (self.repo(p.home()), self.folder(p).await);
         if !dir.join(".git").exists() {
             if dir.exists() && fs::read_dir(&dir).await?.next_entry().await?.is_some() {
                 return self.store.folder_note(p.id, Some("A folder with this name already holds other files, so the finished files are not copied there.")).await;
@@ -223,11 +219,11 @@ impl Engine {
 
     /// `bring_in`, with what it did written down.
     async fn record_take_in(&self, p: &Product) -> Result<TakenIn> {
-        let dir = self.folder(p);
+        let dir = self.folder(p).await;
         if !dir.join(".git").exists() {
             return Ok(TakenIn::Nothing);
         }
-        let taken = bring_in(&self.repo(&p.slug), &dir, FROM_FOLDER).await?;
+        let taken = bring_in(&self.repo(p.home()), &dir, FROM_FOLDER).await?;
         match &taken {
             TakenIn::Nothing => {}
             TakenIn::Took(commit) | TakenIn::Joined(commit) => self.changed_by_hand(p, commit).await?,
@@ -250,8 +246,11 @@ impl Engine {
             // A turn can be held for minutes, so each product waits for its own, beside the loop.
             tokio::spawn(async move {
                 let p = c.product;
+                if p.folder_due {
+                    e.phase(&format!("the folder of {}", p.name), e.settle_folder(p.id)).await;
+                }
                 let look = async {
-                    if p.folder_note.is_none() && !is_behind(&e.repo(&p.slug), &e.folder(&p)).await? {
+                    if p.folder_note.is_none() && !is_behind(&e.repo(p.home()), &e.folder(&p).await).await? {
                         return Ok(());
                     }
                     let _turn = e.turn(p.id).await;
@@ -268,7 +267,7 @@ impl Engine {
     /// not passed the checks until a ticket is checked on it; until then it is the ticket's own
     /// version, or the running one when that already holds it.
     pub(crate) async fn to_release(&self, mut p: Product, merged: Option<&str>) -> Result<Product> {
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let (Some(main), Some(own)) = (&p.main_commit, merged) else { return Ok(p) };
         let tree = must(&repo, &["rev-parse", &format!("{main}^{{tree}}")]).await?;
         // Built is not enough: the files are built before the checks run.
@@ -288,7 +287,7 @@ impl Engine {
     pub(crate) async fn find_itself(&self) -> Result<()> {
         let mut found = 0;
         for p in self.store.products().await?.into_iter().map(|c| c.product).filter(|p| p.main_commit.is_some()) {
-            if is_own_way(&self.repo(&p.slug)).await? && (p.slug == "mandalia" || self.manifest(&p, "main").await.is_ok_and(|m| m.mandalia)) {
+            if is_own_way(&self.repo(p.home())).await? && (p.home() == "mandalia" || self.manifest(&p, "main").await.is_ok_and(|m| m.mandalia)) {
                 found = p.id;
                 break;
             }
@@ -318,7 +317,7 @@ impl Engine {
     /// Whether this product may say in `mandalia.json` that it is mandalia itself: only one that holds
     /// mandalia's code, and only one.
     pub(crate) async fn may_be_itself(&self, p: &Product) -> Result<bool> {
-        Ok(is_own_way(&self.repo(&p.slug)).await? && (self.is_itself(0) || self.is_itself(p.id)))
+        Ok(is_own_way(&self.repo(p.home())).await? && (self.is_itself(0) || self.is_itself(p.id)))
     }
 
     // ---- running ---------------------------------------------------------------------------
@@ -329,7 +328,7 @@ impl Engine {
             kind: "app",
             image: self.config.step_image.clone(),
             labels: vec![("product".into(), p.id.to_string()), ("tree".into(), tree.into())],
-            mounts: vec![(format!("{}:trees/{tree}", self.volume("data")), "/app".into(), true), (self.volume(&format!("app-{}", p.slug)), "/data".into(), false)],
+            mounts: vec![(format!("{}:trees/{tree}", self.volume("data")), "/app".into(), true), (self.volume(&format!("app-{}", p.home())), "/data".into(), false)],
             env: vec![("HOME".into(), "/tmp".into()), ("PORT".into(), PORT.to_string()), ("DATA_DIR".into(), "/data".into())],
             cpus: 1,
             memory_gb: 1,
@@ -349,7 +348,7 @@ impl Engine {
                     self.close(p).await;
                 }
                 // First, so that no version is ever the released one without being written down.
-                crate::libraries::keep_released(&self.repo(&p.slug), &commit).await?;
+                crate::libraries::keep_released(&self.repo(p.home()), &commit).await?;
                 self.store.released(p.id, &commit).await?;
                 self.hand_over(p).await?;
                 let m = self.manifest(p, &commit).await?;
@@ -377,12 +376,12 @@ impl Engine {
     }
 
     pub(crate) async fn manifest(&self, p: &Product, commit: &str) -> Result<manifest::Manifest> {
-        manifest::read(&must(&self.repo(&p.slug), &["show", &format!("{commit}:mandalia.json")]).await?)
+        manifest::read(&must(&self.repo(p.home()), &["show", &format!("{commit}:mandalia.json")]).await?)
     }
 
     /// None when it runs and answers, otherwise what it said.
     async fn launch(&self, p: &Product, commit: &str) -> Result<Option<String>> {
-        let tree = must(&self.repo(&p.slug), &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
+        let tree = must(&self.repo(p.home()), &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
         anyhow::ensure!(self.tree_dir(&tree).exists(), "the built files of this version are gone");
         let m = self.manifest(p, commit).await?;
         let name = self.app_name(p);
@@ -391,7 +390,7 @@ impl Engine {
             return Ok(Some(m.tools.missing()));
         }
         self.docker.remove(&name).await;
-        let data = self.volume(&format!("app-{}", p.slug));
+        let data = self.volume(&format!("app-{}", p.home()));
         self.docker.volume(&data).await?;
         let mount = format!("type=volume,src={data},dst=/data");
         let o = self.docker.helper("none", &mount, &self.config.step_image, &["chown", "1000:1000", "/data"], Duration::from_secs(60)).await?;
@@ -490,8 +489,8 @@ impl Engine {
         // The repository and saved data are kept beside the backups, in case this was a mistake.
         let kept = self.config.data.join("backups").join("removed");
         fs::create_dir_all(&kept).await?;
-        let _ = fs::rename(self.repo(&p.slug), kept.join(format!("{}-{}.git", p.slug, p.id))).await;
-        let _ = fs::remove_dir_all(self.config.data.join("work").join(&p.slug)).await;
+        let _ = fs::rename(self.repo(p.home()), kept.join(format!("{}-{}.git", p.slug, p.id))).await;
+        let _ = fs::remove_dir_all(self.config.data.join("work").join(p.home())).await;
         self.tell("state", Some(p.id), None);
         Ok(())
     }
@@ -954,5 +953,166 @@ mod tests {
         assert_eq!(of(tickets[0]).await, ("0.9.0".to_owned(), true));
         assert_eq!(of(tickets[1]).await, ("0.10.0".to_owned(), false));
         fs::remove_dir_all(&w.base).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_renamed_library_keeps_who_uses_it_its_publishing_and_the_guard_against_circles() {
+        let w = World::new("renamed_library").await;
+        let manifest = |more: &str| format!(r#"{{"schema":1,{more}{RUN}"#);
+        let petal = w.product("petal", "PET", &manifest(r#""shares":"petal","#), false).await;
+        w.commit("petal", "petal/design/drift.mjs", "", "A finder").await;
+        w.commit("petal", "petal/package.json", r#"{"name":"petal"}"#, "A package").await;
+        let finder = w.commit("petal", "petal/a.ts", "a", "A part").await;
+        w.e.store.released(petal.id, &finder).await.unwrap();
+        crate::libraries::keep_released(&w.e.repo("petal"), &finder).await.unwrap();
+        fs::create_dir_all(w.work("shop").join("vendor/petal")).await.unwrap();
+        fs::write(w.work("shop").join("vendor/petal/a.ts"), "a").await.unwrap();
+        let shop = w.product("shop", "SH", &manifest(r#""libraries":["petal"],"#), false).await;
+        w.e.store.rename_product(petal.id, "Bloom", Some("bloom")).await.unwrap();
+        w.e.store.rename_product(shop.id, "Store", Some("store")).await.unwrap();
+        w.e.watch_leftovers().await.unwrap();
+
+        // Both pages, asked as the browser asks, by the name each has now.
+        let page = w.e.libraries_of("bloom").await.unwrap();
+        assert!(page.shares && page.package.is_some() && page.own.is_empty(), "{page:?}");
+        assert_eq!(page.used_by.iter().map(|u| u.key.as_str()).collect::<Vec<_>>(), ["SH"]);
+        assert_eq!(page.products.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), ["SH"]);
+        let page = w.e.libraries_of("store").await.unwrap();
+        assert_eq!((page.uses.len(), page.own.len()), (1, 1), "{page:?}");
+
+        // Published: a product that still calls it by the old name may fetch the package.
+        w.e.store.set_publishing(petal.id, Some(true), None).await.unwrap();
+        sqlx::query("update products set github_name = 'me/petal' where id = $1").bind(petal.id).execute(&w.e.store.pool).await.unwrap();
+        assert!(w.e.fetches_packages(0, shop.id, true).await.unwrap());
+
+        // By either name, what uses it may not be used by it.
+        let back = manifest(r#""shares":"petal","libraries":["shop"],"#);
+        let commit = w.commit("petal", "mandalia.json", &back, "Use the shop").await;
+        must(&w.e.repo("petal"), &["update-ref", "refs/heads/main", &finder]).await.unwrap();
+        for named in ["petal", "bloom"] {
+            let mine = w.commit("shop", "mandalia.json", &manifest(&format!(r#""shares":"vendor","libraries":["{named}"],"#)), named).await;
+            w.e.store.released(shop.id, &mine).await.unwrap();
+            sqlx::query("update products set main_commit = $2 where id = $1").bind(shop.id).bind(&mine).execute(&w.e.store.pool).await.unwrap();
+            let why = w.e.library_refusal("petal", &commit, &crate::manifest::read(&back).unwrap()).await.unwrap();
+            assert!(why.as_deref().is_some_and(|w| w.contains("circle")), "{named}: {why:?}");
+        }
+        fs::remove_dir_all(&w.base).await.unwrap();
+    }
+
+    /// The person's folder of a product, looked at again after a rename.
+    async fn settled(w: &World, id: i64) -> Product {
+        w.e.settle_folder(id).await.unwrap();
+        w.e.store.product_by_id(id).await.unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn tests_cover_a_rename_while_another_product_uses_it_while_a_ticket_is_being_built_onto_a_name_that_is_taken_and_stopped_half_way() {
+        let w = World::new("renames").await;
+        let manifest = |uses: &str| format!(r#"{{"schema":1,"uses":[{uses}],{RUN}"#);
+        let used = w.product("rift-study", "RS", &manifest(""), false).await;
+        let shop = w.product("shop", "SH", &manifest(r#""rift-study""#), false).await;
+        let (s, id) = (&w.e.store, used.id);
+        w.e.hand_over(&used).await.unwrap();
+        let folder = |name: &str| w.base.join("products").join(name);
+
+        // A ticket is being built.
+        let new = serde_json::from_value(serde_json::json!({ "product": "RS", "title": "Build" })).unwrap();
+        let ticket = s.ticket(s.add_ticket(&new, "person").await.unwrap()).await.unwrap();
+        let start = "insert into attempts (product_id, ticket_id, kind) values ($1, $2, 'build') returning id";
+        let attempt: i64 = sqlx::query_scalar(start).bind(id).bind(ticket.id).fetch_one(&s.pool).await.unwrap();
+        let work = w.e.work(&used, &ticket);
+        let (app, repo) = (w.e.app_name(&used), w.e.repo(used.home()));
+
+        // Stopped while it is written down: nothing of it is.
+        let sql = async |q: &'static str| sqlx::query(q).execute(&s.pool).await.unwrap();
+        sql("create function stop() returns trigger language plpgsql as $$ begin raise 'stopped'; end $$").await;
+        sql("create trigger stop before insert on old_slugs execute function stop()").await;
+        assert!(s.rename_product(id, "Porophet", None).await.is_err());
+        let p = s.product_by_id(id).await.unwrap();
+        assert_eq!((p.name.as_str(), p.slug.as_str(), p.folder, p.folder_due), ("rift-study", "rift-study", None, false));
+        sql("drop trigger stop on old_slugs").await;
+
+        // What the person was not shown is not done.
+        assert!(s.rename_product(id, "Porophet", Some("rift-study")).await.is_err());
+        s.rename_product(id, "Porophet", Some("porophet")).await.unwrap();
+
+        // The work goes on where it was, and so does the app.
+        let p = s.product_by_id(id).await.unwrap();
+        assert_eq!((w.e.work(&p, &ticket), w.e.app_name(&p), w.e.repo(p.home())), (work, app, repo));
+        assert_eq!(s.attempt(attempt).await.unwrap().state, AttemptState::Running);
+
+        // Stopped before the folder followed: the next look moves it.
+        assert!(folder("rift-study").exists() && p.folder_due);
+        w.e.hand_over(&p).await.unwrap();
+        assert!(!folder("porophet").exists(), "no second folder beside the one still to be moved");
+        let p = settled(&w, id).await;
+        assert_eq!((p.folder, p.folder_due, folder("porophet").exists(), folder("rift-study").exists()), (None, false, true, false));
+        // Stopped after the folder was moved and before that was written down.
+        s.rename_product(id, "Porophet Two", None).await.unwrap();
+        fs::rename(folder("porophet"), folder("porophet-two")).await.unwrap();
+        let p = s.product_by_id(id).await.unwrap();
+        assert_eq!(w.e.folder(&p).await, folder("porophet-two"));
+        let p = settled(&w, id).await;
+        assert_eq!((p.folder.as_deref(), p.folder_due), (None, false));
+
+        // Another product uses it, by the old name or a new one.
+        assert_eq!(w.e.users_of(&p).await.unwrap(), ["shop"]);
+        for name in ["rift-study", "porophet", "porophet-two"] {
+            assert_eq!(w.e.uses_refusal("shop", ProductKind::App, &[name.to_owned()]).await.unwrap(), None, "{name}");
+            let mut spec = crate::docker::Spec::default();
+            w.e.give_ways(&mut spec, &[name.to_owned()]).await.unwrap();
+            for variable in ["RIFT_STUDY_URL", "POROPHET_URL", "POROPHET_TWO_URL"] {
+                assert!(spec.env.iter().any(|(k, v)| k == variable && v.ends_with(&(20_000 + id).to_string())), "{name}: {variable} in {:?}", spec.env);
+            }
+            assert!(spec.labels.contains(&("uses".into(), id.to_string())));
+        }
+        let circle = w.e.uses_refusal("porophet", ProductKind::App, &["shop".to_owned()]).await.unwrap();
+        assert!(circle.is_some_and(|c| c.contains("circle")));
+
+        // A name that is taken, now or before: the name changes and the address stays.
+        for name in ["Porophet Two", "Rift study"] {
+            let shown = w.e.rename_preview(&s.product_by_id(shop.id).await.unwrap(), name).await.unwrap();
+            assert_eq!((shown.address.as_str(), shown.taken.is_some()), ("shop", true), "{name}");
+            s.rename_product(shop.id, name, Some("shop")).await.unwrap();
+            let p = s.product_by_id(shop.id).await.unwrap();
+            assert_eq!((p.name.as_str(), p.slug.as_str()), (name, "shop"));
+        }
+        assert!(s.adopt_product("AB", "rift-study", "Rift", "c0").await.is_err(), "an old short name is never another's");
+
+        // Its own old one can be taken back.
+        s.rename_product(id, "Rift study", Some("rift-study")).await.unwrap();
+        let p = settled(&w, id).await;
+        assert_eq!((p.slug.as_str(), p.home(), folder("rift-study").exists()), ("rift-study", "rift-study", true));
+        assert_eq!(p.old_slugs, ["porophet", "porophet-two"]);
+
+        // A folder with something open or changed keeps its name.
+        for (file, name) in [("page.txt", "Changed"), (".page.txt.swp", "Open")] {
+            fs::write(folder("rift-study").join(file), "mine").await.unwrap();
+            let p = s.product_by_id(id).await.unwrap();
+            assert_eq!(w.e.rename_preview(&p, name).await.unwrap().folder, Some(("rift-study".into(), false)), "{name}");
+            s.rename_product(id, name, None).await.unwrap();
+            let p = settled(&w, id).await;
+            assert_eq!((p.folder.as_deref(), p.folder_due, folder("rift-study").join(file).exists()), (Some("rift-study"), false, true), "{name}");
+            fs::remove_file(folder("rift-study").join(file)).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn the_old_address_opens_the_same_page_at_the_new_one() {
+        let w = World::new("moved").await;
+        let before = w.product("riftbound-card-library-2", "RC", &format!(r#"{{"schema":1,{RUN}"#), false).await;
+        for name in ["Porodex", "Porodex Cards"] {
+            w.e.store.rename_product(before.id, name, None).await.unwrap();
+        }
+        for old in ["riftbound-card-library-2", "porodex"] {
+            let p = w.e.store.product_by_slug(old).await.unwrap().unwrap();
+            let to = w.e.moved_to(&p, old, "/cards/12?sort=name");
+            assert_eq!((p.id, to.as_deref()), (before.id, Some("http://porodex-cards.localhost:7700/cards/12?sort=name")), "{old}");
+        }
+        let now = w.e.store.product_by_slug("porodex-cards").await.unwrap().unwrap();
+        assert_eq!(w.e.moved_to(&now, "porodex-cards", "/cards/12"), None);
     }
 }
