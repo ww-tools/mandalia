@@ -61,7 +61,7 @@ function Outside({ version: v, detail, inUse }: { version: Release; detail: Prod
         </Link>
       )}
       {published !== null && (
-        <Link go={go} href={published}>
+        <Link go={go} href={published} target="_blank" rel="noreferrer">
           Published page
         </Link>
       )}
