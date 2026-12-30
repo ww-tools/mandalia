@@ -71,9 +71,16 @@ impl Store {
         Ok(rows.into_iter().map(|(kind, outcome, fingerprint)| Past { kind, outcome, fingerprint }).collect())
     }
 
-    pub async fn progress(&self, id: i64, text: Option<&str>) -> Result<()> {
-        sqlx::query("update attempts set last_progress_at = now(), progress = coalesce($2, progress) where id = $1 and state = 'running'").bind(id).bind(text).execute(&self.pool).await?;
+    pub async fn progress(&self, id: i64, text: &str) -> Result<()> {
+        sqlx::query("update attempts set progress = $2 where id = $1 and state = 'running'").bind(id).bind(text).execute(&self.pool).await?;
         Ok(())
+    }
+
+    /// Said every few seconds while mandalia runs. A longer gap means that it or the computer was
+    /// off or asleep, and a running step's start moves on by that much: it does not count.
+    pub async fn seen(&self) -> Result<()> {
+        let sql = "update attempts set started_at = started_at + greatest(now() - last_progress_at - interval '30 seconds', interval '0'), last_progress_at = now() where state = 'running'";
+        Ok(sqlx::query(sql).execute(&self.pool).await.map(drop)?)
     }
 
     pub async fn spent(&self, id: i64, s: Spent) -> Result<()> {
