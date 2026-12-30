@@ -1030,7 +1030,7 @@ mod tests {
         assert_eq!((page.uses.len(), page.own.len()), (1, 1), "{page:?}");
 
         // Published: a product that still calls it by the old name may fetch the package.
-        w.e.store.set_publishing(petal.id, Some(true), None).await.unwrap();
+        w.e.store.set_publishing(petal.id, Some(true), None, None).await.unwrap();
         sqlx::query("update products set github_name = 'me/petal' where id = $1").bind(petal.id).execute(&w.e.store.pool).await.unwrap();
         assert!(w.e.fetches_packages(0, shop.id, true).await.unwrap());
 

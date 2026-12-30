@@ -160,7 +160,26 @@ const SHOTS: Shot[] = [
     return [
       { ...shot, name: `library-ask-${end}`, act: (p: Page) => p.getByRole("button", { name: "Publish it for everyone" }).click() },
       { ...shot, name: `library-published-${end}`, full: true, act: said(true) },
+      {
+        ...shot,
+        name: `library-package-${end}`,
+        full: true,
+        act: (p: Page) =>
+          fetch(`${BASE}/api/v1/products/BOOK`, { method: "PATCH", body: JSON.stringify({ publish_package: true, package_only: true }) }).then(() =>
+            p.reload(),
+          ),
+      },
       { ...shot, name: `library-stopped-${end}`, full: true, act: (p: Page) => said(true)(p).then(() => said(false)(p)) },
+      {
+        // The question for the other way than the one a version is out in.
+        ...shot,
+        name: `library-change-${end}`,
+        act: async (p: Page) => {
+          await said(true)(p).then(() => said(false)(p));
+          await p.getByRole("button", { name: "Publish it for everyone" }).click();
+          await p.getByRole("radio", { name: "Only the package" }).check();
+        },
+      },
     ];
   }),
   { name: "ticket-390", path: "/board?ticket=PDF-8", width: 390 },

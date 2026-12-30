@@ -54,37 +54,42 @@ impl Store {
 
     /// Keeps what sending found out. The switch and what the person allowed are not written here.
     pub async fn save_mirror(&self, product: i64, m: &Mirror) -> Result<()> {
-        sqlx::query("update products set github_id = $2, github_name = $3, github_sent = $4, github_sent_at = $5, github_note = $6, github_state = $7 where id = $1")
-            .bind(product)
-            .bind(m.id)
-            .bind(&m.name)
-            .bind(&m.sent)
-            .bind(m.sent_at)
-            .bind(&m.note)
-            .bind(&m.state)
-            .execute(&self.pool)
-            .await?;
+        let sql = "update products set github_id = $2, github_name = $3, github_sent = $4, github_sent_at = $5, github_note = $6, github_state = $7 where id = $1";
+        sqlx::query(sql).bind(product).bind(m.id).bind(&m.name).bind(&m.sent).bind(m.sent_at).bind(&m.note).bind(&m.state).execute(&self.pool).await?;
         Ok(())
     }
 
-    /// Whether the person said yes to publishing this library, and what stopped it.
-    pub async fn publishing(&self, product: i64) -> Result<(bool, Option<String>)> {
-        Ok(sqlx::query_as("select publish_package, publish_note from products where id = $1").bind(product).fetch_one(&self.pool).await?)
+    /// Whether the person said yes to publishing this library, what stopped it, whether only the
+    /// package is published, and the repository made for that.
+    pub async fn publishing(&self, product: i64) -> Result<(bool, Option<String>, bool, Option<i64>, Option<String>)> {
+        Ok(sqlx::query_as("select publish_package, publish_note, publish_alone, package_id, package_repo from products where id = $1").bind(product).fetch_one(&self.pool).await?)
     }
 
-    /// The person's switch, when given, and what stopped the publishing.
-    pub async fn set_publishing(&self, product: i64, on: Option<bool>, note: Option<&str>) -> Result<()> {
-        sqlx::query("update products set publish_package = coalesce($2, publish_package), publish_note = $3 where id = $1").bind(product).bind(on).bind(note).execute(&self.pool).await?;
+    /// The person's switch and way, when given, and what stopped the publishing.
+    pub async fn set_publishing(&self, product: i64, on: Option<bool>, alone: Option<bool>, note: Option<&str>) -> Result<()> {
+        let sql = "update products set publish_package = coalesce($2, publish_package), publish_alone = coalesce($3, publish_alone), publish_note = $4 where id = $1";
+        sqlx::query(sql).bind(product).bind(on).bind(alone).bind(note).execute(&self.pool).await?;
         Ok(())
     }
 
     /// The libraries here that are published: each short name one has or had, with its repository.
     pub async fn published(&self) -> Result<Vec<(String, String)>> {
-        Ok(sqlx::query_as(
-            "select s.slug, p.github_name from products p, lateral (select p.slug union all select o.slug from old_slugs o where o.product_id = p.id) s where p.removed_at is null and p.publish_package and p.github_name is not null",
-        )
-        .fetch_all(&self.pool)
-        .await?)
+        let sql = "select s.slug, case when p.publish_alone then p.package_repo else p.github_name end from products p, lateral (select p.slug union all select o.slug from old_slugs o where o.product_id = p.id) s
+             where p.removed_at is null and p.publish_package and case when p.publish_alone then p.package_repo else p.github_name end is not null";
+        Ok(sqlx::query_as(sql).fetch_all(&self.pool).await?)
+    }
+
+    /// Every repository a product's package is or was published in, with the product.
+    pub async fn package_repos(&self) -> Result<Vec<(i64, String)>> {
+        let sql = "select id, github_name from products where github_name is not null union select id, package_repo from products where package_repo is not null
+                   union select product_id, package_repo from releases where package_repo is not null";
+        Ok(sqlx::query_as(sql).fetch_all(&self.pool).await?)
+    }
+
+    /// The repository made for a package that is published alone.
+    pub async fn made_package(&self, product: i64, id: i64, repo: &str) -> Result<()> {
+        sqlx::query("update products set package_id = $2, package_repo = $3 where id = $1").bind(product).bind(id).bind(repo).execute(&self.pool).await?;
+        Ok(())
     }
 
     /// Gives a change of a library that runs a number of its package. False when that is taken by now.
@@ -94,10 +99,11 @@ impl Store {
     }
 
     /// What a version is as a package: the folder it holds and its file's checksum, each written
-    /// once so that a number never gets other content, and whether that file is published.
-    pub async fn package(&self, release: i64, tree: Option<&str>, sha256: Option<&str>, sent: bool) -> Result<()> {
-        let sql = "update releases set package_tree = coalesce(package_tree, $2), package_sha256 = coalesce(package_sha256, $3), package_sent_at = case when $4 then now() else package_sent_at end where id = $1";
-        sqlx::query(sql).bind(release).bind(tree).bind(sha256).bind(sent).execute(&self.pool).await?;
+    /// once so that a number never gets other content, and whether that file is published, with the
+    /// package's own repository when it first went there. Sent a second time, it is in both places.
+    pub async fn package(&self, release: i64, tree: Option<&str>, sha256: Option<&str>, sent: bool, repo: Option<&str>) -> Result<()> {
+        let sql = "update releases set package_tree = coalesce(package_tree, $2), package_sha256 = coalesce(package_sha256, $3), package_sent_at = case when $4 then now() else package_sent_at end, package_repo = case when $4 and package_sent_at is null then $5 else package_repo end, package_also = package_also or ($4 and package_sent_at is not null) where id = $1";
+        sqlx::query(sql).bind(release).bind(tree).bind(sha256).bind(sent).bind(repo).execute(&self.pool).await?;
         Ok(())
     }
 
@@ -110,6 +116,14 @@ impl Store {
         )
         .fetch_all(&self.pool)
         .await?)
+    }
+
+    /// The products whose package may need publishing. Publishing only the package goes on while a
+    /// question about the copy is open: nothing of the history leaves then.
+    pub async fn publishers(&self) -> Result<Vec<Product>> {
+        let sql = "select * from products p where removed_at is null and github and main_commit is not null and publish_package
+             and (publish_alone or not exists (select 1 from questions q where q.product_id = p.id and q.kind = 'github' and q.answered_at is null)) order by id";
+        Ok(sqlx::query_as(sql).fetch_all(&self.pool).await?)
     }
 
     /// The person's switch, also pressed to be asked again after "Not now". Either way an open question about it is over, and the next try is at once.

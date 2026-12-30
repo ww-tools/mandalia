@@ -387,10 +387,10 @@ impl Engine {
         for p in self.store.products().await?.into_iter().map(|c| c.product) {
             let all = self.store.numbered(p.id).await?;
             let versions = all.iter().filter(|r| !r.package_only).filter_map(|r| Some((r.name.clone(), r.commit_hash.clone()?))).collect();
-            let at = p.github_url.as_deref().and_then(|u| u.strip_prefix("https://github.com/"));
+            let at = p.github_url.as_deref().and_then(|u| u.strip_prefix("https://github.com/")).or_else(|| all.iter().find_map(|r| r.package_repo.as_deref())).map(str::to_owned);
             let coming = all.iter().take_while(|r| r.package_sent_at.is_none()).filter_map(|r| r.package_tree.clone()).collect();
             let on = published.iter().any(|(slug, _)| *slug == p.slug);
-            let given = at.map(|repo| packaged::Given { repo: repo.to_owned(), out: all.into_iter().filter(|r| r.package_sent_at.is_some()).collect(), on, coming });
+            let given = at.map(|repo| packaged::Given { repo, out: all.into_iter().filter(|r| r.package_sent_at.is_some()).collect(), on, coming });
             let (slug, names) = (p.home().to_owned(), p.slugs().map(str::to_owned).collect());
             products.push(Known { repo: self.repo(&slug), slug, names, key: p.key, name: p.name, main: p.main_commit, released: p.released_commit, versions, given });
         }

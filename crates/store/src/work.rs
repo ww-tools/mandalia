@@ -33,15 +33,8 @@ pub struct Spent {
 impl Store {
     /// None when that ticket or plan already has work running.
     pub async fn start(&self, s: &Start) -> Result<Option<Attempt>> {
-        Ok(sqlx::query_as("insert into attempts (product_id, plan_id, ticket_id, kind, model, fresh) values ($1,$2,$3,$4,$5,$6) on conflict do nothing returning *")
-            .bind(s.product)
-            .bind(s.plan)
-            .bind(s.ticket)
-            .bind(s.kind)
-            .bind(s.model)
-            .bind(s.fresh)
-            .fetch_optional(&self.pool)
-            .await?)
+        let sql = "insert into attempts (product_id, plan_id, ticket_id, kind, model, fresh) values ($1,$2,$3,$4,$5,$6) on conflict do nothing returning *";
+        Ok(sqlx::query_as(sql).bind(s.product).bind(s.plan).bind(s.ticket).bind(s.kind).bind(s.model).bind(s.fresh).fetch_optional(&self.pool).await?)
     }
 
     pub async fn attempt(&self, id: i64) -> Result<Attempt> {
@@ -84,14 +77,8 @@ impl Store {
     }
 
     pub async fn spent(&self, id: i64, s: Spent) -> Result<()> {
-        sqlx::query("update attempts set tokens_in = $2, tokens_out = $3, cost = $4, helpers = $5 where id = $1")
-            .bind(id)
-            .bind(s.tokens_in)
-            .bind(s.tokens_out)
-            .bind(s.cost)
-            .bind(s.helpers)
-            .execute(&self.pool)
-            .await?;
+        let sql = "update attempts set tokens_in = $2, tokens_out = $3, cost = $4, helpers = $5 where id = $1";
+        sqlx::query(sql).bind(id).bind(s.tokens_in).bind(s.tokens_out).bind(s.cost).bind(s.helpers).execute(&self.pool).await?;
         Ok(())
     }
 
@@ -102,16 +89,8 @@ impl Store {
 
     /// False when it had already ended, so that one result is never applied twice.
     pub async fn finish(&self, id: i64, outcome: Outcome, e: &End) -> Result<bool> {
-        let n = sqlx::query("update attempts set state = 'finished', outcome = $2, detail = $3, fingerprint = $4, findings = $5, output_commit = $6, returned = $7, progress = null, finished_at = now() where id = $1 and state = 'running'")
-            .bind(id)
-            .bind(outcome)
-            .bind(&e.detail)
-            .bind(&e.fingerprint)
-            .bind(e.findings.as_ref().map(Json))
-            .bind(&e.output_commit)
-            .bind(e.returned)
-            .execute(&self.pool)
-            .await?;
+        let sql = "update attempts set state = 'finished', outcome = $2, detail = $3, fingerprint = $4, findings = $5, output_commit = $6, returned = $7, progress = null, finished_at = now() where id = $1 and state = 'running'";
+        let n = sqlx::query(sql).bind(id).bind(outcome).bind(&e.detail).bind(&e.fingerprint).bind(e.findings.as_ref().map(Json)).bind(&e.output_commit).bind(e.returned).execute(&self.pool).await?;
         Ok(n.rows_affected() == 1)
     }
 

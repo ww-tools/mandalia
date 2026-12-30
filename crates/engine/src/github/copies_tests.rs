@@ -426,6 +426,8 @@ async fn a_copied_tag_is_not_sent_as_a_version() {
         package_tree: None,
         package_sha256: None,
         package_sent_at: None,
+        package_repo: None,
+        package_also: false,
         released_at: None,
         due_on: None,
         commit_hash: Some(new.clone()),
