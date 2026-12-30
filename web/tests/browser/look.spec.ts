@@ -94,6 +94,30 @@ test("every color sample has the colors of its theme", async ({ page }) => {
   }
 });
 
+// On a busy computer the answer to an older fetch came after the next choice and put the last one back for a moment.
+test("a color chosen while an older answer is on its way stays chosen", async ({ page }) => {
+  await open(page, "/settings/look");
+  await page.route("**/api/v1/state", async (route) => {
+    const answer = await route.fetch();
+    await new Promise((done) => setTimeout(done, 400));
+    await route.fulfill({ response: answer });
+  });
+  const [[first, firstName], [second, secondName]] = Object.entries(lookChoices.colors).slice(1, 3) as [[string, string], [string, string]];
+  await choose(page, "Colors", firstName, "data-colors", first);
+  const radio = page.getByRole("group", { name: "Colors" }).getByRole("radio", { name: secondName, exact: true });
+  await radio.click();
+  const seen = new Set<string>();
+  for (let i = 0; i < 30; i++) {
+    seen.add(`${await page.locator("html").getAttribute("data-colors")} ${await radio.isChecked()}`);
+    await page.waitForTimeout(30);
+  }
+  expect([...seen]).toEqual([`${second} true`]);
+  // And the engine has it.
+  await page.unroute("**/api/v1/state");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-colors", second);
+});
+
 test("every typeface is named in its own letters", async ({ page }) => {
   await open(page, "/settings/look");
   const names = page.getByRole("group", { name: "Typeface" }).locator(".face");

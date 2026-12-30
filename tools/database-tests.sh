@@ -53,7 +53,9 @@ if [ -n "$sealed" ]; then
     { cat "$tmp/log"; fail "PostgreSQL cannot start."; }
   export TEST_DATABASE_URL="postgres://postgres:$password@127.0.0.1:$port/postgres"
   [ -z "$old" ] || export TEST_OLD_MIGRATIONS="$old"
-  cargo test -p store -p engine -- --ignored "$@" > "$tmp/out" 2>&1
+  # The whole workspace, as the check's rust stage builds it: for two crates alone cargo chooses other
+  # features and compiles some 35 crates a second time. Only the store and the engine have such tests.
+  cargo test --workspace -- --ignored "$@" > "$tmp/out" 2>&1
 else
   docker build -q -t mandalia-toolchain -f images/toolchain.Dockerfile images >/dev/null || fail "The image that runs cargo could not be built."
   # PostgreSQL refuses to run as root, as cargo does, so it has a container of its own. Cargo's
@@ -68,7 +70,7 @@ else
     sleep 1
   done
   CARGO_DOCKER_ARGS="${CARGO_DOCKER_ARGS:-} --network container:$name -e TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres${old:+ -e TEST_OLD_MIGRATIONS=/src/$old}" \
-    sh cargo.sh test -p store -p engine -- --ignored "$@" > "$tmp/out" 2>&1
+    sh cargo.sh test --workspace -- --ignored "$@" > "$tmp/out" 2>&1
 fi
 status=$?
 cat "$tmp/out"
