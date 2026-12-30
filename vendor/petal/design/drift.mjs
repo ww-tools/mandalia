@@ -1,5 +1,7 @@
+#!/usr/bin/env node
 // Finds what a product keeps of its own instead of using Petal. Run from the product root:
-//   node vendor/petal/design/drift.mjs [--json] [folder or file ...]   (without any: the whole product)
+//   petal-drift [--json] [folder or file ...]   (without any: the whole product)
+// With a copy of Petal instead of the package: node vendor/petal/design/drift.mjs.
 // DESIGN.md, "Left behind", says what is looked for and how to put each right. Only Node, no packages.
 // A finding is dropped only when its line has a comment "petal: <reason>".
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -45,14 +47,15 @@ function exportedNames() {
         const name = /^\s*(?!type\s)(?:\w+\s+as\s+)?(\w+)\s*$/.exec(part)?.[1];
         if (name) names.add(name);
       }
-    for (const m of text.matchAll(/export\s+\*\s+from\s+["']\.\/([\w-]+)["']/g))
-      for (const ending of [".ts", ".tsx"]) {
+    for (const m of text.matchAll(/export\s+\*\s+from\s+["']\.\/([\w-]+(?:\.js)?)["']/g))
+      for (const ending of [".ts", ".tsx", ""]) {
         const next = join(dirname(file), m[1] + ending);
         if (existsSync(next)) read(next);
       }
     for (const m of text.matchAll(/export\s+(?:async\s+)?(?:function|const|class)\s+(\w+)/g)) names.add(m[1]);
   };
-  read(join(PETAL, "ui/index.ts"));
+  // The installed package has compiled files only.
+  read(["ui/index.ts", "ui/index.js"].map((path) => join(PETAL, path)).find(existsSync));
   return names;
 }
 
@@ -66,17 +69,26 @@ const COMMON = {
   toast: /<\w|createElement|setTimeout|\.push\(/,
 };
 
+/** The fingerprints of the code of the Petal at `petal`, from its sources. The package carries them in parts.json. */
+export function fingerprints(petal) {
+  return walk(petal)
+    .filter((from) => /^ui\/.*\.tsx?$/.test(from) && !from.endsWith(".d.ts") && from !== "ui/index.ts")
+    .sort()
+    .flatMap((from) => {
+      const code = uncomment(readFileSync(join(petal, from), "utf8"), "js", new Set());
+      return codePrints(code).map((unit) => ({ ...unit, from }));
+    });
+}
+
 function library() {
   const files = walk(PETAL).map((path) => join(PETAL, path));
   const classes = new Set();
   const variables = new Set();
-  const prints = [];
+  const carried = join(PETAL, "design/parts.json");
+  const prints = existsSync(carried) ? JSON.parse(readFileSync(carried, "utf8")) : fingerprints(PETAL);
   for (const file of files) {
     const from = relative(PETAL, file).replaceAll("\\", "/");
-    if (/^ui\/.*\.tsx?$/.test(from) && from !== "ui/index.ts") {
-      for (const unit of codePrints(uncomment(readFileSync(file, "utf8"), "js", new Set())))
-        prints.push({ ...unit, from });
-    } else if (from.endsWith(".css")) {
+    if (from.endsWith(".css")) {
       const text = uncomment(readFileSync(file, "utf8"), "css", new Set());
       for (const block of blockPrints(text)) prints.push({ ...block, from });
       // A class is Petal's when it stands on its own somewhere; .main in .button.main does not.
@@ -154,6 +166,17 @@ const excuseIn = (file, line) =>
     : /(?:\/\*|\/\/|<!--|^\s*\*)\s*petal:(?=\s|$|\*)[ \t]*(.*?)\s*(?:\*\/\}?|-->|$)/
   ).exec(line)?.[1];
 
+/** The comment that excuses a whole file, { at: its line, reason }: one with nothing beside it on the first line. */
+function wholeExcuse(file, lines) {
+  const at = lines[0]?.startsWith("#!") ? 2 : 1;
+  const line = lines[at - 1] ?? "";
+  const alone = file.endsWith(".py")
+    ? /^\s*#\s*petal:/
+    : /^\s*(\/\/\s*petal:|\/\*\s*petal:((?!\*\/).)*\*\/\s*$|<!--\s*petal:((?!-->).)*-->\s*$)/;
+  const reason = alone.test(line) && excuseIn(file, line);
+  return reason ? { at, reason } : null;
+}
+
 /* ---------- the rules ---------- */
 
 /** A plain element, or a role, that Petal has a part for. */
@@ -177,10 +200,11 @@ function plainElements(code, report) {
     const name = /^<([a-z0-9]+)/.exec(code.slice(tag.at))?.[1];
     const role = value(tag, "role");
     const say = (what, part) => report(tag.at, what, part);
-    // What Petal's Button cannot do has no part: opening something, following the pointer.
+    // What Petal's Button cannot do has no part: opening a popup, following the pointer. Of the keys it passes on
+    // onKeyDown only.
     const beyondButton = () =>
-      has(tag, /^(aria-expanded|aria-haspopup|aria-controls|ref|popovertarget|popoverTarget|draggable)$/) ||
-      has(tag, /^on(Pointer|Key|Mouse|Touch|Drag|pointer|key|mouse|touch|drag)/);
+      has(tag, /^(aria-haspopup|popovertarget|popoverTarget|draggable)$/) ||
+      has(tag, /^on(Pointer|Mouse|Touch|Drag|pointer|mouse|touch|drag|[Kk]ey([Uu]p|[Pp]ress))/);
     if (role && ROLES[role]) say(`an element with role ${role}, made here`, ROLES[role]);
     else if (role) continue;
     else if (name === "button") {
@@ -192,12 +216,14 @@ function plainElements(code, report) {
     } else if (name === "select") {
       if (!has(tag, /^(multiple|ref)$/)) say("a plain <select>", "Select");
     } else if (name === "textarea") {
-      if (!has(tag, /^(readonly|readOnly|ref)$/)) say("a plain <textarea>", "Field with long");
+      if (!has(tag, /^(readonly|readOnly)$/)) say("a plain <textarea>", "Field with long");
     } else if (name === "input") {
       const type = tag.attributes.type ? value(tag, "type") : "text";
-      if (has(tag, /^(readonly|readOnly|ref|list|multiple)$/)) continue;
-      if (type === "checkbox") say("a plain tick box", "Check");
-      else if (/^(text|number|date|email|password|search)$/.test(type)) say(`a plain ${type} <input>`, "Field");
+      if (has(tag, /^(readonly|readOnly|list|multiple)$/)) continue;
+      // Check gives no ref; Field and Button do.
+      if (type === "checkbox") {
+        if (!has(tag, /^ref$/)) say("a plain tick box", "Check");
+      } else if (/^(text|number|date|email|password|search)$/.test(type)) say(`a plain ${type} <input>`, "Field");
       else if (type === "button") say("a plain <input> button", "Button");
       // Its value is only its words, unless a name sends it along.
       else if (type === "submit" && !beyondButton() && !has(tag, /^name$/) && !has(tag, OWN_SENDING))
@@ -382,6 +408,43 @@ function copies(text, kind, petal, report) {
 const IMPORTS =
   /\b(?:from|import)\s*\(?\s*["']([^"'\n]+)["']|@import\s+(?:url\()?\s*["']([^"']+)["']|url\(\s*["']?([^"')]+)|new URL\(\s*["']([^"']+)["']|<(?:script|link|img)\b[^>]*?\b(?:src|href)\s*=\s*["']([^"']+)["']/g;
 
+// Each takes its whole comment, so that backing up never reads what is commented out.
+const COMMENTS = String.raw`\/\/[^\n]*(?![^\n])|\/\*(?:(?!\*\/)[\s\S])*\*\/`;
+const QUOTED = String.raw`"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\x60(?:\\.|[^\x60\\])*\x60`;
+
+/** The patterns of every import.meta.glob call, one or a list, also with a type between: glob<Page>(…). */
+function globbed(text) {
+  const found = [];
+  for (const call of text.matchAll(/import\.meta\.glob(?!\w)/g)) {
+    let at = call.index + call[0].length;
+    const next = (pattern) => {
+      const sticky = new RegExp(`(?:\\s|${COMMENTS})*(?:${pattern})`, "y");
+      sticky.lastIndex = at;
+      const m = sticky.exec(text);
+      if (m) at = sticky.lastIndex;
+      return m;
+    };
+    if (next("<")) {
+      // The type ends at the ">" that closes the first "<"; the one in "=>" closes nothing.
+      const marks = new RegExp(`${COMMENTS}|${QUOTED}|=>|[<>]`, "g");
+      marks.lastIndex = at;
+      for (let depth = 1, m = marks.exec(text); depth && m; m = marks.exec(text)) {
+        if (m[0] === "<") depth++;
+        else if (m[0] === ">") depth--;
+        at = marks.lastIndex;
+      }
+    }
+    if (!next("\\(")) continue;
+    const list = next("\\[");
+    do {
+      const one = next(`(${QUOTED})`);
+      if (!one) break;
+      found.push(one[1].slice(1, -1));
+    } while (list && next(","));
+  }
+  return found;
+}
+
 /** The files in src/ that no page reaches. Nothing is said when the way in cannot be told for sure. */
 function unreached(files, read) {
   const all = new Set(files);
@@ -421,8 +484,14 @@ function unreached(files, read) {
       else if (hit === null && /^[@~]\//.test(spec)) unsure = true;
     }
     // Files named in a way that cannot be followed one by one: everything under that folder counts as used.
-    for (const m of text.matchAll(/(?:import\(\s*`|import\.meta\.glob\(\s*\[?\s*["'`])([^"'`$*{]*)/g)) {
-      const folder = join(m[1].startsWith("/") ? "" : dirname(path), m[1]).replaceAll("\\", "/");
+    const imported = [...text.matchAll(/import\(\s*`([^`]*)/g)].map((m) => m[1]);
+    // A pattern that starts with "!" leaves files out.
+    for (const spec of [...imported, ...globbed(text).filter((pattern) => !pattern.startsWith("!"))]) {
+      const start = /^[^"'$*{]*/.exec(spec)[0];
+      let folder;
+      if (start.startsWith("/")) folder = start.slice(1);
+      else if (/^[@~]\//.test(start)) folder = `src/${start.slice(2)}`;
+      else folder = join(dirname(path), start).replaceAll("\\", "/");
       for (const file of candidates) if (file.startsWith(folder)) reach(file);
     }
   };
@@ -466,12 +535,45 @@ function oldPaths(kit) {
 
 /* ---------- all of it ---------- */
 
+/** Whether the product has Petal as a package, by its package.json. Its own name does not count. */
+function dependsOnPetal(root) {
+  try {
+    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    return ["dependencies", "devDependencies"].some((kind) => manifest[kind]?.petal);
+  } catch {
+    return false;
+  }
+}
+
+/** The name package.json gives petal when it is not a packed file that lies in the product, or null. */
+function unpacked(root, text) {
+  let manifest;
+  try {
+    manifest = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const named = (kinds) => kinds.map((kind) => manifest[kind]?.petal).filter((spec) => spec !== undefined);
+  const own = named(["dependencies", "devDependencies", "optionalDependencies"]);
+  // A peer that the product installs itself takes that one; alone, npm fetches it.
+  const specs = own.length ? own : named(["peerDependencies"]);
+  const packed = (spec) => {
+    const path = /^file:(?!\/)(.+\.tgz)$/.exec(spec)?.[1];
+    if (!path) return false;
+    const file = resolve(root, path);
+    return !relative(root, file).startsWith("..") && (statSync(file, { throwIfNoEntry: false })?.isFile() ?? false);
+  };
+  return specs.find((spec) => !packed(spec)) ?? null;
+}
+
 /** What the product at `root` keeps of its own, within `folders`: { findings, exceptions }. */
 export function drift(root = process.cwd(), folders = []) {
   root = realpathSync(root);
   const petal = library();
   const { tokens, lists } = readRules();
-  const lib = existsSync(join(root, "vendor/petal")) ? "vendor/petal" : "petal";
+  const installed = dependsOnPetal(root);
+  const copy = existsSync(join(root, "vendor/petal"));
+  const lib = copy && !installed ? "vendor/petal" : "petal";
   const files = walk(root).sort();
   const texts = new Map();
   const read = (path) => {
@@ -486,14 +588,26 @@ export function drift(root = process.cwd(), folders = []) {
   const findings = new Map();
   const exceptions = new Map();
   const lines = new Map();
+  // What a file's own comment covers: { at, reason, keys of the findings }.
+  const wholes = new Map();
   const add = (file, line, rule, what, use) => {
     if (!within(file)) return;
-    if (!lines.has(file)) lines.set(file, /\.(png|jpe?g|webp|woff2?)$/.test(file) ? [] : read(file).split("\n"));
+    if (!lines.has(file)) {
+      lines.set(file, /\.(png|jpe?g|webp|woff2?)$/.test(file) ? [] : read(file).split("\n"));
+      const whole = wholeExcuse(file, lines.get(file));
+      if (whole) wholes.set(file, { ...whole, keys: new Set() });
+    }
     const excuse = excuseIn(file, lines.get(file)[line - 1] ?? "");
-    if (excuse) exceptions.set(`${file}:${line}`, { file, line, reason: excuse });
-    else findings.set(`${file}:${line}:${rule}:${what}`, { file, line, rule, what, use });
+    const whole = wholes.get(file);
+    const key = `${file}:${line}:${rule}:${what}`;
+    if (excuse && line !== whole?.at) exceptions.set(`${file}:${line}`, { file, line, reason: excuse });
+    // A comment without a reason is put right, not covered.
+    else if (whole && rule !== 0) whole.keys.add(key);
+    else findings.set(key, { file, line, rule, what, use });
   };
-  const part = (name) => (name.startsWith("what ") ? name.replace("what ", `what ${lib}/`) : `${name} from ${lib}/ui`);
+  // The package hands out its parts by its own name; a copy, and Petal itself, from the folder ui.
+  const parts = installed ? lib : `${lib}/ui`;
+  const part = (name) => (name.startsWith("what ") ? name.replace("what ", `what ${lib}/`) : `${name} from ${parts}`);
 
   const manifest = files.includes("package.json") ? read("package.json") : "";
   const isKit = (path) => petal.kit.files.find((f) => f.hash === fileHash(join(root, path), path));
@@ -524,7 +638,8 @@ export function drift(root = process.cwd(), folders = []) {
     if ((kind === "js" || kind === "css") && !whole)
       copies(code, kind, petal, (at, what, use) => {
         const line = lineOf(code, at);
-        if (!findings.has(`${path}:${line}:1:its own ${what.split(" ").pop()}`))
+        const named = `${path}:${line}:1:its own ${what.split(" ").pop()}`;
+        if (!findings.has(named) && !wholes.get(path)?.keys.has(named))
           add(path, line, 2, what, use === "what Petal has" ? `what ${lib} has` : part(use));
       });
 
@@ -550,7 +665,7 @@ export function drift(root = process.cwd(), folders = []) {
     if (kind === "css") ownStyledParts(code, (at, what, name) => say(3, at, what, part(name)));
 
     // 4
-    if (kind === "css") styleRules(code, petal, lib, say);
+    if (kind === "css") styleRules(code, petal, lib, parts, say);
     const colors = (rule, at, why) => {
       if (rule === "color" && /^(literal|named) color/.test(why))
         say(4, at, why.replace(/\s+/g, " "), `a color variable of ${lib}/tokens.css`);
@@ -575,7 +690,7 @@ export function drift(root = process.cwd(), folders = []) {
               .replace(/[\s:/>]+$/, "")
               .replace("<style", "<style>")
               .replace("<button", "<button>")}`,
-            `${lib}/base.css and its classes, or the parts in ${lib}/ui`,
+            `${lib}/base.css and its classes, or the parts of ${parts}`,
           );
       }
     }
@@ -645,7 +760,7 @@ export function drift(root = process.cwd(), folders = []) {
   }
 
   // 8: the library is there and nothing takes anything from it.
-  if (lib === "vendor/petal") {
+  if (copy || installed) {
     const takes = files.some(
       (f) =>
         !TEST.test(f) &&
@@ -656,15 +771,50 @@ export function drift(root = process.cwd(), folders = []) {
     );
     const where = ["index.html", "package.json"].find((f) => files.includes(f)) ?? files[0];
     if (!takes && where)
-      add(where, 1, 8, "the product has Petal and imports nothing from it", `${lib}/base.css and ${lib}/ui`);
+      add(where, 1, 8, "the product has Petal and imports nothing from it", `${lib}/base.css and ${parts}`);
   }
+
+  // 9: what npm would install, and what is left over.
+  const line = manifest.split("\n").findIndex((l) => /"petal"\s*:/.test(l)) + 1;
+  const spec = unpacked(root, manifest);
+  if (spec !== null)
+    add(
+      "package.json",
+      line || 1,
+      9,
+      `petal is named "${spec}", no packed file that is here: this installs another package from npm's registry`,
+      "file:petal-<version>.tgz, with that file beside package.json (petal-move petal-<version>.tgz)",
+    );
+  // In Petal's own repository `npm run pack` leaves one per version.
+  const packs = own ? [] : files.filter((f) => /^petal-\d+\.\d+\.\d+(-[\w.]+)?\.tgz$/.test(f));
+  if (manifest && packs.length > 1)
+    add(
+      "package.json",
+      line || 1,
+      9,
+      `more than one packed Petal lies here (${packs.join(", ")})`,
+      "the one package.json names, and delete the others",
+    );
+
+  if (copy && installed) {
+    add(
+      "package.json",
+      line,
+      9,
+      "vendor/petal is left over, though petal is in package.json",
+      "petal, and delete vendor/petal",
+    );
+  }
+
+  for (const [file, { reason, keys }] of wholes)
+    if (keys.size) exceptions.set(`${file}:1`, { file, line: 1, reason, covers: keys.size });
 
   const order = (a, b) => a.file.localeCompare(b.file) || a.line - b.line;
   return { findings: [...findings.values()].sort(order), exceptions: [...exceptions.values()].sort(order) };
 }
 
 /** Rule 4 in style sheets: Petal's classes, variables, faces and light, set again by the product. */
-function styleRules(code, petal, lib, say) {
+function styleRules(code, petal, lib, parts, say) {
   for (const { selector, at, declarations } of rulesOf(code)) {
     const properties = [...declarations.matchAll(/(?:^|;)\s*([-\w]+)\s*:/g)].map((m) => m[1]);
     for (const one of split(selector, /,/)) {
@@ -691,7 +841,7 @@ function styleRules(code, petal, lib, say) {
   for (const m of code.matchAll(/@font-face\s*\{[^}]*\}/g))
     if (FONT_FAMILY.test(m[0])) say(4, m.index, "its own face for a font Petal brings", `${lib}/base.css`);
   for (const m of code.matchAll(/prefers-color-scheme/g))
-    say(4, m.index, "its own colors by day and night", `followLight from ${lib}/ui and data-light`);
+    say(4, m.index, "its own colors by day and night", `followLight from ${parts} and data-light`);
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -706,7 +856,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   if (args.includes("--json")) console.log(JSON.stringify(result, null, 2));
   else {
     for (const f of result.findings) console.log(`${f.file}:${f.line}: ${f.what}. Use: ${f.use}.`);
-    for (const e of result.exceptions) console.log(`exception ${e.file}:${e.line}: ${e.reason}`);
+    for (const e of result.exceptions) {
+      const covers = e.covers ? ` (covers ${e.covers} ${e.covers === 1 ? "finding" : "findings"})` : "";
+      console.log(`exception ${e.file}:${e.line}: ${e.reason}${covers}`);
+    }
     console.log(`${result.findings.length} findings, ${result.exceptions.length} exceptions`);
   }
   if (result.findings.length) process.exitCode = 1;
