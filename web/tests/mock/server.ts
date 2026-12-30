@@ -608,6 +608,14 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
       state.settings = { ...state.settings, ...b };
       tell("state");
       return state.settings;
+    // As the engine: "Work now" holds until the next chosen hour, which a test sets as `next`.
+    case "hours": {
+      const line = state.hours[id as "tickets" | "hunts"];
+      const lifted_until = method === "POST" ? (line.next ?? new Date(Date.now() + 3650 * 86_400_000).toISOString()) : null;
+      state.hours = { ...state.hours, [id]: { ...line, open: method === "POST", lifted_until } };
+      tell("state");
+      return {};
+    }
     case "pause":
     case "resume":
       state.settings = { ...state.settings, paused: area === "pause" };

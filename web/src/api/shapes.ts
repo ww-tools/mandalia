@@ -70,7 +70,19 @@ export interface Phone {
   address: string | null;
 }
 
+/** One row of work hours as it stands now. */
+export interface HoursLine {
+  open: boolean;
+  /** When it goes on. Null while open, and when no hour is chosen. */
+  next: string | null;
+  /** What would start but for the hours. */
+  waiting: number;
+  /** Set while the person's "Work now" holds. */
+  lifted_until: string | null;
+}
+
 export interface State {
+  hours: { tickets: HoursLine; hunts: HoursLine };
   version: string;
   settings: Settings;
   products: ProductCard[];

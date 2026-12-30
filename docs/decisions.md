@@ -159,3 +159,12 @@
 - **The pinned version is raised by hand** (`IMAGE` in `crates/engine/src/tailscale.rs`). A new one replaces the container and keeps the volume, so nobody signs in again.
 - **The certificate notice is also on the first screen.** An account that has HTTPS on already never sees the step before which it has to be said.
 - **The QR code is code of mandalia's own** (`web/src/pages/settings/qr.ts`), as no package for it was at hand.
+
+## Work hours
+
+- **A ticket that waits for its hours keeps its status and holds no place**, so that hunt tickets can be built in the hunt's hours while others wait. When both open, no more steps start than there are places.
+- **Merging and releasing are not held back**, nor planning, fields, answers, or the checks a merge itself runs.
+- **A hunt is one round today** and is over once its tickets are filed: from then on they follow the hours for performance hunts. `hunts.by_hand` marks the person's own, which run at any hour; nothing else starts one yet.
+- **"Work now" with no hour chosen holds until taken back**, as there is no next hour to end at.
+- **The hours are whole hours by the clock of one saved time zone.** An hour the clocks leave out does not happen that night, and one that happens twice is open both times.
+- **The limit on Rust lines is 17000** (16750 before), for the hours.

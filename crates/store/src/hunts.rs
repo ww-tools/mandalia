@@ -9,6 +9,8 @@ pub struct Hunt {
     pub id: i64,
     pub product_id: i64,
     pub started_at: DateTime<Utc>,
+    /// The person started it: such a hunt runs at any hour.
+    pub by_hand: bool,
 }
 
 const LABEL: &str = "10WH";
@@ -27,7 +29,18 @@ impl Store {
 
     /// The rounds that are going on, the one that has waited longest first.
     pub async fn open_hunts(&self) -> Result<Vec<Hunt>> {
-        Ok(sqlx::query_as("select id, product_id, started_at from hunts where finished_at is null order by id").fetch_all(&self.pool).await?)
+        Ok(sqlx::query_as("select id, product_id, started_at, by_hand from hunts where finished_at is null order by id").fetch_all(&self.pool).await?)
+    }
+
+    /// The tickets hunts filed, each with whether a hunt the person started for it still goes on.
+    pub async fn hunt_tickets(&self) -> Result<Vec<(i64, bool)>> {
+        Ok(sqlx::query_as(
+            "select t.id, bool_or(h.by_hand and h.finished_at is null) from tickets t join hunt_findings f on f.ticket_id = t.id and f.filed
+             join hunts h on h.id = f.hunt_id where $1 = any(t.labels) group by t.id",
+        )
+        .bind(LABEL)
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     /// Ends a round that could not be carried out.

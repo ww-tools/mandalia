@@ -142,7 +142,7 @@ fn problem(product: i64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::tick::Beat;
     use domain::results::HuntFinding;
@@ -152,7 +152,7 @@ mod tests {
     use store::work::End;
 
     /// An engine over an empty database. No step of it gets as far as a container.
-    async fn engine(name: &str) -> Arc<Engine> {
+    pub(crate) async fn engine(name: &str) -> Arc<Engine> {
         let server = std::env::var("TEST_DATABASE_URL").expect("run these with sh tools/database-tests.sh");
         let mut c = <sqlx::PgConnection as sqlx::Connection>::connect(&server).await.unwrap();
         sqlx::query(sqlx::AssertSqlSafe(format!("create database {name}"))).execute(&mut c).await.unwrap();
@@ -166,23 +166,23 @@ mod tests {
         e
     }
 
-    async fn product(e: &Engine, key: &str) -> Product {
+    pub(crate) async fn product(e: &Engine, key: &str) -> Product {
         e.store.adopt_product(key, &key.to_lowercase(), key, "c0").await.unwrap()
     }
 
     /// A product with a finished version, which a hunt asks for.
-    async fn finished(e: &Engine, key: &str) -> Product {
+    pub(crate) async fn finished(e: &Engine, key: &str) -> Product {
         let p = product(e, key).await;
         e.store.finished_through(p.id, "0.1.0", &[]).await.unwrap();
         p
     }
 
-    async fn ticket(e: &Engine, p: &Product, title: &str) -> i64 {
+    pub(crate) async fn ticket(e: &Engine, p: &Product, title: &str) -> i64 {
         let n: NewTicket = serde_json::from_value(serde_json::json!({ "product": p.key, "title": title, "status": "todo" })).unwrap();
         e.store.add_ticket(&n, "person").await.unwrap()
     }
 
-    async fn hunting(e: &Engine, p: &Product) -> Attempt {
+    pub(crate) async fn hunting(e: &Engine, p: &Product) -> Attempt {
         e.store.start(&Start { product: p.id, plan: None, ticket: None, kind: StepKind::Hunt, model: Some(Model::Opus), fresh: false }).await.unwrap().unwrap()
     }
 
@@ -210,7 +210,7 @@ mod tests {
         e.start_hunt(&p).await.unwrap();
     }
 
-    fn finding(title: &str, win: &str, risk: &str) -> HuntFinding {
+    pub(crate) fn finding(title: &str, win: &str, risk: &str) -> HuntFinding {
         serde_json::from_value(serde_json::json!({
             "title": title, "place": "database", "measured": "Time to list the words", "method": "node list.js", "today": 900.5, "unit": "ms",
             "expected": 60, "bad_conditions": "4 s", "win": win, "risk": risk, "why_risk": "w", "lower_risk": "l", "body": "Add an index.", "size": 2,
