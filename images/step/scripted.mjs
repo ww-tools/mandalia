@@ -114,7 +114,7 @@ if (kind === "build") {
   // The repair of a break made by hand mends the file that was broken.
   // No page imports the files written under src/, which Petal's finder would report: each says why it stays.
   const KEPT = "// petal: written by the stand-in\n";
-  if (/^# \S+: Changes made by hand broke a check/.test(brief)) writeFileSync("/workspace/src/broken.ts", `${KEPT}export const mended: number = 1;\n`);
+  if (/^# \S+: Fix the .+ check after manual changes/.test(brief)) writeFileSync("/workspace/src/broken.ts", `${KEPT}export const mended: number = 1;\n`);
   if (has("CLASH")) writeFileSync("/workspace/src/shared.ts", `${KEPT}export const from_${key.replace("-", "_")} = 1;\n`);
   // The ticket names the library it means: /in/libraries holds what every product here shares.
   const meant = () => /\bLIBRARY=([a-z0-9-]+)/.exec(brief)[1];

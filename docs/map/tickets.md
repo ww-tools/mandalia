@@ -31,3 +31,4 @@
 - A check, a merge and a release need no Claude and go on while signed out or at the usage limit. A new step that needs none must not be caught by the `may` gate in `tick.rs`.
 - Stopping, restarting (`tried_since`) and an engine restart: decide from the stored attempts, never from memory.
 - A restarted ticket keeps its branch and its working copy unless something replaces both.
+- Ticket titles have one rule, `TITLE_RULE` (`crates/domain/src/results.rs`): a new answer with a title puts it into its brief. Some titles written by code are also read by their words: `release/auto.mjs` (its open ticket, under the earlier title too), `images/step/scripted.mjs` (the repair) and `tests/scenarios.mjs` (updates). Change both sides together.

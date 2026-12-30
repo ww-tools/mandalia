@@ -553,7 +553,7 @@ impl Engine {
                     .add_ticket(
                         &store::tickets::NewTicket {
                             product: p.key.clone(),
-                            title: format!("{} keeps stopping", p.name),
+                            title: format!("Fix {} crashing repeatedly", p.name),
                             body: Some(format!("It stopped more than three times within an hour. Its last words:\n\n{said}")),
                             kind: Some(TicketType::Bug),
                             priority: Some(Priority::Highest),
@@ -917,6 +917,43 @@ mod tests {
         let by_name = w.product("mandalia", "MDL", &format!(r#"{{"schema":1,{RUN}"#), true).await;
         w.e.find_itself().await.unwrap();
         assert!(w.card(by_name.id).await.itself);
+        fs::remove_dir_all(&w.base).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn generated_titles_name_the_change() {
+        let w = World::new("titles").await;
+        let manifest = |more: &str| format!(r#"{{"schema":1,{more}{RUN}"#);
+        let petal = w.product("petal", "PET", &manifest(r#""shares":"petal","#), false).await;
+        let had = w.commit("petal", "petal/a.ts", "a", "A part").await;
+        crate::libraries::keep_released(&w.e.repo("petal"), &had).await.unwrap();
+        fs::create_dir_all(w.work("shop").join("vendor/petal")).await.unwrap();
+        fs::write(w.work("shop").join("vendor/petal/a.ts"), "a").await.unwrap();
+        let shop = w.product("shop", "SH", &manifest(r#""libraries":["petal"],"#), false).await;
+        let newer = w.commit("petal", "petal/a.ts", "b", "A newer part").await;
+        w.e.store.released(petal.id, &newer).await.unwrap();
+        crate::libraries::keep_released(&w.e.repo("petal"), &newer).await.unwrap();
+
+        w.e.update_libraries().await.unwrap();
+        w.e.file_repair(&shop, shop.main_commit.as_deref().unwrap(), "t", &[]).await.unwrap();
+        for _ in 0..3 {
+            w.e.store.crash(shop.id).await.unwrap();
+        }
+        w.e.revive(&shop, true).await.unwrap();
+
+        let all = w.e.store.tickets(&store::tickets::Filter { product: Some("SH".into()), ..Default::default() }).await.unwrap();
+        let mut titles: Vec<&str> = all.iter().map(|t| t.title.as_str()).collect();
+        titles.sort_unstable();
+        assert_eq!(titles, ["Fix shop crashing repeatedly", "Fix the t check after manual changes", "Update petal to the latest version"]);
+
+        use crate::repeats::title;
+        assert_eq!(title(Some(" lost input\non reload "), "SH-4"), "Add an automatic check for lost input on reload");
+        for name in [None, Some("  "), Some("word ".repeat(30).as_str())] {
+            assert_eq!(title(name, "SH-4"), "Add an automatic check for a repeated review finding (SH-4)");
+        }
+        let release = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../release/auto.mjs")).await.unwrap();
+        assert!(release.contains("const TICKET = 'Fix the failed release';"));
         fs::remove_dir_all(&w.base).await.unwrap();
     }
 

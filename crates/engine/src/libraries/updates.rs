@@ -470,7 +470,7 @@ impl Engine {
         let name = library.map_or(u.library.as_str(), |l| &l.name);
         let titles = self.library_news(shelf, &u.library, since(&u.runs, &u.had)).await?;
         let body = words(name, &product.name, library.is_some(), &titles, moving(&u.had, &u.newest));
-        let title = format!("Take in the newest {name}");
+        let title = format!("Update {name} to the latest version");
         let works = format!("{} works with the newest {name} as it did before.", product.name);
         let update = Update { library: &u.library, tree: &u.newest, title: &title, body: &body, works: &works };
         let id = match ticket {
