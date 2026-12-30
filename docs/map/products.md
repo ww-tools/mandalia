@@ -8,6 +8,13 @@
 
 - Short names: the address follows a rename, what is stored does not (`Product::home()`). An old address redirects (`Engine::moved_to`, `proxy.rs`).
 
+## On the phone
+
+- What: one private https address (Tailscale) for mandalia (443) and each product (10000 + `id`); the rules are in `docs/api.md`, "The phone address". The engine's side is `Phone` and `address_of` (`engine/src/addresses.rs`), the way in `at_phone` (`app/src/server.rs`), a product's `app/src/proxy.rs`, the links `addressOf` (`web/src/parts/ProductRun.tsx`), which goes by `https:`.
+- Get there: nothing sets the address yet (the Tailscale container and the page in Settings are MAND-151).
+- Try: `sh tools/database-tests.sh --sealed` runs `app/src/phone_tests.rs` against a stand-in product; `tests/browser/phone.spec.ts` serves the pages under a made-up https host.
+- Goes wrong: a product refuses any Host and Origin but its localhost ones, so whatever new reaches it from the phone has to be put in those words. Cookies are shared between ports: set none for mandalia at the phone host.
+
 ## The picture in the tab
 
 - What: a new product gets `public/icon.svg` (`crates/domain/src/icon.rs`: a petal with its first letter, color from the name); its build draws `icon.png` from it for a phone. `GET /products/{key}/icon` gives the one the built `index.html` names, else that drawing (`Engine::icon`). Home and a product's page show it (`web/src/parts/ProductMark.tsx`). On a product's address `/favicon.ico` is answered with it when the product has no picture, and a page naming `data:,` is made to ask for it (`crates/app/src/proxy.rs`).

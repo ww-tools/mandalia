@@ -35,6 +35,7 @@ pub mod update;
 mod uses;
 mod versions;
 
+pub use addresses::{FIRST_PORT, Phone};
 pub use uses::{Closed, Way};
 
 use anyhow::Result;
@@ -113,6 +114,7 @@ pub struct Engine {
     /// One look for leftovers at a time.
     pub(crate) looking: tokio::sync::Mutex<()>,
     pub(crate) packages: github::Packages,
+    phone: Mutex<Option<Phone>>,
 }
 
 pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -147,6 +149,7 @@ impl Engine {
             updating: tokio::sync::Mutex::default(),
             looking: tokio::sync::Mutex::default(),
             packages: github::Packages::default(),
+            phone: Mutex::default(),
             config,
         })
     }

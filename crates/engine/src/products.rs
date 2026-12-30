@@ -878,6 +878,7 @@ mod tests {
         let card = w.card(own.id).await;
         assert_eq!((card.itself, card.product.run_state, card.version.as_deref(), card.later), (true, RunState::Running, Some(env!("CARGO_PKG_VERSION")), 0));
         assert_eq!(w.e.own_address(own.id).as_deref(), Some("http://localhost:7700/"));
+        assert_eq!(w.e.address_of(&own, Some("mac.ts.net")), "https://mac.ts.net");
         assert_eq!((w.card(other.id).await.itself, w.e.own_address(other.id)), (false, None));
 
         // A finished change: the stand-in is tried, then stopped.

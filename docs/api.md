@@ -79,7 +79,18 @@ Each product in `GET /state` has `version` (its newest finished one, or null) an
 | `POST /update` | | `{}`. Installs the newest version and goes on by itself; see `updating` in `State`. Refused with `off`, `busy`, `no_release`, `nothing_newer`, `not_installed` or `no_space` |
 | `DELETE /update` | | `{}`. Puts away the line about a finished or failed update |
 
-A running product is at `http://<slug>.localhost:7700` (`address` above). An address with a short name it had before redirects there with the same path, and no other product is ever given that name. `uses` and `libraries` in `mandalia.json` take any of them, and a using product is told the address under the variable of each.
+A running product is at `http://<slug>.localhost:7700` (`address` above, when asked from this computer). An address with a short name it had before redirects there with the same path, and no other product is ever given that name. `uses` and `libraries` in `mandalia.json` take any of them, and a using product is told the address under the variable of each.
+
+A page of one product links to another with `/_mandalia/open/<short name>`. mandalia answers that on every product's address and never passes it on: `303` to the other product's address of the same kind (localhost or phone), also from a short name it had before; `404` for no product's.
+
+## The phone address
+
+The engine may know one: a host such as `<machine>.<tailnet>.ts.net`, the Tailscale login it belongs to and the address of the Tailscale container (`Engine::set_phone`; none unless set, and then nothing here applies). Tailscale serves it over https and passes the Host on. mandalia is at port 443, each product at 10000 + its `id`, so a rename never moves it.
+
+- A request for that host counts only from the container's address with that login in `Tailscale-User-Login`; else `403`, and so is every other Host from that address. Never make it reachable with Tailscale Funnel.
+- At 443 the login is the person: no cookie is set or accepted. A call that is not a GET needs `Origin: https://<host>`.
+- To a product the request goes with Host `<slug>.localhost:7700` and, from the product's own page, that as its Origin, without any `Tailscale-*` header. Anything but a GET (also a two-way connection) from another Origin or none is `403`. A `Location` naming the localhost address comes back as the phone one.
+- `address` of `GET /products/{key}` and every redirect to a product then name its https address.
 
 ## Words and files
 

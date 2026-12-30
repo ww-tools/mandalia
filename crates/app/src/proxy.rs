@@ -1,9 +1,9 @@
-//! `http://<product>.localhost:7700` goes to that product.
-use axum::http::{HeaderValue, StatusCode, Uri, header};
+//! `http://<product>.localhost:7700`, and a product's port at the phone's address, go to that product.
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::{body::Body, extract::Request};
 use domain::RunState;
-use engine::{Engine, manifest::PORT};
+use engine::{Engine, FIRST_PORT, manifest::PORT};
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use std::{sync::OnceLock, time::Duration};
@@ -54,7 +54,9 @@ pub async fn send(mut req: Request) -> Option<Response> {
 }
 
 async fn to_app(e: &Engine, p: &Product, mut req: Request) -> Option<Response> {
-    let to = format!("http://{}:{PORT}{}", e.app_name(p), req.uri().path_and_query().map_or("/", |x| x.as_str()));
+    // A test's apps are not there, so it answers for them.
+    let host = if cfg!(test) { "127.0.0.78".into() } else { e.app_name(p) };
+    let to = format!("http://{host}:{PORT}{}", req.uri().path_and_query().map_or("/", |x| x.as_str()));
     *req.uri_mut() = to.parse::<Uri>().ok()?;
     send(req).await
 }
@@ -82,17 +84,72 @@ async fn never_empty(res: Response) -> Response {
     Response::from_parts(parts, html.into())
 }
 
-pub async fn forward(e: &Engine, slug: &str, mut req: Request) -> Response {
-    let p = match e.store.product_by_slug(slug).await {
+/// How a product was asked for: by what stands before `.localhost`, or by its port at the phone's host.
+#[derive(Clone, Copy)]
+pub enum Asked<'a> {
+    Name(&'a str),
+    Port(&'a str, u16),
+}
+
+/// A product knows only its address on this computer, so a request from the phone is put in those
+/// words: `local` is that one, `public` the one asked for. False for what another page may not do.
+fn as_on_computer(req: &mut Request, local: &str, public: &str) -> bool {
+    let read = req.method() == Method::GET && !req.headers().contains_key(header::UPGRADE);
+    let ours = req.headers().get(header::ORIGIN).is_some_and(|o| o.as_bytes() == public.as_bytes());
+    let (Ok(host), Ok(origin)) = (HeaderValue::from_str(local), HeaderValue::from_str(&format!("http://{local}"))) else { return false };
+    if ours {
+        req.headers_mut().insert(header::ORIGIN, origin);
+    }
+    req.headers_mut().insert(header::HOST, host);
+    read || ours
+}
+
+/// An answer that sends the browser to the product's address on this computer sends a phone to its own.
+fn turned_back(res: &mut Response, local: &str, public: &str) {
+    if let Some(at) = res.headers().get(header::LOCATION).and_then(|l| l.to_str().ok())
+        && let Some(rest) = at.strip_prefix(&format!("http://{local}")).filter(|r| r.is_empty() || r.starts_with(['/', '?', '#']))
+        && let Ok(to) = HeaderValue::from_str(&format!("{public}{rest}"))
+    {
+        res.headers_mut().insert(header::LOCATION, to);
+    }
+}
+
+pub async fn forward(e: &Engine, asked: Asked<'_>, mut req: Request) -> Response {
+    let nothing = || page(StatusCode::NOT_FOUND, "Nothing is here", "No product has this address.", false);
+    let (found, phone) = match asked {
+        Asked::Name(slug) => (e.store.product_by_slug(slug).await, None),
+        Asked::Port(host, port) => (Ok(e.store.product_by_id(i64::from(port) - FIRST_PORT).await.ok()), Some(host)),
+    };
+    let p = match found {
         Ok(Some(p)) => p,
-        Ok(None) => return page(StatusCode::NOT_FOUND, "Nothing is here", "No product has this address.", false),
+        Ok(None) => return nothing(),
         Err(why) => return page(StatusCode::INTERNAL_SERVER_ERROR, "mandalia has a problem", &format!("{why:#}"), true),
     };
-    if let Some(to) = e.own_address(p.id) {
+    // For a link from one product's page to another: mandalia's to answer, never the product's.
+    if let Some(short) = req.uri().path().strip_prefix("/_mandalia/open/") {
+        return match e.store.product_by_slug(short).await {
+            Ok(Some(to)) => Redirect::to(&format!("{}/", e.address_of(&to, phone))).into_response(),
+            _ => nothing(),
+        };
+    }
+    if let Some(own) = e.own_address(p.id) {
+        return Redirect::temporary(&phone.map_or(own, |_| format!("{}/", e.address_of(&p, phone)))).into_response();
+    }
+    if let Asked::Name(slug) = asked
+        && let Some(to) = e.moved_to(&p, slug, req.uri().path_and_query().map_or("/", |x| x.as_str()))
+    {
         return Redirect::temporary(&to).into_response();
     }
-    if let Some(to) = e.moved_to(&p, slug, req.uri().path_and_query().map_or("/", |x| x.as_str())) {
-        return Redirect::temporary(&to).into_response();
+    // Who the person is on Tailscale is no product's business.
+    let theirs: Vec<HeaderName> = req.headers().keys().filter(|k| k.as_str().starts_with("tailscale-")).cloned().collect();
+    for name in theirs {
+        req.headers_mut().remove(name);
+    }
+    let turned = phone.map(|_| (format!("{}.localhost:{}", p.slug, e.config.port), e.address_of(&p, phone)));
+    if let Some((local, public)) = &turned
+        && !as_on_computer(&mut req, local, public)
+    {
+        return (StatusCode::FORBIDDEN, "Another page tried to use this product.").into_response();
     }
     // What a browser asks for when a page names no picture. A product without one gets mandalia's.
     if req.uri().path() == "/favicon.ico" {
@@ -117,6 +174,9 @@ pub async fn forward(e: &Engine, slug: &str, mut req: Request) -> Response {
         return page(StatusCode::BAD_GATEWAY, &p.name, "It does not answer just now. This page tries again by itself.", true);
     };
     let mut res = never_empty(res).await;
+    if let Some((local, public)) = &turned {
+        turned_back(&mut res, local, public);
+    }
     // A product may not be put inside another site's page.
     res.headers_mut().entry(header::X_FRAME_OPTIONS).or_insert(HeaderValue::from_static("SAMEORIGIN"));
     res

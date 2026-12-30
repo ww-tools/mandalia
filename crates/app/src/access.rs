@@ -75,11 +75,12 @@ impl Access {
         cookies.split(';').filter_map(|c| c.trim().split_once('=')).any(|(k, v)| k == COOKIE && same(v, &self.session)).then_some(Who::Person)
     }
 
-    /// A page elsewhere can make a browser send requests here. Its address gives it away.
-    pub fn own_page(&self, h: &HeaderMap, method: &Method, port: u16) -> bool {
+    /// A page elsewhere can make a browser send requests here. Its address gives it away. `own` is
+    /// mandalia's; at the phone's, which is https, a call that changes something has to name it.
+    pub fn own_page(&self, h: &HeaderMap, method: &Method, own: &str) -> bool {
         match h.get(header::ORIGIN).map(|o| o.to_str().unwrap_or("odd")) {
-            Some(o) => o == format!("http://localhost:{port}"),
-            None => !h.get("sec-fetch-site").is_some_and(|s| s == "cross-site" || s == "same-site") || *method == Method::GET,
+            Some(o) => o == own,
+            None => *method == Method::GET || !own.starts_with("https:") && !h.get("sec-fetch-site").is_some_and(|s| s == "cross-site" || s == "same-site"),
         }
     }
 }
@@ -105,7 +106,7 @@ mod tests {
         let mut h = HeaderMap::new();
         for (origin, ok) in [("http://localhost:7700", true), ("http://pdf.localhost:7700", false), ("http://localhost:3000", false), ("null", false), ("https://evil.example", false)] {
             h.insert(header::ORIGIN, origin.parse().unwrap());
-            assert_eq!(a.own_page(&h, &Method::POST, 7700), ok, "{origin}");
+            assert_eq!(a.own_page(&h, &Method::POST, "http://localhost:7700"), ok, "{origin}");
         }
     }
 

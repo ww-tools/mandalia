@@ -1,11 +1,11 @@
 //! The API of docs/api.md.
-use crate::server::App;
+use crate::server::{App, AtPhone};
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request as Incoming, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use chrono::Utc;
 use domain::{sources::Source, *};
 use engine::answers::Upload;
@@ -184,7 +184,7 @@ async fn order_products(State(a): S, Json(v): In) -> Out {
     nothing()
 }
 
-async fn product(State(a): S, Path(key): Path<String>) -> Out {
+async fn product(State(a): S, phone: Option<Extension<AtPhone>>, Path(key): Path<String>) -> Out {
     let s = &a.engine.store;
     let p = s.product(&key).await?;
     let releases = s.releases(p.id).await?;
@@ -198,7 +198,7 @@ async fn product(State(a): S, Path(key): Path<String>) -> Out {
         "schedules": s.schedules(Some(p.id)).await?,
         "events": s.product_events(p.id).await?,
         "libraries": a.engine.libraries_of(&p.slug).await?,
-        "address": a.engine.address_of(&p.slug),
+        "address": a.engine.address_of(&p, phone.as_ref().map(|p| p.0.0.as_str())),
         "used_by": a.engine.users_of(&p).await?,
         "product": p,
     }))
