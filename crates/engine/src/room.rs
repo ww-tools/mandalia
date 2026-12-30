@@ -2,6 +2,7 @@
 use crate::docker::{Seen, Use};
 use crate::{Engine, locked};
 use anyhow::Result;
+use domain::StepKind;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -60,6 +61,11 @@ pub(crate) fn count(size: (u64, u64), holders: &[Holder], others: Option<u64>, w
     }
     let spare_cpus = cpus.saturating_sub(taken_cpus);
     Count { room: room(spare_cpus, memory.saturating_sub(taken)), full: room(cpus, memory), spare_cpus, tight, takers }
+}
+
+/// Whether a step that belongs to no ticket takes one of the places.
+pub(crate) fn holds_a_place(a: &store::Attempt) -> bool {
+    a.plan_id.is_some() || matches!(a.kind, StepKind::Sort | StepKind::Hunt)
 }
 
 /// A building ticket takes about 2 GB and two processors, and the rest of mandalia about 1.5 GB.
@@ -164,7 +170,7 @@ impl Engine {
         }
         let (all, edges) = self.store.board().await?;
         let running = self.store.running().await?;
-        let taken = all.values().filter(|t| t.under_way()).count() + running.iter().filter(|a| a.plan_id.is_some() || a.kind == domain::StepKind::Sort).count();
+        let taken = all.values().filter(|t| t.under_way()).count() + running.iter().filter(|a| holds_a_place(a)).count();
         let waits = !domain::tickets::ready(&all, &edges).is_empty() && taken < full && (tight || taken >= self.room());
         if !waits {
             return Ok(vec![]);

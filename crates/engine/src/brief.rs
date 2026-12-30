@@ -57,6 +57,7 @@ pub const HELPERS: &str = include_str!("../../../roles/helpers.md");
 pub const REVIEW: &str = include_str!("../../../roles/review.md");
 pub const DIAGNOSE: &str = include_str!("../../../roles/diagnose.md");
 pub const SORT: &str = include_str!("../../../roles/sort.md");
+pub const HUNT: &str = include_str!("../../../roles/hunt.md");
 /// For the small step that fills in what tickets lack.
 pub const FILL: &str = include_str!("../../../roles/fill.md");
 
@@ -148,7 +149,7 @@ mod tests {
     #[test]
     fn every_brief_with_a_title_has_the_naming_rule() {
         use domain::results::*;
-        let titled = [TicketsAnswer::rules(&[]), DiagnoseAnswer::rules(&[]), BuildAnswer::rules(&[]), SortAnswer::rules(&[]), ReviewAnswer::rules(&[])];
+        let titled = [TicketsAnswer::rules(&[]), DiagnoseAnswer::rules(&[]), BuildAnswer::rules(&[]), SortAnswer::rules(&[]), ReviewAnswer::rules(&[]), HuntAnswer::rules(&[])];
         for rules in titled {
             assert_eq!(rules.matches(TITLE_RULE).count(), 1, "{rules}");
         }
@@ -156,8 +157,26 @@ mod tests {
     }
 
     #[test]
+    fn a_hunt_is_told_to_measure_before_it_proposes() {
+        for words in [
+            "an assumption that keeps you searching, not a fact",
+            "one for each place",
+            "startup, rendering, network, database, memory, background work",
+            "No number, no finding",
+            "not at the same moment",
+            "very large amount of data, a slow network, a slow processor",
+            "a connection that drops",
+            "made-up data only",
+            "Never read the person's data",
+            "/opt/mandalia/measure.mjs",
+        ] {
+            assert!(HUNT.contains(words), "{words}");
+        }
+    }
+
+    #[test]
     fn every_brief_stays_short() {
-        for (name, b) in [("plan", PLAN), ("tickets", TICKETS), ("build", BUILD), ("review", REVIEW), ("diagnose", DIAGNOSE), ("sort", SORT), ("helpers", HELPERS), ("fill", FILL)] {
+        for (name, b) in [("plan", PLAN), ("tickets", TICKETS), ("build", BUILD), ("review", REVIEW), ("diagnose", DIAGNOSE), ("sort", SORT), ("helpers", HELPERS), ("fill", FILL), ("hunt", HUNT)] {
             assert!(b.len() <= 2600, "{name} has {} bytes", b.len());
         }
     }

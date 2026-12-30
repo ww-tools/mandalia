@@ -1,0 +1,249 @@
+//! A performance hunt: the person starts one round, which measures the product in a copy that is
+//! thrown away and files what is slow as tickets.
+use crate::brief::{self, fill};
+use crate::sorting::rests;
+use crate::steps::{Done, Said, own, path};
+use crate::{Engine, git::must, run::tail};
+use anyhow::Result;
+use domain::results::{Answer, HuntAnswer};
+use domain::*;
+use std::sync::Arc;
+use store::fields::Judged;
+use store::hunts::Hunt;
+use store::{Attempt, Product, refuse, work::Start};
+
+/// Trouble that was nobody's fault, this often in a row, ends a round: each try costs much.
+const TROUBLES: usize = 6;
+
+impl Engine {
+    pub async fn start_hunt(&self, p: &Product) -> Result<()> {
+        if p.main_commit.is_none() || !self.store.releases(p.id).await?.iter().any(|r| r.released_at.is_some()) {
+            return refuse("no_version", format!("{} has no finished version yet. A performance hunt measures one, so start it when a version is finished.", p.name));
+        }
+        self.store.start_hunt(p.id).await?;
+        self.store.solved(&problem(p.id)).await?;
+        self.tell("state", Some(p.id), None);
+        self.nudge();
+        Ok(())
+    }
+
+    /// Starts the step of a round that waits for a place. True when it was started.
+    pub(crate) async fn hunt_next(self: &Arc<Self>, h: &Hunt) -> Result<bool> {
+        let tries: Vec<Attempt> = self.store.steps_of(h.product_id, StepKind::Hunt).await?.into_iter().filter(|a| a.started_at >= h.started_at).collect();
+        if rests(&tries) {
+            return Ok(false);
+        }
+        let model = self.usable(Model::Opus).await?;
+        self.begin(Start { product: h.product_id, plan: None, ticket: None, kind: StepKind::Hunt, model: Some(model), fresh: false }).await
+    }
+
+    pub(crate) async fn hunt_step(&self, a: &Attempt, adopted: bool) -> Result<Done> {
+        let p = self.store.product_by_id(a.product_id).await?;
+        let (rel, dir) = (format!("runs/{}/product", a.id), self.run_dir(a.id).join("product"));
+        let uses = self.uses_at(&p, p.main_commit.as_deref()).await;
+        if !(adopted && self.docker.exists(&self.step_name(a.id)).await?) {
+            self.folders(a).await?;
+            self.plan_files(a, &p).await?;
+            must(&self.config.data, &["clone", "-q", "--no-hardlinks", "-b", "main", path(&self.repo(p.home()))?, path(&dir)?]).await?;
+            self.store.input_commit(a.id, &must(&dir, &["rev-parse", "HEAD"]).await?).await?;
+            own(&dir).await?;
+            self.put(a, "tickets.md", &self.ticket_list(&p).await?).await?;
+            self.put(a, "found-before.md", &self.found_list(&p).await?).await?;
+            let rules = HuntAnswer::rules(&[]) + &self.store.known(p.id).await?.rules(true);
+            let text = fill(brief::HUNT, &[("name", &p.name), ("slug", &p.slug), ("rules", &rules)]) + &brief::data(&p.sources);
+            let used = self.used_notes(a, &uses, true).await?;
+            let earlier = self.store.steps_of(p.id, StepKind::Hunt).await?;
+            self.put(a, "brief.md", &(text + &used + &Self::handed_back(&earlier, StepKind::Hunt))).await?;
+        }
+        let answer = match self.ask_claude_beside::<HuntAnswer>(a, adopted, &rel, false, 0, &uses).await? {
+            Said::Done(d) => return Ok(d),
+            Said::Answer(r) => r,
+        };
+        let (good, refused) = answer.sort_out(&self.library_backlogs(&p, &dir).await?);
+        let mut found = vec![];
+        for f in good {
+            let library = match &f.product {
+                Some(slug) => self.store.product_by_slug(slug).await?,
+                None => None,
+            };
+            found.push((f, library.map_or(p.id, |l| l.id)));
+        }
+        for (ticket, at) in self.store.file_hunt(a, &found, &refused).await? {
+            let (f, into) = &found[at];
+            // The milestones, releases and areas named are those of the product that was measured.
+            if *into == p.id {
+                self.store.assign(ticket, Judged { size: f.size, milestone: f.milestone.as_ref(), release: f.release.as_ref(), area: f.area.as_ref() }).await?;
+            }
+            self.tell("tickets", Some(*into), Some(ticket));
+        }
+        self.tell("state", Some(p.id), None);
+        Ok(Done::ok())
+    }
+
+    /// Ends the round, and says so, when its step failed for good.
+    pub(crate) async fn hunt_ended_badly(&self, a: &Attempt, outcome: Outcome, returned: bool, detail: &str) -> Result<()> {
+        let tries = self.store.steps_of(a.product_id, StepKind::Hunt).await?;
+        let troubles = tries.iter().rev().take_while(|x| x.outcome == Some(Outcome::Environment)).count();
+        if !(outcome == Outcome::Work && !returned || troubles >= TROUBLES) {
+            return Ok(());
+        }
+        let p = self.store.product_by_id(a.product_id).await?;
+        self.store.give_up_hunt(p.id, detail).await?;
+        let what = format!("The performance hunt of {} did not finish: {}", p.name, tail(detail, 300));
+        self.store.problem(&problem(p.id), &what, "Nothing was filed. You can start it again.").await
+    }
+
+    /// One line for each speed-up found before, with its numbers.
+    async fn found_list(&self, p: &Product) -> Result<String> {
+        let number = |n: Option<f64>| n.map_or_else(|| "?".into(), |n| n.to_string());
+        let all = self.store.found_before(p.id).await?;
+        Ok(all
+            .iter()
+            .map(|(f, key)| {
+                format!(
+                    "- {} ({}): {}, then {} {}, expected {}. Measured with: {}\n",
+                    f.title,
+                    key.as_deref().unwrap_or("no ticket"),
+                    f.measured,
+                    number(f.today),
+                    f.unit,
+                    number(f.expected),
+                    f.method
+                )
+            })
+            .collect())
+    }
+}
+
+fn problem(product: i64) -> String {
+    format!("hunt-{product}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tick::Beat;
+    use domain::results::HuntFinding;
+    use std::sync::atomic::Ordering;
+    use store::Store;
+    use store::tickets::{Filter, NewTicket};
+    use store::work::End;
+
+    /// An engine over an empty database. No step of it gets as far as a container.
+    async fn engine(name: &str) -> Arc<Engine> {
+        let server = std::env::var("TEST_DATABASE_URL").expect("run these with sh tools/database-tests.sh");
+        let mut c = <sqlx::PgConnection as sqlx::Connection>::connect(&server).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("create database {name}"))).execute(&mut c).await.unwrap();
+        let (address, options) = server.split_once('?').unwrap_or((&server, ""));
+        let store = Store::open(&format!("{}/{name}?{options}", address.rsplit_once('/').unwrap().0)).await.unwrap();
+        let base = std::env::temp_dir().join(format!("mandalia-{name}-{}", std::process::id()));
+        let config =
+            crate::Config { name: "t".into(), data: base.clone(), products: base.clone(), step_image: "step:1".into(), template: base.clone(), scripted: true, port: 7700, claude_of: "t".into() };
+        let mut e = Engine::new(store, config);
+        Arc::get_mut(&mut e).unwrap().docker.program = vec!["false".into()];
+        e
+    }
+
+    async fn product(e: &Engine, key: &str) -> Product {
+        e.store.adopt_product(key, &key.to_lowercase(), key, "c0").await.unwrap()
+    }
+
+    /// A product with a finished version, which a hunt asks for.
+    async fn finished(e: &Engine, key: &str) -> Product {
+        let p = product(e, key).await;
+        e.store.finished_through(p.id, "0.1.0", &[]).await.unwrap();
+        p
+    }
+
+    async fn ticket(e: &Engine, p: &Product, title: &str) -> i64 {
+        let n: NewTicket = serde_json::from_value(serde_json::json!({ "product": p.key, "title": title, "status": "todo" })).unwrap();
+        e.store.add_ticket(&n, "person").await.unwrap()
+    }
+
+    async fn hunting(e: &Engine, p: &Product) -> Attempt {
+        e.store.start(&Start { product: p.id, plan: None, ticket: None, kind: StepKind::Hunt, model: Some(Model::Opus), fresh: false }).await.unwrap().unwrap()
+    }
+
+    fn refused(r: Result<()>) -> &'static str {
+        r.unwrap_err().downcast::<store::Refused>().unwrap().code
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn one_hunt_at_a_time_for_a_product() {
+        let e = engine("one_hunt").await;
+        let new = product(&e, "NEW").await;
+        assert_eq!(refused(e.start_hunt(&new).await), "no_version");
+        let (p, other) = (finished(&e, "ONE").await, finished(&e, "TWO").await);
+        e.start_hunt(&p).await.unwrap();
+        assert_eq!(refused(e.start_hunt(&p).await), "busy");
+        e.start_hunt(&other).await.unwrap();
+        assert_eq!(e.store.open_hunts().await.unwrap().len(), 2);
+        // A step that failed for good ends the round; one handed back does not.
+        let a = hunting(&e, &p).await;
+        e.store.finish(a.id, Outcome::Work, &End::default()).await.unwrap();
+        e.hunt_ended_badly(&a, Outcome::Work, true, "x").await.unwrap();
+        assert_eq!(refused(e.start_hunt(&p).await), "busy");
+        e.hunt_ended_badly(&a, Outcome::Work, false, "x").await.unwrap();
+        e.start_hunt(&p).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_finding_becomes_a_ranked_ticket() {
+        let e = engine("ranked").await;
+        let p = finished(&e, "APP").await;
+        let old = ticket(&e, &p, "Cache the Word list").await;
+        let finding = |title: &str, win: &str, risk: &str| -> HuntFinding {
+            serde_json::from_value(serde_json::json!({
+                "title": title, "place": "database", "measured": "Time to list the words", "method": "node list.js", "today": 900.5, "unit": "ms",
+                "expected": 60, "bad_conditions": "4 s", "win": win, "risk": risk, "why_risk": "w", "lower_risk": "l", "body": "Add an index.", "size": 2,
+                "criteria": [{ "kind": "screen", "text": "The list is there", "run": null }],
+            }))
+            .unwrap()
+        };
+        e.start_hunt(&p).await.unwrap();
+        let a = hunting(&e, &p).await;
+        let mut covered = finding("Said to be covered", "high", "low");
+        covered.covered_by = Some(e.store.ticket(old).await.unwrap().key);
+        let found = [finding("Index the words", "high", "low"), finding("Shrink the page", "high", "medium"), finding("cache the word list", "low", "low"), covered].map(|f| (f, p.id));
+        assert_eq!(e.store.file_hunt(&a, &found, &[]).await.unwrap().len(), 2);
+        assert!(e.store.file_hunt(&a, &found, &[]).await.unwrap().is_empty(), "filed once");
+
+        let all = e.store.tickets(&Filter { product: Some(p.key.clone()), ..Filter::default() }).await.unwrap();
+        let new: Vec<_> = all.iter().filter(|t| t.labels.iter().any(|l| l == "10WH")).map(|t| (t.title.as_str(), t.status, t.priority)).collect();
+        assert_eq!(new, [("Index the words", Status::Todo, Priority::Highest), ("Shrink the page", Status::Todo, Priority::High)]);
+        let body = &all.iter().find(|t| t.title == "Index the words").unwrap().body;
+        for words in ["10WH (10x Win Hunt)", "Today: 900.5 ms", "Expected: 60 ms", "node list.js"] {
+            assert!(body.contains(words), "{words}: {body}");
+        }
+        assert!(body.starts_with("10WH (10x Win Hunt)"));
+        // All are kept with their numbers, also those a ticket covered already, and the round is over.
+        assert_eq!(e.store.found_before(p.id).await.unwrap().len(), 4);
+        assert!(e.found_list(&p).await.unwrap().contains("900.5 ms, expected 60"));
+        assert!(e.store.open_hunts().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_hunt_takes_a_place() {
+        let e = engine("hunt_place").await;
+        e.look_at_sign_in().await.unwrap();
+        e.room.store(1, Ordering::Relaxed);
+        let (p, other) = (finished(&e, "ONE").await, finished(&e, "TWO").await);
+        let t = ticket(&e, &other, "Show words").await;
+        e.start_hunt(&p).await.unwrap();
+        let a = hunting(&e, &p).await;
+        let mut beat = Beat::new(0);
+        e.advance(&mut beat).await.unwrap();
+        assert_eq!((e.store.running().await.unwrap().len(), e.store.ticket(t).await.unwrap().status), (1, Status::Todo));
+        // With the hunt over, the place is the ticket's, and the next hunt waits for it.
+        e.store.finish(a.id, Outcome::Ok, &End::default()).await.unwrap();
+        e.store.give_up_hunt(p.id, "").await.unwrap();
+        e.advance(&mut beat).await.unwrap();
+        assert_ne!(e.store.ticket(t).await.unwrap().status, Status::Todo);
+        e.start_hunt(&p).await.unwrap();
+        e.advance(&mut beat).await.unwrap();
+        assert!(e.store.steps_of(p.id, StepKind::Hunt).await.unwrap().iter().all(|x| x.id == a.id));
+    }
+}

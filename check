@@ -21,7 +21,7 @@ rust(){ cargo fmt --check && cargo clippy -q --all-targets -- -D warnings && car
 size() {
   r=$(find crates -path '*/src/*' -name '*.rs' | xargs awk 'FNR==1{t=0} /^#\[cfg\(test\)\]/{t=1} !t&&NF&&$1!~/^\/\//{n++} END{print n}')
   t=$(find web/src -name '*.ts' -o -name '*.tsx' | grep -v -e /types/ -e '\.test\.' -e peony | xargs cat | grep -c .)
-  echo "Rust $r of 15750, TypeScript $t of 10000"; [ "$r" -le 15750 ] && [ "$t" -le 10000 ]
+  echo "Rust $r of 16150, TypeScript $t of 10000"; [ "$r" -le 16150 ] && [ "$t" -le 10000 ]
 }
 types() { git diff --exit-code --stat -- web/src/api/types; }
 # Left over from a merge. git grep ends with 1 when it found nothing: only that passes, not an error.
@@ -74,7 +74,7 @@ if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage program ./cargo.sh build -q -p app &
   wait
   stage scenarios-1 scenarios mcheck1 7721 "an idea" "helpers are counted" "left running" "failed check" "failed review" "wrong answer" "what it saw" "without a picture" "proves nothing" "a question stops" "stopping one" "after an update" "made anew" "cannot wait" "dropping a ticket" "old version" "website" "artifact" "GitHub account" "private repository" "made on GitHub" "is not lost" &
-  stage scenarios-2 scenarios mcheck2 7722 "killed" "never passes" "at the same time" "same place" "keeps a place" "picture for the tab" "renamed product" &
+  stage scenarios-2 scenarios mcheck2 7722 "killed" "never passes" "at the same time" "same place" "keeps a place" "picture for the tab" "renamed product" "performance hunt" &
   stage scenarios-4 scenarios mcheck4 7724 "could never start" "is noticed" "gets every field" "more work comes" "comes back" "set aside" "taken in" "the app itself" &
   stage scenarios-3 scenarios mcheck3 7723 "usage limit" "taken back" "by hand" "backup" "timed job" "new version" "asks for more" "uses another" "its sources" "a library" "theme of Petal" &
   stage browser web --ipc=host mcr.microsoft.com/playwright:v1.66.1-noble npx playwright test &

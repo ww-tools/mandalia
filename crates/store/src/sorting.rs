@@ -69,8 +69,9 @@ impl Store {
         Ok(all.into_iter().take(results::SORT).collect())
     }
 
-    pub async fn sorts(&self, product: i64) -> Result<Vec<Attempt>> {
-        Ok(sqlx::query_as("select * from attempts where product_id = $1 and kind = 'sort' order by id").bind(product).fetch_all(&self.pool).await?)
+    /// The attempts of a step that belongs to a product and no ticket, oldest first.
+    pub async fn steps_of(&self, product: i64, kind: StepKind) -> Result<Vec<Attempt>> {
+        Ok(sqlx::query_as("select * from attempts where product_id = $1 and kind = $2 order by id").bind(product).bind(kind).fetch_all(&self.pool).await?)
     }
 
     /// Carries out what sorting decided and ends its attempt, all at once: a restart can neither lose nor repeat it.
