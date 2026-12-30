@@ -166,6 +166,7 @@
 - **A ticket that waits for its hours keeps its status and holds no place**, so that hunt tickets can be built in the hunt's hours while others wait. When both open, no more steps start than there are places.
 - **Merging and releasing are not held back**, nor planning, fields, answers, or the checks a merge itself runs.
 - **A hunt is one round today** and is over once its tickets are filed: from then on they follow the hours for performance hunts. `hunts.by_hand` marks the person's own, which run at any hour; nothing else starts one yet.
+- **The person's ready tickets come first only before tickets that follow the hours for hunts now** (`Gate::for_hunts`). With performance hunts "Never", the setting until the person changes it, a hunt's ticket is one like any other and its priority counts as before the hours.
 - **"Work now" with no hour chosen holds until taken back**, as there is no next hour to end at.
 - **The hours are whole hours by the clock of one saved time zone.** An hour the clocks leave out does not happen that night, and one that happens twice is open both times.
 - **The limit on Rust lines is 17050** (16800 before), for the hours. It was 17000 from 16750 until this met MAND-154, which had raised it by 50 for itself: the two raises add up.

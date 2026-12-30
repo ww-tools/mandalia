@@ -160,7 +160,7 @@ impl Engine {
         let busy = |id: i64| running.iter().any(|a| a.ticket_id == Some(id));
         // What was begun goes on before anything new starts: the person's first, then the oldest.
         let mut under_way: Vec<i64> = all.values().filter(|t| t.under_way() && t.buildable).map(|t| t.id).collect();
-        under_way.sort_unstable_by_key(|id| (gate.of_hunt(*id), *id));
+        under_way.sort_unstable_by_key(|id| (gate.for_hunts(*id), *id));
         // Tickets that waited for their hours held no place, so more can be begun than there are places.
         let in_use = running.iter().filter(|a| a.ticket_id.is_some() || holds_a_place(a)).count();
         for id in under_way {
@@ -200,9 +200,9 @@ impl Engine {
         let some_ready = !tight && taken.is_empty() && !tickets.is_empty();
         let last = self.store.last_worked().await?;
         while let Some(mut i) = next_place(&wants, room, &taken, &last) {
-            // Ready tickets of the person come before those of a hunt.
-            if matches!(wants[i].work, Work::Ticket(id) if gate.of_hunt(id)) {
-                i = wants.iter().position(|w| matches!(w.work, Work::Ticket(id) if !gate.of_hunt(id))).unwrap_or(i);
+            // Ready tickets of the person come before those that follow the hours for hunts.
+            if matches!(wants[i].work, Work::Ticket(id) if gate.for_hunts(id)) {
+                i = wants.iter().position(|w| matches!(w.work, Work::Ticket(id) if !gate.for_hunts(id))).unwrap_or(i);
             }
             let Want { product, work } = wants.remove(i);
             match work {

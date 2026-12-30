@@ -20,12 +20,13 @@ impl Gate {
         self.tickets.now
     }
 
-    pub fn of_hunt(&self, ticket: i64) -> bool {
-        self.found.contains_key(&ticket)
+    /// Whether this ticket follows the hours for hunts now. Order asks this too: with "Never" a hunt's ticket is one like any other.
+    pub fn for_hunts(&self, ticket: i64) -> bool {
+        self.found.contains_key(&ticket) && !self.never
     }
 
     fn purpose(&self, ticket: i64) -> Purpose {
-        if self.of_hunt(ticket) && !self.never { Purpose::Hunts } else { Purpose::Tickets }
+        if self.for_hunts(ticket) { Purpose::Hunts } else { Purpose::Tickets }
     }
 
     /// Whether the next step of this ticket may start now.
@@ -206,6 +207,24 @@ mod tests {
         e.start_hunt(p).await.unwrap();
         let a = hunting(e, p).await;
         e.store.file_hunt(&a, &[(finding("Index the words", "high", "low"), p.id)], &[], &[]).await.unwrap()[0].0
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn the_default_hours_leave_the_order_of_tickets_alone() {
+        let (e, p) = ready("hours_default").await;
+        let fast = found(&e, &p).await;
+        let own = ticket(&e, &p, "Show words").await;
+        // Hours untouched: the ticket of a finished hunt ranks higher and starts first, as before there were hours.
+        advance(&e).await;
+        assert_eq!((status(&e, fast).await, status(&e, own).await), (Status::InProgress, Status::Todo));
+        // And of two under way, the older goes on first, hunt or not.
+        for a in e.store.running().await.unwrap() {
+            e.store.finish(a.id, domain::Outcome::Ok, &End::default()).await.unwrap();
+        }
+        e.store.set_status(own, Status::InProgress, None, "mandalia").await.unwrap();
+        advance(&e).await;
+        assert_eq!((steps(&e, fast).await.len(), steps(&e, own).await.len()), (2, 0));
     }
 
     #[tokio::test]

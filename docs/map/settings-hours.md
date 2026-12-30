@@ -8,6 +8,7 @@
 
 **What easily goes wrong.**
 - A new kind of step that the hours should hold has to be named in `Engine::step`, or for a step without a ticket beside `sort_next` and the hunts in `advance`; and counted in `hours_now`, or nothing says why it waits.
+- Whatever treats hunt tickets apart, order too, asks `Gate::for_hunts` (which hours the ticket follows now), never only whether a hunt filed it: with "Never", the default, nothing may differ from before the hours (`the_default_hours_leave_the_order_of_tickets_alone`).
 - A ticket waiting for its hours is still "In progress" and holds no place: whatever counts places has to ask the gate (`room.rs` does).
 - "Work now" is `lifted_until` inside the saved hours. `PATCH /settings` sends the hours whole, so `changed_from` keeps it only while the hours it lifted are unchanged.
 - The design tests measure height only: the grid's cells are tick boxes of 36 px, and on a phone the grid turns on its side.
