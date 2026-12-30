@@ -61,7 +61,7 @@ stage size size; stage direction direction; stage types types; stage markers mar
 if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage pages web npm run build
   # In parts, so that each says when it is done: a step that is silent for 5 minutes is ended.
-  stage browser web npx playwright test --grep-invert " design: "
+  for n in 1 2 3; do stage browser-$n web npx playwright test --grep-invert " design: " --shard=$n/3; done
   for n in 1 2; do stage design-$n web npx playwright test --grep " design: " --shard=$n/2; done
 fi
 if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then

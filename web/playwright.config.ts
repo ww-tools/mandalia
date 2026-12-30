@@ -1,7 +1,8 @@
 import { defineConfig } from "@playwright/test";
 
 // Every test sets up the made-up world of its server for itself, so each worker has a server of its own.
-const WORKERS = 3;
+// As many as a step has processors: with a third, tests ran into their time limit on a busy computer.
+const WORKERS = 2;
 const at = (worker: number) => `http://localhost:${7799 - worker}`;
 
 export default defineConfig({

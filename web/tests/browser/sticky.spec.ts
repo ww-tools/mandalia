@@ -277,6 +277,8 @@ test("On a narrow board the way back to the top is there the whole way down.", a
 });
 
 test("On a wide board each long column has its own way back to the top.", async ({ page, request }) => {
+  // About 18 s of the usual 20 on a busy computer.
+  test.slow();
   await fillColumn(request);
   const todo = page.getByRole("region", { name: /^To do \d+$/ });
   const button = page.getByRole("button", { name: "Back to top of To do" });
