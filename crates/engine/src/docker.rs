@@ -283,6 +283,12 @@ impl Docker {
         Ok(Some((code, w.next() == Some("true"))))
     }
 
+    /// What a check's container was started for. None when there is no container of that name.
+    pub async fn check_of(&self, container: &str) -> Result<Option<String>> {
+        let out = self.call(&["container", "inspect", container, "--format", "{{index .Config.Labels \"mandalia.check\"}}"], SHORT).await?;
+        Ok(out.ok.then(|| out.stdout.trim().to_owned()))
+    }
+
     pub async fn remove(&self, container: &str) {
         // Gone already is as good as removed.
         let _ = self.call(&["rm", "-f", container], SHORT).await;
