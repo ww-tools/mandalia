@@ -8,6 +8,8 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fast=; [ "$1" = --fast ] && fast=1
 # --sealed: inside a step of mandalia itself, where the tools are at hand and Docker is not.
 sealed=; [ "$1" = --sealed ] && sealed=1 && export TS_RS_EXPORT_DIR="$root/web/src/api/types"
+# The Rust tests wait for programs they start, so twice as many as a step has processors finish sooner.
+[ -n "$sealed" ] && export RUST_TEST_THREADS=4
 cargo() { if [ -n "$sealed" ]; then command cargo "$@"; else ./cargo.sh "$@"; fi; }
 web() {
   if [ -n "$sealed" ]; then while [ "$1" != npm ] && [ "$1" != npx ]; do shift; done; (cd web && "$@"); return; fi
@@ -65,6 +67,8 @@ if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
   # In parts, so that each says when it is done: a step that is silent for 5 minutes is ended.
   # One after another: two Playwright runs at once need more processes than a step has.
   for n in 1 2 3 4; do stage browser-$n web npx playwright test --grep-invert " design: " --shard=$n/4; done
+  # A design test waits half a second for its page to fall silent, so there three at once finish sooner.
+  export WORKERS=3
   for n in 1 2; do stage design-$n web npx playwright test --grep " design: " --shard=$n/2; done
 fi
 if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
