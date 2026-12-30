@@ -124,6 +124,17 @@ pub fn waiting(t: i64, all: &HashMap<i64, Candidate>, edges: &Edges) -> Wait {
     answer
 }
 
+/// Whether `t` will still be worked on without the person: it is not closed, not set aside, and
+/// neither it nor what it waits for waits for them. `asked` are the tickets with an open question.
+pub fn goes_on(t: i64, all: &HashMap<i64, Candidate>, edges: &Edges, asked: &HashSet<i64>) -> bool {
+    let Some(c) = all.get(&t) else { return false };
+    if matches!(c.status, Status::Done | Status::Backlog) || c.assignee != Assignee::Claude || asked.contains(&t) {
+        return false;
+    }
+    let mut waits_for = edges.iter().filter(|(a, _)| *a == t).map(|(_, d)| *d);
+    c.status != Status::Todo || waits_for.all(|d| all.get(&d).is_some_and(|x| x.status == Status::Done) || goes_on(d, all, edges, asked))
+}
+
 /// Every ticket that could start now, the best first: priority, then how many it unblocks, then rank.
 pub fn ready<'a>(all: &'a HashMap<i64, Candidate>, edges: &Edges) -> Vec<&'a Candidate> {
     let unblocks = |id: i64| edges.iter().filter(|(_, d)| *d == id).count();
