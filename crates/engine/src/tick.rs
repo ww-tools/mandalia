@@ -248,7 +248,13 @@ impl Engine {
     async fn step(self: &Arc<Self>, id: i64, may: bool, claude: &mut usize) -> Result<bool> {
         let t = self.store.ticket(id).await?;
         let past = self.store.past(&t).await?;
-        let next = if starts_at_checks(&t) { ladder::next_update(&past, t.start_rung as usize, written(&self.store.attempts_of(id).await?, &t)) } else { ladder::next(&past, t.start_rung as usize) };
+        let next = if starts_at_checks(&t) {
+            ladder::next_update(&past, t.start_rung as usize, written(&self.store.attempts_of(id).await?, &t))
+        } else if self.store.from_hunt(&t).await?.is_some() {
+            ladder::next_measured(&past, t.start_rung as usize)
+        } else {
+            ladder::next(&past, t.start_rung as usize)
+        };
         let (kind, model, fresh) = match next {
             Next::Build { model, fresh } => (StepKind::Build, Some(model), fresh),
             Next::Review => (StepKind::Review, Some(Model::Opus), false),
@@ -289,6 +295,9 @@ impl Engine {
     /// Every try failed. The ticket is made simpler once, and set aside when that fails too.
     pub(crate) async fn give_up(&self, id: i64) -> Result<()> {
         let t = self.store.ticket(id).await?;
+        if self.drop_at_the_end(&t).await? {
+            return Ok(());
+        }
         let last = self.store.attempts_of(id).await?.into_iter().rev().find(|a| a.outcome == Some(Outcome::Work)).and_then(|a| a.detail);
         let last = last.map(|l| format!("\n\nThe last problem was:\n{}", crate::run::tail(&l, 400))).unwrap_or_default();
         let waited_for = if t.labels.iter().any(|l| l == ladder::REPAIRS_MAIN) { " Other work waits for this repair and goes on once it is done." } else { "" };

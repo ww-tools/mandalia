@@ -177,7 +177,9 @@ if (kind === "build") {
   }
   execSync("git add -A && git -c user.name=t -c user.email=t@t commit -qm work", { cwd: "/workspace" });
   const summary = has("FETCH-SOURCE") ? `source ${await reach("source.stand-in.dev")}; other ${await reach("other.stand-in.dev")}` : "s";
-  give({ outcome: "done", summary, plain_summary: `New words from ${key}.`, question: null, discovered });
+  const times = { condition: "Listing the words", before: 900, after: 90, unit: "ms", variation: 20 };
+  const measured = brief.includes("This ticket is from a performance hunt") ? { conditions: [times], risk: "low", why_risk: "One query changes." } : undefined;
+  give({ outcome: "done", summary, plain_summary: `New words from ${key}.`, question: null, discovered, measured });
   // As Claude Code does with a server the worker left in the background: the result is out, and the
   // program does not end.
   if (has("LEAVES-SERVER")) {

@@ -160,9 +160,16 @@ function copied(commit, library, finished) {
   return last?.kind === 'check' && last.outcome === 'ok';
 }
 
+/** For a ticket from a performance hunt, what its builder measured: this stands at the top. */
+function hunted(measured) {
+  if (!measured) return [];
+  const rows = measured.conditions.map((c) => `- ${oneLine(c.condition, 100)}: ${c.after} ${oneLine(c.unit, 60)}, before ${c.before}`);
+  return ['10WH (10x Win Hunt)', '', ...rows, `Risk left: ${measured.risk}. ${oneLine(measured.why_risk, 500)}`, ''];
+}
+
 /** What the ticket's attempts say, or why this commit may not be sent. Never comments, body or proof. */
 function report(commit, key) {
-  const { ticket: t, attempts = [] } = ticket(key);
+  const { ticket: t, attempts = [], measured } = ticket(key);
   const finished = [...attempts].sort((a, b) => b.id - a.id).filter((a) => a.state === 'finished');
   const review = finished.find((a) => a.kind === 'review' && (a.outcome === 'ok' || a.outcome === 'work'));
   const copy = copied(commit, t.takes, finished);
@@ -180,6 +187,7 @@ function report(commit, key) {
   }
   const found = (review?.findings ?? []).map((f) => `- ${oneLine(f.claim, 200)}`);
   return [
+    ...hunted(measured),
     oneLine(t.plain_summary || 'No summary was written.', 600),
     '',
     checks.length ? `Checks passed: ${checks.join(', ')}.` : 'Checks: no passed run is on record.',
