@@ -30,3 +30,16 @@ The themes (colors, typefaces, text sizes), their names and their order are `loo
 - With a ticket open the page's own button is hidden, or it lies over the panel: Petal only hides it under a layer half as wide as the window (`.page-to-top` in `app.css`). Test with the page scrolled down before the panel opens, and over the board as well as the list, also 390 px wide: the board's cards behind the panel are what Petal's button would move aside from.
 
 **Which themes can be saved.** `crates/store/src/looks.rs` reads them and the usual ones from the built-in `look.ts`. `Store::settings` turns a saved theme that is gone into the usual one, and `save_settings` refuses one Petal does not have (`bad_setting`). Nothing to try in the mock server: it has its own settings.
+
+## On a phone's home screen
+
+**What is there.** `web/public/manifest.webmanifest` and three pictures, `icon-180.png` (iPhone), `icon-192.png` and `icon-512.png`, named in `web/index.html`. The pictures are kept, not built: after changing `icon.svg` run `node scripts/touch-icon.mjs` in `web/`. `src/look.ts` keeps `theme-color`, the phone's bar above the page, in the page's ground color. No service worker: nothing works without the computer. The policy's `default-src 'self'` lets the manifest load.
+
+**How to get there.** At the phone's address (settings-phone.md), then "Add to Home Screen" in the phone's browser.
+
+**Try it.** `npx playwright test home-screen`, after `npm run build`. It takes its screenshots at 390 px into `test-results/`.
+
+**What easily goes wrong.**
+- There is no browser bar: a new page needs the top bar or a Close of its own, and a link that leaves mandalia (a product, a published page) `target="_blank"`.
+- `viewport-fit=cover` or a see-through status bar would put the page under the notch and the home bar.
+- A file of a ticket opens with `target="_blank"` at mandalia's own address. What an iPhone does with that from the home screen was never tried on one.
