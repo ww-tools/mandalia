@@ -43,6 +43,7 @@
 | Size of the server code | 15550 lines | 15750 | MAND-99 added about 200 lines and was built beside MAND-86, so each had room only without the other. MAND-113 should bring the limit back. |
 | Size of the server code | 15750 lines | 16150 | MAND-137 added about 350 lines (the performance hunt: its step, answer, two tables and filing) with none to spare before it. The measuring itself is a script. MAND-113 should bring the limit back. |
 | Size of the server code | 16300 lines | 16450 | MAND-150 added about 100 lines (the phone address: who may use it, and a product's requests put into localhost words) with 2 to spare before it. It stands in the way of every request, so it cannot be a script. MAND-113 should bring the limit back. |
+| Size of the server code | 16450 lines | 16750 | MAND-151 added about 330 lines (the Tailscale container: starting it, its sign-in, what it serves, removing it) with 52 to spare before it. It drives Docker and reads the database, so it could not go into a script. |
 | mandalia's own copies of a library (MAND-59) | | the product with `release/auto.mjs` also has the folders in `template/vendor/` and `web/vendor/` as copies, without naming them in `mandalia.json`: one update ticket brings them all, and a changed one is refused. Only for a library that is a product here | The engine image and a new product each take one folder alone, so the copies cannot sit in one `vendor/` at the root. |
 | Addresses in a font's licence | personal data is never sent | a line that starts `Copyright (c)` in a `LICENSE*` file under `vendor/<library>/fonts/`, or under `fonts/` in the folder a library shares and in its packed file, may name its author's address; everything else is looked at as before | Petal's fonts carry their licences, which must go with them, and a copy of a library is never edited. The notices are public already. |
 | A library that is removed, or known only from mandalia's template | | a copy that a ticket left as main has it passes, since there is no history to compare with; a new or changed one must be the template's, and with neither is refused | A removed library's users go on working, and an older copy from an earlier mandalia is not refused. A change made by hand in the folder goes unnoticed there. |
@@ -149,3 +150,12 @@
 - **A finding for a library goes to To do on the library's board**, with a note who asked, not to its backlog: sorting would rewrite the description and with it the numbers. It gets no milestone, version or area from the hunt, which knows only the measured product's.
 - **Covered means** the hunter named a ticket of the product or of a library it uses in `covered_by`, or a ticket on the board it would be filed on already has the same title. Dropped tickets count too, so that what the person turned down does not come back.
 - **The scale is high, medium and low for win and risk.** Priority: high win is highest, high or medium as the risk rises; medium win medium, low, low; low win lowest.
+
+## The phone
+
+- **`tailscaled` is started directly, not by the image's start script.** That script gives up and restarts when nobody signs in within a minute, and prints the sign-in link. The engine runs `tailscale up`, `status` and `serve` in the container instead.
+- **The container keeps no log** (`--log-driver none`): the program prints the sign-in link. The price is that nothing is there to read when it misbehaves.
+- **Disconnecting signs out first**, so that the account does not keep a computer that is gone and name the next one `mandalia-1`.
+- **The pinned version is raised by hand** (`IMAGE` in `crates/engine/src/tailscale.rs`). A new one replaces the container and keeps the volume, so nobody signs in again.
+- **The certificate notice is also on the first screen.** An account that has HTTPS on already never sees the step before which it has to be said.
+- **The QR code is code of mandalia's own** (`web/src/pages/settings/qr.ts`), as no package for it was at hand.

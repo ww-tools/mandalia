@@ -24,6 +24,7 @@
   "/settings/look",
   "/settings/claude",
   "/settings/github",
+  "/settings/phone",
   "/settings/rules",
   "/settings/backups"
 ]

@@ -71,6 +71,7 @@ impl Engine {
             self.phase("tickets", self.housekeeping()).await;
             self.tend_github();
             self.tend_copies();
+            self.tend_phone();
             // Also after the relay or this program started anew.
             self.reach_changed().await;
         }

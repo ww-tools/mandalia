@@ -2,6 +2,7 @@
 const [port, token, ...only] = process.argv.slice(2);
 const base = `http://127.0.0.1:${port}/api/v1`;
 const { execSync } = await import("node:child_process");
+const { readFileSync } = await import("node:fs");
 const http = await import("node:http");
 const name = process.env.NAME;
 // What a command says on the side goes into its error, not into the output: much of it is expected.
@@ -693,6 +694,34 @@ const all = {
     const card = app.Config.Env.find((e) => e.startsWith("GRAPHICS_CARD="));
     if (!["GRAPHICS_CARD=0", "GRAPHICS_CARD=1"].includes(card)) throw new Error(`the app was not told: ${card}`);
     same([app.Config.User, app.HostConfig.CapDrop, app.HostConfig.SecurityOpt], ["1000:1000", ["ALL"], ["no-new-privileges"]], "protections");
+  },
+  async "the phone is connected through a container of its own, serves every product and is disconnected"() {
+    const p = await ready();
+    const own = `${name}-tailscale`;
+    const inside = (c) => sh(`docker exec ${own} ${c}`);
+    const now = () => get("/phone");
+    const inState = (state) => until(state, async () => (await now()).state === state && now());
+    // The pinned version is there to be had, with the two programs mandalia calls.
+    const image = /IMAGE: &str = "([^"]+)"/.exec(readFileSync(new URL("../crates/engine/src/tailscale.rs", import.meta.url), "utf8"))[1];
+    for (const program of ["tailscaled", "tailscale"]) sh(`docker run --rm --label mandalia.name=${name} --entrypoint ${program} ${image} --version`);
+    try {
+      await post("/phone/connect");
+      await until("Tailscale's page to sign in at", async () => (await now()).state === "sign_in" && (await now()).link);
+      const [made] = JSON.parse(sh(`docker inspect ${own}`));
+      same([made.Config.Labels["mandalia.name"], made.HostConfig.RestartPolicy.Name, Object.keys(made.NetworkSettings.Networks)], [name, "unless-stopped", [`${name}-core`]], "how it runs");
+      same([made.HostConfig.PortBindings ?? {}, made.Mounts.map((m) => m.Name)], [{}, [own]], "no port, no socket");
+      inside("touch /tmp/signed-in");
+      same((await inState("connected")).address, "https://mandalia.tail1234.ts.net", "address");
+      same(JSON.parse(inside("cat /tmp/served.json"))[String(10000 + p.id)], `http://${name}-engine:7700`, "served");
+      // From the container, with the person's name, the engine answers at that address.
+      const ask = `require('http').get({host:'${name}-engine',port:7700,path:'/api/v1/state',headers:{host:'mandalia.tail1234.ts.net','tailscale-user-login':'test-person.com'}},r=>console.log(r.statusCode))`;
+      same(inside(`node -e "${ask}"`), "200", "from the phone");
+      sh(`docker restart ${name}-engine`);
+      await until("it to be there after a restart", async () => (await now()).state === "connected");
+    } finally {
+      await call("DELETE", "/phone");
+    }
+    same([(await now()).state, sh(`docker ps -aq --filter name=${own}`), sh(`docker volume ls -q --filter name=${own}`)], ["off", "", ""], "disconnected");
   },
   async "a GitHub account is connected, asked where to put things only with organizations, and disconnected"() {
     const hook = (c) => {

@@ -20,7 +20,7 @@ const LOADING: Loaded<never> = { kind: "loading" };
 const entries = new Map<string, Entry>();
 
 const PATHS: Record<Topic, readonly string[]> = {
-  state: ["/state", "/products/", "/rules", "/views", "/github"],
+  state: ["/state", "/products/", "/rules", "/views", "/github", "/phone"],
   tickets: ["/tickets", "/state", "/products/", "/reports/"],
   plan: ["/plans/", "/state", "/products/"],
   attempt: ["/tickets", "/plans/"],

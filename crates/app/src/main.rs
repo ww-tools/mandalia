@@ -49,6 +49,7 @@ async fn serve() -> Result<()> {
     if let Err(why) = engine.rejoin_products().await {
         eprintln!("the running products were not joined: {why:#}");
     }
+    engine.resume_phone().await;
     let access = access::Access::load(&engine.config.data).await?;
     let mut stop = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {

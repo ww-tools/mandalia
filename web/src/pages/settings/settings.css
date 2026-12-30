@@ -61,3 +61,24 @@
     margin-inline: calc(-1 * var(--s3));
   }
 }
+.phone-code {
+  display: block;
+  width: 100%;
+  max-width: 240px;
+}
+.phone-code rect {
+  fill: white; /* petal: no token is black on white by lamplight too, which a camera needs */ /* design: a camera reads dark on light */
+}
+.phone-code path {
+  fill: black; /* petal: the same */ /* design: a camera reads dark on light */
+}
+.phone-address {
+  display: inline-block;
+  min-height: 36px;
+  overflow-wrap: anywhere;
+  line-height: 36px;
+}
+.phone-steps {
+  list-style: decimal;
+  padding-left: var(--s4);
+}
