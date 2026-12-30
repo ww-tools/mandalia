@@ -59,6 +59,14 @@ Claude works in a sealed space on your computer. It can reach the project it's w
 
 If you connect your GitHub account in Settings, every product also gets a private repository of its own there (GitHub's name for the place that holds a project's files and their history), and mandalia keeps it up to date. Nobody else can see it, unless it is a library you chose to publish for everyone (on its page, under How it runs). Before anything is sent, mandalia looks for keys such as sign-in codes for other services, and asks you if it finds one. A product you brought in yourself gets none unless you switch it on, and removing a product or disconnecting leaves what is on GitHub.
 
+## Use it on your phone
+
+Open **Settings**, then **Phone**, and press **Connect your phone**. It uses [Tailscale](https://tailscale.com), a private network between your own devices that is free for personal use. You sign in and accept its terms there; mandalia never asks for a key. If your Tailscale account needs secure addresses (HTTPS) switched on, the page leads you there. The name of the computer (`mandalia`) and of your Tailscale network then appear in a public list of certificates.
+
+On the phone, install Tailscale from the App Store or Google Play, sign in with the same account, and open the address or point the camera at the code. It works at home and away while your computer is on and awake with Docker running. Nothing is opened to the internet: only your own devices reach it.
+
+Tailscale signs a computer out after 180 days unless you choose **Disable key expiry** for it on its Machines page. **Disconnect** on the same page removes everything again.
+
 ## Use it from Claude Code
 
 If you have Claude Code, the installer adds a mandalia plugin to it. You can then say things like "add a ticket to my PDF editor" in a chat, and mandalia builds it.

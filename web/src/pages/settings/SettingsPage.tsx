@@ -9,6 +9,7 @@ import { BackupSettings } from "./BackupSettings.tsx";
 import { ClaudeSettings } from "./ClaudeSettings.tsx";
 import { GitHubSettings } from "./GitHubSettings.tsx";
 import { LookForm, NameField } from "./LookForm.tsx";
+import { PhoneSettings } from "./PhoneSettings.tsx";
 import { RuleSettings } from "./RuleSettings.tsx";
 import "./settings.css";
 
@@ -16,6 +17,7 @@ const SECTIONS = {
   look: "You and the look",
   claude: "Claude and its use",
   github: "GitHub",
+  phone: "Phone",
   rules: "Automatic rules",
   backups: "Backups and updates",
 } as const;
@@ -39,6 +41,8 @@ function Body({ section, state }: { section: keyof typeof SECTIONS; state: State
       return <ClaudeSettings state={state} />;
     case "github":
       return <GitHubSettings />;
+    case "phone":
+      return <PhoneSettings />;
     case "rules":
       return <RuleSettings />;
     case "backups":

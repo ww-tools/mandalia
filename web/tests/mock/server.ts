@@ -1,7 +1,7 @@
 // Stands in for the engine: the calls of docs/api.md over the fixtures, the built page, and a few switches for tests.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname } from "node:path";
-import type { GitHub, ProductDetail, Renaming, StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
+import type { GitHub, Phone, ProductDetail, Renaming, StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
 import type { NewTicket } from "../../src/api/types/NewTicket.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
 import { keeper } from "./files.ts";
@@ -511,6 +511,18 @@ function github(method: string, id: string, b: Body): unknown {
   return {};
 }
 
+/** As the engine: connecting begins with Tailscale's sign-in; a test moves it on through /test/phone. */
+function setPhone(part: Partial<Phone>): void {
+  world.phone = { state: "off", link: null, address: null, ...part };
+  tell("state");
+}
+
+function phone(method: string): unknown {
+  if (method === "GET") return world.phone;
+  setPhone(method === "POST" ? { state: "sign_in", link: "https://login.tailscale.com/a/0123456789" } : {});
+  return {};
+}
+
 /** The rules of crates/store/src/versions.rs that the pages meet. */
 function addRelease(key: string, name: string): unknown {
   const product_id = world.state.products.find((p) => p.key === key)?.id ?? 0;
@@ -582,6 +594,8 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
       return state;
     case "github":
       return github(method, id, b);
+    case "phone":
+      return phone(method);
     case "settings":
       state.settings = { ...state.settings, ...b };
       tell("state");
@@ -718,6 +732,7 @@ function test(what: string, b: Body): unknown {
     tell("state");
   }
   if (what === "github") setGitHub(b as Partial<GitHub>);
+  if (what === "phone") setPhone(b as Partial<Phone>);
   if (what === "github-question") askAboutKey(String(b.key));
   if (what === "github-changes") changedOnGitHub(String(b.key), String(b.note), b.ask === true);
   if (what === "artifact") publishedArtifact(world, String(b.key));
