@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button } from "../../../../vendor/petal/ui";
 import type { Question } from "../../api/types/Question.ts";
 import { QuestionView } from "../../parts/QuestionView.tsx";
 
@@ -17,10 +18,12 @@ export function NeedsYou({ questions }: { questions: readonly Question[] }) {
             {q === open ? (
               <QuestionView question={q} />
             ) : (
-              <button type="button" className="folded" aria-expanded={false} onClick={() => setChosen(q.id)}>
-                <span className="serif">{q.ask.text}</span>
-                <span className="small">{q.ticket_key ?? q.product_name}</span>
-              </button>
+              <Button kind="bare" className="folded" expanded={false} onPress={() => setChosen(q.id)}>
+                <span className="folded-line">
+                  <span className="serif">{q.ask.text}</span>
+                  <span className="small">{q.ticket_key ?? q.product_name}</span>
+                </span>
+              </Button>
             )}
           </li>
         ))}

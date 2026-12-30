@@ -32,29 +32,31 @@
 .needs-list > li:has(.folded) {
   padding-block: 0;
 }
-.folded {
+/* A whole line that opens its question. Named with .button, to outweigh what that and .bare set. */
+.button.folded {
+  display: grid;
+  width: calc(100% + 16px);
+  max-width: none;
+  margin-inline: calc(-1 * var(--s2));
+  padding: 12px var(--s2);
+  text-align: left;
+}
+.button.folded:hover {
+  background: var(--need-hover);
+}
+.folded-line {
   display: flex;
+  flex: 1;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--s3);
-  width: calc(100% + 16px);
-  min-height: var(--control);
-  margin-inline: calc(-1 * var(--s2));
-  padding: 12px var(--s2);
-  border: 0;
-  border-radius: 5px;
-  background: none;
-  text-align: left;
-  cursor: pointer;
+  min-width: 0;
 }
-.folded:hover {
-  background: var(--need-hover);
-}
-.folded .small {
+.folded-line .small {
   flex: none;
   margin-left: auto;
 }
-.folded::after {
+.folded-line::after {
   content: "›";
   color: var(--soft);
 }

@@ -172,6 +172,17 @@ test("a day typed into a milestone is saved when the field is left, and half a d
   await expect(last).toHaveValue("");
 });
 
+test("a day that could not be saved gives way to the day before and says why", async ({ page }) => {
+  await page.goto(`${PAGE}?open=12`);
+  const last = row(page, "Finishing touches").getByLabel("Last day");
+  const before = await last.inputValue();
+  await page.route("**/api/v1/milestones/12", (route) => route.fulfill({ status: 409, json: { message: "That day could not be saved." } }));
+  await last.fill("2027-01-20");
+  await last.press("Enter");
+  await expect(page.getByText("That day could not be saved.")).toBeVisible();
+  await expect(last).toHaveValue(before);
+});
+
 test("in every color set, by day and by lamplight, done stands out more in the bar than being built", async ({ page }) => {
   await page.goto(PAGE);
   await expect(row(page, "Finishing touches")).toBeVisible();

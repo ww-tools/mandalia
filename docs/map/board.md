@@ -8,7 +8,7 @@
 
 **Back to top.** Petal's button looks for a free place among what is shown, and cards (draggable, as wide as the column, one after the other) leave none. So on the board it has a place kept for it:
 - Narrow: `.board .column-body` has a wider right padding (`board.css`), which leaves a strip beside the cards as wide as Petal's button, 16 px from the window's edge. The page's button always stands there.
-- Wide: a column longer than twice its height has a line under its cards with its own button, "Back to top of To do" (`ColumnToTop.tsx`, a portal into Petal's `.column`). The line stays while the column is long; only the button comes and goes, after one height of the column. Petal's own button in the columns is switched off in `board.css`.
+- Wide: a column longer than twice its height has a line under its cards with its own button, "Back to top of To do". It is Petal's `ScrollColumns`, which brings it; the line stays while the column is long and only the button comes and goes, after one height of the column.
 
 **Try it with Playwright.** `npm run build`, then `npx playwright test board.spec.ts` in `web/`. Its `fill` puts many tickets into a column.
 

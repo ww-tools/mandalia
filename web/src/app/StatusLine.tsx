@@ -5,17 +5,18 @@ import { send } from "../data/cache.ts";
 import { until } from "../words/time.ts";
 import { usageName } from "../words/words.ts";
 
-function Meter({ usage, reserve }: { usage: Usage; reserve: number }) {
+/** Not Petal's Meter: this one marks where the part kept for the person begins. */
+function UsageGauge({ usage, reserve }: { usage: Usage; reserve: number }) {
   const percent = Math.round(usage.used * 100);
   const resets = usage.resets_at === null ? "" : `. Starts again ${until(usage.resets_at)}`;
   const shares = `${100 - reserve}% is for mandalia, ${reserve}% is kept for you${resets}`;
   return (
-    <span className="meter" data-tip={shares}>
+    <span className="gauge" data-tip={shares}>
       <span className="unseen">{shares}</span>
       <span className="figures">
         {percent}% of {usageName(usage.name)}
       </span>
-      <span className="meter-line" aria-hidden="true">
+      <span className="gauge-line" aria-hidden="true">
         <span style={{ width: `${Math.min(percent, 100)}%` }} />
         <i style={{ left: `${100 - reserve}%` }} />
       </span>
@@ -34,9 +35,8 @@ export function StatusLine({ state }: { state: State }) {
   const paused = state.settings.paused;
   const words = pauseWords(state);
   return (
-    <footer className="status-line small">
-      {/* Petal's BackToTop moves aside from what has a tip: so it stays above this whole line, not only its buttons. */}
-      <span className="keep-clear" data-tip="" aria-hidden="true" />
+    // Petal's BackToTop moves aside from what has a tip: the empty one keeps it off this whole line, not only its buttons.
+    <footer className="status-line small" data-tip="">
       {words !== null && <p className="stuck">{words}</p>}
       <Button kind="bare" onPress={() => send("POST", paused ? "/resume" : "/pause", undefined, ["state"])}>
         {paused ? "Go on with the work" : "Pause all work"}
@@ -45,7 +45,7 @@ export function StatusLine({ state }: { state: State }) {
         <div className="usage">
           <span className="soft">Claude use</span>
           {state.usage.map((u) => (
-            <Meter key={u.name} usage={u} reserve={state.settings.reserve_percent} />
+            <UsageGauge key={u.name} usage={u} reserve={state.settings.reserve_percent} />
           ))}
         </div>
       )}
