@@ -2,7 +2,7 @@
 use crate::Engine;
 use crate::run::tail;
 use anyhow::{Context, Result};
-use domain::repeats::{self, Earlier, Repeat};
+use domain::repeats::{self, ASKS, CHECK, Earlier, Repeat, UNNAMED};
 use domain::results::{Finding, NAME};
 use std::collections::HashMap;
 use store::repeats::Reviewed;
@@ -21,7 +21,7 @@ fn others(all: &[Reviewed], ticket: i64) -> impl Iterator<Item = (String, i64, &
 /// `key` is the ticket whose review found it again, for a mistake without a name that fits.
 pub(crate) fn title(name: Option<&str>, key: &str) -> String {
     let name = name.map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|n| !n.is_empty() && n.chars().count() <= NAME);
-    name.map_or_else(|| format!("Add an automatic check for a repeated review finding ({key})"), |n| format!("Add an automatic check for {n}"))
+    name.map_or_else(|| format!("{CHECK}{UNNAMED} ({key})"), |n| format!("{CHECK}{n}"))
 }
 
 fn case(key: &str, f: &Finding) -> String {
@@ -29,9 +29,7 @@ fn case(key: &str, f: &Finding) -> String {
 }
 
 fn body(earlier: &str, now: &str) -> String {
-    format!(
-        "Reviews of two tickets found the same kind of mistake. Add an automatic check (a test, a lint rule or a small script) that would fail for both cases below and passes now. Run it as part of the checks in `mandalia.json`, in the smallest form that works. If such a check is there already, this ticket is not needed.\n\n{CASES}\n\n{earlier}\n{now}"
-    )
+    format!("{ASKS}\n\n{CASES}\n\n{earlier}\n{now}")
 }
 
 impl Engine {

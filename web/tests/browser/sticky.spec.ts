@@ -1,5 +1,9 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
 
+// Each test sets up what it needs, on the server of its worker. The long ones scroll many pages at
+// many sizes: on a busy computer one took 18 of the usual 20 seconds.
+test.describe.configure({ mode: "parallel", timeout: 60_000 });
+
 test.beforeEach(async ({ request }) => {
   await request.post("/test/reset", { data: {} });
 });
@@ -157,19 +161,18 @@ test('"Back to top" appears after one window height, goes to the top, moves the 
 });
 
 // Cards that lie unseen behind the panel do not move its button aside, nor leave it no place on a phone.
-test("The open ticket's way back to the top is at the same place over the board as over the list.", async ({ page, request }) => {
-  // Four windows, two pages each, with smooth scrolls: about 19 s of the usual 20 with nothing else running.
-  test.slow();
-  await fill(request);
-  for (let n = 1; n <= 40; n++) await request.post("/api/v1/tickets/PDF-4/comments", { data: { body: `Comment number ${n}` } });
-  const panel = page.getByRole("complementary");
-  const own = panel.getByRole("button", { name: "Back to top" });
-  for (const size of [
-    { width: 390, height: 844 },
-    { width: 700, height: 800 },
-    { width: 1024, height: 800 },
-    { width: 1440, height: 900 },
-  ]) {
+// A test for each size: all in one took nearly the whole time a test may take.
+for (const size of [
+  { width: 390, height: 844 },
+  { width: 700, height: 800 },
+  { width: 1024, height: 800 },
+  { width: 1440, height: 900 },
+]) {
+  test(`The open ticket's way back to the top is at the same place over the board as over the list, ${size.width} px wide.`, async ({ page, request }) => {
+    await fill(request);
+    for (let n = 1; n <= 40; n++) await request.post("/api/v1/tickets/PDF-4/comments", { data: { body: `Comment number ${n}` } });
+    const panel = page.getByRole("complementary");
+    const own = panel.getByRole("button", { name: "Back to top" });
     await page.setViewportSize(size);
     const seen: { x: number; y: number }[][] = [];
     for (const [address, rows] of [
@@ -194,8 +197,8 @@ test("The open ticket's way back to the top is at the same place over the board 
       await expect(own).toBeHidden();
     }
     expect(seen[1], String(size.width)).toEqual(seen[0]);
-  }
-});
+  });
+}
 
 /** 44 more tickets in one column, every fourth with a title of several lines. */
 async function fillColumn(request: APIRequestContext, status = "todo"): Promise<void> {
@@ -277,8 +280,6 @@ test("On a narrow board the way back to the top is there the whole way down.", a
 });
 
 test("On a wide board each long column has its own way back to the top.", async ({ page, request }) => {
-  // About 18 s of the usual 20 on a busy computer.
-  test.slow();
   await fillColumn(request);
   const todo = page.getByRole("region", { name: /^To do \d+$/ });
   const button = page.getByRole("button", { name: "Back to top of To do" });

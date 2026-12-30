@@ -1,5 +1,5 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
-// FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS,
+// FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS, TWICE,
 // PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, MAKES-LIBRARY, USES-LIBRARY,
 // CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY, BRINGS-FINDER, KEEPS-OWN, HELPERS, LEAVES-SERVER,
 // SPEEDUP (in a ticket's title: a performance hunt of that product finds two speed-ups, one without a number).
@@ -120,7 +120,7 @@ if (kind === "build") {
   // The ticket names the library it means: /in/libraries holds what every product here shares.
   const meant = () => /\bLIBRARY=([a-z0-9-]+)/.exec(brief)[1];
   const forLibrary = () => [{ title: "Noticed for the parts", body: "Plain", product: meant() }];
-  const discovered = has("FOR-LIBRARY") ? forLibrary() : has("NOTICES") ? ["plain", "again", "choice", "choice two", "untrue"].map((x) => ({ title: `Noticed ${x}`, body: "Plain" })) : has("DIGS") ? [{ title: "Deeper", body: "DIGS" }] : [];
+  const discovered = has("FOR-LIBRARY") ? forLibrary() : has("NOTICES") ? ["plain", "again", "choice", "choice two", "untrue"].map((x) => ({ title: `Noticed ${x}`, body: "Plain" })) : has("DIGS") ? [{ title: `Deeper ${key}`, body: "DIGS" }] : has("TWICE") ? [{ title: "Noticed the slow word list", body: "Plain" }] : [];
   // A new product already names the library it starts with: another one is added beside it.
   const uses = (library) => {
     const file = "/workspace/mandalia.json";
