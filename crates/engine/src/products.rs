@@ -780,7 +780,7 @@ mod tests {
             // Notes every call, and keeps the name of the one app that is up.
             let at = base.display();
             let script = format!(
-                "echo \"$*\" >> {at}/calls\ncase \"$1 $2\" in\n'run -d') echo \"$4\" > {at}/up ;;\n'rm -f') [ \"$3\" != \"$(cat {at}/up 2>/dev/null)\" ] || rm {at}/up ;;\n'network inspect') exit 1 ;;\n'container inspect') echo 'false 0 false' ;;\nesac\nif [ \"$1\" = ps ] && [ -f {at}/up ]; then printf '%s\\trunning\\t\\t\\n' \"$(cat {at}/up)\"; fi\n"
+                "echo \"$*\" >> {at}/calls\ncase \"$1 $2\" in\n'run -d') echo \"$4\" > {at}/up ;;\n'rm -f') [ \"$3\" != \"$(cat {at}/up 2>/dev/null)\" ] || rm {at}/up ;;\n'network inspect') exit 1 ;;\n'container inspect') case \"$*\" in *mandalia.check*) exit 1 ;; esac; echo 'false 0 false' ;;\nesac\nif [ \"$1\" = ps ] && [ -f {at}/up ]; then printf '%s\\trunning\\t\\t\\n' \"$(cat {at}/up)\"; fi\n"
             );
             fs::write(base.join("docker.sh"), script).await.unwrap();
             let config = crate::Config {
@@ -898,7 +898,7 @@ mod tests {
         let checked = |p: &Product| store::work::Start { product: p.id, plan: None, ticket: None, kind: StepKind::Check, model: None, fresh: false };
         let a = w.e.store.start(&checked(&own)).await.unwrap().unwrap();
         let commit = own.main_commit.clone().unwrap();
-        // What the step is handed is written before its output is followed, which needs a real docker.
+        // What the step is handed is written before it starts; how it ends does not matter here.
         let _ = w.e.check_commit(&a, &own, &commit, &[]).await;
         let plan = fs::read_to_string(w.e.run_dir(a.id).join("in/checks.json")).await.unwrap();
         assert!(plan.contains(r#""command":"node stand-in.mjs""#), "{plan}");

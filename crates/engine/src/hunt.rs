@@ -142,7 +142,7 @@ fn problem(product: i64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::tick::Beat;
     use domain::results::HuntFinding;
@@ -152,7 +152,7 @@ mod tests {
     use store::work::End;
 
     /// An engine over an empty database. No step of it gets as far as a container.
-    async fn engine(name: &str) -> Arc<Engine> {
+    pub(crate) async fn engine(name: &str) -> Arc<Engine> {
         let server = std::env::var("TEST_DATABASE_URL").expect("run these with sh tools/database-tests.sh");
         let mut c = <sqlx::PgConnection as sqlx::Connection>::connect(&server).await.unwrap();
         sqlx::query(sqlx::AssertSqlSafe(format!("create database {name}"))).execute(&mut c).await.unwrap();
@@ -166,7 +166,7 @@ mod tests {
         e
     }
 
-    async fn product(e: &Engine, key: &str) -> Product {
+    pub(crate) async fn product(e: &Engine, key: &str) -> Product {
         e.store.adopt_product(key, &key.to_lowercase(), key, "c0").await.unwrap()
     }
 
@@ -177,7 +177,7 @@ mod tests {
         p
     }
 
-    async fn ticket(e: &Engine, p: &Product, title: &str) -> i64 {
+    pub(crate) async fn ticket(e: &Engine, p: &Product, title: &str) -> i64 {
         let n: NewTicket = serde_json::from_value(serde_json::json!({ "product": p.key, "title": title, "status": "todo" })).unwrap();
         e.store.add_ticket(&n, "person").await.unwrap()
     }
