@@ -1,5 +1,9 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
 
+// Each test sets up what it needs, on the server of its worker. The long ones scroll many pages at
+// many sizes: on a busy computer one took 18 of the usual 20 seconds.
+test.describe.configure({ mode: "parallel", timeout: 60_000 });
+
 test.beforeEach(async ({ request }) => {
   await request.post("/test/reset", { data: {} });
 });
