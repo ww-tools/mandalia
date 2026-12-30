@@ -88,7 +88,13 @@ export function sentence(e: Event): string {
     case "product.hunt_asked":
       return `${who} started a performance hunt.`;
     case "product.hunted":
-      return `A performance hunt finished. New tickets: ${Number(p.filed)}.`;
+      return `A round of the performance hunt finished. New tickets: ${Number(p.filed)}.`;
+    case "product.hunt_round":
+      return `Round ${Number(p.round)} of the performance hunt is next.`;
+    case "product.hunt_stopped":
+      return `${who} stopped the performance hunt. It starts no new round.`;
+    case "product.hunt_over":
+      return str(p.said);
     case "product.crashed":
       return "It stopped by itself.";
     case "product.main_fails":

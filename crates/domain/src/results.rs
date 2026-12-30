@@ -1,6 +1,7 @@
 //! What each role must return. The limits here are the only copy: `check` enforces them and
 //! `rules` writes them into the brief, so Claude is always told what its answer is held to.
 use crate::fields::{Choose, Known, Pick};
+use crate::matching::{Fit, Said};
 use crate::sources::{Source, check_host};
 use crate::{CriterionKind, HOSTS, Priority, ProductKind, TicketType};
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,16 @@ pub const POINTS: [i32; 5] = [1, 2, 3, 5, 8];
 /// The most entries sorted in one go.
 pub const SORT: usize = 40;
 pub const ROUNDS: i64 = 4;
+/// A performance hunt ends after this many rounds,
+pub const HUNT_ROUNDS: usize = 5;
+/// and before that after this many in a row without a merged win of medium or high.
+pub const HUNT_DRY_ROUNDS: usize = 2;
+
+/// Whether no round follows. `wins` says for each round so far whether it brought such a win.
+pub fn hunt_is_over(wins: &[bool]) -> bool {
+    wins.len() >= HUNT_ROUNDS || wins.len() >= HUNT_DRY_ROUNDS && !wins[wins.len() - HUNT_DRY_ROUNDS..].contains(&true)
+}
+
 /// The most findings of one performance hunt that become tickets.
 pub const FINDINGS: usize = 10;
 /// The most pictures one review shows (more only to have one for each screen criterion), and the
@@ -422,6 +433,18 @@ impl HuntFinding {
         )
     }
 
+    /// Whether this is the speed-up `dropped` was, which its title or its whole measurement says.
+    pub fn repeats(&self, dropped: &HuntFinding) -> bool {
+        let title = Said::new(&dropped.title, "").fit(&Said::new(&self.title, "")).0 == Fit::Clear;
+        title || same_words(&self.method, &dropped.method) && same_words(&self.measured, &dropped.measured)
+    }
+
+    /// Whether it was measured anew: another thing, by another command. Other numbers alone are
+    /// the same measurement run again.
+    pub fn measured_anew(&self, dropped: &HuntFinding) -> bool {
+        !same_words(&self.method, &dropped.method) && !same_words(&self.measured, &dropped.measured)
+    }
+
     /// Why it does not become a ticket. `libraries` are those it may be filed in.
     fn refusals(&self, libraries: &[String]) -> Vec<String> {
         let mut p = Problems::default();
@@ -448,6 +471,10 @@ impl HuntFinding {
         }
         p.0
     }
+}
+
+fn same_words(a: &str, b: &str) -> bool {
+    a.split_whitespace().map(str::to_lowercase).eq(b.split_whitespace().map(str::to_lowercase))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

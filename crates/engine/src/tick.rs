@@ -155,6 +155,7 @@ impl Engine {
         let may = |claude: usize| closed.is_none() && claude < room;
         let mut started = 0;
 
+        self.keep_hunting().await?;
         let (all, edges) = self.store.board().await?;
         // What was begun goes on before anything new starts, oldest first.
         let mut under_way: Vec<i64> = all.values().filter(|t| t.under_way() && t.buildable).map(|t| t.id).collect();
@@ -176,10 +177,12 @@ impl Engine {
                 wants.push(Want { product: c.product.id, work: Work::Plan(id) });
             }
         }
-        // The person started these, and no other is under way for the product.
-        let hunts = self.store.open_hunts().await?;
-        wants.extend(hunts.iter().filter(|h| !running.iter().any(|a| a.kind == StepKind::Hunt && a.product_id == h.product_id)).map(|h| Want { product: h.product_id, work: Work::Hunt }));
         let tickets = ready(&all, &edges);
+        // The person started these, and no other is under way for the product. A round after the
+        // first also lets every ready ticket of its product go ahead of it.
+        let hunts = self.store.open_hunts().await?;
+        let due = hunts.iter().filter(|h| h.round == 1 || !tickets.iter().any(|t| t.product == h.product_id));
+        wants.extend(due.filter(|h| !running.iter().any(|a| a.kind == StepKind::Hunt && a.product_id == h.product_id)).map(|h| Want { product: h.product_id, work: Work::Hunt }));
         wants.extend(tickets.iter().map(|t| Want { product: t.product, work: Work::Ticket(t.id) }));
         wants.extend(products.iter().map(|c| Want { product: c.product.id, work: Work::Sort }));
         // The product of every place in use.
