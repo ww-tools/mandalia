@@ -4,8 +4,12 @@ import { send } from "../data/cache.ts";
 import { go } from "../data/url.ts";
 import { runSentence, whoUses } from "../words/words.ts";
 
-export function addressOf(slug: string): string {
-  return `http://${slug}.localhost:${location.port}`;
+/**
+ * Where a product is opened from this page. Only the phone's address serves mandalia over https, and
+ * there each product has a port counted from its id (`FIRST_PORT` of the engine).
+ */
+export function addressOf(p: { id: number; slug: string }): string {
+  return location.protocol === "https:" ? `https://${location.hostname}:${10000 + p.id}` : `http://${p.slug}.localhost:${location.port}`;
 }
 
 /** Whether it runs, and where. mandalia's own product is the app on the screen, not one beside it. */
@@ -15,8 +19,8 @@ export function RunLine({ product: p }: { product: ProductCard }) {
     return (
       <p>
         <span className="good">Running</span>{" "}
-        <a href={addressOf(p.slug)} target="_blank" rel="noreferrer" className="soft">
-          {addressOf(p.slug).slice("http://".length)}
+        <a href={addressOf(p)} target="_blank" rel="noreferrer" className="soft">
+          {addressOf(p).replace(/^https?:\/\//, "")}
         </a>
       </p>
     );
@@ -39,7 +43,7 @@ export function RunButtons({ product: p }: { product: ProductCard }) {
   return (
     <>
       {p.run_state === "running" && (
-        <a className="button" href={addressOf(p.slug)} target="_blank" rel="noreferrer">
+        <a className="button" href={addressOf(p)} target="_blank" rel="noreferrer">
           Open
         </a>
       )}

@@ -4,10 +4,25 @@ use crate::Engine;
 use crate::git::{self, git, must};
 use anyhow::Result;
 use serde::Serialize;
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 use store::Product;
 use tokio::fs;
+
+/// The one address at which the person's own devices reach mandalia over Tailscale.
+#[derive(Clone)]
+pub struct Phone {
+    /// `<machine>.<tailnet>.ts.net`
+    pub host: String,
+    /// Whose requests count, as `Tailscale-User-Login` names them.
+    pub login: String,
+    /// The Tailscale container's own address: only from there is that name believed.
+    pub from: IpAddr,
+}
+
+/// A product's port there is this and its `id`, so that a rename never moves it.
+pub const FIRST_PORT: i64 = 10_000;
 
 /// What a new name would change, for the person to read before they say yes.
 #[derive(Debug, Serialize)]
@@ -56,14 +71,28 @@ async fn writes_to_browser(dir: std::path::PathBuf) -> bool {
 }
 
 impl Engine {
-    pub fn address_of(&self, slug: &str) -> String {
-        format!("http://{slug}.localhost:{}", self.config.port)
+    pub fn phone(&self) -> Option<Phone> {
+        crate::locked(&self.phone).clone()
+    }
+
+    /// None is the usual case: mandalia answers on this computer only.
+    pub fn set_phone(&self, phone: Option<Phone>) {
+        *crate::locked(&self.phone) = phone.map(|p| Phone { host: p.host.to_lowercase(), ..p });
+    }
+
+    /// Where a link to the product leads, from a page opened at the phone's `host` or on this computer.
+    pub fn address_of(&self, p: &Product, phone: Option<&str>) -> String {
+        match phone {
+            None => format!("http://{}.localhost:{}", p.slug, self.config.port),
+            Some(host) if self.own_address(p.id).is_some() => format!("https://{host}"),
+            Some(host) => format!("https://{host}:{}", FIRST_PORT + p.id),
+        }
     }
 
     /// Where a request for `at` under the name `asked` goes on to, when that is an old one. Not
     /// for good in the browser's memory: the product may be given that name back.
     pub fn moved_to(&self, p: &Product, asked: &str, at: &str) -> Option<String> {
-        (asked != p.slug).then(|| self.address_of(&p.slug) + at)
+        (asked != p.slug).then(|| self.address_of(p, None) + at)
     }
 
     pub async fn rename(self: &Arc<Self>, product: i64, name: &str, seen: Option<&str>) -> Result<()> {
