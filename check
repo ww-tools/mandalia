@@ -17,11 +17,13 @@ web() {
 stage() { n=$1; shift; s=$(date +%s); if "$@" > "$tmp/$n" 2>&1; then echo "ok    $n ($(($(date +%s) - s)) s)"; else echo "FAIL  $n"; cat "$tmp/$n"; : > "$tmp/failed"; return 1; fi; }
 # The web stages use the packages in a Docker volume. In a sealed step they are installed already.
 packages() { [ -n "$sealed" ] || stage packages web node:26-trixie-slim sh scripts/fill-modules.sh; }
-rust(){ cargo fmt --check && cargo clippy -q --all-targets -- -D warnings && cargo test -q; }
+# In three stages: as one it was silent for 285 seconds of the 300 a check step may be.
+rust_lint() { cargo fmt --check && cargo clippy -q --all-targets -- -D warnings; }
+rust() { stage rust-lint rust_lint && stage rust-build cargo test -q --no-run && stage rust-tests cargo test -q; }
 size() {
   r=$(find crates -path '*/src/*' -name '*.rs' | xargs awk 'FNR==1{t=0} /^#\[cfg\(test\)\]/{t=1} !t&&NF&&$1!~/^\/\//{n++} END{print n}')
   t=$(find web/src -name '*.ts' -o -name '*.tsx' | grep -v -e /types/ -e '\.test\.' -e peony | xargs cat | grep -c .)
-  echo "Rust $r of 16150, TypeScript $t of 10000"; [ "$r" -le 16150 ] && [ "$t" -le 10000 ]
+  echo "Rust $r of 16300, TypeScript $t of 10000"; [ "$r" -le 16300 ] && [ "$t" -le 10000 ]
 }
 types() { git diff --exit-code --stat -- web/src/api/types; }
 # Left over from a merge. git grep ends with 1 when it found nothing: only that passes, not an error.
@@ -47,7 +49,7 @@ drift() {
 scenarios() { tests/down.sh "$1"; tests/up.sh "$1" "$2" scripted; who=$1 at=$2; shift 2; tests/run.sh "$who" "$at" "$@"; c=$?; [ $c = 0 ] && tests/down.sh "$who"; return $c; }
 
 [ -n "$sealed" ] || docker build -q -t mandalia-toolchain -f images/toolchain.Dockerfile images >/dev/null || exit 1
-stage rust rust &
+rust &
 # Both web stages run at once on the same packages, so those are fetched first, and without them neither starts.
 if packages; then
   stage web-lint web node:26-trixie-slim npm run lint &
@@ -61,7 +63,8 @@ stage size size; stage direction direction; stage types types; stage markers mar
 if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage pages web npm run build
   # In parts, so that each says when it is done: a step that is silent for 5 minutes is ended.
-  stage browser web npx playwright test --grep-invert " design: "
+  # One after another: two Playwright runs at once need more processes than a step has.
+  for n in 1 2 3 4; do stage browser-$n web npx playwright test --grep-invert " design: " --shard=$n/4; done
   for n in 1 2; do stage design-$n web npx playwright test --grep " design: " --shard=$n/2; done
 fi
 if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then

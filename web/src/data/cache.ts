@@ -12,6 +12,8 @@ interface Entry {
   fetching: boolean;
   /** Something changed since the last fetch began. */
   dirty: boolean;
+  /** How often `put` changed the value: an answer asked for before such a change is old. */
+  puts: number;
 }
 
 const LOADING: Loaded<never> = { kind: "loading" };
@@ -27,7 +29,7 @@ const PATHS: Record<Topic, readonly string[]> = {
 function entry(path: string): Entry {
   const known = entries.get(path);
   if (known) return known;
-  const made: Entry = { value: LOADING, listeners: new Set(), fetching: false, dirty: true };
+  const made: Entry = { value: LOADING, listeners: new Set(), fetching: false, dirty: true, puts: 0 };
   entries.set(path, made);
   return made;
 }
@@ -41,10 +43,12 @@ async function load(path: string, e: Entry): Promise<void> {
   if (e.fetching) return;
   e.fetching = true;
   e.dirty = false;
+  const puts = e.puts;
   try {
     const data = await call<unknown>("GET", path);
     noticeAnswer();
-    publish(e, { kind: "ready", data });
+    if (e.puts === puts) publish(e, { kind: "ready", data });
+    else e.dirty = true;
   } catch (error) {
     noticeFailure(error);
     // What is on screen stays on screen; the banner says that it may be old.
@@ -74,7 +78,9 @@ export function refreshAll(): void {
 /** Puts an answer in place at once, before the next fetch confirms it. */
 export function put<T>(path: string, change: (data: T) => T): void {
   const e = entries.get(path);
-  if (e?.value.kind === "ready") publish(e, { kind: "ready", data: change(e.value.data as T) });
+  if (e?.value.kind !== "ready") return;
+  e.puts++;
+  publish(e, { kind: "ready", data: change(e.value.data as T) });
 }
 
 /** The same for every answer whose path begins so. */
