@@ -683,6 +683,19 @@ async fn the_commands_of_github() {
     s.switch_github(p.id, true, "gone").await.unwrap();
     let back = s.mirror(p.id).await.unwrap();
     assert_eq!((back.sent, back.state.0.declined, s.questions().await.unwrap().len()), (None, None, 0));
+    // Only the package is published: it goes on while a question about the copy is open.
+    s.set_publishing(p.id, Some(true), Some(true), None).await.unwrap();
+    assert!(s.published().await.unwrap().is_empty(), "there is no repository for the package yet");
+    s.made_package(p.id, 8, "me/it-cards").await.unwrap();
+    assert_eq!(s.publishing(p.id).await.unwrap(), (true, None, true, Some(8), Some("me/it-cards".into())));
+    assert_eq!(s.published().await.unwrap(), [(p.slug.clone(), "me/it-cards".into())]);
+    let mut repos = s.package_repos().await.unwrap();
+    repos.sort();
+    assert_eq!(repos, [(p.id, "me/it".into()), (p.id, "me/it-cards".into())]);
+    s.github_question(p.id, &ask("Send?"), "why").await.unwrap();
+    assert_eq!(s.publishers().await.unwrap().len(), 1);
+    s.set_publishing(p.id, Some(true), Some(false), None).await.unwrap();
+    assert!(s.publishers().await.unwrap().is_empty());
     s.switch_github(p.id, false, "gone").await.unwrap();
     assert!(!s.mirror(p.id).await.unwrap().on);
     assert_eq!(s.purpose(p.id).await.unwrap(), "");

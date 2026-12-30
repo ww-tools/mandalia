@@ -4,7 +4,10 @@
 //       prints, as JSON, the number of each repository's latest release, keeping what was known
 // The job: repo (the library's, here), id, main (what GitHub has of it), name, allowed (findings the
 // person said are fine), versions (number, commit, file, sha256), gh (the program) and github (where
-// repositories are). Ends with 1 when GitHub did not do something: then it is tried again.
+// repositories are). With `alone` (place, account) only the package becomes public: its releases go to
+// a repository of its own, `id` once there is one, printed as "made <id> <owner/name>". The library's
+// repository and history are not touched. Ends with 1 when GitHub did not do something: then it is
+// tried again.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -52,6 +55,26 @@ function unsearched(full) {
   return bad && `Its history has ${bad.kind} in ${bad.file ?? "the notes on its changes"}, so nothing was made public.`;
 }
 
+/** The package's own repository, made with nothing but a short README. Null when the name is taken. */
+function own() {
+  if (job.id) return api(`repositories/${job.id}`);
+  const { place, account } = job.alone;
+  const name = job.name.replace(/^@/, "").replaceAll("/", "-");
+  // Also how one that was made just before a crash is known again.
+  const description = `Releases of the package ${job.name}, made by mandalia. Each one holds the packed file.`;
+  let there;
+  try {
+    there = api(`repos/${place}/${name}`);
+  } catch (error) {
+    if (!error.message.includes("HTTP 404")) throw error;
+    const at = place === account ? "user/repos" : `orgs/${place}/repos`;
+    return api("-X", "POST", at, "-f", `name=${name}`, "-f", `description=${description}`, "-F", "private=false", "-F", "auto_init=true");
+  }
+  if (there.description === description) return there;
+  say(`${place}/${name} is there already and mandalia did not make it for this package, so nothing was published.`);
+  return null;
+}
+
 /** Puts one version's files into its release. False when a file is there with other content. */
 function publish(full, { number, commit, file, sha256 }, latest) {
   const tag = `v${number}`;
@@ -59,7 +82,7 @@ function publish(full, { number, commit, file, sha256 }, latest) {
   const release =
     api(`${releases}?per_page=100`).find((r) => r.tag_name === tag) ??
     // A draft until both files are whole. Only the number goes with it: what tickets say was never searched.
-    api("-X", "POST", releases, "-f", `tag_name=${tag}`, "-f", `target_commitish=${commit}`, "-f", `name=${number}`, "-f", `body=${job.name} ${number}`, "-F", "draft=true");
+    api("-X", "POST", releases, "-f", `tag_name=${tag}`, "-f", `target_commitish=${job.alone ? "main" : commit}`, "-f", `name=${number}`, "-f", `body=${job.name} ${number}`, "-F", "draft=true");
   const checksum = join(tmpdir(), `${basename(file)}.sha256`);
   const line = `${sha256}  ${basename(file)}\n`;
   writeFileSync(checksum, line);
@@ -79,11 +102,14 @@ function publish(full, { number, commit, file, sha256 }, latest) {
 }
 
 try {
-  const { full_name: full, private: hidden } = api(`repositories/${job.id}`);
-  const why = hidden && unsearched(full);
+  const there = job.alone ? own() : api(`repositories/${job.id}`);
+  if (!there) process.exit(0);
+  const { id, full_name: full, private: hidden } = there;
+  if (job.alone) console.log(`made ${id} ${full}`);
+  const why = hidden && !job.alone && unsearched(full);
   if (why) say(why);
   else {
-    // Only after the files and the history were searched.
+    // Only after the files and, for the whole product, the history were searched.
     if (hidden) api("-X", "PATCH", `repos/${full}`, "-F", "private=false");
     job.versions.forEach((version, at) => {
       // One version that cannot go does not stop the ones after it.

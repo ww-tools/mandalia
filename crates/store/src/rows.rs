@@ -121,6 +121,12 @@ pub struct Release {
     pub package_sha256: Option<String>,
     #[serde(skip)]
     pub package_sent_at: Option<Time>,
+    /// The repository it was first sent to, when that is one for the package alone, and whether it
+    /// is in the other one too: sent again after the way of publishing changed.
+    #[serde(skip)]
+    pub package_repo: Option<String>,
+    #[serde(skip)]
+    pub package_also: bool,
     pub tickets: i64,
 }
 

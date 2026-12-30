@@ -29,12 +29,20 @@ const repositories = () => {
 /** The value of `-f name=value` or `-F name=value`. */
 const field = (name) => argv.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1);
 
+/** The first commit GitHub makes on request: a README and nothing else. */
+function readme(repo, text) {
+  const git = (input, ...args) => execFileSync("git", ["-C", repo, "-c", "user.name=GitHub", "-c", "user.email=noreply@localhost", ...args], { input, encoding: "utf8" }).trim();
+  const tree = git(`100644 blob ${git(text, "hash-object", "-w", "--stdin")}\tREADME.md\n`, "mktree");
+  git("", "update-ref", "refs/heads/main", git("", "commit-tree", tree, "-m", "Initial commit"));
+}
+
 function make(owner) {
   const full = `${owner}/${field("name")}`;
   if (existsSync(at(full))) fail("gh: Repository creation failed: name already exists on this account (HTTP 422)");
   execFileSync("git", ["init", "-q", "--bare", "-b", "main", at(full)]);
   const made = { id: 1000 + repositories().length, private: field("private") === "true", description: field("description") ?? "", archived: false, actions: true };
   writeFileSync(about(full), JSON.stringify(made));
+  if (field("auto_init") === "true") readme(at(full), `# ${field("name")}\n${made.description}\n`);
   console.log(JSON.stringify(read(full)));
 }
 

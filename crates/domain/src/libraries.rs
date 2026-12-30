@@ -96,6 +96,10 @@ pub struct OwnParts {
 pub struct Package {
     /// The person's yes to publishing it.
     pub publish: bool,
+    /// Only the package is published, in a repository of its own, and not the whole product.
+    pub only: bool,
+    /// The product's own repository was made public.
+    pub open: bool,
     /// Where its releases are, once one is out.
     pub url: Option<String>,
     /// The number of its newest version, and of the newest one that is published.
