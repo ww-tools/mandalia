@@ -19,7 +19,7 @@ impl Engine {
         // A product's share of the places, for how soon its tickets will be done.
         let share = (room / products.iter().filter(|c| c.open > 0).count().max(1)).max(1);
         for c in products.iter().filter(|c| only.is_none_or(|o| o.contains(&c.product.id))) {
-            if c.product.main_commit.is_some() && is_own_way(&self.repo(&c.product.slug)).await? {
+            if c.product.main_commit.is_some() && is_own_way(&self.repo(c.product.home())).await? {
                 self.finish_own(&c.product, env!("CARGO_PKG_VERSION")).await?;
             }
             if self.store.settle(c.product.id, share).await? {
@@ -32,7 +32,7 @@ impl Engine {
     /// mandalia's versions are made outside it. The running one is finished once main holds the commit
     /// that made it, and it brings what lies before that commit: no ticket says it is in use too early.
     pub(crate) async fn finish_own(&self, p: &Product, running: &str) -> Result<()> {
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let made = must(&repo, &["log", "-1", "--format=%H", &format!("--grep=^Version {running}$"), "main"]).await?;
         if made.is_empty() {
             return Ok(());
@@ -79,7 +79,7 @@ impl Engine {
             self.plan_files(a, &p).await?;
             let dir = self.run_dir(a.id).join("product");
             if p.main_commit.is_some() {
-                must(&self.config.data, &["clone", "-q", "--no-hardlinks", "-b", "main", path(&self.repo(&p.slug))?, path(&dir)?]).await?;
+                must(&self.config.data, &["clone", "-q", "--no-hardlinks", "-b", "main", path(&self.repo(p.home()))?, path(&dir)?]).await?;
             } else {
                 tokio::fs::create_dir_all(&dir).await?;
             }

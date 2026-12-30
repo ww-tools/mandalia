@@ -91,6 +91,9 @@ pub async fn forward(e: &Engine, slug: &str, mut req: Request) -> Response {
     if let Some(to) = e.own_address(p.id) {
         return Redirect::temporary(&to).into_response();
     }
+    if let Some(to) = e.moved_to(&p, slug, req.uri().path_and_query().map_or("/", |x| x.as_str())) {
+        return Redirect::temporary(&to).into_response();
+    }
     // What a browser asks for when a page names no picture. A product without one gets mandalia's.
     if req.uri().path() == "/favicon.ico" {
         let own = if p.run_state == RunState::Running { to_app(e, &p, req).await } else { None };

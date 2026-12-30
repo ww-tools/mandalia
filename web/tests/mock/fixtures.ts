@@ -22,6 +22,9 @@ const date = (inDays: number): string => new Date(Date.now() + inDays * DAY).toI
 function product(p: Partial<ProductCard> & Pick<ProductCard, "id" | "key" | "slug" | "name" | "idea">): ProductCard {
   return {
     old_keys: [],
+    old_slugs: [],
+    folder: null,
+    folder_due: false,
     kind: "app",
     run_state: "running",
     internet: false,

@@ -98,7 +98,7 @@ pub(crate) async fn released_at(repo: &Path, commit: &str) -> BTreeSet<(String, 
 /// Publishes what waits of a library, the oldest first: an upload that stopped, then the newest
 /// number. Returns why something was not sent, when that is for the person to know.
 async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, id: i64, allowed: &[String], main: &str) -> Result<Option<String>> {
-    let (repo, releases) = (engine.repo(&p.slug), engine.store.numbered(p.id).await?);
+    let (repo, releases) = (engine.repo(p.home()), engine.store.numbered(p.id).await?);
     let (mut waiting, mut versions, mut said, mut name) = (vec![], vec![], None, String::new());
     for (i, r) in releases.iter().filter(|r| r.package_tree.is_some()).enumerate().collect::<Vec<_>>().into_iter().rev() {
         let (Some(commit), None) = (&r.commit_hash, r.package_sent_at) else { continue };
@@ -123,7 +123,7 @@ async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, id: i64, allowe
     if waiting.is_empty() {
         return Ok(said);
     }
-    let o = shop.send(json!({ "id": id, "main": main, "name": name, "allowed": allowed, "versions": versions }), &engine.config.data.join("packages").join(&p.slug)).await?;
+    let o = shop.send(json!({ "id": id, "main": main, "name": name, "allowed": allowed, "versions": versions }), &engine.config.data.join("packages").join(p.home())).await?;
     for line in o.stdout.lines() {
         if let Some(r) = line.strip_prefix("sent ").and_then(|number| waiting.iter().find(|r| r.name == number)) {
             engine.store.package(r.id, None, None, true).await?;
@@ -136,7 +136,7 @@ async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, id: i64, allowe
 
 impl Shop for Helpers {
     async fn pack(&self, commit: &str, library: &Shared, version: &str) -> Result<(PathBuf, Vec<Found>)> {
-        let (e, slug) = (&self.engine, &self.product.slug);
+        let (e, slug) = (&self.engine, self.product.home());
         let (at, called) = (format!("packages/{slug}"), format!("{}-pack-{slug}", e.config.name));
         let dir = e.config.data.join(&at);
         let name = file_of(&library.name, version);
@@ -200,7 +200,7 @@ impl Engine {
     /// Any other change of the shared folder that runs raises the last number, in a row that only
     /// the package has: planning never sees it, so what the person planned goes on as it was.
     pub(crate) async fn number_package(&self, p: &Product) -> Result<()> {
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let Some(released) = &p.released_commit else { return Ok(()) };
         if shared(&repo, released).await.is_none() || is_own_way(&repo).await? || self.store.running().await?.iter().any(|a| a.product_id == p.id && a.kind == StepKind::Version) {
             return Ok(());
@@ -239,7 +239,7 @@ impl Engine {
             eprintln!("packages: {}: {}", p.name, super::clean(&format!("{why:#}")));
             Some("Publishing did not work this time. mandalia tries again.".to_owned())
         });
-        let problem = format!("package-{}", p.slug);
+        let problem = format!("package-{}", p.home());
         if let Some(why) = &note {
             locked(&self.packages.stopped).insert(p.id, (sent.clone(), Instant::now()));
             self.store.problem(&problem, &format!("{}: {why}", p.name), "Its page says more, under How it runs.").await?;
@@ -270,7 +270,7 @@ impl Engine {
     pub async fn publish_package_switch(&self, product: i64, on: bool) -> Result<()> {
         self.store.set_publishing(product, Some(on), None).await?;
         locked(&self.packages.stopped).remove(&product);
-        self.store.solved(&format!("package-{}", self.store.product_by_id(product).await?.slug)).await?;
+        self.store.solved(&format!("package-{}", self.store.product_by_id(product).await?.home())).await?;
         self.nudge();
         Ok(())
     }
@@ -285,7 +285,7 @@ impl Engine {
     /// Whether `commit` uses a published package: of a library published here, or one that new
     /// products or the product's own main already have. A builder cannot open GitHub by naming any.
     async fn uses_package(&self, p: &Product, commit: &str) -> Result<bool> {
-        let (repo, published) = (self.repo(&p.slug), self.store.published().await?);
+        let (repo, published) = (self.repo(p.home()), self.store.published().await?);
         let named = text_at(&repo, commit, "mandalia.json").await.and_then(|t| manifest::read(&t).ok()).is_some_and(|m| published.iter().any(|(slug, _)| m.libraries.contains(slug)));
         let mut known = released_at(&repo, "main").await;
         known.extend(released_in(&fs::read_to_string(self.config.template.join("package.json")).await.unwrap_or_default()));
@@ -308,7 +308,7 @@ impl Engine {
         *locked(&self.packages.looked) = Some(Instant::now());
         let mut repos = HashSet::new();
         for c in self.store.products().await?.into_iter().filter(|c| c.product.main_commit.is_some()) {
-            repos.extend(released_at(&self.repo(&c.product.slug), "main").await.iter().filter_map(|d| release_of(&d.1)).map(|r| r.0.to_owned()));
+            repos.extend(released_at(&self.repo(c.product.home()), "main").await.iter().filter_map(|d| release_of(&d.1)).map(|r| r.0.to_owned()));
         }
         if repos.is_empty() {
             return Ok(());
@@ -325,7 +325,7 @@ impl Engine {
     /// What a product's page says about packages.
     pub(crate) async fn add_packages(&self, slug: &str, page: &mut Libraries) -> Result<()> {
         let all = self.store.products().await?;
-        let Some(p) = all.iter().map(|c| &c.product).find(|p| p.slug == slug) else { return Ok(()) };
+        let Some(p) = all.iter().map(|c| &c.product).find(|p| p.home() == slug) else { return Ok(()) };
         let repo = self.repo(slug);
         if let Some(released) = &p.released_commit
             && shared(&repo, released).await.is_some()
@@ -340,7 +340,7 @@ impl Engine {
         for (name, address) in released_at(&repo, "main").await {
             let Some((of, version)) = release_of(&address) else { continue };
             // A library published from here is listed with the others, by what runs.
-            if all.iter().any(|c| c.product.github_url.as_deref() == Some(format!("https://github.com/{of}").as_str()) && c.product.slug != slug) {
+            if all.iter().any(|c| c.product.github_url.as_deref() == Some(format!("https://github.com/{of}").as_str()) && c.product.home() != slug) {
                 continue;
             }
             page.packages.push(UsedPackage { name, version: version.to_owned(), newest: cached.get(of).cloned(), url: format!("https://github.com/{of}/releases") });

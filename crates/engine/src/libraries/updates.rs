@@ -1,5 +1,5 @@
 //! Update tickets: a newer version of a library goes into every product that uses it.
-use super::{From, Known, Shelf, copies, copy_in, folder_in, manifest_at, places, used};
+use super::{From, Known, Shelf, folder_in, manifest_at};
 use crate::git::{self, must};
 use crate::{Engine, brief, run::tail};
 use anyhow::{Context, Result};
@@ -240,7 +240,7 @@ impl Shelf {
         for p in &self.products {
             let Some(main) = &p.main else { continue };
             let Some(m) = manifest_at(&p.repo, main).await else { continue };
-            let mut named = used(&p.repo, main).await;
+            let mut named = self.used(&p.repo, main).await;
             let mut packaged = self.packages_in(&p.repo, main).await;
             packaged.extend(self.gone_packages(&p.repo, main).await);
             named.extend(packaged.iter().cloned());
@@ -319,7 +319,7 @@ impl Shelf {
         }
         let Some(newest) = self.bring(library, repo).await? else { return Ok(None) };
         let mut tree = main.to_owned();
-        for at in places(repo, main, library).await {
+        for at in self.places(repo, main, library).await {
             if folder_in(repo, main, &at).await?.as_deref() != Some(&newest) {
                 tree = git::with_folder(repo, &tree, &at, &newest).await?;
             }
@@ -352,8 +352,8 @@ impl Shelf {
     /// Where both sides of a join changed a copy of a library, the newer released version of it.
     async fn newer(&self, repo: &Path, ours: &str, theirs: &str) -> Result<Vec<(String, String)>> {
         let base = must(repo, &["merge-base", ours, theirs]).await?;
-        let mut all = copies(repo, ours).await;
-        all.extend(copies(repo, theirs).await);
+        let mut all = self.copies(repo, ours).await;
+        all.extend(self.copies(repo, theirs).await);
         let mut taken = vec![];
         for (library, at) in all {
             let (was, a, b) = (folder_in(repo, &base, &at).await?, folder_in(repo, ours, &at).await?, folder_in(repo, theirs, &at).await?);
@@ -443,7 +443,7 @@ impl Engine {
         Ok(tickets
             .iter()
             .filter_map(|t| {
-                let product = products.iter().find(|c| c.product.id == t.product_id)?.product.slug.clone();
+                let product = products.iter().find(|c| c.product.id == t.product_id)?.product.home().to_owned();
                 Some(Filed { ticket: t.id, product, library: t.takes.clone()?, tree: t.takes_tree.clone().unwrap_or_default(), stands: stands(t, undone.contains(&t.id)) })
             })
             .collect())
@@ -465,7 +465,7 @@ impl Engine {
             Act::File(u) => (None, u),
             Act::Renew(id, u) | Act::Afresh(id, u) => (Some(id), u),
         };
-        let Some(product) = products.iter().map(|c| &c.product).find(|p| p.slug == u.product) else { return Ok(()) };
+        let Some(product) = products.iter().map(|c| &c.product).find(|p| p.home() == u.product) else { return Ok(()) };
         let library = shelf.product(&u.library);
         let name = library.map_or(u.library.as_str(), |l| &l.name);
         let titles = self.library_news(shelf, &u.library, since(&u.runs, &u.had)).await?;
@@ -491,7 +491,7 @@ impl Engine {
     /// What the version of `p` that runs has of `library`, see `Shelf::holds`.
     async fn runs_with(&self, shelf: &Shelf, p: &Product, library: &str, want: &str) -> Result<Option<String>> {
         match &self.store.product_by_id(p.id).await?.released_commit {
-            Some(released) => shelf.holds(&self.repo(&p.slug), released, library, want).await,
+            Some(released) => shelf.holds(&self.repo(p.home()), released, library, want).await,
             None => Ok(None),
         }
     }
@@ -500,14 +500,14 @@ impl Engine {
     pub(crate) async fn update_landed(&self, t: &Ticket, p: &Product, library: &str) -> Result<bool> {
         let want = t.takes_tree.as_deref().unwrap_or_default();
         let shelf = self.shelf().await?;
-        let had = shelf.holds(&self.repo(&p.slug), "main", library, want).await?;
+        let had = shelf.holds(&self.repo(p.home()), "main", library, want).await?;
         Ok(had.is_some() && had == t.takes_tree && had != self.runs_with(&shelf, p, library, want).await?)
     }
 
     async fn close_update(&self, t: &Ticket, ends: Ends) -> Result<()> {
         let p = self.store.product_by_id(t.product_id).await?;
         let ran = match (&t.merged_commit, &p.released_commit) {
-            (Some(merged), Some(released)) if ends == Ends::Runs => git::is_ancestor(&self.repo(&p.slug), merged, released).await?,
+            (Some(merged), Some(released)) if ends == Ends::Runs => git::is_ancestor(&self.repo(p.home()), merged, released).await?,
             _ => false,
         };
         let name = self.library_name(t.takes.as_deref().unwrap_or_default()).await?;
@@ -528,16 +528,16 @@ impl Engine {
     pub(crate) async fn take_library(&self, t: &Ticket, p: &Product, library: &str) -> Result<Option<String>> {
         let _turn = self.turn(p.id).await;
         self.take_in(p).await?;
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let main = must(&repo, &["rev-parse", "main"]).await?;
         let shelf = self.shelf().await?;
-        let uses = used(&repo, &main).await.contains(library) || shelf.package_in(&repo, &main, library).await.is_some();
+        let uses = shelf.used(&repo, &main).await.contains(library) || shelf.package_in(&repo, &main, library).await.is_some();
         // Asked again where the version is taken: the library may have moved since the last look.
         let newest = shelf.target(&repo, &main, library).await?.unwrap_or_default();
         let had = shelf.holds(&repo, &main, library, &newest).await?;
         let runs = self.runs_with(&shelf, p, library, &newest).await?;
         let moves = had.as_deref().is_some_and(|had| moving(had, &newest));
-        let refused = self.version_refused(&shelf, &p.slug, library, &newest).await?;
+        let refused = self.version_refused(&shelf, p.home(), library, &newest).await?;
         let taken = if uses && !refused { shelf.take(library, &repo, &main, &format!("{}: {}", t.key, t.title)).await? } else { None };
         let has_copy = uses && had.is_some();
         let head = match begins(taken, has_copy, had != runs, refused) {
@@ -558,7 +558,7 @@ impl Engine {
         must(&repo, &["update-ref", &format!("refs/heads/t/{}", t.key), &head]).await?;
         // A working copy of an earlier try holds the old branch.
         for name in crate::steps::names(p, t) {
-            let _ = fs::remove_dir_all(self.config.data.join("work").join(&p.slug).join(name)).await;
+            let _ = fs::remove_dir_all(self.config.data.join("work").join(p.home()).join(name)).await;
         }
         self.store.branch(t.id, &head).await?;
         let name = shelf.product(library).map_or(library, |l| &l.name);
@@ -579,13 +579,13 @@ impl Engine {
     /// Whether this ticket was to move a copy to a package, and the copy is to stay one after all.
     pub(crate) async fn move_is_off(&self, t: &Ticket, p: &Product, library: &str) -> Result<bool> {
         let named = t.takes_tree.as_deref().and_then(Number::parse).is_some();
-        Ok(named && self.shelf().await?.target(&self.repo(&p.slug), "main", library).await?.is_some_and(|now| Number::parse(&now).is_none()))
+        Ok(named && self.shelf().await?.target(&self.repo(p.home()), "main", library).await?.is_some_and(|now| Number::parse(&now).is_none()))
     }
 
     /// Why an update ticket may not stand: it went back to an older copy to pass the checks.
     pub(crate) async fn old_copy_back(&self, t: &Ticket, p: &Product, head: &str) -> Result<Option<String>> {
         let (Some(library), Some(tree)) = (&t.takes, &self.store.ticket(t.id).await?.takes_tree) else { return Ok(None) };
-        let repo = self.repo(&p.slug);
+        let repo = self.repo(p.home());
         let shelf = self.shelf().await?;
         if let Some(want) = Number::parse(tree) {
             let has = shelf.package_in(&repo, head, library).await.is_some_and(|h| Number::parse(&h.number) >= Some(want));
@@ -593,23 +593,23 @@ impl Engine {
             return Ok((!has).then(|| format!("{name} {tree} is not used as a package here. Name that version in package.json and use it from node_modules; never copy it into the product.")));
         }
         let newest = shelf.newest(library).await?;
-        if copy_in(&repo, head, library, tree).await?.as_ref() == Some(tree) || copy_in(&repo, head, library, newest.as_deref().unwrap_or_default()).await? == newest {
+        if shelf.copy_in(&repo, head, library, tree).await?.as_ref() == Some(tree) || shelf.copy_in(&repo, head, library, newest.as_deref().unwrap_or_default()).await? == newest {
             return Ok(None);
         }
-        let at = places(&repo, head, library).await.join(" and ");
+        let at = shelf.places(&repo, head, library).await.join(" and ");
         Ok(Some(format!("{at} is not the newer copy this ticket takes in. Put /in/libraries/{library} there and change how the product uses it instead.")))
     }
 
     /// For the builder of an update ticket whose checks failed: what changed in the library.
     pub(crate) async fn library_change(&self, a: &Attempt, p: &Product, library: &str, work: &Path) -> Result<String> {
-        let (repo, shelf) = (self.repo(&p.slug), self.shelf().await?);
+        let (repo, shelf) = (self.repo(p.home()), self.shelf().await?);
         if let Some(brief) = shelf.move_brief(library, work).await {
             return Ok(brief);
         }
         let package = shelf.package_in(work, "HEAD", library).await;
         let at = match &package {
             Some(had) => format!("node_modules/{}, at the version package.json names,", had.name),
-            None => places(work, "HEAD", library).await.join(" and "),
+            None => shelf.places(work, "HEAD", library).await.join(" and "),
         };
         let new = shelf.holds(work, "HEAD", library, "").await?;
         // From the copy that runs: main may hold the new one already, and would show nothing.

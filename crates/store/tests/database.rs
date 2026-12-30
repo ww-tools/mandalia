@@ -438,7 +438,8 @@ async fn the_commands_of_planning() {
 
     assert_eq!(s.product_by_id(p.id).await.unwrap().key, "BRD");
     assert!(s.product_by_slug(&p.slug).await.unwrap().is_some());
-    s.edit_product(p.id, Some("Birds"), Some(false), Some(true)).await.unwrap();
+    s.rename_product(p.id, "Birds", None).await.unwrap();
+    s.edit_product(p.id, Some(false), Some(true)).await.unwrap();
     let p = s.product("brd").await.unwrap();
     assert_eq!((p.name.as_str(), p.internet, p.publish_auto), ("Birds", false, true));
     s.add_source(p.id, &Source { host: "example.org".into(), purpose: "pictures".into() }).await.unwrap();

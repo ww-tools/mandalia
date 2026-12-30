@@ -13,6 +13,7 @@
 - Error: a product that does not fit sets its ticket aside and stays on its copy. It must not get a simpler version or a troubleshooter.
 - The look that follows a release runs before the released ticket is closed: what is new is read from merged tickets, closed or not.
 - Reload and restart: the look works from the stored tickets (`takes`, `takes_tree`, resolution, `reverts`) and the two commits of the product (`main_commit`, `released_commit`) alone.
+- Renamed: tickets, records and the shelf go by the first short name (`Product::home`), while a `mandalia.json`, a page's request and `published()` carry any name it has had. The test is `a_renamed_library_keeps_who_uses_it_its_publishing_and_the_guard_against_circles` in `products.rs` (needs a database).
 - A library removed from the computer: waiting update tickets are closed, copies stay. One whose copy is on main and does not run yet stays, and is never renewed without a newest version.
 - The table of all cases is the test `the_sweep_goes_by_what_runs_and_what_was_refused`; add a row when a case is added. Its second part has a refused ticket beside an open one: one ticket a row cannot show that a rule is asked in one arm only.
 

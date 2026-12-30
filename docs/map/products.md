@@ -6,6 +6,8 @@
 - Try with Playwright: on a scripted instance (`tests/up.sh NAME PORT scripted`), make a product, wait until it runs, stop it and start it.
 - Goes wrong: a product that could not be started is put back to stopped and the reason is shown. When Docker has no free address left for a network, the reason says to stop a product or remove unused Docker networks. A network that is there is reused as it is. A network holds its range until it is removed, so whatever gives up a product's app (stop, failed start, three crashes, removal) removes both with `close`.
 
+- Short names: the address follows a rename, what is stored does not (`Product::home()`). An old address redirects (`Engine::moved_to`, `proxy.rs`).
+
 ## The picture in the tab
 
 - What: a new product gets `public/icon.svg` (`crates/domain/src/icon.rs`: a petal with its first letter, color from the name); its build draws `icon.png` from it for a phone. `GET /products/{key}/icon` gives the one the built `index.html` names, else that drawing (`Engine::icon`). Home and a product's page show it (`web/src/parts/ProductMark.tsx`). On a product's address `/favicon.ico` is answered with it when the product has no picture, and a page naming `data:,` is made to ask for it (`crates/app/src/proxy.rs`).
