@@ -1,5 +1,5 @@
 // A busy day: three products, tickets in every state, questions, one plan being asked about and one to read.
-import type { GitHub, PlanDetail, ProductDetail, State, TicketDetail } from "../../src/api/shapes.ts";
+import type { GitHub, Phone, PlanDetail, ProductDetail, State, TicketDetail } from "../../src/api/shapes.ts";
 import type { Attachment } from "../../src/api/types/Attachment.ts";
 import type { Attempt } from "../../src/api/types/Attempt.ts";
 import type { Day } from "../../src/api/types/Day.ts";
@@ -440,6 +440,7 @@ const QUESTIONS: Question[] = [
 
 export interface World {
   github: GitHub;
+  phone: Phone;
   state: State;
   tickets: Ticket[];
   details: Map<string, Pick<TicketDetail, "links" | "comments" | "attachments" | "attempts" | "events">>;
@@ -793,6 +794,7 @@ export function newWorld(): World {
   });
   const world: World = {
     github: { state: "connected", link: null, code: null, account: "wren", places: ["wren"], place: "wren", message: null },
+    phone: { state: "connected", link: null, address: "https://mandalia.tail1234.ts.net" },
     state: {
       version: "1.0.0",
       settings: {

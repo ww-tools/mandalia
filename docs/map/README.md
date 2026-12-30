@@ -14,6 +14,7 @@ Notes on what is where. Areas in the order a person walks through them. Only the
 10. [mandalia's own screens](pages.md) (the shared library in them, and Settings: the look)
 11. [The board](board.md)
 12. [Performance hunt](performance-hunt.md) (no screen yet: command line and API)
+13. [Settings: Phone](settings-phone.md)
 
 To try any screen: `cd web && npm run build && node tests/mock/server.ts`, then open http://localhost:7799.
 `POST /test/reset` puts the made-up data back; the switches are in `web/tests/mock/server.ts`.

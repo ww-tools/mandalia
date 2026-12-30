@@ -117,6 +117,8 @@ pub fn routes() -> Router<App> {
         .route("/github", get(github).delete(disconnect_github))
         .route("/github/connect", post(connect_github))
         .route("/github/place", post(choose_place))
+        .route("/phone", get(phone).delete(disconnect_phone))
+        .route("/phone/connect", post(connect_phone))
         .route("/backup", post(backup))
         .route("/backups", get(backups))
         .route("/update", get(update).post(install_update).delete(dismiss_update))
@@ -822,6 +824,22 @@ async fn install_update(State(a): S) -> Out {
 }
 async fn dismiss_update(State(a): S) -> Out {
     a.engine.dismiss_update().await;
+    nothing()
+}
+
+// ---- the phone ------------------------------------------------------------------------------
+
+async fn phone(State(a): S) -> Out {
+    out(a.engine.phone_shown())
+}
+
+async fn connect_phone(State(a): S) -> Out {
+    a.engine.connect_phone().await?;
+    nothing()
+}
+
+async fn disconnect_phone(State(a): S) -> Out {
+    a.engine.disconnect_phone().await?;
     nothing()
 }
 

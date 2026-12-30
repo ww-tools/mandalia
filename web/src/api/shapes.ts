@@ -63,6 +63,13 @@ export interface GitHub {
   message: string | null;
 }
 
+export interface Phone {
+  state: "off" | "starting" | "sign_in" | "approve" | "https" | "connected" | "signed_out" | "unreachable" | "failed";
+  /** Tailscale's page for the next step. */
+  link: string | null;
+  address: string | null;
+}
+
 export interface State {
   version: string;
   settings: Settings;

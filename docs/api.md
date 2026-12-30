@@ -72,6 +72,9 @@ Each product in `GET /state` has `version` (its newest finished one, or null) an
 | `POST /github/connect` | | `{}`. Starts GitHub's own sign-in |
 | `POST /github/place` | `{ place }` | `{}`. One of `places`; refused with `no_place` otherwise. It counts for new repositories only |
 | `DELETE /github` | | `{}`. Removes the sign-in, or stops one that is under way (then without a `message`). GitHub's repositories are left alone |
+| `GET /phone` | | `{ state: "off" \| "starting" \| "sign_in" \| "approve" \| "https" \| "connected" \| "signed_out" \| "unreachable" \| "failed", link, address }`. `link` is only ever a page under `https://login.tailscale.com/`: the sign-in, approving this computer, or switching HTTPS on. `address` (`https://<machine>.<tailnet>.ts.net`) is there while `connected`. A change is announced with the topic `state` |
+| `POST /phone/connect` | | `{}`. Switches it on, or asks Tailscale for a new sign-in |
+| `DELETE /phone` | | `{}`. Signs out, removes the container and its volume and forgets the address; also cancels. Refused with `still_there` when Docker did not remove them |
 | `POST /backup` | | `{ file }` |
 | `GET /backups` | | `{ file, size, at }[]` |
 | `DELETE /publishing` | | `{}`. Puts away the line about a finished or failed publishing |
@@ -85,7 +88,7 @@ A page of one product links to another with `/_mandalia/open/<short name>`. mand
 
 ## The phone address
 
-The engine may know one: a host such as `<machine>.<tailnet>.ts.net`, the Tailscale login it belongs to and the address of the Tailscale container (`Engine::set_phone`; none unless set, and then nothing here applies). Tailscale serves it over https and passes the Host on. mandalia is at port 443, each product at 10000 + its `id`, so a rename never moves it.
+Switched on in Settings (`/phone/connect`), the engine knows one: a host such as `<machine>.<tailnet>.ts.net`, the Tailscale login it belongs to and the address of the Tailscale container (`Engine::set_phone`; none while it is off, and then nothing here applies). Tailscale serves it over https and passes the Host on. mandalia is at port 443, each product at 10000 + its `id`, so a rename never moves it.
 
 - A request for that host counts only from the container's address with that login in `Tailscale-User-Login`; else `403`, and so is every other Host from that address. Never make it reachable with Tailscale Funnel.
 - At 443 the login is the person: no cookie is set or accepted. A call that is not a GET needs `Origin: https://<host>`.

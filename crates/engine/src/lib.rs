@@ -30,6 +30,7 @@ pub mod sign_in;
 mod sorting;
 mod sources;
 pub mod steps;
+pub mod tailscale;
 pub mod tick;
 pub mod update;
 mod uses;
@@ -115,6 +116,7 @@ pub struct Engine {
     pub(crate) looking: tokio::sync::Mutex<()>,
     pub(crate) packages: github::Packages,
     phone: Mutex<Option<Phone>>,
+    tailscale: tailscale::Tailscale,
 }
 
 pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -150,6 +152,7 @@ impl Engine {
             looking: tokio::sync::Mutex::default(),
             packages: github::Packages::default(),
             phone: Mutex::default(),
+            tailscale: tailscale::Tailscale::default(),
             config,
         })
     }

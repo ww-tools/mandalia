@@ -82,7 +82,7 @@ async fn by_host(State(app): State<App>, ConnectInfo(from): ConnectInfo<SocketAd
 /// engine by another way can write it, so the request has to come from that container itself.
 async fn at_phone(app: App, phone: Phone, port: Option<&str>, from: IpAddr, mut req: Request, next: Next) -> Response {
     let mut logins = req.headers().get_all("tailscale-user-login").iter();
-    let person = logins.next().is_some_and(|l| l.as_bytes() == phone.login.as_bytes()) && logins.next().is_none();
+    let person = !phone.login.is_empty() && logins.next().is_some_and(|l| l.as_bytes() == phone.login.as_bytes()) && logins.next().is_none();
     // Not a product either, should one have been given an address the container had before.
     let through = from == phone.from && matches!(app.engine.is_a_product(from).await, Ok(false));
     match port.and_then(|p| if p.is_empty() { Some(443) } else { p.parse::<u16>().ok() }) {

@@ -11,7 +11,7 @@
 ## On the phone
 
 - What: one private https address (Tailscale) for mandalia (443) and each product (10000 + `id`); the rules are in `docs/api.md`, "The phone address". The engine's side is `Phone` and `address_of` (`engine/src/addresses.rs`), the way in `at_phone` (`app/src/server.rs`), a product's `app/src/proxy.rs`, the links `addressOf` (`web/src/parts/ProductRun.tsx`), which goes by `https:`.
-- Get there: nothing sets the address yet (the Tailscale container and the page in Settings are MAND-151).
+- Get there: Settings, Phone ([settings-phone.md](settings-phone.md)).
 - Try: `sh tools/database-tests.sh --sealed` runs `app/src/phone_tests.rs` against a stand-in product; `tests/browser/phone.spec.ts` serves the pages under a made-up https host.
 - Goes wrong: a product refuses any Host and Origin but its localhost ones, so whatever new reaches it from the phone has to be put in those words. Cookies are shared between ports: set none for mandalia at the phone host.
 
