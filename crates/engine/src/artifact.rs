@@ -31,15 +31,15 @@ impl Engine {
     /// Gives the address of the artifact.
     pub(crate) async fn put_artifact(&self, p: &Product) -> Result<String> {
         let commit = p.released_commit.as_deref().context("nothing to publish")?;
-        let tree = git::must(&self.repo(&p.slug), &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
+        let tree = git::must(&self.repo(p.home()), &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
         let pages = self.manifest(p, commit).await?.run.pages;
         ensure!(self.tree_dir(&tree).join(&pages).is_dir(), "The finished pages are missing.");
         let finished = format!("{}:trees/{tree}/{pages}", self.volume("data"));
         let page = self.one_page(p, &finished).await?;
-        let folder = self.config.data.join("publish").join(&p.slug);
+        let folder = self.config.data.join("publish").join(p.home());
         tokio::fs::create_dir_all(&folder).await?;
         tokio::fs::write(folder.join("page.html"), page).await?;
-        let site = format!("{}:publish/{}", self.volume("data"), p.slug);
+        let site = format!("{}:publish/{}", self.volume("data"), p.home());
         self.open_page(&finished, &site).await?;
         if !self.config.scripted {
             self.fetch_claude().await?;
@@ -444,6 +444,11 @@ mod tests {
             id: 1,
             key: "TIP".into(),
             old_keys: vec![],
+            old_slugs: vec![],
+            home: None,
+            folder: None,
+            folder_due: false,
+            published_as: None,
             slug: "tips".into(),
             name: "Tips".into(),
             kind: domain::ProductKind::Artifact,

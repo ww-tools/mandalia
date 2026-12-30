@@ -296,7 +296,7 @@ impl Engine {
         let shelf = self.shelf().await?;
         let mut records = self.records().await?;
         let mut watched = vec![];
-        for library in shelf.names().await? {
+        for library in shelf.each().await? {
             let Some(finder) = shelf.finder(&library).await? else { continue };
             for p in &shelf.products {
                 let Some(main) = &p.main else { continue };
@@ -335,7 +335,7 @@ impl Engine {
     /// The leftovers a ticket may ask to remove. `newest` is what the newest finder found.
     async fn asked_for(&self, shelf: &Shelf, p: &Known, main: &str, library: &str, finder: &str, newest: Option<&Found>) -> Result<Vec<String>> {
         let package = shelf.package_in(&p.repo, main, library).await.is_some();
-        let uses = package || manifest_at(&p.repo, main).await.is_some_and(|m| m.libraries.iter().any(|l| l == library));
+        let uses = package || manifest_at(&p.repo, main).await.is_some_and(|m| m.libraries.iter().any(|l| shelf.known_as(l) == library));
         let (_, from, at) = shelf.place(&p.repo, main, library).await;
         let tree = if uses { git::rev(&from, &at).await? } else { None };
         let brings = git::rev(&from, &format!("{at}/{FINDER}")).await?.is_some();
@@ -355,7 +355,7 @@ impl Engine {
 
     async fn keep_ticket(&self, shelf: &Shelf, product: &str, library: &str, seen: &Seen, left: &[String]) -> Result<()> {
         let looked = seen.main.as_str();
-        let Some(card) = self.store.products().await?.into_iter().find(|c| c.product.slug == product) else { return Ok(()) };
+        let Some(card) = self.store.products().await?.into_iter().find(|c| c.product.home() == product) else { return Ok(()) };
         let (tickets, moving) = self.leftover_tickets(&card.product.key, library).await?;
         // Read after the tickets: one that just finished has moved main, and what was seen is old.
         let p: Product = self.store.product_by_id(card.product.id).await?;
@@ -430,7 +430,7 @@ impl Engine {
     pub(super) async fn add_leftovers(&self, shelf: &Shelf, slug: &str, page: &mut Libraries) -> Result<()> {
         let records = self.records().await?;
         let Some(this) = shelf.product(slug) else { return Ok(()) };
-        for library in shelf.names().await? {
+        for library in shelf.each().await? {
             if let Some(seen) = records.get(&record(slug, &library)) {
                 let name = shelf.product(&library).map_or_else(|| library.clone(), |l| l.name.clone());
                 page.own.push(OwnParts { library: name, leftovers: self.leftovers(Some(seen), &this.key, &library).await? });

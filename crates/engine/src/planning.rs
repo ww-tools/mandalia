@@ -75,7 +75,7 @@ impl Engine {
         }
         uses.sort();
         uses.dedup();
-        uses.retain(|u| *u != p.slug);
+        uses.retain(|u| p.slugs().all(|s| s != u));
         self.used_notes(a, &uses, false).await
     }
 
@@ -89,7 +89,7 @@ impl Engine {
             self.folders(a).await?;
             let dir = self.run_dir(a.id).join("product");
             if existing {
-                must(&self.config.data, &["clone", "-q", "--no-hardlinks", "-b", "main", path(&self.repo(&product.slug))?, path(&dir)?]).await?;
+                must(&self.config.data, &["clone", "-q", "--no-hardlinks", "-b", "main", path(&self.repo(product.home()))?, path(&dir)?]).await?;
             } else {
                 fs::create_dir_all(&dir).await?;
             }

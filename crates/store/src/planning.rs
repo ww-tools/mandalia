@@ -1,4 +1,5 @@
 //! Products, plans and the interview.
+use crate::addresses::slugs_taken;
 use crate::keys::{rename, taken};
 use crate::tickets::{Insert, insert};
 use crate::{fields::Judged, *};
@@ -7,7 +8,7 @@ use domain::sources::{Source, check_host};
 use domain::{keys::choose, *};
 use std::collections::HashMap;
 
-const PRODUCT: &str = "select p.*, array(select o.key from old_keys o where o.product_id = p.id order by o.key) as old_keys from products p where removed_at is null ";
+const PRODUCT: &str = "select p.*, array(select o.key from old_keys o where o.product_id = p.id order by o.key) as old_keys, array(select s.slug from old_slugs s where s.product_id = p.id order by s.slug) as old_slugs from products p where removed_at is null ";
 
 pub fn slug(name: &str) -> String {
     let s: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
@@ -28,7 +29,7 @@ impl Store {
     async fn cards(&self, order: &str) -> Result<Vec<ProductCard>> {
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(
             [
-                "select p.*, array(select o.key from old_keys o where o.product_id = p.id order by o.key) as old_keys,
+                "select p.*, array(select o.key from old_keys o where o.product_id = p.id order by o.key) as old_keys, array(select s.slug from old_slugs s where s.product_id = p.id order by s.slug) as old_slugs,
               (select count(*) from tickets t where t.product_id = p.id and t.status <> 'done' and t.type <> 'epic') as open,
               (select count(*) from tickets t where t.product_id = p.id and t.status = 'done' and t.resolution = 'done' and t.type <> 'epic') as done,
               (select count(*) from questions q where q.product_id = p.id and q.answered_at is null) as needs_you,
@@ -65,7 +66,10 @@ impl Store {
     }
 
     pub async fn product_by_slug(&self, slug: &str) -> Result<Option<Product>> {
-        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{PRODUCT} and slug = $1"))).bind(slug).fetch_optional(&self.pool).await?)
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{PRODUCT} and (slug = $1 or id = (select product_id from old_slugs where slug = $1)) order by slug = $1 desc limit 1")))
+            .bind(slug)
+            .fetch_optional(&self.pool)
+            .await?)
     }
 
     /// A new idea. It keeps a working name until its plan is approved.
@@ -87,11 +91,10 @@ impl Store {
 
     /// A product that was made elsewhere. It has no plan and has not been started here yet.
     pub async fn adopt_product(&self, wanted: &str, folder: &str, name: &str, commit: &str) -> Result<Product> {
-        let there: bool = sqlx::query_scalar("select exists (select 1 from products where slug = $1)").bind(folder).fetch_one(&self.pool).await?;
-        if there {
-            return refuse("taken", "There is already a product with this folder.");
-        }
         let mut tx = self.pool.begin().await?;
+        if slugs_taken(&mut tx, 0).await?.contains(folder) {
+            return refuse("taken", "There is or was a product with this folder.");
+        }
         // Another is chosen when the wanted key is, or was, a product's.
         let used = taken(&mut tx, 0).await?;
         let key = choose(wanted, name, |k| used.contains(k));
@@ -196,10 +199,10 @@ impl Store {
         let p = self.product_by_id(plan.product_id).await?;
         let mut tx = self.pool.begin().await?;
         if p.run_state == RunState::New && p.main_commit.is_none() {
+            let slugs = slugs_taken(&mut tx, p.id).await?;
             let mut name = slug(&doc.name);
             for n in 2.. {
-                let there: bool = sqlx::query_scalar("select exists (select 1 from products where slug = $1 and id <> $2)").bind(&name).bind(p.id).fetch_one(&mut *tx).await?;
-                if !there {
+                if !slugs.contains(&name) {
                     break;
                 }
                 name = format!("{}-{n}", slug(&doc.name));
@@ -398,13 +401,9 @@ async fn add_drafts(c: &mut PgConnection, product: i64, drafts: &[DraftTicket], 
 }
 
 impl Store {
-    pub async fn edit_product(&self, id: i64, name: Option<&str>, internet: Option<bool>, publish_auto: Option<bool>) -> Result<()> {
-        if name.is_some_and(|n| n.trim().is_empty() || n.chars().count() > 60) {
-            return refuse("bad_name", "Give it a name of 1 to 60 characters.");
-        }
-        sqlx::query("update products set name = coalesce($2, name), internet = coalesce($3, internet), publish_auto = coalesce($4, publish_auto), updated_at = now() where id = $1")
+    pub async fn edit_product(&self, id: i64, internet: Option<bool>, publish_auto: Option<bool>) -> Result<()> {
+        sqlx::query("update products set internet = coalesce($2, internet), publish_auto = coalesce($3, publish_auto), updated_at = now() where id = $1")
             .bind(id)
-            .bind(name.map(str::trim))
             .bind(internet)
             .bind(publish_auto)
             .execute(&self.pool)

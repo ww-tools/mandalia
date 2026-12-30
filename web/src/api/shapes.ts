@@ -83,6 +83,15 @@ export interface State {
   usual: Usual;
 }
 
+/** What a new name would change: the short name it would have, the one that is taken, whether it
+ * keeps things in the browser, and its folder with whether that can be renamed. */
+export interface Renaming {
+  address: string;
+  taken: string | null;
+  browser: boolean;
+  folder: [string, boolean] | null;
+}
+
 export interface ProductDetail {
   product: Product;
   plans: PlanRow[];

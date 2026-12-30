@@ -43,7 +43,7 @@ impl Engine {
     async fn job(&self, s: &Schedule) -> Result<(bool, String)> {
         let p = self.store.product_by_id(s.product_id).await?;
         let Some(commit) = &p.released_commit else { return Ok((false, "The product has not been finished yet.".into())) };
-        let tree = crate::git::must(&self.repo(&p.slug), &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
+        let tree = crate::git::must(&self.repo(p.home()), &["rev-parse", &format!("{commit}^{{tree}}")]).await?;
         // One name for each job, so a second run cannot start while the first goes on.
         let name = format!("{}-job-{}", self.config.name, s.id);
         if self.docker.running(&name).await? {

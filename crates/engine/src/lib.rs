@@ -1,4 +1,5 @@
 //! The engine: one loop that decides, and the steps it starts.
+mod addresses;
 pub mod answers;
 mod artifact;
 pub mod backup;
@@ -182,6 +183,7 @@ impl Engine {
         format!("{owner}-{what}")
     }
 
+    /// By `Product::home`, not by the short name it has now.
     pub fn repo(&self, slug: &str) -> PathBuf {
         self.config.data.join("repos").join(format!("{slug}.git"))
     }

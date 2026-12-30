@@ -78,9 +78,13 @@ impl Store {
         Ok(())
     }
 
-    /// The libraries here that are published: each one's short name and repository.
+    /// The libraries here that are published: each short name one has or had, with its repository.
     pub async fn published(&self) -> Result<Vec<(String, String)>> {
-        Ok(sqlx::query_as("select slug, github_name from products where removed_at is null and publish_package and github_name is not null").fetch_all(&self.pool).await?)
+        Ok(sqlx::query_as(
+            "select s.slug, p.github_name from products p, lateral (select p.slug union all select o.slug from old_slugs o where o.product_id = p.id) s where p.removed_at is null and p.publish_package and p.github_name is not null",
+        )
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     /// Gives a change of a library that runs a number of its package. False when that is taken by now.

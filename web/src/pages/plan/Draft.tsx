@@ -82,7 +82,7 @@ interface Props {
 export function Draft({ detail, document: p, products, address }: Props) {
   const { plan, screens } = detail;
   const drawn = p.screens.filter((s) => screens.includes(s.id));
-  const used = p.uses.map((slug) => products.find((x) => x.slug === slug)?.name ?? slug);
+  const used = p.uses.map((slug) => products.find((x) => x.slug === slug || x.old_slugs.includes(slug))?.name ?? slug);
   return (
     <div className="draft">
       <div className="draft-words">

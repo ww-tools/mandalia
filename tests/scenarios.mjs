@@ -324,6 +324,22 @@ const all = {
     same(await type("/favicon.ico", { host: `${p.slug}.localhost` }), drawing, "at its address");
     same(await type(`/api/v1/products/${p.key}/icon`, { authorization: `Bearer ${token}` }), drawing, "for mandalia's own screens");
   },
+  async "a renamed product opens at its new address, and its old one leads there"() {
+    // One of its own: the others go on using the shared one by its name.
+    const p = await product("Show a list of names");
+    await until("it to run", async () => (await get("/state")).products.find((x) => x.key === p.key).run_state === "running", 200);
+    const open = (slug, path) => new Promise((yes, no) => {
+      http.get({ host: "127.0.0.1", port, path, headers: { host: `${slug}.localhost` }, timeout: 10000 }, (r) => {
+        r.resume();
+        yes([r.statusCode, r.headers.location]);
+      }).on("error", no);
+    });
+    await call("PATCH", `/products/${p.key}`, { name: "Name Keeper", address: "name-keeper" });
+    const [status, to] = await open(p.slug, "/api/health?from=old");
+    same([status, to?.replace(/:\d+\//, "/")], [307, "http://name-keeper.localhost/api/health?from=old"], "the old address");
+    same((await open("name-keeper", "/api/health"))[0], 200, "the new one, with the app left running");
+    await until("the folder under the new name", async () => sh(`docker exec ${name}-engine ls /products`).split("\n").includes("name-keeper"));
+  },
   async "stopping one ticket stops only its own work"() {
     const key = await add("Hangs", "HANG");
     const a = await until("it to run", async () => (await ticket(key)).attempts.find((a) => a.state === "running"));
