@@ -4,4 +4,4 @@ export type Finding = { blocking: boolean, claim: string, proof: string,
 /**
  * The id of an earlier finding, from another ticket, that is the same kind of mistake.
  */
-same_as: string | null, };
+same_as: string | null, name: string | null, };

@@ -1290,7 +1290,7 @@ fi
         let (code, out) = o.auto();
         assert!(code == 1 && out.contains("The check or build of version 0.2.0 failed. Nothing was published."), "{out}");
         nothing(&o);
-        let filed = |o: &Owner| o.tickets().into_iter().filter(|t| t["title"] == "A release could not be made").collect::<Vec<_>>();
+        let filed = |o: &Owner| o.tickets().into_iter().filter(|t| t["title"] == "Fix the failed release").collect::<Vec<_>>();
         let one = filed(&o);
         assert_eq!(one.len(), 1, "{out}");
         assert_eq!([&one[0]["type"], &one[0]["priority"]], ["bug", "highest"]);
@@ -1309,7 +1309,8 @@ fi
         let head = o.head();
         let (code, out) = o.auto();
         assert!(code == 1 && out.contains("Version 0.2.0 could not be installed"), "{out}");
-        assert_eq!(filed(&o).len(), 1);
+        // The open one has the earlier title, and no second one is filed.
+        assert_eq!(filed(&o).len(), 0);
         assert_eq!(o.head(), head);
         assert_eq!(o.releases().len(), 1);
 
@@ -1456,7 +1457,7 @@ fi
 
         /// What the ticket about the failed release says.
         fn filed(&self) -> String {
-            let all: Vec<_> = self.tickets().into_iter().filter(|t| t["title"] == "A release could not be made").collect();
+            let all: Vec<_> = self.tickets().into_iter().filter(|t| t["title"] == "Fix the failed release").collect();
             assert!(all.len() < 2);
             all.first().map_or_else(String::new, |t| t["body"].as_str().unwrap().to_owned())
         }
@@ -1555,7 +1556,7 @@ fi
             o.has_files_of("0.2.0");
             // The ticket about it would count as work going on.
             let mut tickets = o.tickets();
-            tickets.retain(|t| t["title"] != "A release could not be made");
+            tickets.retain(|t| t["title"] != "Fix the failed release");
             put(&o.t.join("tickets.json"), &serde_json::to_string(&tickets).unwrap());
             o.set_ticket(1, serde_json::json!({ "type": kind }));
             o.done(2, "roles/b.md", serde_json::json!({ "type": kind }));

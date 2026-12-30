@@ -37,7 +37,9 @@ const dry = args.includes('--dry-run');
 const HOURS = 20;
 const HELD_HOURS = 48;
 const FAILURES = 3;
-const TICKET = 'A release could not be made';
+const TICKET = 'Fix the failed release';
+// An open ticket filed under the earlier name is still the one.
+const EARLIER = 'A release could not be made';
 const HOUR = 3_600_000;
 
 class Stop extends Error {
@@ -328,7 +330,7 @@ function decide(base) {
 function report() {
   if (!record.report) return;
   try {
-    if (!openTickets().some((t) => t.title === TICKET)) {
+    if (!openTickets().some((t) => [TICKET, EARLIER].includes(t.title))) {
       mandalia('ticket', 'add', '--product', keyNames()[0], '--title', TICKET, '--body', record.report, '--type', 'bug', '--priority', 'highest');
       say(`A ticket about it was added to ${keyNames()[0]}.`);
     }

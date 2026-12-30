@@ -337,7 +337,7 @@ function reviewed([first, check, now]: [Attempt, Attempt, Attempt]): Attempt[] {
     {
       ...review,
       id: REVIEW,
-      findings: [{ claim: "The number on the last page sits on top of the text.", proof: "Seen on page 3.", blocking: true, same_as: null }],
+      findings: [{ claim: "The number on the last page sits on top of the text.", proof: "Seen on page 3.", blocking: true, same_as: null, name: null }],
       started_at: ago(24),
       finished_at: ago(20),
     },

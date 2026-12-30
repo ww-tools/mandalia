@@ -146,6 +146,16 @@ mod tests {
     }
 
     #[test]
+    fn every_brief_with_a_title_has_the_naming_rule() {
+        use domain::results::*;
+        let titled = [TicketsAnswer::rules(&[]), DiagnoseAnswer::rules(&[]), BuildAnswer::rules(&[]), SortAnswer::rules(&[]), ReviewAnswer::rules(&[])];
+        for rules in titled {
+            assert_eq!(rules.matches(TITLE_RULE).count(), 1, "{rules}");
+        }
+        assert!(!super::TICKETS.contains("Titles and"), "titles have their own rule");
+    }
+
+    #[test]
     fn every_brief_stays_short() {
         for (name, b) in [("plan", PLAN), ("tickets", TICKETS), ("build", BUILD), ("review", REVIEW), ("diagnose", DIAGNOSE), ("sort", SORT), ("helpers", HELPERS), ("fill", FILL)] {
             assert!(b.len() <= 2600, "{name} has {} bytes", b.len());

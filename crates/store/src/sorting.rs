@@ -110,11 +110,12 @@ impl Store {
                 if let Some(at) = t.body.find(CASES).filter(|at| repeat && !body.contains(&t.body[*at..])) {
                     body = format!("{}\n\n{}", body.trim_end(), &t.body[at..]);
                 }
-                sqlx::query("update tickets set body = $2, criteria = $3, priority = $4 where id = $1")
+                sqlx::query("update tickets set body = $2, criteria = $3, priority = $4, title = coalesce($5, title) where id = $1")
                     .bind(t.id)
                     .bind(body)
                     .bind(Json(&i.criteria))
                     .bind(i.priority.unwrap_or(t.priority))
+                    .bind(i.title.as_deref().map(str::trim))
                     .execute(&mut *tx)
                     .await?;
                 for o in &others {
