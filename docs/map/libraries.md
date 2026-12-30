@@ -47,7 +47,7 @@ There are two ways, chosen in the question (`products.publish_alone`). The whole
 **Try it.** Mock: `/products/BOOK/how-it-runs`; "Publish it for everyone" is pressed and opens the question "Publish it for everyone?" with "The whole product" or "Only the package", where "Publish it" is the yes (`web/tests/browser/package.spec.ts`); or `PATCH /api/v1/products/BOOK {"publish_package":true,"package_only":true}`. The engine: `sh tools/database-tests.sh --sealed tests_with_a_stand_in` and `... a_product_with_such`.
 
 **What easily goes wrong.**
-- Nothing is sent before the yes, or while the copy on GitHub is off. The whole product also waits until the copy has the commit; only the package does not, or a key in the history, which holds the copy back, would hold the package too.
+- Nothing is sent before the yes, or while the copy on GitHub is off. The whole product also waits until the copy has the commit; only the package does not, or a key in the history, which holds the copy back, would hold the package too. So the page offers publishing also without a repository yet (`ready` in `HowItRuns.tsx`).
 - Only the package: a repository of that name that mandalia did not make is left alone and said (a package named like its product meets this). The mark is the repository's description, so do not reword it in `publish.mjs`.
 - After a change of way, numbers already sent stay where they are; the next number is the first in the new place. A repository once public is not made private again.
 - Cancel: the yes is given in Petal's `Dialog` (`web/src/parts/Package.tsx`). Cancel and Escape send nothing. It is no `Confirm`: that part is held and speaks of deleting, whatever its name says.

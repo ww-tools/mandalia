@@ -104,6 +104,17 @@ test("publishing only the package keeps the product private, and switching asks 
   await expect(dialog).toContainText("The product's repository is public already and stays so.");
 });
 
+test("a product whose copy is held back can still publish only the package", async ({ page, request }) => {
+  const { products } = await (await request.get("/api/v1/state")).json();
+  const held = (p: { key: string }) => (p.key === "BOOK" ? { ...p, github_url: null, github_sent_at: null } : p);
+  await request.post("/test/state", { data: { products: products.map(held) } });
+  await page.goto("/products/BOOK/how-it-runs");
+  const part = libraries(page);
+  await part.getByRole("button", { name: "Publish it for everyone" }).click();
+  await page.getByRole("dialog", { name: "Publish it for everyone?" }).getByRole("button", { name: "Publish it", exact: true }).click();
+  await expect(part).toContainText("Only the package is public. The product's repository stays private.");
+});
+
 test("a product's page and the library's page name a package's versions by number", async ({ page, request }) => {
   const behind = { behind: 2, why: "the newest one does not fit here yet", ticket: "PDF-1" };
   const none = { count: null, failed: false, ticket: null };

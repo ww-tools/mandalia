@@ -33,7 +33,9 @@ export function Package({ pack, ready, onPublish }: { pack: Shown; ready: boolea
           {!ready && <p className="stuck">Nothing is sent until GitHub is connected and a copy is kept there (under On GitHub).</p>}
           <p>
             {!only
-              ? "The whole product is public, with its history."
+              ? open
+                ? "The whole product is public, with its history."
+                : "The whole product becomes public, with its history, once its copy on GitHub is up to date."
               : open
                 ? "Only the package is put out. The product's repository is public from before."
                 : "Only the package is public. The product's repository stays private."}{" "}
