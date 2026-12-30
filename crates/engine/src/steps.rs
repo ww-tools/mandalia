@@ -234,12 +234,8 @@ impl Engine {
         self.sync_relay().await
     }
 
-    /// Follows a container to its end. Every line goes to the log and to `line`.
-    pub(crate) async fn follow(&self, a: &Attempt, container: &str, line: impl FnMut(&str) -> Option<String>) -> Result<Ran> {
-        self.follow_from(a.started_at, a, container, line).await
-    }
-
-    /// As `follow`, with the time limit counted from `since`.
+    /// Follows a container to its end. Every line goes to the log and to `line`. The time limit
+    /// counts from `since`.
     pub(crate) async fn follow_from(&self, since: DateTime<Utc>, a: &Attempt, container: &str, mut line: impl FnMut(&str) -> Option<String>) -> Result<Ran> {
         self.watch(since, Span::zero(), a, container, |l| (line(l), false, None)).await
     }
@@ -248,12 +244,15 @@ impl Engine {
     /// much of it means that the step is done. The time limit leaves `catch_up` to read what a step
     /// taken over had already printed.
     async fn watch(&self, since: DateTime<Utc>, catch_up: Span, a: &Attempt, container: &str, mut line: impl FnMut(&str) -> (Option<String>, bool, Option<Span>)) -> Result<Ran> {
-        let end = (since + Span::minutes(a.kind.limits().0)).max(Utc::now() + catch_up);
-        let mut child = tokio::process::Command::new("docker").args(["logs", "-f", container]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn()?;
+        let limit = since + Span::minutes(a.kind.limits().0);
+        let mut end = limit.max(Utc::now() + catch_up);
+        let (program, before) = self.docker.program.split_first().context("no docker program")?;
+        let mut child =
+            tokio::process::Command::new(program).args(before).args(["logs", "-f", container]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn()?;
         let mut out = BufReader::new(child.stdout.take().context("no output")?).lines();
         let mut err = BufReader::new(child.stderr.take().context("no output")?).lines();
         let mut log = fs::File::create(self.log_path(a.id)).await?;
-        let (mut heard, mut saved) = (Utc::now(), Utc::now());
+        let (mut heard, mut tick) = (Utc::now(), Utc::now());
         let (mut out_open, mut err_open) = (true, true);
         let mut helping = false;
         let mut rest = None;
@@ -264,6 +263,10 @@ impl Engine {
                 () = tokio::time::sleep(Duration::from_secs(2)) => None,
             };
             let now = Utc::now();
+            // After the computer slept: that was no silence of the step.
+            if now - std::mem::replace(&mut tick, now) > Span::seconds(30) {
+                heard = now;
+            }
             if let Some(l) = text {
                 heard = now;
                 // Pieces of an answer show that it is alive. The whole answer follows and is what is kept.
@@ -273,12 +276,9 @@ impl Engine {
                 }
                 let (said, silent, done_after) = line(&l);
                 (helping, rest) = (silent, done_after);
-                if said.is_some() || now - saved > Span::seconds(5) {
-                    saved = now;
-                    self.store.progress(a.id, said.as_deref()).await?;
-                    if said.is_some() {
-                        self.tell("attempt", Some(a.product_id), a.plan_id.or(a.ticket_id));
-                    }
+                if let Some(said) = said {
+                    self.store.progress(a.id, &said).await?;
+                    self.tell("attempt", Some(a.product_id), a.plan_id.or(a.ticket_id));
                 }
             }
             if rest.is_some_and(|r| now - heard > r) {
@@ -286,6 +286,11 @@ impl Engine {
                 self.docker.remove(container).await;
                 // As if the program had ended by itself.
                 return Ok(Ran::Exit(0));
+            }
+            if now > end {
+                // Time off noted since `a` was read does not count either.
+                self.store.seen().await?;
+                end = end.max(limit + (self.store.attempt(a.id).await?.started_at - a.started_at));
             }
             if let Some(why) = over(a.kind, now > end, now - heard, helping) {
                 log.flush().await?;
@@ -802,7 +807,18 @@ impl Engine {
         let image = m.tools.image(&self.config.step_image);
         let used = self.used_versions(&m.uses).await?;
         let config: String = Sha256::digest(format!("{plan}{image}{used}")).iter().map(|b| format!("{b:02x}")).collect();
-        if let Some((passed, detail)) = self.store.check_result(&tree, &config).await? {
+        // A container that is there already was started before a restart. It is followed if it checks
+        // just this; one stopped by an outage then ends as interrupted.
+        let name = self.step_name(a.id);
+        let mark = |phase: &str| format!("{phase} {tree} {config}");
+        let left = self.docker.check_of(&name).await?;
+        let found = ["install", "check"].into_iter().find(|p| left == Some(mark(p)));
+        if left.is_some() && found.is_none() {
+            return Ok((Done::trouble("It was interrupted before it was finished."), None));
+        }
+        if found.is_none()
+            && let Some((passed, detail)) = self.store.check_result(&tree, &config).await?
+        {
             if passed && dir.exists() {
                 return Ok((Done::ok(), None));
             }
@@ -815,27 +831,35 @@ impl Engine {
             // The computer's lack, not a fault of the work.
             return Ok((Done::trouble(m.tools.missing()), None));
         }
-        let _ = fs::remove_dir_all(&dir).await;
-        must(&self.config.data, &["clone", "-q", "--no-hardlinks", "--no-checkout", path(&repo)?, path(&dir)?]).await?;
-        must(&dir, &["checkout", "-q", "--detach", commit]).await?;
-        own(&dir).await?;
-        self.folders(a).await?;
-        self.put(a, "checks.json", &plan).await?;
+        if found.is_none() {
+            let _ = fs::remove_dir_all(&dir).await;
+            must(&self.config.data, &["clone", "-q", "--no-hardlinks", "--no-checkout", path(&repo)?, path(&dir)?]).await?;
+            must(&dir, &["checkout", "-q", "--detach", commit]).await?;
+            own(&dir).await?;
+            self.folders(a).await?;
+            self.put(a, "checks.json", &plan).await?;
+        }
         let rel = format!("trees/{tree}");
         // Packages are fetched first. Everything after that runs with no network at all.
         self.let_fetch(a.id, p, commit).await?;
-        for phase in ["install", "check"] {
-            let name = self.step_name(a.id);
-            self.docker.remove(&name).await;
-            let mut s = self.step_spec(a, &rel, false, vec!["node".into(), "/opt/mandalia/check.mjs".into(), phase.into()]);
-            s.image.clone_from(&image);
-            if phase == "install" {
-                self.join_relay(&mut s).await?;
-            } else if let Some(why) = self.start_beside(a, &mut s, &m.uses).await? {
-                return Ok((Done::trouble(why), None));
+        for phase in ["install", "check"].into_iter().skip(usize::from(found == Some("check"))) {
+            if found != Some(phase) {
+                self.docker.remove(&name).await;
+                let mut s = self.step_spec(a, &rel, false, vec!["node".into(), "/opt/mandalia/check.mjs".into(), phase.into()]);
+                s.image.clone_from(&image);
+                s.labels.push(("check".into(), mark(phase)));
+                if phase == "install" {
+                    self.join_relay(&mut s).await?;
+                } else if let Some(why) = self.start_beside(a, &mut s, &m.uses).await? {
+                    return Ok((Done::trouble(why), None));
+                }
+                self.starting_one(self.docker.start(&s)).await?;
+            } else if phase == "install" {
+                // As for a Claude step: an update replaces the relay.
+                self.docker.network(&name, true, &[(&format!("{}-relay", self.config.name), "relay")]).await?;
+                self.sync_relay().await?;
             }
-            self.starting_one(self.docker.start(&s)).await?;
-            let ran = self.follow(a, &name, |l| l.strip_prefix("::").map(str::to_owned)).await?;
+            let ran = self.follow_from(a.started_at, a, &name, |l| l.strip_prefix("::").map(str::to_owned)).await?;
             let detail = fs::read_to_string(self.run_dir(a.id).join("out/failure.txt")).await.unwrap_or_default();
             match ran {
                 Ran::Exit(0) => {}
@@ -1165,6 +1189,136 @@ fn begun(at: &Path, names: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hunt::tests::{engine, product, ticket};
+    use domain::ladder::{Next, next};
+
+    /// A ticket's check, running when mandalia stops. The stand-in for docker keeps its container:
+    /// `state` is what docker says of it, and its output goes on while `running` is there.
+    struct Stopped {
+        e: Arc<Engine>,
+        id: i64,
+        ticket: i64,
+        head: String,
+    }
+
+    impl Stopped {
+        async fn new(name: &str) -> Stopped {
+            git::prepare().await.unwrap();
+            let mut e = engine(name).await;
+            let base = e.config.data.clone();
+            let _ = fs::remove_dir_all(&base).await;
+            for d in ["repos", "runs", "trees", "logs"] {
+                fs::create_dir_all(base.join(d)).await.unwrap();
+            }
+            let script = r#"cd "${0%/*}"
+case "$1 $2" in
+  "run -d") for x; do case $x in mandalia.check=*) echo "${x#*=}" > what ;; esac; done; echo run >> calls ;;
+  "container inspect") [ -f what ] && case "$*" in *mandalia.check*) cat what ;; *) cat state ;; esac ;;
+  "logs -f") while [ -f running ]; do sleep 0.1; done ;;
+esac
+"#;
+            fs::write(base.join("docker.sh"), script).await.unwrap();
+            Arc::get_mut(&mut e).unwrap().docker.program = vec!["sh".into(), base.join("docker.sh").display().to_string()];
+            let (work, repo) = (base.join("shop"), e.repo("one"));
+            must(&base, &["init", "-q", "-b", "main", path(&work).unwrap()]).await.unwrap();
+            let manifest = r#"{"schema":1,"checks":[{"name":"t","run":"true"}],"run":{"command":"node app.js","health":"/","pages":"dist"}}"#;
+            let mut head = String::new();
+            for (file, text) in [("mandalia.json", manifest), ("app.js", "new")] {
+                fs::write(work.join(file), text).await.unwrap();
+                must(&work, &["add", "-A"]).await.unwrap();
+                must(&work, &["commit", "-q", "-m", file]).await.unwrap();
+                head = must(&work, &["rev-parse", "HEAD"]).await.unwrap();
+            }
+            must(&base, &["clone", "-q", "--bare", path(&work).unwrap(), path(&repo).unwrap()]).await.unwrap();
+            must(&repo, &["update-ref", "refs/heads/main", "main~1"]).await.unwrap();
+            let p = product(&e, "ONE").await;
+            let ticket = ticket(&e, &p, "Sell bread").await;
+            e.store.branch(ticket, &head).await.unwrap();
+            e.store.joined(p.id, ticket, &head).await.unwrap();
+            let start = Start { product: p.id, plan: None, ticket: Some(ticket), kind: StepKind::Check, model: None, fresh: false };
+            let a = e.store.start(&start).await.unwrap().unwrap();
+            fs::write(base.join("running"), "").await.unwrap();
+            fs::write(base.join("state"), "true 0 false").await.unwrap();
+            // Dropped in the middle of following, as when mandalia stops.
+            let ran = tokio::time::timeout(Duration::from_secs(5), e.check_commit(&a, &p, &head, &[])).await;
+            assert!(ran.is_err(), "{:?}", ran.map(|r| r.map(|(d, _)| d.end.detail)));
+            assert!(base.join("what").exists());
+            Stopped { e, id: a.id, ticket, head }
+        }
+
+        /// Moves the attempt into the past: its start, and when mandalia was last there.
+        async fn ago(&self, started: &str, seen: &str) {
+            let server = std::env::var("TEST_DATABASE_URL").unwrap();
+            let (address, options) = server.split_once('?').unwrap_or((&server, ""));
+            let name = self.e.config.data.file_name().unwrap().to_str().unwrap().split('-').nth(1).unwrap();
+            let url = format!("{}/{name}?{options}", address.rsplit_once('/').unwrap().0);
+            let mut c = <sqlx::PgConnection as sqlx::Connection>::connect(&url).await.unwrap();
+            let sql = "update attempts set started_at = now() - $1::interval, last_progress_at = now() - $2::interval where id = $3";
+            sqlx::query(sql).bind(started).bind(seen).bind(self.id).execute(&mut c).await.unwrap();
+        }
+
+        async fn container(&self, state: &str) {
+            fs::write(self.e.config.data.join("state"), state).await.unwrap();
+            if !state.starts_with("true") {
+                fs::remove_file(self.e.config.data.join("running")).await.unwrap();
+            }
+        }
+
+        async fn ended(&self) -> Attempt {
+            for _ in 0..200 {
+                let a = self.e.store.attempt(self.id).await.unwrap();
+                if a.state == AttemptState::Finished {
+                    fs::remove_dir_all(&self.e.config.data).await.unwrap();
+                    return a;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            panic!("the check did not end");
+        }
+
+        async fn runs(&self) -> usize {
+            fs::read_to_string(self.e.config.data.join("calls")).await.unwrap().lines().count()
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_check_stopped_by_an_outage_is_run_again_on_the_same_commit() {
+        let s = Stopped::new("outage").await;
+        s.ago("8 hours", "8 hours").await;
+        s.container("false 255 false").await;
+        s.e.take_up().await.unwrap();
+        let a = s.ended().await;
+        assert_eq!((a.outcome, a.input_commit), (Some(Outcome::Environment), Some(s.head.clone())));
+        let t = s.e.store.ticket(s.ticket).await.unwrap();
+        assert_eq!((next(&s.e.store.past(&t).await.unwrap(), 0), t.branch_commit), (Next::Check, Some(s.head.clone())));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_check_still_running_after_mandalia_restarted_is_followed_to_its_end() {
+        let s = Stopped::new("followed").await;
+        s.ago("8 hours", "8 hours").await;
+        s.e.take_up().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(s.e.store.attempt(s.id).await.unwrap().state, AttemptState::Running);
+        // The installing ends, and the checks after it.
+        let before = s.runs().await;
+        s.container("false 0 false").await;
+        let a = s.ended().await;
+        assert_eq!((before, a.outcome), (1, Some(Outcome::Ok)), "{:?}", a.detail);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_check_that_really_runs_over_its_limit_fails() {
+        let s = Stopped::new("overtime").await;
+        s.ago("1 hour", "1 second").await;
+        s.e.take_up().await.unwrap();
+        let a = s.ended().await;
+        assert_eq!(a.outcome, Some(Outcome::Work));
+        assert!(a.detail.unwrap().starts_with("It took longer than 15 minutes."));
+    }
 
     #[test]
     fn work_begun_under_an_old_key_is_gone_on_with() {

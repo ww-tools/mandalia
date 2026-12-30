@@ -475,7 +475,7 @@ async fn the_commands_of_work() {
     let t = ticket(&s, "Build").await;
     let a = s.start(&start(&t, StepKind::Build)).await.unwrap().unwrap();
     assert!(s.start(&start(&t, StepKind::Build)).await.unwrap().is_none());
-    s.progress(a.id, Some("half")).await.unwrap();
+    s.progress(a.id, "half").await.unwrap();
     s.spent(a.id, Spent { tokens_in: 1, tokens_out: 2, cost: Some(0.5), helpers: 3 }).await.unwrap();
     s.input_commit(a.id, "in").await.unwrap();
     let now = s.running().await.unwrap().remove(0);

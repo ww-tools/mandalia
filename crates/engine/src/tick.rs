@@ -39,9 +39,7 @@ impl Engine {
         self.restore_github().await?;
         self.tend_github();
         let mut b = Beat::new(self.store.last_event().await?);
-        for a in self.store.running().await? {
-            self.look_after(a, true);
-        }
+        self.take_up().await?;
         loop {
             self.beat(&mut b).await;
             tokio::select! {
@@ -49,6 +47,25 @@ impl Engine {
                 () = self.wake.notified() => {}
             }
         }
+    }
+
+    /// Goes on with what was running when mandalia stopped.
+    pub(crate) async fn take_up(self: &Arc<Self>) -> Result<()> {
+        // Before the steps are read: the time it was off does not count against them.
+        self.store.seen().await?;
+        for a in self.store.running().await? {
+            self.look_after(a, true);
+        }
+        // On its own: a beat can take long.
+        let e = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                // A database that does not answer is seen by the loop.
+                let _ = e.store.seen().await;
+            }
+        });
+        Ok(())
     }
 
     async fn beat(self: &Arc<Self>, b: &mut Beat) {
