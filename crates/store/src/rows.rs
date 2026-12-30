@@ -295,6 +295,9 @@ pub struct Comment {
     pub author: String,
     pub body: String,
     pub created_at: Time,
+    /// Of an answer: the question, and the choice if one was pressed.
+    pub asked: Option<String>,
+    pub chose: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, TS)]
@@ -312,6 +315,8 @@ pub struct Attachment {
     pub attempt_id: Option<i64>,
     /// What the picture shows: the criterion in the words the review was given.
     pub criterion: Option<String>,
+    /// The comment or answer the file came with.
+    pub comment_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, TS)]

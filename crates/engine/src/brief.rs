@@ -48,6 +48,9 @@ pub fn data(all: &[Source]) -> String {
 /// For every builder: a ticket can make a library or start using one.
 pub const LIBRARIES: &str = include_str!("../../../roles/libraries.md");
 
+/// Added to the briefs for review and finding a cause; the brief for building says it itself.
+pub const PERSONS: &str = "\nThe person's words, answers and files: /in/person.md, /in/files.\n";
+
 /// Added to the briefs for building, review and finding a cause.
 pub const HELPERS: &str = include_str!("../../../roles/helpers.md");
 

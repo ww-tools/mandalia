@@ -324,6 +324,7 @@ const seenBy = (id: number, criterion: string): Attachment => ({
   added_by: "review",
   attempt_id: REVIEW,
   criterion,
+  comment_id: null,
 });
 
 /** Between the check and the build that runs now: a review that showed nothing, then one with pictures. */
@@ -762,8 +763,8 @@ export function newWorld(): World {
       { kind: "depends_on", outgoing: false, key: "PDF-11", title: "Turn pages that lie on their side", status: "todo" },
     ],
     comments: [
-      { id: 1, author: "person", body: "Small numbers please, they should not shout.", created_at: ago(290) },
-      { id: 2, author: "mandalia", body: "Noted. They will be as large as the smallest text on the page.", created_at: ago(280) },
+      { id: 1, author: "person", body: "Small numbers please, they should not shout.", created_at: ago(290), asked: null, chose: null },
+      { id: 2, author: "mandalia", body: "Noted. They will be as large as the smallest text on the page.", created_at: ago(280), asked: null, chose: null },
     ],
     attachments: [
       {
@@ -776,6 +777,7 @@ export function newWorld(): World {
         added_by: "person",
         attempt_id: null,
         criterion: null,
+        comment_id: null,
       },
       seenBy(2, "The finished file shows 1, 2, 3 at the bottom of its pages."),
       seenBy(3, "The number does not cover anything on the page."),

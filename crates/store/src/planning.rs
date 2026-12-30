@@ -284,6 +284,17 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+            // What the person wrote and added goes along to every part.
+            sqlx::query(
+                "with old as (select id, nextval('comments_id_seq') as new from (select id from comments where ticket_id = $1 and author = 'person' order by id) c),
+                 words as (insert into comments (id, ticket_id, author, body, asked, chose, created_at) select old.new, $2, author, body, asked, chose, created_at from comments join old using (id))
+                 insert into attachments (ticket_id, comment_id, name, media_type, size, hash, created_at)
+                 select $2, old.new, name, media_type, size, hash, created_at from attachments a left join old on old.id = a.comment_id where a.ticket_id = $1 and a.added_by = 'person' order by a.id",
+            )
+            .bind(id)
+            .bind(n)
+            .execute(&mut *tx)
+            .await?;
             // What repairs the product stays a repair, in however many parts.
             if t.labels.iter().any(|l| l == domain::ladder::REPAIRS_MAIN) {
                 sqlx::query("update tickets set labels = array_append(labels, $2) where id = $1 and not $2 = any(labels)").bind(n).bind(domain::ladder::REPAIRS_MAIN).execute(&mut *tx).await?;
