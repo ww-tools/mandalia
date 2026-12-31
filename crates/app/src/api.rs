@@ -69,6 +69,7 @@ pub fn routes() -> Router<App> {
         .route("/products/{key}/rename", get(rename_preview))
         .route("/products/{key}/sources", post(add_source))
         .route("/products/{key}/sources/{host}", delete(remove_source))
+        .route("/products/{key}/keys/{name}", post(save_key).delete(remove_key))
         .route("/products/{key}/icon", get(icon))
         .route("/products/{key}/start", post(start))
         .route("/products/{key}/stop", post(stop))
@@ -203,6 +204,7 @@ async fn product(State(a): S, phone: Option<Extension<AtPhone>>, Path(key): Path
         "version_pages": a.engine.version_pages(&p, &releases).await.inspect_err(|e| eprintln!("versions: {}: {e:#}", p.name)).unwrap_or_default(),
         "releases": releases,
         "schedules": s.schedules(Some(p.id)).await?,
+        "keys": a.engine.keys(&p).await?,
         "events": s.product_events(p.id).await?,
         "libraries": a.engine.libraries_of(&p.slug).await?,
         "address": a.engine.address_of(&p, phone.as_ref().map(|p| p.0.0.as_str())),
@@ -273,14 +275,25 @@ async fn add_source(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
     let n: NewSource = body(v)?;
     let p = a.engine.store.product(&key).await?;
     // Names mean the same in capitals, and some keyboards start with one.
-    let source = Source { host: n.host.trim().to_lowercase(), purpose: n.purpose };
+    let source = Source { host: n.host.trim().to_lowercase(), purpose: n.purpose, key: None };
     a.engine.store.add_source(p.id, &source).await?;
     sources_changed(&a, p.id, &key).await
 }
 async fn remove_source(State(a): S, Path((key, host)): Path<(String, String)>) -> Out {
     let p = a.engine.store.product(&key).await?;
     a.engine.store.remove_source(p.id, &host).await?;
+    a.engine.drop_unused_keys(&p).await?;
     sources_changed(&a, p.id, &key).await
+}
+async fn save_key(State(a): S, Path((key, name)): Path<(String, String)>, Json(v): In) -> Out {
+    // Read by hand: an error of the reader would repeat what was sent.
+    let value = v["value"].as_str().unwrap_or_default();
+    a.engine.save_key(&a.engine.store.product(&key).await?, &name, value).await?;
+    nothing()
+}
+async fn remove_key(State(a): S, Path((key, name)): Path<(String, String)>) -> Out {
+    a.engine.remove_key(&a.engine.store.product(&key).await?, &name).await?;
+    nothing()
 }
 async fn remove_product(State(a): S, Path(key): Path<String>) -> Out {
     let p = a.engine.store.product(&key).await?;

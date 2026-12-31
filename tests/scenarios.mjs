@@ -727,6 +727,26 @@ const all = {
     const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at), 80);
     same(ran.last_ok, true, ran.last_output);
   },
+  async "a product gets its key, and what it prints is kept without it"() {
+    const p = await product("Show words on a page WITH-KEY");
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    const open = async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0;
+    await until("a finished product", open, 600);
+    await until("a clean folder", async () => sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
+    const value = ["made", "up", "value"].join("-");
+    await post(`/products/${p.key}/keys/STAND_IN_KEY`, { value });
+    const m = JSON.parse(sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`));
+    m.schedules = [{ name: "say", cron: "* * * * *", command: 'echo "key is $STAND_IN_KEY, length ${#STAND_IN_KEY}"' }];
+    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
+    sh(`${g} commit -qam key`);
+    const t = await settled((await post("/tickets", { product: p.key, title: "After the key", body: "Plain", status: "todo" })).key);
+    const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at), 80);
+    same(ran.last_output.trim(), `key is [key], length ${value.length}`, "what the job said");
+    const detail = await get(`/products/${p.key}`);
+    if (JSON.stringify([detail, t]).includes(value)) throw new Error("an answer holds the key");
+    const env = JSON.parse(sh(`docker inspect ${name}-app-${p.slug}`))[0].Config.Env;
+    same(env.includes(`STAND_IN_KEY=${value}`), true, "the running product has its key");
+  },
   async "a product that asks for more is given it, and starts with or without a graphics card"() {
     const p = await ready();
     const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
