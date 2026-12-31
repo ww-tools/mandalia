@@ -397,10 +397,10 @@
 @media (pointer: coarse) {
   .tl-version a {
     margin-inline: calc(-1 * var(--s1));
-    padding: 14px var(--s2);
+    padding: 14px var(--s2); /* design: the room a finger needs, 44 px, without moving anything */
   }
   .tl-row.one .time-name {
-    margin-bottom: -6px /* petal: a link cannot be set without its reach */;
-    padding-bottom: 22px;
+    margin-bottom: -6px /* petal: a link cannot be set without its reach */; /* design: the room a finger needs, 44 px, without moving anything */
+    padding-bottom: 22px; /* design: the room a finger needs, 44 px, without moving anything */
   }
 }

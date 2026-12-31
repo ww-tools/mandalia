@@ -241,20 +241,20 @@ a:where(:not([class]), .time-name, .ticket-card-title, .needs, .soft, .small, .r
 /* A finger needs 44 px each way (DESIGN.md, "Phone and touch"). Again only the room that takes a press grows. */
 @media (pointer: coarse) {
   a:where(:not([class]), .time-name, .ticket-card-title, .needs, .soft, .small, .row-link, .waiting) {
-    margin-block: calc(-1 * 14px);
-    padding-block: 14px;
+    margin-block: calc(-1 * 14px); /* design: the room a finger needs, 44 px, without moving anything */
+    padding-block: 14px; /* design: the room a finger needs, 44 px, without moving anything */
   }
   a:where(:not([class]), .small) {
-    margin-inline: -9px;
-    padding-inline: 9px;
+    margin-inline: -9px; /* design: the room a finger needs, 44 px, without moving anything */
+    padding-inline: 9px; /* design: the room a finger needs, 44 px, without moving anything */
   }
   .phone-address {
-    margin-block: -4px;
-    padding-block: 4px;
+    margin-block: -4px; /* design: the room a finger needs, 44 px, without moving anything */
+    padding-block: 4px; /* design: the room a finger needs, 44 px, without moving anything */
   }
   .tickets label {
     min-width: var(--control);
-    margin-inline: -4px;
-    padding-left: 4px;
+    margin-inline: -4px; /* design: the room a finger needs, 44 px, without moving anything */
+    padding-left: 4px; /* design: the room a finger needs, 44 px, without moving anything */
   }
 }
