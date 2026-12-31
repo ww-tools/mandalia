@@ -1,12 +1,12 @@
 //! The keys a product's sources ask for. One file each under `data/secrets/products`: never in the database,
 //! a backup, an answer or a step that runs Claude or the checks.
-use crate::Engine;
+use crate::{Engine, locked};
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use base64::engine::general_purpose as b64;
 use domain::RunState;
 use domain::sources::{KeyState, SourceKey};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,7 +25,7 @@ fn asked(p: &Product) -> Vec<&SourceKey> {
 
 /// `text` without these keys, also as they stand in an address, in JSON and in Base64. Taken out
 /// before the text is cut, or a cut could leave half a key.
-pub(crate) fn hide(text: &str, keys: &[(String, String)]) -> String {
+fn hide(text: &str, keys: &[(String, String)]) -> String {
     let mut forms = BTreeSet::new();
     for (_, key) in keys.iter().filter(|(_, key)| !key.is_empty()) {
         forms.insert(key.clone());
@@ -93,6 +93,24 @@ impl Engine {
         Ok(all)
     }
 
+    /// What a product's container printed last, without the keys it was given. Whole: whoever shows
+    /// or keeps it cuts it afterwards. The logs are asked for by id, so that they are of the same
+    /// container as the keys, also when another has taken its name since.
+    pub(crate) async fn last_words(&self, container: &str, lines: u32) -> Result<String> {
+        let (id, given) = self.docker.given(container).await?;
+        Ok(hide(&self.docker.logs(&id, lines).await, &given))
+    }
+
+    /// Starts a running app anew when it was not given the keys that are saved now. They can change
+    /// while it starts, which `keys_changed` leaves to this.
+    pub(crate) async fn renew_keys(self: &Arc<Self>, p: &Product) -> Result<()> {
+        let given: BTreeMap<_, _> = self.docker.given(&self.app_name(p)).await?.1.into_iter().collect();
+        if given != self.saved_keys(p).await?.into_iter().collect() {
+            self.start_anew(p, p).await?;
+        }
+        Ok(())
+    }
+
     /// What the product's page shows of its keys.
     pub async fn keys(&self, p: &Product) -> Result<Vec<KeyState>> {
         let mut all = vec![];
@@ -157,8 +175,11 @@ impl Engine {
     async fn keys_changed(self: &Arc<Self>, before: &Product) -> Result<()> {
         let p = self.store.product_by_id(before.id).await?;
         self.tell("state", Some(p.id), None);
-        if p.run_state == RunState::Running {
-            self.start_anew(&p, &p).await?;
+        // Noted as under repair, so that `watch_products` does not start it at the same time.
+        if p.run_state == RunState::Running && locked(&self.live).insert(-p.id) {
+            let done = self.start_anew(&p, &p).await;
+            locked(&self.live).remove(&-p.id);
+            done?;
         }
         Ok(())
     }

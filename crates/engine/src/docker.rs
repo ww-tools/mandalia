@@ -40,6 +40,8 @@ pub struct Seen {
     pub running: bool,
     /// Processors and gigabytes it was given above the ordinary; nothing for one with the ordinary.
     pub holds: (u64, u64),
+    /// Whether it was given keys.
+    pub keyed: bool,
 }
 
 /// What a container uses at one moment: processors and bytes of memory.
@@ -69,7 +71,7 @@ fn seen(line: &str) -> Option<Seen> {
     let mut w = line.split('\t');
     let (name, state) = (w.next()?, w.next()?);
     let mut number = || w.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-    Some(Seen { name: name.into(), running: state == "running", holds: (number(), number()) })
+    Some(Seen { name: name.into(), running: state == "running", holds: (number(), number()), keyed: w.next().is_some_and(|k| !k.is_empty()) })
 }
 
 /// One container to start.
@@ -190,6 +192,11 @@ impl Docker {
         for (k, v) in &s.labels {
             a.extend(["--label".into(), format!("mandalia.{k}={v}")]);
         }
+        // So that `given` knows which of its variables are keys.
+        if !s.secrets.is_empty() {
+            let names: Vec<&str> = s.secrets.iter().map(|(k, _)| k.as_str()).collect();
+            a.extend(["--label".into(), format!("mandalia.keys={}", names.join(","))]);
+        }
         a.extend(["--network".into(), s.network.clone().unwrap_or_else(|| "none".into())]);
         for (what, to, ro) in &s.mounts {
             let mut m = match what.split_once(':') {
@@ -275,7 +282,9 @@ impl Docker {
     /// Containers of this installation of one kind.
     pub async fn list(&self, kind: &str) -> Result<Vec<Seen>> {
         let (a, b) = (format!("label=mandalia.name={}", self.name), format!("label=mandalia.kind={kind}"));
-        let out = self.must(&["ps", "-a", "--filter", &a, "--filter", &b, "--format", "{{.Names}}\t{{.State}}\t{{.Label \"mandalia.cpus\"}}\t{{.Label \"mandalia.memory\"}}"]).await?;
+        let out = self
+            .must(&["ps", "-a", "--filter", &a, "--filter", &b, "--format", "{{.Names}}\t{{.State}}\t{{.Label \"mandalia.cpus\"}}\t{{.Label \"mandalia.memory\"}}\t{{.Label \"mandalia.keys\"}}"])
+            .await?;
         Ok(out.lines().filter_map(seen).collect())
     }
 
@@ -307,6 +316,23 @@ impl Docker {
     pub async fn remove(&self, container: &str) {
         // Gone already is as good as removed.
         let _ = self.call(&["rm", "-f", container], SHORT).await;
+    }
+
+    /// A container's id, and the keys it was really given: those saved may have changed since.
+    pub async fn given(&self, container: &str) -> Result<(String, Vec<(String, String)>)> {
+        #[derive(serde::Deserialize)]
+        struct Said {
+            id: String,
+            env: Vec<String>,
+            /// Docker may say null for a label that is not there.
+            keys: Option<String>,
+        }
+        let format = r#"{"id":{{json .Id}},"env":{{json .Config.Env}},"keys":{{json (index .Config.Labels "mandalia.keys")}}}"#;
+        let said = self.must(&["container", "inspect", container, "--format", format]).await?;
+        let said: Said = serde_json::from_str(&said).context("docker did not say what the container was given")?;
+        let names: Vec<&str> = said.keys.as_deref().unwrap_or_default().split(',').collect();
+        let keys = said.env.iter().filter_map(|e| e.split_once('=')).filter(|(k, _)| names.contains(k));
+        Ok((said.id, keys.map(|(k, v)| (k.to_owned(), v.to_owned())).collect()))
     }
 
     pub async fn logs(&self, container: &str, lines: u32) -> String {
