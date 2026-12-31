@@ -1,7 +1,2 @@
-- There is a new Products tab in the top bar, with a page for each product: Overview, Milestones, Areas, Releases and How it runs.
-- The letters in front of ticket numbers are now at most 3 becomes MDL-12).
-- New products now get their look and shared parts from Petal, your shared library, in its newest released version.
-- mandalia's own screens now use the shared library Petal for their buttons, colors, typefaces and look, and the old copies are gone.
-- Each column of the board now scrolls by itself, and on a wide screen its name shows how many tickets it holds, for example "To do 44".
-- Nothing looks different from the last try: the top bar stays in sight on every page, and the round arrow button at the lower right brings you back to the top, on the board too.
-- And more small changes.
+- Nothing on the screen is different from the last try.
+- Each try to download the Rust packages now stops after 3 minutes and starts again, up to 5 times.
