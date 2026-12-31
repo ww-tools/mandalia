@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { EditableText, Field, Link, Select } from "../../../../vendor/petal/ui";
-import type { ProductDetail } from "../../api/shapes.ts";
+import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { dataOf, useQuery } from "../../data/cache.ts";
 import { move, movesFrom } from "../../data/tickets.ts";
@@ -9,6 +9,7 @@ import { actorName } from "../../words/events.ts";
 import { day } from "../../words/time.ts";
 import { isKey, only, PRIORITY, RESOLUTION, SIZE, STATUS, TYPE, WHO } from "../../words/words.ts";
 import { lineUp } from "../product/releaseWords.ts";
+import { MoveProduct } from "./MoveProduct.tsx";
 import type { Edits } from "./useEdits.ts";
 
 /** The things the person named: milestones, areas, versions. A list knows their ids as words. */
@@ -23,22 +24,43 @@ function sizeOf(points: number | null): keyof typeof SIZE | "" {
   return isKey(SIZE, text) ? text : "";
 }
 
-function Row({ name, children }: { name: string; children: ReactNode }) {
+/** `wide` takes a line of its own. */
+function Row({ name, wide, children }: { name: string; wide?: boolean; children: ReactNode }) {
   return (
-    <div className="ticket-field">
+    <div className={wide ? "ticket-field wide" : "ticket-field"}>
       <span className="soft small">{name}</span>
       {children}
     </div>
   );
 }
 
-export function Fields({ ticket: t, product, edits }: { ticket: Ticket; product: ProductDetail | null; edits: Edits }) {
+interface Props {
+  ticket: Ticket;
+  product: ProductDetail | null;
+  products: State["products"];
+  edits: Edits;
+}
+
+export function Fields({ ticket: t, product, products, edits }: Props) {
   const groups = dataOf(useQuery<Ticket[]>(`/tickets?product=${encodeURIComponent(t.key.replace(/-\d+$/, ""))}&type=epic`)) ?? [];
   const version = product?.releases.find((r) => r.id === t.release_id);
   const { toCome } = lineUp(product?.releases ?? []);
   const save = (change: Parameters<Edits["save"]>[0]) => void edits.save(change);
   return (
     <section className="ticket-fields unnamed" aria-label="Details">
+      <Row name="Product" wide>
+        {/* A group, and what updates or undoes something in its product, stay where they are. */}
+        {t.type === "epic" || t.takes !== null ? (
+          <span className="ticket-plain">{products.find((p) => p.id === t.product_id)?.name}</span>
+        ) : (
+          <MoveProduct ticket={t} products={products} />
+        )}
+      </Row>
+      {t.old_keys.length > 0 && (
+        <Row name="Old number" wide>
+          <span className="ticket-plain">{t.old_keys.join(", ")}</span>
+        </Row>
+      )}
       <Row name="Status">
         <Select
           quiet

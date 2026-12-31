@@ -46,10 +46,39 @@ function read(name: string): string {
   }
 }
 
-/** What was typed and added but not sent yet, under `name`, also after a reload. Give the component a `key` per name. */
-export function useDraft(name: string) {
+/** Words kept under an earlier name go to the present one. */
+function takeWords(key: string, earlier: readonly string[]): string {
+  for (const old of earlier) {
+    if (read(key) !== "") break;
+    const words = read(old);
+    if (words === "") continue;
+    keep(key, words);
+    // Removed only once they are there: a full store must not lose them.
+    if (read(key) !== words) return words;
+    keep(old, "");
+  }
+  return read(key);
+}
+
+/** The same for files. */
+async function takeFiles(key: string, earlier: readonly string[]): Promise<File[] | undefined> {
+  for (const name of [key, ...earlier]) {
+    const files = await kept<File[] | undefined>((store) => store.get(name));
+    if (files === undefined) continue;
+    if (name !== key && (await kept((store) => store.put(files, key))) !== undefined) await kept((store) => store.delete(name));
+    return files;
+  }
+  return undefined;
+}
+
+/**
+ * What was typed and added but not sent yet, under `name`, also after a reload. `before` are names it may
+ * still be kept under. Give the component a `key` per name.
+ */
+export function useDraft(name: string, before: readonly string[] = []) {
   const key = `draft/${name}`;
-  const [draft, setDraft] = useState<Draft>(() => ({ words: read(key), files: [] }));
+  const earlier = before.map((old) => `draft/${old}`);
+  const [draft, setDraft] = useState<Draft>(() => ({ words: takeWords(key, earlier), files: [] }));
   const now = useRef(draft);
   const touched = useRef(false);
 
@@ -69,7 +98,7 @@ export function useDraft(name: string) {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: read once; `show` only touches refs and state
   useEffect(() => {
-    void kept<File[] | undefined>((store) => store.get(key)).then((files) => {
+    void takeFiles(key, earlier).then((files) => {
       if (files !== undefined && !touched.current) show({ files });
     });
   }, [key]);

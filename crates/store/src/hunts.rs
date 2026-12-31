@@ -29,7 +29,7 @@ pub struct Found {
     pub measured: Option<Json<Measured>>,
 }
 
-const LABEL: &str = "10WH";
+pub(crate) const LABEL: &str = "10WH";
 /// The rounds that are not over. Whatever reads them begins here, so that none meets a removed product's.
 const ROUNDS: &str = "select id, product_id, started_at, by_hand, round, stopped from hunts where closed_at is null and product_id in (select id from products where removed_at is null)";
 /// The rounds of the hunt of product $1 that began last.

@@ -75,6 +75,11 @@ export function refreshAll(): void {
   touch(() => true);
 }
 
+/** Drops an answer that nothing shows, so that it is asked for again before it is seen. */
+export function forget(path: string): void {
+  if (entries.get(path)?.listeners.size === 0) entries.delete(path);
+}
+
 /** Puts an answer in place at once, before the next fetch confirms it. */
 export function put<T>(path: string, change: (data: T) => T): void {
   const e = entries.get(path);
