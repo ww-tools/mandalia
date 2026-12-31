@@ -154,6 +154,10 @@ test("a ticket moved to another product keeps its old number working", async ({ 
   await expect(page.getByLabel("Details")).toContainText("PDF-4");
   await page.goto("/ticket/PDF-4");
   await expect(page).toHaveURL(/\/ticket\/BOOK-\d+$/);
+  // By the old number it takes the places of the product it is in, and none of the one it left.
+  expect((await page.request.patch("/api/v1/tickets/PDF-4", { data: { component_id: 2 } })).status()).toBe(404);
+  expect((await page.request.patch("/api/v1/tickets/PDF-4", { data: { component_id: 3 } })).ok()).toBe(true);
+  await expect(page.getByLabel("Area")).toHaveValue("3");
   // And back, to the number it had, without the two answers from before sending each other around.
   await page.getByLabel("Product", { exact: true }).selectOption("PDF");
   await page.getByRole("button", { name: "Move ticket" }).click();

@@ -258,6 +258,8 @@ impl Store {
         if let Some(m) = n.milestone_id {
             self.milestone_of(m, product.id).await?;
         }
+        self.of_product("components", n.component_id, product.id, "That area is gone.").await?;
+        self.of_product("tickets", parent, product.id, "That group is in another product.").await?;
         let mut tx = self.pool.begin().await?;
         let id = insert(
             &mut tx,
@@ -330,6 +332,8 @@ impl Store {
         if let Some(Some(into)) = e.milestone_id.filter(|into| *into != t.milestone_id) {
             self.milestone_of(into, t.product_id).await?;
         }
+        self.of_product("components", e.component_id.flatten().filter(|a| Some(*a) != t.component_id), t.product_id, "That area is gone.").await?;
+        self.of_product("tickets", e.parent_id.flatten().filter(|p| Some(*p) != t.parent_id), t.product_id, "That group is in another product.").await?;
         let mut tx = self.pool.begin().await?;
         let mut log = vec![];
         macro_rules! set {
@@ -378,6 +382,14 @@ impl Store {
         complete(&mut tx, id).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Refuses an area or a group that is not this product's: a ticket that moved may be asked for by its old number.
+    async fn of_product(&self, table: &'static str, id: Option<i64>, product: i64, why: &str) -> Result<()> {
+        let Some(id) = id else { return Ok(()) };
+        let sql = format!("select exists (select 1 from {table} where id = $1 and product_id = $2)");
+        let there: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(id).bind(product).fetch_one(&self.pool).await?;
+        if there { Ok(()) } else { refuse("not_found", why) }
     }
 
     async fn takes_tickets(&self, release: i64, product: i64) -> Result<()> {

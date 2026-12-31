@@ -179,6 +179,12 @@ function editTicket(key: string, b: Body): Ticket {
   const into = world.releases.find((r) => r.id === rest.release_id);
   if (into !== undefined && into.released_at !== null && into.id !== find(key).release_id)
     throw new Refused(409, "version_finished", `${into.name} is out, so it takes no more tickets. A change for it goes into a version to come.`);
+  // As the engine: a place of another product is refused, also for a ticket asked for by an old number.
+  const product = find(key).product_id;
+  const elsewhere = (all: { id: number; product_id: number }[], id: unknown): boolean =>
+    typeof id === "number" && all.find((x) => x.id === id)?.product_id !== product;
+  if (elsewhere(world.areas, rest.component_id)) throw new Refused(404, "not_found", "That area is gone.");
+  if (elsewhere(world.milestones, rest.milestone_id)) throw new Refused(404, "not_found", "That milestone is gone.");
   // What the person takes out stays out.
   if (rest.milestone_id === null) world.leftOut.add(key);
   else if (rest.milestone_id !== undefined) world.leftOut.delete(key);

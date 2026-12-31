@@ -1218,9 +1218,18 @@ async fn a_moved_ticket_keeps_its_old_number() {
         assert_eq!((t.id, t.key.as_str(), t.product_id, t.old_keys), (id, "PSC-2", to.id, vec!["RIF-1".to_owned()]), "{written}");
     }
     assert_eq!(s.tickets(&Filter { q: Some("RIF-1".into()), ..Filter::default() }).await.unwrap().len(), 1);
+    // It takes the places of the product it is in, and none of the one it left.
+    let (left, here) = (s.add_component(from.id, "Pores").await.unwrap(), s.add_component(to.id, "Scope").await.unwrap());
+    let why = s.edit_ticket(id, &Edit { component_id: Some(Some(left)), ..Edit::default() }, "person").await.unwrap_err().to_string();
+    assert_eq!((why.as_str(), s.ticket(id).await.unwrap().component_id), ("That area is gone.", None));
+    s.edit_ticket(id, &Edit { component_id: Some(Some(here)), ..Edit::default() }, "person").await.unwrap();
+    assert_eq!(s.ticket(id).await.unwrap().component_id, Some(here));
+    let group = s.add_ticket(&serde_json::from_value(json!({ "product": "RIF", "title": "Pores", "type": "epic" })).unwrap(), "person").await.unwrap();
+    assert!(s.edit_ticket(id, &Edit { parent_id: Some(Some(group)), ..Edit::default() }, "person").await.is_err());
+    assert!(s.add_ticket(&serde_json::from_value(json!({ "product": "RIF", "title": "Astray", "component_id": here })).unwrap(), "person").await.is_err());
     // The number is never another ticket's.
     let next = s.add_ticket(&new_ticket("RIF", "Next"), "person").await.unwrap();
-    assert_eq!(s.ticket(next).await.unwrap().key, "RIF-2");
+    assert_eq!(s.ticket(next).await.unwrap().key, "RIF-3");
     // Back again, it has its first number, and the other one leads to it.
     s.change_product(id, "RIF", "person").await.unwrap();
     let t = s.ticket_by_key("PSC-2").await.unwrap();
