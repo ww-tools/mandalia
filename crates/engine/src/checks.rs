@@ -169,6 +169,20 @@ echo "$*" >> "$CALLS""#
     }
 
     #[test]
+    fn every_scenario_runs_in_exactly_one_group() {
+        let read = |file: &str| fs::read_to_string(repository().join(file)).unwrap();
+        let (check, scenarios) = (read("check"), read("tests/scenarios.mjs"));
+        let titles: Vec<&str> = scenarios.lines().filter_map(|l| l.strip_prefix("  async \"")?.split_once("\"()").map(|t| t.0)).collect();
+        // The words of each group: what stands in quotes on its line.
+        let groups: Vec<Vec<&str>> = check.lines().filter(|l| l.trim_start().starts_with("stage scenarios-")).map(|l| l.split('"').skip(1).step_by(2).collect()).collect();
+        assert!(!titles.is_empty() && !groups.is_empty());
+        let wrong: Vec<_> = titles.iter().map(|t| (t, groups.iter().filter(|g| g.iter().any(|w| t.contains(w))).count())).filter(|(_, n)| *n != 1).collect();
+        assert!(wrong.is_empty(), "scenarios, and in how many groups of check each is: {wrong:?}");
+        let idle: Vec<_> = groups.iter().flatten().filter(|w| !titles.iter().any(|t| t.contains(**w))).collect();
+        assert!(idle.is_empty(), "words in check that match no scenario: {idle:?}");
+    }
+
+    #[test]
     fn leftover_conflict_markers_fail_the_check() {
         let dir = folder("markers");
         for file in ["check", "cargo.sh"] {
@@ -344,9 +358,8 @@ esac"#
         fs::remove_dir_all(dir).unwrap();
     }
 
-    #[test]
-    fn an_own_copy_of_a_shared_part_fails_the_check() {
-        let dir = folder("drift");
+    /// A made-up product in `dir` for the step's script, and a plan for it that passes.
+    fn step_check(dir: &Path) -> serde_json::Value {
         let at = dir.to_str().unwrap().replace('\\', "/");
         // The step's script, with its folders moved into one of this test.
         let mut script = fs::read_to_string(repository().join("images/step/check.mjs")).unwrap();
@@ -357,18 +370,84 @@ esac"#
         }
         fs::write(dir.join("check.mjs"), script).unwrap();
         fs::copy(repository().join("images/step/finder.mjs"), dir.join("finder.mjs")).unwrap();
-        for d in ["workspace/vendor/petal/design", "workspace/src", "in", "out"] {
+        for d in ["workspace/src", "in", "out"] {
             fs::create_dir_all(dir.join(d)).unwrap();
         }
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let app = "node -e \"require('http').createServer((q, r) => r.end()).listen(process.env.PORT)\"";
+        serde_json::json!({ "checks": [], "tests": [], "commands": [], "health": { "command": app, "path": "/", "port": port } })
+    }
+
+    fn run_step_check(dir: &Path) -> Output {
+        Command::new("node").args(["check.mjs", "check"]).current_dir(dir).output().unwrap()
+    }
+
+    /// A library that shares `petal`, with what `check_commit` adds to the plan for it. `finder` is tried once.
+    fn library_check(dir: &Path, finder: &str) -> Output {
+        let mut plan = step_check(dir);
+        (plan["shares"], plan["slug"]) = ("petal".into(), "petal".into());
+        fs::write(dir.join("in/checks.json"), plan.to_string()).unwrap();
+        fs::create_dir_all(dir.join("workspace/petal/design")).unwrap();
+        fs::write(dir.join("workspace/petal/design/drift.mjs"), finder).unwrap();
+        run_step_check(dir)
+    }
+
+    #[test]
+    fn a_library_whose_finder_answers_differently_fails_its_check() {
+        let dir = folder("answers-differently");
+        for finder in [
+            // Findings, and ends as if all were well.
+            r#"console.log("src/Button.tsx:1: Petal has Button");"#,
+            r#"console.log("Looking for own parts");"#,
+            r#"if (!process.argv[2]) { console.error("Usage: drift.mjs <folder>"); process.exit(2); }"#,
+            // Looks for the library from the folder it is run in, so only the main folder works.
+            r#"import { readFileSync } from "node:fs"; readFileSync("vendor/petal/design/drift.mjs");"#,
+            r#"console.log("exception: src/Button.tsx: no line");"#,
+        ] {
+            assert_eq!(library_check(&dir, finder).status.code(), Some(1), "{finder}");
+            let said = fs::read_to_string(dir.join("out/failure.txt")).unwrap();
+            assert!(said.contains("must exit 0 and print nothing but lines") && said.contains("ended with"), "{finder}: {said}");
+            assert!(fs::read_to_string(dir.join("out/failures.json")).unwrap().contains("drift:petal"));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_library_whose_finder_answers_as_agreed_passes() {
+        let dir = folder("answers-as-agreed");
+        let ran = dir.join("ran");
+        let note = format!("import {{ appendFileSync }} from \"node:fs\";\nappendFileSync({:?}, process.cwd() + \" \" + process.argv[1] + \"\\n\");\n", ran.to_str().unwrap());
+        for says in [
+            "",
+            r#"console.log("exception: src/Button.tsx:1: it must stay plain");"#,
+            // As Petal, as released, writes it.
+            r#"console.log("exception src/Button.tsx:1: it must stay plain\n0 findings, 1 exceptions");"#,
+        ] {
+            let _ = fs::remove_file(&ran);
+            let out = library_check(&dir, &format!("{note}{says}"));
+            assert!(out.status.success(), "{says}: {}", String::from_utf8_lossy(&out.stdout));
+            let ran = fs::read_to_string(&ran).unwrap();
+            let lines: Vec<&str> = ran.lines().collect();
+            assert_eq!(lines.len(), 2, "{ran}");
+            // Both times a copy outside the product, the second time from a folder below.
+            assert!(lines.iter().all(|l| l.ends_with("/vendor/petal/design/drift.mjs") && !l.contains("workspace")), "{ran}");
+            assert!(lines[1].split(' ').next().unwrap().ends_with("/empty"), "{ran}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_own_copy_of_a_shared_part_fails_the_check() {
+        let dir = folder("drift");
+        let mut plan = step_check(&dir);
+        fs::create_dir_all(dir.join("workspace/vendor/petal/design")).unwrap();
         // Stands in for Petal's finder: the shared part is Button.
         let finder = r#"import { existsSync } from "node:fs";
 if (existsSync("src/Button.tsx")) { console.log("src/Button.tsx: Petal has Button"); process.exitCode = 1; }"#;
         fs::write(dir.join("workspace/vendor/petal/design/drift.mjs"), finder).unwrap();
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let app = "node -e \"require('http').createServer((q, r) => r.end()).listen(process.env.PORT)\"";
-        let plan = serde_json::json!({ "libraries": ["petal"], "checks": [], "tests": [], "commands": [], "health": { "command": app, "path": "/", "port": port } });
+        plan["libraries"] = serde_json::json!(["petal"]);
         fs::write(dir.join("in/checks.json"), plan.to_string()).unwrap();
-        let check = || Command::new("node").args(["check.mjs", "check"]).current_dir(&dir).output().unwrap();
+        let check = || run_step_check(&dir);
 
         let out = check();
         assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -388,12 +467,11 @@ console.log([...found, `${found.length} findings, 0 exceptions`].join("\n"));
 process.exitCode = 1;"#;
         fs::write(dir.join("workspace/node_modules/petal/design/drift.mjs"), refuses).unwrap();
         fs::write(dir.join("workspace/package.json"), r#"{"dependencies":{"petal":"https://github.com/ww/petal/releases/download/v0.2.0/petal-0.2.0.tgz"}}"#).unwrap();
-        let mut plan = plan;
         plan["libraries"] = serde_json::json!([]);
         fs::write(dir.join("in/checks.json"), plan.to_string()).unwrap();
         assert_eq!(check().status.code(), Some(1));
         let said = fs::read_to_string(dir.join("out/failure.txt")).unwrap();
-        assert!(said.contains("src/Button.tsx") && said.contains("1 findings") && !said.contains("petal is named"), "{said}");
+        assert!(said.contains("src/Button.tsx") && !said.contains("findings,") && !said.contains("petal is named"), "{said}");
         fs::remove_file(dir.join("workspace/src/Button.tsx")).unwrap();
         let out = check();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
