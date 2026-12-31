@@ -72,7 +72,7 @@ pub fn routes() -> Router<App> {
         .route("/products/{key}/icon", get(icon))
         .route("/products/{key}/start", post(start))
         .route("/products/{key}/stop", post(stop))
-        .route("/products/{key}/hunt", post(hunt))
+        .route("/products/{key}/hunt", post(hunt).delete(stop_hunt))
         .route("/products/{key}/publish", post(publish))
         .route("/products/{key}/plans", post(add_plan))
         .route("/products/{key}/milestones", post(add_milestone))
@@ -293,6 +293,10 @@ async fn stop(State(a): S, Path(key): Path<String>) -> Out {
 }
 async fn hunt(State(a): S, Path(key): Path<String>) -> Out {
     a.engine.start_hunt(&a.engine.store.product(&key).await?).await?;
+    nothing()
+}
+async fn stop_hunt(State(a): S, Path(key): Path<String>) -> Out {
+    a.engine.stop_hunt(&a.engine.store.product(&key).await?).await?;
     nothing()
 }
 #[derive(Default, Deserialize)]

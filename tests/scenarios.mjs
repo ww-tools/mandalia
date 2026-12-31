@@ -242,6 +242,10 @@ const all = {
     if (!body.startsWith("10WH (10x Win Hunt)") || !body.includes("Today: 900 ms")) throw new Error(body);
     const built = await settled(t.key);
     same([built.ticket.resolution, built.measured.conditions[0].after], ["done", 90], "measured and merged");
+    // Two more rounds find nothing new, and the hunt ends by itself.
+    const over = await until("the end of the hunt", async () => (await get(`/products/${p.key}`)).events.find((e) => e.kind === "product.hunt_over"), 200);
+    if (!over.payload.said.includes("1 speed-up is in.") || !over.payload.said.includes(t.key)) throw new Error(over.payload.said);
+    same((await found()).length, 1, "nothing filed again");
   },
   async "a ticket with only a title gets every field"() {
     const p = await ready();
