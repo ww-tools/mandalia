@@ -2,12 +2,19 @@
 // When the time is over, it ends the program and everything that one started, writes "late" to file 3
 // and ends with 1. spawnSync's own time limit ends only the program itself: the rest runs on.
 import { spawn, spawnSync } from 'node:child_process';
-import { writeSync } from 'node:fs';
+import { fstatSync, writeSync } from 'node:fs';
 
 const [time, program, ...list] = process.argv.slice(2);
 const windows = process.platform === 'win32';
 // Outside Windows it leads a process group of its own, which is what is ended.
-const child = spawn(program, list, { stdio: 'inherit', detached: !windows });
+// A file takes the output as it is. A pipe to auto.mjs is not over when the program is, as one that it
+// started may hold it, so it is passed on from here and the time counts until all have let go.
+const piped = !fstatSync(1).isFile();
+const child = spawn(program, list, { stdio: piped ? ['inherit', 'pipe', 'pipe'] : 'inherit', detached: !windows });
+if (piped) {
+  child.stdout.pipe(process.stdout);
+  child.stderr.pipe(process.stderr);
+}
 
 const ask = (name, args) => spawnSync(name, args, { encoding: 'utf8', timeout: 30_000 }).stdout ?? '';
 
@@ -60,7 +67,8 @@ child.on('error', (error) => {
   console.error(error.message);
   process.exit(127);
 });
-child.on('exit', (code) => {
+child.on('close', (code) => {
   clearTimeout(timer);
-  process.exit(code ?? 1);
+  // Not process.exit, which would drop what is still on its way to auto.mjs.
+  process.exitCode = code ?? 1;
 });

@@ -939,7 +939,7 @@ if [ -e "$T/fell-back" ]; then
 fi
 [ ! -e "$T/old-breaks" ] || touch "$T/dead-0.1.0"
 # The computer is switched off before the run can look.
-[ ! -e "$T/die" ] || { rm "$T/die"; kill -9 $PPID; }
+[ ! -e "$T/die" ] || { rm "$T/die"; kill -9 $(ps -o ppid= -p $PPID) $PPID; }
 "#;
 
     /// The owner's folder with version 0.1.0 published two days ago, and everything around it.
@@ -1111,6 +1111,24 @@ fi
         assert!(read(&o.state().join("log")).contains(late), "{out}");
         assert!(o.tickets().iter().any(|t| t["body"].as_str().is_some_and(|b| b.contains("ran out of time") && b.contains(late))), "{out}");
         assert!(!o.state().join("copy").exists(), "{out}");
+    }
+
+    #[test]
+    fn a_child_that_holds_the_output_of_an_ended_program_is_ended_at_the_time_limit() {
+        let late = std::env::temp_dir().join(format!("mandalia-within-{}", std::process::id()));
+        let within = concat!(env!("CARGO_MANIFEST_DIR"), "/../../release/within.mjs");
+        let script = r#"node "$0" 2000 sh -c 'sleep 60 & echo $!' 3>"$1""#;
+        let o = Command::new("sh").args(["-c", script, within]).arg(&late).output().unwrap();
+        let pid = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+        assert_eq!(read(&late), "late");
+        fs::remove_file(&late).unwrap();
+        for _ in 0..20 {
+            if !running(&pid) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(!pid.is_empty() && !running(&pid), "{pid} still runs");
     }
 
     #[test]
