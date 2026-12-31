@@ -12,6 +12,7 @@ pub mod docker;
 mod fields;
 pub mod git;
 pub mod github;
+mod hours;
 mod hunt;
 mod installing;
 mod libraries;

@@ -247,6 +247,22 @@ const all = {
     if (!over.payload.said.includes("1 speed-up is in.") || !over.payload.said.includes(t.key)) throw new Error(over.payload.said);
     same((await found()).length, 1, "nothing filed again");
   },
+  async "a ticket waits for its work hours and is built on Work now"() {
+    await ready();
+    const { hours } = (await get("/state")).settings;
+    // Chosen hours with none chosen: closed at whatever hour the release runs.
+    await call("PATCH", "/settings", { hours: { ...hours, tickets: { when: "chosen", days: [[], [], [], [], [], [], []] } } });
+    try {
+      const key = await add("Waits for its hours");
+      await until("it is said to wait", async () => (await get("/state")).hours.tickets.waiting > 0);
+      await new Promise((r) => setTimeout(r, 5000));
+      same((await ticket(key)).attempts.length, 0, "no step outside the hours");
+      await post("/hours/tickets/now");
+      await settled(key);
+    } finally {
+      await call("PATCH", "/settings", { hours });
+    }
+  },
   async "a ticket with only a title gets every field"() {
     const p = await ready();
     const { key } = await post("/tickets", { product: p.key, title: "Only a title", status: "backlog" });
