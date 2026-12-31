@@ -2,6 +2,8 @@
 
 Settings has no Products page any more, and there is no `ProductSettings.tsx`. `/settings/products?product=<key>` goes on to `/products/<key>/how-it-runs` (without a key: the product last looked at; with no product: `/products`). What was there is `web/src/pages/product/HowItRuns.tsx`; the page around it is in [product-page.md](product-page.md), and so are Milestones and Releases, which are tabs of their own.
 
+Get there: the tab "Products", choose the product, then "How it runs". Every part below is on that page, except Areas.
+
 To try: the mock server, `/products/PDF/how-it-runs` unless said otherwise. `npx playwright test app.spec github-copy.spec rename keys` in `web/` after `npm run build`.
 
 ## Choose a product and rename it
@@ -12,13 +14,13 @@ To try: the mock server, `/products/PDF/how-it-runs` unless said otherwise. `npx
 
 ## Let it use the internet and outside sites
 - There: the choice "May it use the internet?"; under Outside sites, each site with its use and "Remove", and "Add site".
-- Try: fill "Name of the site" and "What it is for", press "Add site": it is listed, and with the internet off a line says the finished product cannot reach it.
-- Goes wrong: a refused name (such as one with `https://`) stays typed. No site: "None yet."
+- Try: fill "Name of the site" and "What it is for", press "Add site": it is listed, and with the internet off a line says the finished product cannot reach it. "Remove" takes it away.
+- Goes wrong: a refused name (such as one with `https://`) stays typed, and a message says why. No site: "None yet." The mock server takes the choice about the internet (`GET /test/seen`) but does not keep it: the mark goes back to what it was.
 
 ## Publish it
 - There: "Ask me before publishing it" or "Publish it by itself"; "Publish it" or "Publish it again", and "Publish as a new page" for a published Claude artifact (`POST /test/artifact {"key":"PDF"}`).
 - Try: on BOOK press "Publish it": the question whether to publish shows below.
-- Goes wrong: for one already published, "Publish it again" asks nothing on the mock and nothing visible changes.
+- Goes wrong: for one already published, "Publish it again" asks nothing on the mock and nothing visible changes. The mock takes "Publish it by itself" (`GET /test/seen`) but does not keep it: the mark goes back.
 
 ## Keep a copy on GitHub
 - There: its address, when it was last updated, "Keep a private copy on GitHub" or "Only on this computer". Behind it: [github-copies.md](github-copies.md).
@@ -41,6 +43,6 @@ To try: the mock server, `/products/PDF/how-it-runs` unless said otherwise. `npx
 - Goes wrong: a run that failed says "and it did not work".
 
 ## Remove it
-- There: last on the page, "Remove this product", held (with the keyboard, pressed twice). It says what stays (the folder, and the copy on GitHub) and who uses it.
-- Try: on KTM hold "Remove this product": the page goes to a product that is left.
-- Goes wrong: letting go early removes nothing.
+- There: last on the page, "Remove this product", held for one second, with the mouse, a finger, Enter or Space. Only a click that cannot be held, such as a screen reader's, is given twice instead. The text beside it says what stays (the folder, and the copy on GitHub) and who uses it.
+- Try: on `/products/KTM/how-it-runs` hold "Remove this product" (Playwright: `click({ delay: 1300 })`, or `keyboard.down("Enter")`, wait 1300 ms, `keyboard.up("Enter")`): the page goes to `/products/PDF`, a product that is left.
+- Goes wrong: letting go early removes nothing, and the button says "Hold to delete" for a moment after a mouse or finger. Pressing Enter or Space twice removes nothing either, and that is right.
