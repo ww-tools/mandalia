@@ -891,10 +891,15 @@ esac
         }
     }
 
-    /// Answers as a product's app does, where a test's containers are looked for.
+    /// Answers as a product's app does, where a test's containers are looked for. There is one such
+    /// address, so tests that ask for it take turns: each has it until its runtime ends.
     async fn an_app_that_answers() {
-        let l = tokio::net::TcpListener::bind(("127.0.0.77", PORT)).await.unwrap();
+        static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let turn = TURN.lock().await;
+        // In this order: what holds both closes the listener before it gives up the turn.
+        let held = (tokio::net::TcpListener::bind(("127.0.0.77", PORT)).await.unwrap(), turn);
         tokio::spawn(async move {
+            let (l, _) = &held;
             while let Ok((mut s, _)) = l.accept().await {
                 let _ = s.read(&mut [0; 1024]).await;
                 let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").await;
