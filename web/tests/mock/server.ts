@@ -424,6 +424,21 @@ function sourceCall(method: string, key: string, last: string, b: Body): unknown
   return world.state.products.find((p) => p.key === key);
 }
 
+/** As the engine: the answer says nothing of the key, and it is kept nowhere here. */
+function keyCall(method: string, key: string, name: string, b: Body): unknown {
+  const asked = world.state.products.find((p) => p.key === key)?.sources.some((s) => s.key?.name === name);
+  if (!asked) throw new Refused(422, "not_found", "This product asks for no key of that name.");
+  if (method === "POST") {
+    const value = String(b.value ?? "");
+    if (/[\n\r\0]/.test(value)) throw new Refused(422, "bad_secret", "A key is one line. Copy only the key itself.");
+    if (value.trim() === "") throw new Refused(422, "bad_secret", "Paste the key first.");
+    if (new TextEncoder().encode(value.trim()).length > 4000) throw new Refused(422, "bad_secret", "That is too long to be a key.");
+  }
+  world.saved = [...world.saved.filter((n) => n !== name), ...(method === "POST" ? [name] : [])];
+  tell("state");
+  return {};
+}
+
 function planCall(id: number, what: string, b: Body): unknown {
   const p = world.plans.get(id);
   if (p === undefined) throw new Refused(404, "not_found", "That plan is gone.");
@@ -689,6 +704,7 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
       if (what === "rename") return renaming(id, url.searchParams.get("name") ?? "");
       if (method === "PATCH" && typeof b.name === "string") rename(id, b.name);
       if (what === "sources") return sourceCall(method, id, last, b);
+      if (what === "keys") return keyCall(method, id, last, b);
       if (what === "releases") return addRelease(id, String(b.name));
       if (what === "milestones" && last === "order") {
         for (const [at, one] of (b.ids as number[]).entries()) Object.assign(world.milestones.find((m) => m.id === one) ?? {}, { position: at + 1 });

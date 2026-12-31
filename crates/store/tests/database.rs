@@ -331,7 +331,7 @@ async fn the_commands_of_tickets() {
     more.adds = Some(Adds { option: 0, host: "example.com".into(), purpose: "to read".into() });
     s.ask(c.id, QuestionKind::Choice, &more, "").await.unwrap();
     let q = s.questions().await.unwrap().remove(0);
-    let source = Source { host: "example.com".into(), purpose: "to read".into() };
+    let source = Source { host: "example.com".into(), purpose: "to read".into(), key: None };
     s.say(Some(&q), Some(c.id), Some(0), "person", &Said::default(), back(false, Some(&source))).await.unwrap();
     assert_eq!(s.product("KEY").await.unwrap().sources.0[0].host, "example.com");
     assert_eq!(s.ticket(c.id).await.unwrap().status, Status::InProgress);
@@ -406,7 +406,7 @@ async fn the_commands_of_planning() {
         saves: "birds".into(),
         internet: false,
         uses: vec![],
-        sources: vec![Source { host: "example.com".into(), purpose: "names".into() }],
+        sources: vec![Source { host: "example.com".into(), purpose: "names".into(), key: None }],
         milestones: vec![Milestone { name: "A list".into(), try_it: "open it".into() }],
         assumptions: vec![],
     };
@@ -442,7 +442,7 @@ async fn the_commands_of_planning() {
     s.edit_product(p.id, Some(false), Some(true)).await.unwrap();
     let p = s.product("brd").await.unwrap();
     assert_eq!((p.name.as_str(), p.internet, p.publish_auto), ("Birds", false, true));
-    s.add_source(p.id, &Source { host: "example.org".into(), purpose: "pictures".into() }).await.unwrap();
+    s.add_source(p.id, &Source { host: "example.org".into(), purpose: "pictures".into(), key: None }).await.unwrap();
     s.remove_source(p.id, "example.com").await.unwrap();
     assert_eq!(s.product("BRD").await.unwrap().sources.0.iter().map(|x| x.host.as_str()).collect::<Vec<_>>(), ["example.org"]);
 

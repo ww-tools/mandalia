@@ -2,17 +2,21 @@
 //! command line. Other pages and the products themselves may not.
 use anyhow::Result;
 use axum::http::{HeaderMap, Method, header};
+use sha2::{Digest, Sha256};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use std::{collections::HashMap, path::Path};
 
 pub const COOKIE: &str = "mandalia";
 const LINK_LIFE: Duration = Duration::from_secs(600);
+/// A code for a product's pass is used at once, by the browser that was sent on with it.
+const PASS_LIFE: Duration = Duration::from_secs(60);
 
 pub struct Access {
     session: String,
     cli: String,
-    links: Mutex<HashMap<String, Instant>>,
+    /// Codes that work once: for mandalia itself, or for one product's pass.
+    links: Mutex<HashMap<String, (Option<i64>, Instant)>>,
 }
 
 pub fn secret() -> String {
@@ -34,8 +38,8 @@ async fn kept(path: &Path) -> Result<String> {
     Ok(s)
 }
 
-fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |x, (a, b)| x | (a ^ b)) == 0
+pub fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |x, (a, b)| x | (a ^ b)) == 0
 }
 
 #[derive(Debug, PartialEq)]
@@ -54,25 +58,33 @@ impl Access {
         &self.session
     }
 
-    pub fn new_link(&self) -> String {
+    /// A code that works once: for mandalia itself (no product), or for one product's pass.
+    pub fn new_code(&self, product: Option<i64>) -> String {
         let s = secret();
         let mut l = self.links.lock().unwrap_or_else(PoisonError::into_inner);
-        l.retain(|_, t| t.elapsed() < LINK_LIFE);
-        l.insert(s.clone(), Instant::now());
+        l.retain(|_, (_, t)| t.elapsed() < LINK_LIFE);
+        l.insert(s.clone(), (product, Instant::now()));
         s
     }
 
-    pub fn use_link(&self, s: &str) -> bool {
-        self.links.lock().unwrap_or_else(PoisonError::into_inner).remove(s).is_some_and(|t| t.elapsed() < LINK_LIFE)
+    pub fn use_code(&self, s: &str, product: Option<i64>) -> bool {
+        let mut l = self.links.lock().unwrap_or_else(PoisonError::into_inner);
+        let life = if product.is_some() { PASS_LIFE } else { LINK_LIFE };
+        l.get(s).is_some_and(|(p, t)| *p == product && t.elapsed() < life) && l.remove(s).is_some()
+    }
+
+    /// What a browser holds for one product's address. It cannot be worked out from another's.
+    pub fn pass(&self, product: i64) -> String {
+        Sha256::digest(format!("pass {} {product}", self.session)).iter().map(|b| format!("{b:02x}")).collect()
     }
 
     pub fn who(&self, h: &HeaderMap) -> Option<Who> {
         let text = |n| h.get(n).and_then(|v| v.to_str().ok());
         if let Some(t) = text(header::AUTHORIZATION).and_then(|v| v.strip_prefix("Bearer ")) {
-            return same(t, &self.cli).then_some(Who::CommandLine);
+            return same(t.as_bytes(), self.cli.as_bytes()).then_some(Who::CommandLine);
         }
         let cookies = text(header::COOKIE)?;
-        cookies.split(';').filter_map(|c| c.trim().split_once('=')).any(|(k, v)| k == COOKIE && same(v, &self.session)).then_some(Who::Person)
+        cookies.split(';').filter_map(|c| c.trim().split_once('=')).any(|(k, v)| k == COOKIE && same(v.as_bytes(), self.session.as_bytes())).then_some(Who::Person)
     }
 
     /// A page elsewhere can make a browser send requests here. Its address gives it away. `own` is
@@ -96,8 +108,8 @@ mod tests {
     #[test]
     fn a_link_lets_in_once() {
         let a = access();
-        let l = a.new_link();
-        assert!(a.use_link(&l) && !a.use_link(&l));
+        let l = a.new_code(None);
+        assert!(a.use_code(&l, None) && !a.use_code(&l, None));
     }
 
     #[test]

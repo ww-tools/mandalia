@@ -4,7 +4,7 @@ use crate::keys::{rename, taken};
 use crate::tickets::{Insert, insert};
 use crate::{fields::Judged, *};
 use domain::results::{Ask, DraftTicket, PLAIN, Plan};
-use domain::sources::{Source, check_host};
+use domain::sources::{Source, check_host, check_key};
 use domain::{keys::choose, *};
 use std::collections::HashMap;
 
@@ -343,7 +343,7 @@ impl Store {
 
 /// The one place sources are added. `internet` also switches the internet on; it never switches it off.
 pub(crate) async fn add_sources(c: &mut PgConnection, product: i64, new: &[Source], internet: bool) -> Result<()> {
-    let Json(mut all): Json<Vec<Source>> = sqlx::query_scalar("select sources from products where id = $1 for update").bind(product).fetch_one(&mut *c).await?;
+    let (Json(mut all), kind): (Json<Vec<Source>>, ProductKind) = sqlx::query_as("select sources, kind from products where id = $1 for update").bind(product).fetch_one(&mut *c).await?;
     for s in new {
         if let Err(why) = check_host(&s.host) {
             return refuse("bad_source", why);
@@ -352,9 +352,13 @@ pub(crate) async fn add_sources(c: &mut PgConnection, product: i64, new: &[Sourc
         if purpose.is_empty() || purpose.chars().count() > PLAIN {
             return refuse("bad_source", "Say in one sentence what the site is for.");
         }
-        let s = Source { host: s.host.clone(), purpose: purpose.to_owned() };
+        if let Some(Err(why)) = s.key.as_ref().map(|k| check_key(k, kind)) {
+            return refuse("bad_source", why);
+        }
+        let s = Source { purpose: purpose.to_owned(), ..s.clone() };
         match all.iter_mut().find(|x| x.host == s.host) {
-            Some(x) => *x = s,
+            // New words from the settings or a builder's question do not take its key away.
+            Some(x) => *x = Source { key: s.key.clone().or_else(|| x.key.take()), ..s },
             None => all.push(s),
         }
     }
