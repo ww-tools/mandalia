@@ -451,6 +451,8 @@ export interface World {
   releases: Release[];
   /** What a test says of a product beside the rest, by its key: its pages outside mandalia. */
   said: Record<string, Partial<ProductDetail>>;
+  /** The keys that are saved, by name. As the engine, nothing answers with one. */
+  saved: string[];
   plans: Map<number, PlanDetail>;
   milestones: Milestone[];
   /** Keys of the tickets the person took out of their milestone. */
@@ -658,6 +660,7 @@ export function productDetail(world: World, key: string): ProductDetail | null {
     libraries: librariesOf(world, p),
     address: `http://${p.slug}.localhost:7700`,
     used_by: p.id === 1 ? ["Book Club Votes"] : [],
+    keys: p.sources.flatMap((s) => (s.key === undefined ? [] : [{ ...s.key, saved: world.saved.includes(s.key.name) }])),
     ...world.said[p.key],
   };
 }
@@ -844,7 +847,19 @@ export function newWorld(): World {
           github_url: "https://github.com/wren/book-club-votes",
           github_sent_at: daysAgo(2),
           github_note: "Something was changed on GitHub, so mandalia stopped updating it there.",
-          sources: [{ host: "openlibrary.org", purpose: "It finds the author and the cover of a book from its title." }],
+          sources: [
+            { host: "openlibrary.org", purpose: "It finds the author and the cover of a book from its title." },
+            {
+              host: "hardcover.app",
+              purpose: "It knows how readers rate a book.",
+              key: { name: "HARDCOVER_API_KEY", from: "It is free: sign up at hardcover.app and copy it from your account’s page." },
+            },
+            {
+              host: "isbndb.com",
+              purpose: "It finds the edition from the number on the back.",
+              key: { name: "ISBNDB_API_KEY", from: "You get it at isbndb.com after choosing a plan there, which costs money each month." },
+            },
+          ],
           updated_at: ago(200),
           plan_id: 2,
           plan_state: "draft",
@@ -886,6 +901,7 @@ export function newWorld(): World {
     details,
     releases: versions(),
     said: {},
+    saved: ["HARDCOVER_API_KEY"],
     plans: planDetails(ago),
     milestones: [
       {

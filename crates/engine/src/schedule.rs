@@ -73,6 +73,7 @@ impl Engine {
             spec.network = Some(name.clone());
         }
         self.give_ways(&mut spec, &m.uses).await?;
+        spec.secrets = self.saved_keys(&p).await?;
         self.starting_one(self.docker.start(&spec)).await?;
         let ran = self.job_end(&name).await;
         if own {
@@ -85,9 +86,9 @@ impl Engine {
         for _ in 0..600 {
             tokio::time::sleep(Duration::from_secs(1)).await;
             if let Some((code, _)) = self.docker.ended(name).await? {
-                let out = self.docker.logs(name, 200).await;
+                let out = self.last_words(name, 200).await;
                 self.docker.remove(name).await;
-                return Ok((code == 0, out));
+                return Ok((code == 0, out?));
             }
         }
         self.docker.remove(name).await;

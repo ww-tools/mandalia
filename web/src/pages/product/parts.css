@@ -8,6 +8,18 @@
   display: grid;
   gap: var(--s1);
 }
+.key-row {
+  display: grid;
+  gap: var(--s2);
+  padding-block: var(--s3);
+}
+.key-name {
+  overflow-wrap: anywhere;
+}
+.key-row .field {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
 .address {
   overflow-wrap: anywhere;
 }

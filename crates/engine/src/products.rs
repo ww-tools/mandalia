@@ -403,12 +403,14 @@ impl Engine {
         s.network = Some(name.clone());
         s.command = vec!["sh".into(), "-c".into(), format!("exec {}", m.run.command)];
         self.give_ways(&mut s, &m.uses).await?;
+        s.secrets = self.saved_keys(p).await?;
         self.starting_one(self.start_app(&mut s, &m.run)).await?;
         if self.answers(&name, &m.run.health).await? {
             return Ok(None);
         }
-        let said = self.docker.logs(&name, 60).await;
+        let said = self.last_words(&name, 60).await;
         self.close(p).await;
+        let said = said?;
         Ok(Some(if said.trim().is_empty() { "It did not answer within 30 seconds.".into() } else { said }))
     }
 
@@ -487,6 +489,7 @@ impl Engine {
         self.store.remove_product(p.id).await?;
         self.store.solved(&crate::hunt::problem(p.id)).await?;
         self.close(p).await;
+        self.remove_keys(p).await?;
         // The repository and saved data are kept beside the backups, in case this was a mistake.
         let kept = self.config.data.join("backups").join("removed");
         fs::create_dir_all(&kept).await?;
@@ -512,7 +515,8 @@ impl Engine {
         self.rejoin_steps().await
     }
 
-    /// Starts what should run and does not. Too many crashes in an hour stop that and file a bug.
+    /// Starts what should run and does not, and anew what runs with other keys than are saved. Too
+    /// many crashes in an hour stop it and file a bug.
     pub(crate) async fn watch_products(self: &Arc<Self>) -> Result<()> {
         // First: it also notes a Docker that does not answer.
         self.recount().await?;
@@ -522,7 +526,10 @@ impl Engine {
         for c in self.store.products().await? {
             let p = c.product;
             let name = self.app_name(&p);
-            let up = seen.iter().any(|s| s.name == name && s.running);
+            let up = seen.iter().find(|s| s.name == name && s.running);
+            // Only one that asks for a key, or has one, is looked into while it runs.
+            let keyed = up.is_some_and(|s| s.keyed) || p.sources.iter().any(|s| s.key.is_some());
+            let up = up.is_some();
             if self.is_itself(p.id) {
                 // No copy of mandalia is kept running, so it takes no memory.
                 if !busy.contains(&p.id) && seen.iter().any(|s| s.name == name) {
@@ -531,12 +538,13 @@ impl Engine {
                 continue;
             }
             // Attempt ids are positive, so a product under repair is noted as a negative one.
-            if p.run_state != RunState::Running || up || busy.contains(&p.id) || !locked(&self.live).insert(-p.id) {
+            if p.run_state != RunState::Running || (up && !keyed) || busy.contains(&p.id) || !locked(&self.live).insert(-p.id) {
                 continue;
             }
             let e = self.clone();
             tokio::spawn(async move {
-                if let Err(why) = e.revive(&p, seen_dead(&name, &e).await).await {
+                let done = if up { e.renew_keys(&p).await } else { e.revive(&p, seen_dead(&name, &e).await).await };
+                if let Err(why) = done {
                     eprintln!("{}: {why:#}", p.name);
                 }
                 locked(&e.live).remove(&-p.id);
@@ -547,7 +555,7 @@ impl Engine {
 
     async fn revive(&self, p: &Product, crashed: bool) -> Result<()> {
         if crashed {
-            let said = self.docker.logs(&self.app_name(p), 60).await;
+            let said = self.last_words(&self.app_name(p), 60).await?;
             if self.store.crash(p.id).await? > 3 {
                 self.store.run_state(p.id, RunState::Broken).await?;
                 self.close(p).await;
@@ -782,7 +790,7 @@ mod tests {
             // Notes every call, and keeps the name of the one app that is up.
             let at = base.display();
             let script = format!(
-                "echo \"$*\" >> {at}/calls\ncase \"$1 $2\" in\n'run -d') echo \"$4\" > {at}/up ;;\n'rm -f') [ \"$3\" != \"$(cat {at}/up 2>/dev/null)\" ] || rm {at}/up ;;\n'network inspect') exit 1 ;;\n'container inspect') case \"$*\" in *mandalia.check*) exit 1 ;; esac; echo 'false 0 false' ;;\nesac\nif [ \"$1\" = ps ] && [ -f {at}/up ]; then printf '%s\\trunning\\t\\t\\n' \"$(cat {at}/up)\"; fi\n"
+                "echo \"$*\" >> {at}/calls\ncase \"$1 $2\" in\n'run -d') echo \"$4\" > {at}/up ;;\n'rm -f') [ \"$3\" != \"$(cat {at}/up 2>/dev/null)\" ] || rm {at}/up ;;\n'network inspect') exit 1 ;;\n'container inspect') case \"$*\" in *mandalia.check*) exit 1 ;; *mandalia.keys*) echo '{{\"id\":\"x\",\"env\":[],\"keys\":\"\"}}'; exit ;; esac; echo 'false 0 false' ;;\nesac\nif [ \"$1\" = ps ] && [ -f {at}/up ]; then printf '%s\\trunning\\t\\t\\n' \"$(cat {at}/up)\"; fi\n"
             );
             fs::write(base.join("docker.sh"), script).await.unwrap();
             let config = crate::Config {
@@ -849,6 +857,25 @@ mod tests {
         }
     }
 
+    impl World {
+        /// The stand-in keeps what an app is given: it says so when asked, and prints it as the app's
+        /// last words.
+        async fn notes_keys(&self, [a, b]: [&str; 2]) {
+            let at = self.base.display();
+            let script = fs::read_to_string(self.base.join("docker.sh")).await.unwrap();
+            let notes = format!(
+                r#"case "$*" in
+*mandalia.kind=app*) if [ "$1" = run ]; then echo "given ${a} ${b}" >> {at}/given; keys=$(echo "$*" | sed -n 's/.*mandalia\.keys=\([^ ]*\).*/\1/p'); printf '{{"id":"x","env":["{a}=%s","{b}=%s"],"keys":"%s"}}' "${a}" "${b}" "$keys" > {at}/env; fi ;;
+'container inspect '*mandalia.keys*) cat {at}/env; exit ;;
+'logs '*) cat {at}/given ;;
+esac
+"#
+            );
+            fs::write(self.base.join("docker.sh"), notes + &script).await.unwrap();
+            fs::write(self.base.join("env"), r#"{"id":"x","env":[],"keys":""}"#).await.unwrap();
+        }
+    }
+
     /// Answers as a product's app does, where a test's containers are looked for.
     async fn an_app_that_answers() {
         let l = tokio::net::TcpListener::bind(("127.0.0.77", PORT)).await.unwrap();
@@ -858,6 +885,120 @@ mod tests {
                 let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").await;
             }
         });
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_product_alone_is_given_its_key_and_what_it_says_is_kept_without_it() {
+        let w = World::new("product_keys").await;
+        let p = w.product("shop", "SHP", &format!(r#"{{"schema":1,{RUN}"#), false).await;
+        let value = ["made", "up", "value"].join("-");
+        let key = domain::sources::SourceKey { name: "SERVICE_KEY".into(), from: "Free.".into() };
+        w.e.store.add_source(p.id, &domain::sources::Source { host: "boundrift.com".into(), purpose: "Prices.".into(), key: Some(key) }).await.unwrap();
+        w.notes_keys(["SERVICE_KEY", "OTHER_KEY"]).await;
+        let p = w.e.store.product_by_id(p.id).await.unwrap();
+        assert!(w.e.save_key(&p, "OTHER_KEY", &value).await.is_err() && w.e.save_key(&p, "SERVICE_KEY", "a\nb").await.is_err());
+        w.e.store.run_state(p.id, RunState::Stopped).await.unwrap();
+        w.e.save_key(&p, "SERVICE_KEY", &value).await.unwrap();
+        let file = w.e.config.data.join("secrets/products/shop/SERVICE_KEY");
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&file).await.unwrap().permissions()) & 0o777, 0o600);
+        assert!(w.e.keys(&p).await.unwrap()[0].saved);
+
+        // A copy beside a step is given none.
+        let beside = w.e.app_spec(&p, "tree", "beside");
+        assert!(beside.secrets.is_empty() && beside.env.iter().all(|(k, _)| k != "SERVICE_KEY"));
+
+        for _ in 0..4 {
+            // Started anew it answers only while another test's stand-in for an app is up.
+            if let Err(e) = w.e.revive(&w.e.store.product_by_id(p.id).await.unwrap(), true).await {
+                let why = format!("{e:#}");
+                assert!(why.contains("[key]") && !why.contains(&value), "{why}");
+            }
+        }
+        let calls = w.calls().await.join("\n");
+        assert!(calls.contains("-e SERVICE_KEY") && !calls.contains(&value), "{calls}");
+        assert!(fs::read_to_string(w.base.join("given")).await.unwrap().contains(&value));
+        let bug = w.e.store.tickets(&store::tickets::Filter { product: Some("SHP".into()), ..Default::default() }).await.unwrap().remove(0);
+        assert!(bug.body.contains("[key]") && !bug.body.contains(&value), "{}", bug.body);
+
+        w.e.remove_product(&w.e.store.product_by_id(p.id).await.unwrap()).await.unwrap();
+        assert!(!file.exists());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn keys_that_change_while_a_product_starts_reach_it_and_the_old_one_stays_hidden() {
+        let w = World::new("product_keys_starting").await;
+        let p = w.product("club", "CLB", &format!(r#"{{"schema":1,{RUN}"#), false).await;
+        for (host, name) in [("boundrift.com", "A_KEY"), ("quillmarsh.com", "B_KEY")] {
+            let key = domain::sources::SourceKey { name: name.into(), from: "Free.".into() };
+            w.e.store.add_source(p.id, &domain::sources::Source { host: host.into(), purpose: "Books.".into(), key: Some(key) }).await.unwrap();
+        }
+        w.notes_keys(["A_KEY", "B_KEY"]).await;
+        let now = async || w.e.store.product_by_id(p.id).await.unwrap();
+        let [first, second, other] = ["first", "second", "other"].map(|v| ["made", "up", v].join("-"));
+        w.e.store.run_state(p.id, RunState::Stopped).await.unwrap();
+        w.e.save_key(&now().await, "A_KEY", &first).await.unwrap();
+        // Without an app that answers the start fails, but the container was given the first key.
+        let _ = w.e.start_product(&now().await).await;
+
+        w.e.store.run_state(p.id, RunState::Starting).await.unwrap();
+        w.e.save_key(&now().await, "B_KEY", &other).await.unwrap();
+        w.e.save_key(&now().await, "A_KEY", &second).await.unwrap();
+        // What it prints is cleaned of what it holds, not of what is saved by now.
+        assert_eq!(w.e.last_words("t-app-club", 60).await.unwrap().trim(), "given [key]");
+
+        // Once it runs, it is started anew with both.
+        w.e.store.run_state(p.id, RunState::Running).await.unwrap();
+        fs::write(w.base.join("up"), "t-app-club\n").await.unwrap();
+        w.e.watch_products().await.unwrap();
+        for _ in 0..200 {
+            if locked(&w.e.live).is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let given = fs::read_to_string(w.base.join("given")).await.unwrap();
+        assert_eq!(given.lines().last(), Some(format!("given {second} {other}").as_str()), "{given}");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_product_gets_its_new_key_also_when_the_page_that_saved_it_is_closed() {
+        let w = World::new("product_keys_closed").await;
+        let p = w.product("club", "CLB", &format!(r#"{{"schema":1,{RUN}"#), false).await;
+        let key = domain::sources::SourceKey { name: "A_KEY".into(), from: "Free.".into() };
+        w.e.store.add_source(p.id, &domain::sources::Source { host: "boundrift.com".into(), purpose: "Books.".into(), key: Some(key) }).await.unwrap();
+        w.notes_keys(["A_KEY", "B_KEY"]).await;
+        // Closing the app takes a while, so that the request can end in the middle of it.
+        let script = fs::read_to_string(w.base.join("docker.sh")).await.unwrap();
+        fs::write(w.base.join("docker.sh"), format!("[ \"$1\" != rm ] || sleep 0.5\n{script}")).await.unwrap();
+        for value in ["first", "second"].map(|v| ["made", "up", v].join("-")) {
+            fs::write(w.base.join("up"), "t-app-club\n").await.unwrap();
+            w.e.store.run_state(p.id, RunState::Running).await.unwrap();
+            let (e, p, new) = (w.e.clone(), w.e.store.product_by_id(p.id).await.unwrap(), value.clone());
+            let id = p.id;
+            let request = tokio::spawn(async move { e.save_key(&p, "A_KEY", &new).await });
+            let until = async |what: &str, done: &dyn Fn(RunState) -> bool| {
+                for _ in 0..200 {
+                    if done(w.e.store.product_by_id(id).await.unwrap().run_state) {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                panic!("never: {what}");
+            };
+            until("it is closed", &|s| s != RunState::Running).await;
+            // What the server does with a request whose connection is gone.
+            request.abort();
+            until("it is no longer noted as under repair", &|_| locked(&w.e.live).is_empty()).await;
+            let given = fs::read_to_string(w.base.join("given")).await.unwrap_or_default();
+            assert_eq!(given.lines().last().map(str::trim), Some(format!("given {value}").as_str()), "{given}");
+            // Without an app that answers the start fails. Even so it is not left as if it starts.
+            assert_ne!(w.e.store.product_by_id(id).await.unwrap().run_state, RunState::Starting);
+        }
+        let left: Vec<_> = std::fs::read_dir(w.e.config.data.join("secrets/products/club")).unwrap().map(|f| f.unwrap().file_name()).collect();
+        assert_eq!(left, ["A_KEY"]);
     }
 
     #[tokio::test]

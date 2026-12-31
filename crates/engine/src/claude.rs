@@ -55,23 +55,7 @@ pub fn command(model: Model, effort: &str) -> Vec<String> {
 }
 
 pub fn env() -> Vec<(String, String)> {
-    [
-        ("CLAUDE_CONFIG_DIR", "/claude"),
-        ("DISABLE_AUTOUPDATER", "1"),
-        ("DISABLE_UPDATES", "1"),
-        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
-        ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
-        // It would otherwise stop helpers 10 minutes after the worker's last words, throw their work
-        // away and call that success. The step's own limits end one that hangs.
-        ("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "0"),
-        ("ENABLE_CLAUDEAI_MCP_SERVERS", "false"),
-        // A key would silently take the place of the person's sign-in.
-        ("ANTHROPIC_API_KEY", ""),
-        ("ANTHROPIC_AUTH_TOKEN", ""),
-        ("CLAUDE_CODE_OAUTH_TOKEN", ""),
-    ]
-    .map(|(a, b)| (a.to_owned(), b.to_owned()))
-    .to_vec()
+    domain::sources::CLAUDE_ENV.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
