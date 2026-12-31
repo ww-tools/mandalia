@@ -23,7 +23,11 @@ folder: string | null, folder_due: boolean, name: string, kind: ProductKind, run
 /**
  * The outside sites the steps that build it may reach.
  */
-sources: Array<Source>, publish_auto: boolean, public_url: string | null, main_commit: string | null, released_commit: string | null, folder_note: string | null, 
+sources: Array<Source>, publish_auto: boolean, 
+/**
+ * Whether mandalia may start a performance hunt of it by itself.
+ */
+hunts_itself: boolean, public_url: string | null, main_commit: string | null, released_commit: string | null, folder_note: string | null, 
 /**
  * Whether a private copy is kept on GitHub.
  */

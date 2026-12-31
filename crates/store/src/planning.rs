@@ -35,6 +35,8 @@ impl Store {
               (select count(*) from questions q where q.product_id = p.id and q.answered_at is null) as needs_you,
               l.id as plan_id, l.state as plan_state,
               exists (select 1 from attempts a where a.product_id = p.id and a.kind = 'sort' and a.state = 'running') as sorting,
+              exists (select 1 from attempts a where a.product_id = p.id and a.kind = 'hunt' and a.state = 'running') as hunting,
+              (select max(h.finished_at) from hunts h where h.product_id = p.id) as hunted_at,
               v.name as version,
               (select count(*) from tickets t left join releases r on r.id = t.release_id
                  where t.product_id = p.id and t.type <> 'epic' and t.status = 'done' and t.resolution = 'done' and t.merged_commit is not null
@@ -317,6 +319,8 @@ impl Store {
         // Its key stays used.
         sqlx::query("insert into old_keys (key, product_id) select key, id from products where id = $1 on conflict do nothing").bind(id).execute(&mut *tx).await?;
         sqlx::query("update products set removed_at = now(), key = key || '~' || id, slug = slug || '~' || id where id = $1").bind(id).execute(&mut *tx).await?;
+        // Its hunt ends with it: nobody could stop it any more.
+        sqlx::query("update hunts set stopped = true, finished_at = coalesce(finished_at, now()), closed_at = now() where product_id = $1 and closed_at is null").bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
