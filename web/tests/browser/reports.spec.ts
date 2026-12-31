@@ -90,8 +90,9 @@ test("an answer in words overlaps neither its title nor its sentence, in narrow 
     await expect(page.locator("html")).toHaveAttribute("data-size", size);
     const last = page.locator(".answers li").last();
     await expect(last).toContainText("about");
-    const [title, figure, says] = await Promise.all(["span.small", "strong", "span.soft"].map(async (s) => (await last.locator(s).boundingBox())!));
-    expect(figure!.y, `${width} ${size}`).toBeGreaterThanOrEqual(title!.y + title!.height - 1);
-    expect(figure!.y + figure!.height, `${width} ${size}`).toBeLessThanOrEqual(says!.y + 1);
+    // Each part ends above the next one; a pixel of rounding is let through.
+    const edges = await last.locator("span.small, strong, span.soft").evaluateAll((parts) => parts.map((p) => p.getBoundingClientRect().toJSON()));
+    expect(edges).toHaveLength(3);
+    for (const [i, under] of edges.slice(1).entries()) expect(under.top, `${width} ${size}`).toBeGreaterThanOrEqual(edges[i].bottom - 1);
   }
 });
