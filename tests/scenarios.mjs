@@ -5,6 +5,12 @@ const { execSync } = await import("node:child_process");
 const { readFileSync } = await import("node:fs");
 const http = await import("node:http");
 const name = process.env.NAME;
+// A manifest as Biome lays it out: as JSON.stringify writes it, but a list of plain values on one line where it fits.
+const laidOut = (m) =>
+  `${JSON.stringify(m, null, 2).replace(/^( *)(.*)\[\n((?:\1  (?:".*"|[\w.+-]+),?\n)+)\1\](,?)$/gm, (all, pad, before, items, comma) => {
+    const line = `${pad}${before}[${items.trim().split(/\n */).join(" ")}]${comma}`;
+    return line.length > 120 ? all : line;
+  })}\n`;
 // What a command says on the side goes into its error, not into the output: much of it is expected.
 const sh = (c, env) => execSync(c, { encoding: "utf8", env, stdio: "pipe" }).trim();
 
@@ -716,7 +722,7 @@ const all = {
     await until("a clean folder", async () => sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
     const m = JSON.parse(sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`));
     m.schedules = [{ name: "tick", cron: "* * * * *", command: "date >> /data/ticks; cat /data/ticks" }];
-    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
+    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: laidOut(m) });
     sh(`${g} commit -qam timer`);
     await settled(await add("After the timer", "Plain"));
     const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at), 80);
@@ -730,7 +736,7 @@ const all = {
     const before = sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`);
     const m = JSON.parse(before);
     Object.assign(m.run, { processors: 2, memory_gb: 2, graphics_card: true });
-    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
+    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: laidOut(m) });
     sh(`${g} commit -qam more`);
     await settled(await add("After asking for more", "Plain"));
     const app = await until("the app with more", async () => {
@@ -763,7 +769,7 @@ const all = {
       same(JSON.parse(inside("cat /tmp/served.json"))[String(10000 + p.id)], `http://${name}-engine:7700`, "served");
       // From the container, with the person's name, the engine answers at that address. An answer
       // nothing reads would keep node running.
-      const ask = `require('http').get({host:'${name}-engine',port:7700,path:'/api/v1/state',headers:{host:'mandalia.tail1234.ts.net','tailscale-user-login':'test-person.com'},timeout:10000},r=>{r.resume();console.log(r.statusCode)}).on('timeout',()=>process.exit(1)).on('error',e=>{console.log(e.message);process.exit(1)})`;
+      const ask = `require('http').get({host:'${name}-engine',port:7700,path:'/api/v1/state',headers:{host:'mandalia.tail1234.ts.net','tailscale-user-login':'test-person@example.com'},timeout:10000},r=>{r.resume();console.log(r.statusCode)}).on('timeout',()=>process.exit(1)).on('error',e=>{console.log(e.message);process.exit(1)})`;
       same(inside(`node -e "${ask}"`), "200", "from the phone");
       sh(`docker restart ${name}-engine`);
       await until("it to be there after a restart", async () => (await now()).state === "connected");
@@ -1003,8 +1009,7 @@ const all = {
     const answer = fetch(\`\${process.env.SMALL_NASHOR_URL}/api/health\`);
     return answer.then(async (a) => res.end(\`\${a.status} \${await a.text()}\`));
   }`));
-    // With the list on one line, as the product's formatter wants it.
-    const naming = (uses) => `${JSON.stringify({ ...manifest, uses: "USES" }, null, 2).replace('"USES"', `["${uses}"]`)}\n`;
+    const naming = (uses) => laidOut({ ...manifest, uses: [uses] });
     write(using, "mandalia.json", naming("nobody"));
     commit(used);
     commit(using);
