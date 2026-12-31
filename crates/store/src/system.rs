@@ -168,7 +168,6 @@ select jsonb_build_object(
       from every e join products p on p.id = e.product_id, w group by p.id, w.since) x))
 ";
 
-
 impl Store {
     pub async fn settings(&self) -> Result<Settings> {
         let v: Option<Value> = sqlx::query_scalar("select value from settings where key = 'all'").fetch_optional(&self.pool).await?;

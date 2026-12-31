@@ -47,9 +47,6 @@
 .answers .finished {
   color: var(--leaf-text);
 }
-.answers .needs {
-  color: var(--accent-text);
-}
 .panels {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
