@@ -1252,7 +1252,7 @@ async fn a_moved_ticket_keeps_its_old_number() {
 
 #[tokio::test]
 #[ignore = "needs a database"]
-async fn joining_areas_and_removing_one_leaves_no_ticket_without_an_area() {
+async fn tests_cover_joining_two_areas_and_removing_one_with_tickets_no_ticket_is_left_without_an_area() {
     let s = store("areas").await;
     let (p, _) = product(&s).await;
     let other = s.adopt_product("OTH", "other", "Other", "c0").await.unwrap();

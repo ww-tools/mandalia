@@ -14,7 +14,7 @@ async function more(page: Page, area: string, item: string): Promise<void> {
   await page.getByRole("menuitem", { name: item }).click();
 }
 
-test("The board is filtered by an area, and an area is opened from a ticket.", async ({ page }) => {
+test("A browser test filters the board by an area, and opens an area from a ticket.", async ({ page }) => {
   await page.goto("/board?product=PDF");
   const card = (key: string) => page.locator(`[data-key="${key}"]`);
   await expect(card("PDF-4")).toBeVisible();
