@@ -23,3 +23,27 @@ export function useRoom(list: RefObject<HTMLElement | null>, of: string, held: b
   });
   return room;
 }
+
+/**
+ * Whether the page is long enough for Petal's "Back to top" to come, which it does above two windows. Only then does
+ * the chart leave it a strip (`to-top-strip`): at the first view every pixel of the width is needed. The strip makes
+ * names wrap and so the page a little longer, hence the gap between on and off, or it would switch back and forth.
+ */
+export function useLong(chart: RefObject<HTMLElement | null>): boolean {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    if (chart.current === null) return;
+    const measure = (): void => {
+      const windows = document.documentElement.scrollHeight / innerHeight;
+      setLong((was) => (was ? windows > 1.7 : windows > 1.9));
+    };
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(chart.current);
+    addEventListener("resize", measure);
+    return () => {
+      sizes.disconnect();
+      removeEventListener("resize", measure);
+    };
+  }, [chart]);
+  return long;
+}

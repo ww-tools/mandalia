@@ -13,6 +13,7 @@ import { Axis, LEGEND } from "./Chart.tsx";
 import { useEnds } from "./ends.ts";
 import { barsOf, chainOf, ZOOMS, zoomFor } from "./model.ts";
 import { ProductRows } from "./ProductRows.tsx";
+import { useLong } from "./room.ts";
 import { useView, xOf } from "./view.ts";
 import { Waits } from "./Waits.tsx";
 import "./timeline.css";
@@ -32,6 +33,7 @@ function Chart({ state, tickets, all, address }: ChartProps) {
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [pointed, setPointed] = useState<string | null>(null);
   const { changed, moving, move } = useEnds();
+  const long = useLong(chart);
   const shown = state.products.filter((p) => tickets.some((t) => t.product_id === p.id));
   const reckoned = useMemo(
     () =>
@@ -83,7 +85,8 @@ function Chart({ state, tickets, all, address }: ChartProps) {
       {/* biome-ignore lint/a11y/useSemanticElements: not a form's set of fields */}
       <div
         ref={chart}
-        className="tl-chart"
+        // Room for "Back to top" among rows that are links as a whole, once the page is long enough for it to come.
+        className={long ? "tl-chart to-top-strip" : "tl-chart"}
         role="group"
         aria-label="Timeline. The arrow keys move through time, Home goes back to today."
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the arrow keys move what it shows

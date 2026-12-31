@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { lookChoices } from "../../../vendor/petal/ui/look.ts";
 import type { ProductDetail } from "../../src/api/shapes.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
+import { rest, steps, there } from "./to-top.ts";
 
 test.beforeEach(async ({ page, request }) => {
   await request.post("/test/reset", { data: {} });
@@ -111,9 +112,9 @@ test("Undo goes back to the first day when the end is moved faster than it is sa
   await expect(end(page)).toHaveAttribute("aria-label", before);
 });
 
-test("on a phone the finished tickets are drawn, and what comes next is in sight", async ({ page }) => {
+/** At 390 by 844: four milestones, 70 tickets done within three days and 13 open, 4 of them being built, with long names. */
+async function realShape(page: Page): Promise<void> {
   await page.setViewportSize({ width: 390, height: 844 });
-  // Four milestones, 70 tickets done within three days and 13 open, 4 of them being built.
   const all: Ticket[] = await (await page.request.get("/api/v1/tickets?product=PDF")).json();
   const detail: ProductDetail = await (await page.request.get("/api/v1/products/PDF")).json();
   const [like, milestone] = [all.find((t) => t.status === "todo" && t.type !== "epic"), detail.milestones[0]];
@@ -142,6 +143,10 @@ test("on a phone the finished tickets are drawn, and what comes next is in sight
   await page.route("**/api/v1/tickets?*", (route) => route.fulfill({ json: tickets }));
   await page.route("**/api/v1/products/PDF", (route) => route.fulfill({ json: { ...detail, milestones } }));
   await page.goto("/timeline?product=PDF");
+}
+
+test("on a phone the finished tickets are drawn, and what comes next is in sight", async ({ page }) => {
+  await realShape(page);
 
   const finished = page.locator(".done-row [data-bar]").last();
   await expect(finished).toBeInViewport({ ratio: 1 });
@@ -149,6 +154,42 @@ test("on a phone the finished tickets are drawn, and what comes next is in sight
   await expect(page.locator(".tl-bar.next").first()).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("button", { name: /Step 4$/ })).toBeInViewport({ ratio: 1 });
   await expect(page.locator(".tl-row.group .tl-milestone").last()).toBeInViewport({ ratio: 1 });
+});
+
+test("on a phone the timeline keeps its full width until it is long, and then leaves room for the way back to the top", async ({ page }) => {
+  test.setTimeout(60_000);
+  await realShape(page);
+  const chart = page.locator(".tl-chart");
+  const button = page.getByRole("button", { name: "Back to top", exact: true });
+  const widths = () =>
+    chart.evaluate((e) => ({
+      chart: e.getBoundingClientRect().width,
+      tracks: [...e.querySelectorAll(".tl-track")].filter((t) => t.checkVisibility()).map((t) => t.getBoundingClientRect().width),
+    }));
+
+  // Short: nothing is kept free, and the last milestone's row is in the first view.
+  await expect(page.locator(".tl-row.group .tl-milestone").last()).toBeInViewport({ ratio: 1 });
+  await expect(chart).not.toHaveClass(/to-top-strip/);
+  const first = await widths();
+  expect(new Set(first.tracks)).toEqual(new Set([first.chart]));
+  expect(await rest(page)).toBeLessThan(844);
+
+  // Long, with a finished milestone opened: a strip beside every drawing, the axis among them, and the button in it.
+  await page.getByRole("button", { name: /Step 1$/ }).click();
+  await expect(chart).toHaveClass(/to-top-strip/);
+  const long = await widths();
+  expect(new Set(long.tracks).size).toBe(1);
+  expect(long.tracks[0]).toBeLessThanOrEqual(first.chart - 44);
+  const end = await rest(page);
+  expect(end).toBeGreaterThan(2 * 844);
+  for (const y of steps(845, end, 24)) await there(page, button, y, `at ${y} of ${end}`);
+
+  // Folded again it is short, and has its full width back.
+  await button.click();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  await page.getByRole("button", { name: /Step 1$/ }).click();
+  await expect(page.locator(".tl-row.group .tl-milestone").last()).toBeInViewport({ ratio: 1 });
+  await expect(chart).not.toHaveClass(/to-top-strip/);
 });
 
 test("on a phone no word of the zoom and Today is broken, in every typeface and size", async ({ page }) => {
