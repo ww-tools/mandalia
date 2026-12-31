@@ -879,6 +879,10 @@ esac"#;
 
     const CHECK: &str = r#"echo check >> "$GH_DIR/log"
 echo "MANDALIA_KEY=${MANDALIA_KEY-unset}" > "$T/seen"
+# A command that never ends.
+if [ -e "$T/hangs" ]; then sleep 120 & echo "$$ $!" > "$T/pids"; wait; fi
+# A folder of the copy that cannot be removed.
+if [ -e "$T/held" ]; then mkdir held && touch held/file && chmod 500 held && echo "the first failure" && exit 1; fi
 if [ -e "$T/broken-check" ]; then
   echo "error in $HOME/someone-elses/file.rs"
   cat "$T/broken-check"
@@ -1073,6 +1077,59 @@ fi
 
         fn head(&self) -> String {
             self.git(&["rev-parse", "main"])
+        }
+    }
+
+    /// Whether a process is there and more than what is left until its parent has asked about it.
+    fn running(pid: &str) -> bool {
+        let o = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+        let state = String::from_utf8_lossy(&o.stdout);
+        !state.trim().is_empty() && !state.trim().starts_with('Z')
+    }
+
+    #[test]
+    fn a_test_starts_a_step_that_starts_a_child_of_its_own_lets_the_time_limit_pass_and_finds_neither_of_them_running() {
+        let o = Owner::new("late");
+        o.done(1, "roles/a.md", serde_json::json!({}));
+        put(&o.t.join("hangs"), "");
+        let (code, out) = o.auto_with(&[], &[("MANDALIA_RELEASE_STEP_LIMIT", "20000")]);
+        let late = "Out of time: the check and build of version 0.2.0 did not end within 20 seconds";
+        assert!(code == 1 && out.contains(late), "{out}");
+        let pids = read(&o.t.join("pids"));
+        let pids: Vec<&str> = pids.split_whitespace().collect();
+        assert_eq!(pids.len(), 2, "{out}");
+        // Ending them takes the computer a moment.
+        for _ in 0..20 {
+            if !pids.iter().any(|p| running(p)) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        for pid in pids {
+            assert!(!running(pid), "{pid} still runs");
+        }
+        assert!(read(&o.state().join("log")).contains(late), "{out}");
+        assert!(o.tickets().iter().any(|t| t["body"].as_str().is_some_and(|b| b.contains("ran out of time") && b.contains(late))), "{out}");
+        assert!(!o.state().join("copy").exists(), "{out}");
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_removed_does_not_hide_the_first_failure() {
+        let o = Owner::new("held");
+        o.done(1, "roles/a.md", serde_json::json!({}));
+        put(&o.t.join("held"), "");
+        let (code, out) = o.auto();
+        let held = o.state().join("copy/held");
+        // Whoever may remove everything, as root does, cannot make such a folder.
+        if held.exists() {
+            let stays = "copy could not be removed";
+            assert!(code == 1 && out.contains("the first failure") && out.find("the first failure") < out.find(stays), "{out}");
+            assert!(out.trim_end().ends_with("The check or build of version 0.2.0 failed. Nothing was published."), "{out}");
+            assert_eq!(o.tickets().len(), 2, "{out}");
+            // The next try says the same in plain words and does not count as a failure of the release.
+            let (code, out) = o.auto_with(&["--again"], &[]);
+            assert!(code == 2 && out.contains(stays) && out.contains("No release can be built"), "{out}");
+            Command::new("chmod").arg("700").arg(&held).status().unwrap();
         }
     }
 
