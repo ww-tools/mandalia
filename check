@@ -20,7 +20,7 @@ fi
 cargo() { if [ -n "$sealed" ]; then command cargo "$@"; else ./cargo.sh "$@"; fi; }
 web() {
   if [ -n "$sealed" ]; then while [ "$1" != npm ] && [ "$1" != npx ]; do shift; done; (cd web && "$@"); return; fi
-  docker run --rm -v "$root/web:/web" -v "$root/images:/images:ro" -v "$root/template:/template:ro" -v "$root/vendor:/vendor:ro" -v mandalia-web-modules:/web/node_modules -w /web "$@";
+  docker run --rm -v "$root/web:/web" -v "$root/images:/images:ro" -v "$root/template:/template:ro" -v "$root/vendor:/vendor:ro" -v "$root/tests:/tests:ro" -v "$root/release:/release:ro" -v mandalia-web-modules:/web/node_modules -w /web "$@";
 }
 # Each stage writes to its own file, which is shown whole only when the stage fails.
 # While a stage works, a watcher says so each minute in which its file grew: without that a busy computer ends
@@ -36,6 +36,8 @@ stage() {
 }
 # The web stages use the packages in a Docker volume. In a sealed step they are installed already.
 packages() { [ -n "$sealed" ] || stage packages web node:26-trixie-slim sh scripts/fill-modules.sh; }
+# Only a release runs some of these scripts, so a name nobody declared is looked for here.
+names() { web node:26-trixie-slim npx biome lint --only=correctness/noUndeclaredVariables ../tests ../release ../images/step; }
 # In three stages: as one it was silent for 285 seconds of the 300 a check step may be.
 rust_lint() { cargo fmt --check && cargo clippy -q --all-targets -- -D warnings; }
 rust() { stage rust-lint rust_lint && stage rust-build cargo test -q --no-run && stage rust-tests cargo test -q; }
@@ -73,6 +75,7 @@ rust &
 if packages; then
   stage web-lint web node:26-trixie-slim npm run lint &
   stage web-tests web node:26-trixie-slim npm test &
+  stage names names &
 fi
 wait
 database() { sh tools/database-tests.sh ${sealed:+--sealed}; }
