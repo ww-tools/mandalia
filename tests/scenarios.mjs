@@ -829,17 +829,18 @@ const all = {
     const key = "ghp_" + "Ab1".repeat(12);
     const folder = `/products/${p.slug}`;
     sh(`docker exec ${name}-engine sh -c "echo ${key} > ${folder}/key.txt && git -C ${folder} add -A && git -C ${folder} -c user.name=me -c user.email=me@example.com commit -qm key"`);
-    const held = git(there, "rev-parse main");
     await settled(await add("Takes the folder in"));
     const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.kind === "github"), 300);
     if (!q.ask.text.includes("key.txt") || q.ask.text.includes(key)) throw new Error(q.ask.text);
-    same(git(there, "rev-parse main"), held, "nothing was sent");
+    // Not "main is unchanged": a finished version moves it some seconds after its ticket, and is sent.
+    same(git(there, "log --all --full-history --format=%H -- key.txt"), "", "the key was not sent");
     await post(`/questions/${q.id}/answer`, { option: 0 });
     same((await product()).github, false, "switched off");
     await call("PATCH", `/products/${p.key}`, { github: true });
     const again = await until("asked again", async () => (await get("/state")).questions.find((q) => q.kind === "github"));
     await post(`/questions/${again.id}/answer`, { option: 1 });
     await until("it to be sent", async () => git(there, "rev-parse main") === ours());
+    git(there, "cat-file -e main:key.txt");
     await call("DELETE", "/github");
   },
   async "changes made on GitHub come in only after a yes, are checked, and sending goes on"() {
