@@ -41,6 +41,11 @@ fn due(releases: &[Release], planned: &[Planned]) -> Option<Due> {
     Some(Due { id, number, notes, tickets, before })
 }
 
+/// Whether a version step starts the product. One the person stopped is left so.
+pub(crate) fn starts(state: RunState) -> bool {
+    state != RunState::Stopped
+}
+
 /// Whether all this work is part of `commit`.
 async fn holds(repo: &Path, commit: &str, tickets: &[Planned]) -> Result<bool> {
     for merged in tickets.iter().filter_map(|t| t.merged_commit.as_deref()) {
@@ -183,7 +188,7 @@ impl Engine {
         self.tell("state", Some(p.id), None);
     }
 
-    /// Writes the number into the product, checked like any change, and starts it. Safe to repeat
+    /// Writes the number into the product, checked like any change, and starts it unless stopped. Safe to repeat
     /// after a restart at any point.
     pub(crate) async fn version_step(self: &Arc<Self>, a: &Attempt) -> Result<Done> {
         let _turn = self.turn(a.product_id).await;
@@ -197,7 +202,7 @@ impl Engine {
         // Finished just before a restart, and not yet started.
         if !running && releases.iter().any(|r| r.commit_hash.as_deref() == Some(main.as_str())) && must(&repo, &["log", "-1", "--format=%s", &main]).await?.starts_with("Version ") {
             p.main_commit = Some(main);
-            return self.release(&p).await;
+            return self.release(&p, true).await;
         }
         let stopped = Done { outcome: Outcome::Stopped, ..Done::ok() };
         let Some(due) = due(&releases, &self.store.planned(p.id).await?) else { return Ok(stopped) };
@@ -257,7 +262,7 @@ impl Engine {
             return Ok(Done::ok());
         }
         p.main_commit = Some(main);
-        self.release(&p).await
+        self.release(&p, true).await
     }
 }
 
@@ -296,6 +301,14 @@ mod tests {
 
     async fn tagged(repo: &Path) -> Option<String> {
         git::rev(repo, &tag(NUMBER)).await.unwrap()
+    }
+
+    #[test]
+    fn a_version_does_not_start_a_product_the_person_stopped() {
+        assert!(starts(RunState::Running));
+        assert!(!starts(RunState::Stopped));
+        // Starting and broken ones go on as before.
+        assert!(starts(RunState::Starting) && starts(RunState::Broken));
     }
 
     #[tokio::test]

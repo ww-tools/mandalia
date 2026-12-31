@@ -467,7 +467,7 @@ impl Engine {
                 let newest = self.store.product_by_id(p.id).await?;
                 // One that had nothing to merge has its checked version on its branch.
                 let own = t.merged_commit.as_deref().or(t.branch_commit.as_deref().filter(|_| t.labels.iter().any(|l| l == FROM_GITHUB)));
-                self.release(&self.to_release(newest, own).await?).await
+                self.release(&self.to_release(newest, own).await?, false).await
             }
             StepKind::Diagnose => self.diagnose(a, adopted, &t, &p).await,
             StepKind::Plan | StepKind::Tickets | StepKind::Sort | StepKind::Version | StepKind::Fill | StepKind::Hunt => anyhow::bail!("not a step of one ticket"),
