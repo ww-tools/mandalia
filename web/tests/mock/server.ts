@@ -707,6 +707,8 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
       if (what === "plans") return { id: 3 };
       if (what === "publish") publish(id, b.new_page === true);
       if (method === "PATCH" && typeof b.github === "boolean") keepOnGitHub(id, b.github);
+      if (method === "PATCH" && typeof b.hunts_itself === "boolean")
+        state.products = state.products.map((p) => (p.key === id ? { ...p, hunts_itself: b.hunts_itself as boolean } : p));
       if (method === "PATCH" && typeof b.publish_package === "boolean") world.publishing[id] = b.publish_package;
       if (method === "PATCH" && b.publish_package === true) world.alone[id] = b.package_only === true;
       if (method === "PATCH" && b.publish_package === true && b.package_only !== true) world.whole[id] = true;

@@ -456,6 +456,7 @@ mod tests {
             idea: String::new(),
             internet: false,
             publish_auto: false,
+            hunts_itself: true,
             sources: Default::default(),
             public_url: Some(URL.into()),
             main_commit: None,

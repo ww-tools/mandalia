@@ -17,6 +17,14 @@ plan_id: number | null, plan_state: PlanState | null,
  */
 sorting: boolean, 
 /**
+ * A performance hunt is measuring it right now.
+ */
+hunting: boolean, 
+/**
+ * When a performance hunt last looked at it.
+ */
+hunted_at: string | null, 
+/**
  * The number of its newest finished version, such as 0.2.0.
  */
 version: string | null, 
@@ -47,7 +55,11 @@ folder: string | null, folder_due: boolean, name: string, kind: ProductKind, run
 /**
  * The outside sites the steps that build it may reach.
  */
-sources: Array<Source>, publish_auto: boolean, public_url: string | null, main_commit: string | null, released_commit: string | null, folder_note: string | null, 
+sources: Array<Source>, publish_auto: boolean, 
+/**
+ * Whether mandalia may start a performance hunt of it by itself.
+ */
+hunts_itself: boolean, public_url: string | null, main_commit: string | null, released_commit: string | null, folder_note: string | null, 
 /**
  * Whether a private copy is kept on GitHub.
  */
