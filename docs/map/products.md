@@ -6,6 +6,8 @@
 - Try with Playwright: on a scripted instance (`tests/up.sh NAME PORT scripted`), make a product, wait until it runs, stop it and start it.
 - Goes wrong: a product that could not be started is put back to stopped and the reason is shown. When Docker has no free address left for a network, the reason says to stop a product or remove unused Docker networks. A network that is there is reused as it is. A network holds its range until it is removed, so whatever gives up a product's app (stop, failed start, three crashes, removal) removes both with `close`.
 
+- Files: the app has `trees/<tree>` of its released commit mounted as `/app`, so nothing may remove or rewrite that folder while it runs. A check works in its own folder (`check_commit` in `steps.rs`), also when a ticket changes nothing and so has the same tree.
+
 - Short names: the address follows a rename, what is stored does not (`Product::home()`). An old address redirects (`Engine::moved_to`, `proxy.rs`).
 
 ## On the phone
