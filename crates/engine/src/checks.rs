@@ -182,51 +182,6 @@ echo "$*" >> "$CALLS""#
         assert!(idle.is_empty(), "words in check that match no scenario: {idle:?}");
     }
 
-    /// The real runner with one scenario, against a stand-in for mandalia with an open ticket, a plan being
-    /// written, a hunt and a pause that ends some looks after the ticket is closed.
-    #[test]
-    fn a_failed_scenario_leaves_nothing_open_and_one_that_passes_is_left_alone() {
-        let script = r#"
-            const { createServer } = await import("node:http");
-            const { spawn } = await import("node:child_process");
-            const works = process.argv[1] === "works";
-            const settings = {}, calls = [];
-            let [open, planning, hunt, pause] = [true, true, true, 3];
-            const server = createServer(async (q, r) => {
-              let text = "";
-              for await (const part of q) text += part;
-              const at = `${q.method} ${q.url.replace("/api/v1", "")}`;
-              const say = (v, status = 200) => r.writeHead(status).end(JSON.stringify(v));
-              if (at === "PATCH /settings") return works ? say(Object.assign(settings, JSON.parse(text))) : say({ message: "broken" }, 500);
-              if (at === "GET /state") {
-                if (!open && pause) pause--;
-                return say({ settings, paused_until: pause ? "soon" : null, products: [{ key: "TST", plan_id: 7, plan_state: planning ? "planning" : null, hunting: hunt }] });
-              }
-              if (at === "GET /tickets") return say([{ key: "TST-1", status: "done" }, { key: "TST-2", status: open ? "in_progress" : "done" }]);
-              calls.push(`${at} ${text}`.trim());
-              if (at === "POST /tickets/bulk") open = false;
-              if (at === "POST /plans/7/cancel") planning = false;
-              if (at === "DELETE /products/TST/hunt" && !hunt) return say({ code: "not_hunting", message: "none" }, 409);
-              if (at === "DELETE /products/TST/hunt") hunt = false;
-              say({ failed: [] });
-            });
-            await new Promise((done) => server.listen(0, "127.0.0.1", done));
-            const run = spawn(process.execPath, ["tests/scenarios.mjs", server.address().port, "token", "theme of Petal"], { stdio: ["ignore", "inherit", "inherit"] });
-            const code = await new Promise((done) => run.on("close", done));
-            console.log(JSON.stringify({ code, pause, calls: [...new Set(calls)] }));
-            server.close();"#;
-        let run = |how: &str| {
-            let o = Command::new("node").args(["--input-type=module", "-e", script, how]).current_dir(repository()).output().unwrap();
-            format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
-        };
-        let failed = run("fails");
-        assert!(failed.starts_with("FAIL  every theme of Petal is saved\n      PATCH /settings: 500 broken\n{"), "{failed}");
-        let calls = r#"["POST /tickets/bulk {\"tickets\":[\"TST-2\"],\"move\":\"done\"}","POST /plans/7/cancel {}","DELETE /products/TST/hunt"]"#;
-        assert!(failed.contains(&format!(r#"{{"code":1,"pause":0,"calls":{calls}}}"#)), "{failed}");
-        let passed = run("works");
-        assert!(passed.starts_with("ok    every theme") && passed.contains(r#"{"code":0,"pause":3,"calls":[]}"#), "{passed}");
-    }
-
     #[test]
     fn leftover_conflict_markers_fail_the_check() {
         let dir = folder("markers");

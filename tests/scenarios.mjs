@@ -1196,24 +1196,6 @@ const all = {
   },
 };
 
-// After a scenario that gave up: what it left would hold up those that follow, as they share the instance.
-// A ticket at a usage limit even pauses all of it. Looks again until nothing is left, as a step that was
-// ending meanwhile may still file a ticket or say that the limit is reached.
-const tidy = () => until("nothing left open, running or paused", async () => {
-  const open = (await get("/tickets")).filter((t) => t.status !== "done").map((t) => t.key);
-  const { failed } = open.length ? await post("/tickets/bulk", { tickets: open, move: "done" }) : { failed: [] };
-  const { products, paused_until } = await get("/state");
-  for (const p of products) {
-    if (["interview", "planning", "ticketing"].includes(p.plan_state)) await post(`/plans/${p.plan_id}/cancel`);
-    // A hunt between two rounds does not show, and would go on.
-    await call("DELETE", `/products/${p.key}/hunt`).catch((e) => {
-      if (e.code !== "not_hunting") throw e;
-    });
-  }
-  if (failed.length) throw new Error(failed.map((f) => `${f.ticket}: ${f.message}`).join(", "));
-  return !open.length && !paused_until && !products.some((p) => p.hunting || p.sorting);
-}, 60);
-
 let bad = 0;
 for (const [title, test] of Object.entries(all)) {
   if (only.length && !only.some((o) => title.includes(o))) continue;
@@ -1224,7 +1206,6 @@ for (const [title, test] of Object.entries(all)) {
   } catch (e) {
     bad++;
     console.log(`FAIL  ${title}\n      ${e.message.replace(/\n/g, "\n      ")}`);
-    await tidy().catch((e) => console.log(`      Tidying up after it failed too: ${e.message.replace(/\n/g, "\n      ")}`));
   }
 }
 process.exit(bad ? 1 : 0);
