@@ -169,6 +169,20 @@ echo "$*" >> "$CALLS""#
     }
 
     #[test]
+    fn every_scenario_runs_in_exactly_one_group() {
+        let read = |file: &str| fs::read_to_string(repository().join(file)).unwrap();
+        let (check, scenarios) = (read("check"), read("tests/scenarios.mjs"));
+        let titles: Vec<&str> = scenarios.lines().filter_map(|l| l.strip_prefix("  async \"")?.split_once("\"()").map(|t| t.0)).collect();
+        // The words of each group: what stands in quotes on its line.
+        let groups: Vec<Vec<&str>> = check.lines().filter(|l| l.trim_start().starts_with("stage scenarios-")).map(|l| l.split('"').skip(1).step_by(2).collect()).collect();
+        assert!(!titles.is_empty() && !groups.is_empty());
+        let wrong: Vec<_> = titles.iter().map(|t| (t, groups.iter().filter(|g| g.iter().any(|w| t.contains(w))).count())).filter(|(_, n)| *n != 1).collect();
+        assert!(wrong.is_empty(), "scenarios, and in how many groups of check each is: {wrong:?}");
+        let idle: Vec<_> = groups.iter().flatten().filter(|w| !titles.iter().any(|t| t.contains(**w))).collect();
+        assert!(idle.is_empty(), "words in check that match no scenario: {idle:?}");
+    }
+
+    #[test]
     fn leftover_conflict_markers_fail_the_check() {
         let dir = folder("markers");
         for file in ["check", "cargo.sh"] {
