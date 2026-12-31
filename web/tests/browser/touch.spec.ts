@@ -18,7 +18,10 @@ const rooms = (buttons: Locator) =>
 test("a button beside words keeps its room under a finger", async ({ page, request }) => {
   await request.post("/test/reset", { data: {} });
   await request.post("/test/state", { data: { settings: { text_size: "largest" } } });
-  for (const [path, count] of [["/products/BOOK/how-it-runs", 3], ["/ticket/PDF-8", 2]] as const) {
+  for (const [path, count] of [
+    ["/products/BOOK/how-it-runs", 3],
+    ["/ticket/PDF-8", 2],
+  ] as const) {
     await page.goto(path);
     const buttons = page.getByRole("button", { name: /^Remove (openlibrary\.org|hardcover\.app|isbndb\.com|the link to )/ });
     await expect(buttons).toHaveCount(count);
