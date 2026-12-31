@@ -337,11 +337,21 @@ impl Engine {
         }
     }
 
-    /// Starts the version at main in place of the one that runs.
-    pub(crate) async fn release(self: &Arc<Self>, p: &Product) -> Result<Done> {
+    /// Starts the version at main in place of the one that runs. With `keeps_stop`, as for a
+    /// version's number that nobody asked to see run, a product the person stopped is left stopped;
+    /// its checks have started this very commit once.
+    pub(crate) async fn release(self: &Arc<Self>, p: &Product, keeps_stop: bool) -> Result<Done> {
         let commit = p.main_commit.clone().context("nothing to release")?;
         self.find_itself().await?;
-        match self.launch(p, &commit).await? {
+        // Read anew each time: the person may press Stop during the checks or the start.
+        let stopped = async || anyhow::Ok(keeps_stop && !crate::versions::starts(self.store.product_by_id(p.id).await?.run_state));
+        let mut started = Ok(None);
+        if !stopped().await? {
+            started = self.launch(p, &commit).await;
+        }
+        // A stop takes the app away while it starts, which is no fault of the version.
+        let failed = if stopped().await? { None } else { started? };
+        match failed {
             None => {
                 // Of mandalia itself this was a trial: the app that is used is not this one.
                 if self.is_itself(p.id) {
@@ -349,7 +359,9 @@ impl Engine {
                 }
                 // First, so that no version is ever the released one without being written down.
                 crate::libraries::keep_released(&self.repo(p.home()), &commit).await?;
-                self.store.released(p.id, &commit).await?;
+                if self.store.released(p.id, &commit, keeps_stop).await? {
+                    self.close(p).await;
+                }
                 self.hand_over(p).await?;
                 let m = self.manifest(p, &commit).await?;
                 let timers: Vec<_> = m.schedules.into_iter().map(|t| (t.name, t.cron, t.timezone, t.command)).collect();
@@ -369,6 +381,9 @@ impl Engine {
                 }
                 if let Some(old) = p.released_commit.as_ref().filter(|_| !self.is_itself(p.id)) {
                     self.launch(p, old).await?;
+                    if stopped().await? {
+                        self.close(p).await;
+                    }
                 }
                 Ok(Done::work("release", format!("The new version did not start.\n{why}")))
             }
@@ -836,7 +851,7 @@ mod tests {
             let commit = self.commit(slug, "mandalia.json", manifest, "Describe it").await;
             fs::create_dir_all(self.e.tree_dir(&must(&repo, &["rev-parse", "main^{tree}"]).await.unwrap())).await.unwrap();
             let p = self.e.store.adopt_product(key, slug, slug, &commit).await.unwrap();
-            self.e.store.released(p.id, &commit).await.unwrap();
+            self.e.store.released(p.id, &commit, false).await.unwrap();
             self.e.store.product_by_id(p.id).await.unwrap()
         }
 
@@ -964,6 +979,49 @@ esac
 
     #[tokio::test]
     #[ignore = "needs a database"]
+    async fn a_stop_before_or_during_the_start_of_a_version_is_kept() {
+        an_app_that_answers().await;
+        let w = World::new("version_stopped").await;
+        let p = w.product("club", "CLB", &format!(r#"{{"schema":1,{RUN}"#), false).await;
+        let now = async || w.e.store.product_by_id(p.id).await.unwrap();
+        let next = async |text: &str| {
+            let commit = w.commit("club", "page.txt", text, text).await;
+            fs::create_dir_all(w.e.tree_dir(&must(&w.e.repo("club"), &["rev-parse", "main^{tree}"]).await.unwrap())).await.unwrap();
+            w.e.store.main_commit(p.id, &commit).await.unwrap();
+            commit
+        };
+
+        // Stopped since the step read the product: nothing is started.
+        let commit = next("one").await;
+        let mut before = now().await;
+        before.run_state = RunState::Running;
+        w.e.store.run_state(p.id, RunState::Stopped).await.unwrap();
+        w.calls().await;
+        assert_eq!(w.e.release(&before, true).await.unwrap().outcome, Outcome::Ok);
+        assert!(!w.calls().await.iter().any(|c| c.starts_with("run -d")));
+        let after = now().await;
+        assert_eq!((after.run_state, after.released_commit), (RunState::Stopped, Some(commit)));
+
+        // Stopped while the app is being started: what was started is closed.
+        let commit = next("two").await;
+        w.e.store.run_state(p.id, RunState::Running).await.unwrap();
+        let held = w.e.starting.lock().await;
+        let (e, started) = (w.e.clone(), now().await);
+        let release = tokio::spawn(async move { e.release(&started, true).await });
+        while !w.calls().await.iter().any(|c| c.starts_with("network create")) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        w.e.stop_product(&now().await).await.unwrap();
+        drop(held);
+        assert_eq!(release.await.unwrap().unwrap().outcome, Outcome::Ok);
+        assert!(w.calls().await.iter().any(|c| c.starts_with("run -d")));
+        assert!(!w.copy_is_up());
+        let after = now().await;
+        assert_eq!((after.run_state, after.released_commit), (RunState::Stopped, Some(commit)));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
     async fn a_product_gets_its_new_key_also_when_the_page_that_saved_it_is_closed() {
         let w = World::new("product_keys_closed").await;
         let p = w.product("club", "CLB", &format!(r#"{{"schema":1,{RUN}"#), false).await;
@@ -1026,7 +1084,7 @@ esac
 
         // A finished change: the stand-in is tried, then stopped.
         w.calls().await;
-        assert_eq!(w.e.release(&own).await.unwrap().outcome, Outcome::Ok);
+        assert_eq!(w.e.release(&own, false).await.unwrap().outcome, Outcome::Ok);
         let calls = w.calls().await;
         let tried = calls.iter().position(|c| c.starts_with("run -d --name t-app-own") && c.ends_with("exec node stand-in.mjs")).expect("tried");
         assert!(calls[tried..].iter().any(|c| c == "rm -f t-app-own"), "{calls:?}");
@@ -1112,7 +1170,7 @@ esac
         fs::write(w.work("shop").join("vendor/petal/a.ts"), "a").await.unwrap();
         let shop = w.product("shop", "SH", &manifest(r#""libraries":["petal"],"#), false).await;
         let newer = w.commit("petal", "petal/a.ts", "b", "A newer part").await;
-        w.e.store.released(petal.id, &newer).await.unwrap();
+        w.e.store.released(petal.id, &newer, false).await.unwrap();
         crate::libraries::keep_released(&w.e.repo("petal"), &newer).await.unwrap();
 
         w.e.update_libraries().await.unwrap();
@@ -1192,7 +1250,7 @@ esac
         w.commit("petal", "petal/design/drift.mjs", "", "A finder").await;
         w.commit("petal", "petal/package.json", r#"{"name":"petal"}"#, "A package").await;
         let finder = w.commit("petal", "petal/a.ts", "a", "A part").await;
-        w.e.store.released(petal.id, &finder).await.unwrap();
+        w.e.store.released(petal.id, &finder, false).await.unwrap();
         crate::libraries::keep_released(&w.e.repo("petal"), &finder).await.unwrap();
         fs::create_dir_all(w.work("shop").join("vendor/petal")).await.unwrap();
         fs::write(w.work("shop").join("vendor/petal/a.ts"), "a").await.unwrap();
@@ -1220,7 +1278,7 @@ esac
         must(&w.e.repo("petal"), &["update-ref", "refs/heads/main", &finder]).await.unwrap();
         for named in ["petal", "bloom"] {
             let mine = w.commit("shop", "mandalia.json", &manifest(&format!(r#""shares":"vendor","libraries":["{named}"],"#)), named).await;
-            w.e.store.released(shop.id, &mine).await.unwrap();
+            w.e.store.released(shop.id, &mine, false).await.unwrap();
             sqlx::query("update products set main_commit = $2 where id = $1").bind(shop.id).bind(&mine).execute(&w.e.store.pool).await.unwrap();
             let why = w.e.library_refusal("petal", &commit, &crate::manifest::read(&back).unwrap()).await.unwrap();
             assert!(why.as_deref().is_some_and(|w| w.contains("circle")), "{named}: {why:?}");
