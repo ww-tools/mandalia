@@ -196,8 +196,7 @@ pub struct MilestoneRow {
     pub begun: bool,
 }
 
-#[derive(Clone, Debug, Serialize, FromRow, TS)]
-#[ts(export)]
+#[derive(Clone, Debug, Serialize, FromRow)]
 pub struct Named {
     pub id: i64,
     pub name: String,

@@ -31,6 +31,7 @@ pub struct Filter {
     pub label: Option<String>,
     pub milestone: Option<i64>,
     pub release: Option<i64>,
+    pub area: Option<i64>,
     pub q: Option<String>,
 }
 
@@ -146,7 +147,7 @@ impl Store {
         let sql = format!(
             "{SELECT} and ($1::text is null or p.id = product_of($1)) and ($2::text[] is null or t.status = any($2)) and ($3::text[] is null or t.type = any($3))
              and ($4::text[] is null or t.priority = any($4)) and ($5::text is null or t.assignee = $5) and ($6::text is null or $6 = any(t.labels))
-             and ($7::bigint is null or t.milestone_id = $7) and ($9::bigint is null or t.release_id = $9)
+             and ($7::bigint is null or t.milestone_id = $7) and ($9::bigint is null or t.release_id = $9) and ($10::bigint is null or t.component_id = $10)
              and ($8::text is null or t.search @@ websearch_to_tsquery('english', $8) or t.title ilike '%' || $8 || '%' or t.id = ticket_of(product_of(split_part($8, '-', 1)), split_part($8, '-', 2)))
              order by t.rank, t.id limit 2000"
         );
@@ -160,6 +161,7 @@ impl Store {
             .bind(f.milestone)
             .bind(f.q.as_ref().filter(|q| !q.trim().is_empty()))
             .bind(f.release)
+            .bind(f.area)
             .fetch_all(&self.pool)
             .await?;
         Ok(found.into_iter().map(told).collect())

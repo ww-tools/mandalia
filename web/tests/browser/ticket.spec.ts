@@ -43,7 +43,7 @@ async function tabbed(page: Page): Promise<string[]> {
   return passed;
 }
 
-const inOrder = [...CONTROLS.slice(0, 10), "About 0.3.0", ...CONTROLS.slice(10), "Description"];
+const inOrder = [...CONTROLS.slice(0, 9), "About Saving", ...CONTROLS.slice(9, 10), "About 0.3.0", ...CONTROLS.slice(10), "Description"];
 
 test("A browser test opens a ticket with a long description beside the board and finds every detail above the description, in sight without scrolling, and changes one there.", async ({
   page,

@@ -71,6 +71,8 @@ pub struct Known {
 
 /// The longest name of a new milestone or area.
 pub const NAME: usize = 60;
+/// The longest line on what belongs to an area.
+pub const LINE: usize = 160;
 
 #[derive(Clone, Copy)]
 pub enum Choose {

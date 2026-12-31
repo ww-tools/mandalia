@@ -12,6 +12,7 @@ use domain::versions::Number;
 use domain::*;
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
+use store::areas::AreaEdit;
 use store::fields::Judged;
 use store::milestones::{MilestoneEdit, NewMilestone};
 use store::planning::slug;
@@ -256,6 +257,7 @@ async fn the_commands_of_tickets() {
         label: Some("one".into()),
         milestone: None,
         release: None,
+        area: None,
         q: Some("apple".into()),
     };
     assert_eq!(s.tickets(&every).await.unwrap().len(), 1);
@@ -1246,4 +1248,58 @@ async fn a_moved_ticket_keeps_its_old_number() {
     let t = s.ticket(id).await.unwrap();
     assert_eq!((t.key.as_str(), t.release_id, t.merged_commit), ("PSC-2", None, None));
     assert!(s.planned(to.id).await.unwrap().iter().all(|p| p.id != id));
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn tests_cover_joining_two_areas_and_removing_one_with_tickets_no_ticket_is_left_without_an_area() {
+    let s = store("areas").await;
+    let (p, _) = product(&s).await;
+    let other = s.adopt_product("OTH", "other", "Other", "c0").await.unwrap();
+    let elsewhere = s.add_component(other.id, "Elsewhere").await.unwrap();
+    let (screens, pages, words) = (s.add_component(p.id, "Screens").await.unwrap(), s.add_component(p.id, "Pages").await.unwrap(), s.add_component(p.id, "Words").await.unwrap());
+    let ticket = async |title: &str, area: i64, kind: &str| {
+        let new = serde_json::from_value(json!({ "product": p.key, "title": title, "component_id": area, "type": kind })).unwrap();
+        s.add_ticket(&new, "person").await.unwrap()
+    };
+    let (a, b, c) = (ticket("Draw it", screens, "bug").await, ticket("Turn the page", pages, "task").await, ticket("Group", pages, "epic").await);
+    s.move_ticket(b, Status::Done, Some(Resolution::Dropped), None, "person").await.unwrap();
+    let area = async |id: i64| s.areas(p.id).await.unwrap().into_iter().find(|x| x.id == id);
+    let row = area(screens).await.unwrap();
+    assert_eq!((row.open, row.done, row.bugs, row.changed_at.is_some()), (1, 0, 1, true));
+    // Groups and dropped tickets are not counted, but they are in the area all the same.
+    let row = area(pages).await.unwrap();
+    assert_eq!((row.open, row.done, row.changed_at), (0, 0, None));
+    assert_eq!(s.tickets(&Filter { area: Some(screens), ..Filter::default() }).await.unwrap().len(), 1);
+
+    let lineless: Vec<_> = s.undescribed(p.id).await.unwrap().into_iter().map(|x| x["name"].clone()).collect();
+    assert_eq!(lineless, [json!("Screens"), json!("Pages")]);
+    s.describe_area(p.id, screens, " What is seen. ").await.unwrap();
+    s.describe_area(p.id, screens, "Never over one.").await.unwrap();
+    assert_eq!(area(screens).await.unwrap().description, "What is seen.");
+    assert!(s.known(p.id).await.unwrap().areas.contains(&(screens, "Screens (What is seen.)".into())));
+
+    let rename = |name: &str| AreaEdit { name: Some(name.into()), description: None };
+    assert!(s.edit_area(words, &rename("screens")).await.is_err(), "the name is taken");
+    assert!(s.edit_area(words, &rename(" ")).await.is_err());
+    s.edit_area(words, &rename("Wording")).await.unwrap();
+    assert_eq!(area(words).await.unwrap().name, "Wording");
+
+    // With tickets, even only uncounted ones, it goes only when they have somewhere to go.
+    assert!(s.remove_area(pages, None).await.is_err());
+    assert!(s.remove_area(pages, Some(pages)).await.is_err());
+    assert!(s.remove_area(pages, Some(elsewhere)).await.is_err());
+    // Joining
+    s.remove_area(pages, Some(screens)).await.unwrap();
+    assert!(area(pages).await.is_none());
+    for id in [a, b, c] {
+        assert_eq!(s.ticket(id).await.unwrap().component_id, Some(screens));
+    }
+    // Removing one with tickets
+    s.remove_area(screens, Some(words)).await.unwrap();
+    for id in [a, b, c] {
+        assert_eq!(s.ticket(id).await.unwrap().component_id, Some(words));
+    }
+    let empty = s.add_component(p.id, "Empty").await.unwrap();
+    s.remove_area(empty, None).await.unwrap();
 }
