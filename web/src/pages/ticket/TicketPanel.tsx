@@ -41,13 +41,13 @@ export function TicketPanel({ state, address }: { state: State; address: Address
   const close = withQuery(address, { ticket: null });
   if (key === "new")
     return (
-      <Panel name="New ticket" close={close}>
+      <Panel key="new" name="New ticket" close={close}>
         <NewTicket state={state} address={address} />
       </Panel>
     );
   return (
+    // No key by the number: a move to another product changes it, and what is typed has to stay.
     <Panel
-      key={key}
       name={key}
       close={close}
       more={

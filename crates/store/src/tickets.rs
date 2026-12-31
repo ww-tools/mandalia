@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use ts_rs::TS;
 
 const SELECT: &str = "select t.*, p.key || '-' || t.number as key, 'release_id' = any(t.set_by_person) as release_by_person,
+  array(select split_part(op.key, '~', 1) || '-' || o.number from old_numbers o join products op on op.id = o.product_id where o.ticket_id = t.id order by 1) as old_keys,
   coalesce((select array_agg(dp.key || '-' || d.number order by dp.key, d.number) from ticket_links l join tickets d on d.id = l.to_ticket
      join products dp on dp.id = d.product_id where l.from_ticket = t.id and l.kind = 'depends_on' and d.status <> 'done'), '{}') as waits_for,
   a.kind as working_on, a.model as working_model, a.started_at as working_since, a.progress as progress
@@ -146,7 +147,7 @@ impl Store {
             "{SELECT} and ($1::text is null or p.id = product_of($1)) and ($2::text[] is null or t.status = any($2)) and ($3::text[] is null or t.type = any($3))
              and ($4::text[] is null or t.priority = any($4)) and ($5::text is null or t.assignee = $5) and ($6::text is null or $6 = any(t.labels))
              and ($7::bigint is null or t.milestone_id = $7) and ($9::bigint is null or t.release_id = $9)
-             and ($8::text is null or t.search @@ websearch_to_tsquery('english', $8) or t.title ilike '%' || $8 || '%' or (p.id = product_of(split_part($8, '-', 1)) and t.number::text = split_part($8, '-', 2)))
+             and ($8::text is null or t.search @@ websearch_to_tsquery('english', $8) or t.title ilike '%' || $8 || '%' or t.id = ticket_of(product_of(split_part($8, '-', 1)), split_part($8, '-', 2)))
              order by t.rank, t.id limit 2000"
         );
         let found: Vec<Ticket> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
@@ -175,11 +176,10 @@ impl Store {
     }
 
     pub async fn ticket_by_key(&self, key: &str) -> Result<Ticket> {
-        let row =
-            sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} and t.product_id = product_of(split_part($1, '-', 1)) and t.number::text = split_part($1, '-', 2) and split_part($1, '-', 3) = ''")))
-                .bind(key)
-                .fetch_optional(&self.pool)
-                .await?;
+        let row = sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} and t.id = ticket_of(product_of(split_part($1, '-', 1)), split_part($1, '-', 2)) and split_part($1, '-', 3) = ''")))
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await?;
         crate::found(row, format!("There is no ticket {key}.")).map(told)
     }
 
@@ -258,6 +258,8 @@ impl Store {
         if let Some(m) = n.milestone_id {
             self.milestone_of(m, product.id).await?;
         }
+        self.of_product("components", n.component_id, product.id, "That area is gone.").await?;
+        self.of_product("tickets", parent, product.id, "That group is in another product.").await?;
         let mut tx = self.pool.begin().await?;
         let id = insert(
             &mut tx,
@@ -330,6 +332,8 @@ impl Store {
         if let Some(Some(into)) = e.milestone_id.filter(|into| *into != t.milestone_id) {
             self.milestone_of(into, t.product_id).await?;
         }
+        self.of_product("components", e.component_id.flatten().filter(|a| Some(*a) != t.component_id), t.product_id, "That area is gone.").await?;
+        self.of_product("tickets", e.parent_id.flatten().filter(|p| Some(*p) != t.parent_id), t.product_id, "That group is in another product.").await?;
         let mut tx = self.pool.begin().await?;
         let mut log = vec![];
         macro_rules! set {
@@ -378,6 +382,14 @@ impl Store {
         complete(&mut tx, id).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Refuses an area or a group that is not this product's: a ticket that moved may be asked for by its old number.
+    async fn of_product(&self, table: &'static str, id: Option<i64>, product: i64, why: &str) -> Result<()> {
+        let Some(id) = id else { return Ok(()) };
+        let sql = format!("select exists (select 1 from {table} where id = $1 and product_id = $2)");
+        let there: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(id).bind(product).fetch_one(&self.pool).await?;
+        if there { Ok(()) } else { refuse("not_found", why) }
     }
 
     async fn takes_tickets(&self, release: i64, product: i64) -> Result<()> {
@@ -832,7 +844,7 @@ pub(crate) async fn insert(c: &mut PgConnection, product: i64, n: &Insert<'_>) -
     sqlx::query("select 1 from products where id = $1 for update").bind(product).execute(&mut *c).await?;
     Ok(sqlx::query_scalar(
         "insert into tickets (product_id, number, rank, type, title, body, status, priority, assignee, reporter, estimate, milestone_id, parent_id, criteria, reverts)
-         select $1, coalesce(max(number),0)+1, coalesce(max(rank),0)+1, $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13 from tickets where product_id = $1 returning id",
+         select $1, next_number($1), coalesce(max(rank),0)+1, $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13 from tickets where product_id = $1 returning id",
     )
     .bind(product)
     .bind(n.kind)
@@ -857,7 +869,7 @@ pub(crate) async fn set_status(c: &mut PgConnection, t: &Ticket, to: Status, res
     }
     sqlx::query(
         "update tickets set status = $2, resolution = $3, closed_at = case when $2 = 'done' then now() end, hold_until = null, hold_reason = null,
-         started_at = case when $2 = 'in_progress' then coalesce(started_at, now()) else started_at end, version = version + 1, updated_at = now() where id = $1",
+         started_at = case when $2 = 'in_progress' then coalesce(started_at, now()) else started_at end, moved_done = false, version = version + 1, updated_at = now() where id = $1",
     )
     .bind(t.id)
     .bind(to)
