@@ -214,7 +214,7 @@ function fill(key: string): void {
   const id = t.product_id;
   const open = (): number | undefined => world.releases.findLast((r) => r.product_id === id && r.released_at === null)?.id;
   if (open() === undefined) addRelease(key.split("-")[0] ?? "", "0.1.0");
-  if (!world.areas.some((a) => a.product_id === id)) world.areas.push({ id: id * 100, product_id: id, name: "First steps" });
+  if (!world.areas.some((a) => a.product_id === id)) world.areas.push({ id: id * 100, product_id: id, name: "First steps", description: "" });
   let milestone = world.milestones.findLast((m) => m.product_id === id && m.finished_at === null);
   if (milestone === undefined) milestone = addMilestone(id, { name: "The first version" });
   const next: Ticket = {
@@ -261,6 +261,37 @@ function moveOpen(m: Milestone, to: number | null | undefined): void {
   if (open.length === 0) return;
   if (to === undefined) throw new Refused(422, "has_open_tickets", `"${m.name}" has open tickets. Say where they go.`);
   for (const t of open) editTicket(t.key, { milestone_id: to });
+}
+
+/** As the engine: an area with tickets goes only when they have another one to go to. */
+function areaCall(method: string, id: number, b: Body, moveTo: string | null): unknown {
+  const area = world.areas.find((a) => a.id === id);
+  if (area === undefined) throw new Refused(404, "not_found", "That area is gone.");
+  const others = world.areas.filter((a) => a.product_id === area.product_id && a.id !== id);
+  if (method === "DELETE") {
+    const held = world.tickets.filter((t) => t.component_id === id);
+    const to = others.find((a) => String(a.id) === moveTo);
+    if (moveTo !== null && to === undefined) throw new Refused(404, "not_found", "Choose another area of this product.");
+    if (to === undefined && held.length > 0) throw new Refused(409, "has_tickets", "It has tickets. Say which area they go to.");
+    for (const t of held) t.component_id = to?.id ?? null;
+    world.areas = world.areas.filter((a) => a.id !== id);
+  } else {
+    const name = typeof b.name === "string" ? b.name.trim() : null;
+    if (name === "") throw new Refused(400, "bad_name", "An area's name has 1 to 60 characters.");
+    if (others.some((a) => a.name.toLowerCase() === name?.toLowerCase()))
+      throw new Refused(409, "taken", "Another area has this name. To put the two together, join one into the other.");
+    Object.assign(area, name === null ? {} : { name }, typeof b.description === "string" ? { description: b.description.trim() } : {});
+  }
+  tell("tickets");
+  tell("state");
+  return {};
+}
+
+function addArea(product_id: number, name: string): { id: number } {
+  const id = Math.max(0, ...world.areas.map((a) => a.id)) + 1;
+  world.areas.push({ id, product_id, name, description: "" });
+  tell("state");
+  return { id };
 }
 
 function milestoneCall(method: string, id: number, b: Body, openTo: string | null): unknown {
@@ -384,6 +415,7 @@ function listTickets(q: URLSearchParams): Ticket[] {
     )
     .filter((t) => !q.has("milestone") || String(t.milestone_id) === q.get("milestone"))
     .filter((t) => !q.has("release") || String(t.release_id) === q.get("release"))
+    .filter((t) => !q.has("area") || String(t.component_id) === q.get("area"))
     .filter((t) => `${t.key} ${t.title} ${t.body}`.toLowerCase().includes(words))
     .sort((a, b) => a.rank - b.rank || a.id - b.id);
 }
@@ -706,6 +738,7 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
       if (what === "sources") return sourceCall(method, id, last, b);
       if (what === "keys") return keyCall(method, id, last, b);
       if (what === "releases") return addRelease(id, String(b.name));
+      if (what === "components") return addArea(state.products.find((p) => p.key === id)?.id ?? 0, String(b.name));
       if (what === "milestones" && last === "order") {
         for (const [at, one] of (b.ids as number[]).entries()) Object.assign(world.milestones.find((m) => m.id === one) ?? {}, { position: at + 1 });
         tell("state");
@@ -730,6 +763,8 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
       if (method === "PATCH" && b.publish_package === true && b.package_only !== true) world.whole[id] = true;
       if (what === "stop") return { used_by: productDetail(world, id)?.used_by ?? [] };
       return id === "" ? state.products[2] : state.products.find((p) => p.key === id);
+    case "components":
+      return areaCall(method, Number(id), b, url.searchParams.get("move_to"));
     case "milestones":
       return milestoneCall(method, Number(id), b, url.searchParams.get("open_to"));
     case "releases":
