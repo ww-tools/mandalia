@@ -62,6 +62,14 @@ fn used(line: &str) -> Option<(String, Use)> {
     Some((name.into(), Use { cpus: cpu.strip_suffix('%')?.parse::<f64>().ok()? / 100.0, memory }))
 }
 
+/// What marks a `docker run` built by hand, not from a `Spec`, as a helper's.
+pub const HELPER: [&str; 4] = ["--label", "mandalia.kind=helper", "--oom-score-adj", "1000"];
+/// Which kinds the kernel ends first when memory runs out, the higher the sooner. The others, apps and
+/// timed jobs, keep the ordinary standing; nothing goes below it. The value counts beside the memory
+/// used, so only the highest puts a small step before an app that holds most of the memory. A used
+/// product's copy goes before a real app, but after the step that would see it vanish.
+const STANDING: [(&str, &str); 3] = [("step", HELPER[3]), ("helper", HELPER[3]), ("beside", "500")];
+
 /// `--gpus` alone may hand over only the card's tools, not what computes on it.
 const GPU: [&str; 4] = ["--gpus", "all", "-e", "NVIDIA_DRIVER_CAPABILITIES=compute,utility"];
 /// Tells an app whether it got the card.
@@ -192,6 +200,8 @@ impl Docker {
         for (k, v) in &s.labels {
             a.extend(["--label".into(), format!("mandalia.{k}={v}")]);
         }
+        let standing = STANDING.iter().find(|x| x.0 == s.kind);
+        a.extend(standing.into_iter().flat_map(|x| ["--oom-score-adj".into(), x.1.into()]));
         // So that `given` knows which of its variables are keys.
         if !s.secrets.is_empty() {
             let names: Vec<&str> = s.secrets.iter().map(|(k, _)| k.as_str()).collect();
@@ -209,12 +219,8 @@ impl Docker {
             a.extend(["--mount".into(), m]);
         }
         // First, so that what mandalia sets under the same name wins.
-        for (k, _) in &s.secrets {
-            a.extend(["-e".into(), k.clone()]);
-        }
-        for (k, v) in &s.env {
-            a.extend(["-e".into(), format!("{k}={v}")]);
-        }
+        a.extend(s.secrets.iter().flat_map(|(k, _)| ["-e".into(), k.clone()]));
+        a.extend(s.env.iter().flat_map(|(k, v)| ["-e".into(), format!("{k}={v}")]));
         if !s.workdir.is_empty() {
             a.extend(["-w".into(), s.workdir.clone()]);
         }
@@ -269,8 +275,8 @@ impl Docker {
     /// A trial start: true when a container gets the card and finds an NVIDIA card in it.
     async fn card_works(&self, image: &str) -> bool {
         let name = format!("mandalia.name={}", self.name);
-        let mut a = vec!["run", "--rm", "--label", &name, "--label", "mandalia.kind=helper", "--network", "none", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"];
-        a.extend(GPU.into_iter().chain([image, "nvidia-smi", "-L"]));
+        let mut a = vec!["run", "--rm", "--label", &name, "--network", "none", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"];
+        a.extend(HELPER.into_iter().chain(GPU).chain([image, "nvidia-smi", "-L"]));
         self.call(&a, SHORT).await.is_ok_and(|o| o.ok)
     }
 
@@ -409,8 +415,8 @@ impl Docker {
     /// a crash is found and removed.
     pub async fn helper(&self, network: &str, mount: &str, image: &str, command: &[&str], limit: Duration) -> Result<Out> {
         let label = format!("mandalia.name={}", self.name);
-        let mut a = vec!["run", "--rm", "--label", &label, "--label", "mandalia.kind=helper", "--network", network, "--user", "0", "--mount", mount, image];
-        a.extend(command);
+        let mut a = vec!["run", "--rm", "--label", &label, "--network", network, "--user", "0", "--mount", mount];
+        a.extend(HELPER.into_iter().chain([image]).chain(command.iter().copied()));
         self.call(&a, limit).await
     }
 
@@ -472,6 +478,24 @@ mod tests {
         assert!(calls.contains(" -e SERVICE_KEY ") && !calls.contains(&value), "{calls}");
         assert_eq!(tokio::fs::read_to_string(dir.join("given")).await.unwrap().trim(), value);
         tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_step_is_ended_before_an_app_when_memory_runs_out() {
+        let d = docker(&["docker"]);
+        for (kind, standing) in [("step", vec!["1000"]), ("helper", vec!["1000"]), ("beside", vec!["500"]), ("app", vec![]), ("job", vec![])] {
+            let a = d.args(&Spec { kind, ..spec() });
+            assert_eq!(after(&a, "--oom-score-adj"), standing, "{kind}");
+            // Behind the image it would be the program's argument, not Docker's.
+            assert_eq!(a.last().map(String::as_str), Some("step"), "{kind}");
+        }
+        // The helpers that are started without a `Spec`.
+        let (d, log) = stand_in("oom", "nothing").await;
+        d.helper("none", "type=volume,src=v,dst=/v", "step", &["true"], SHORT).await.unwrap();
+        d.card_works("step").await;
+        let calls = tokio::fs::read_to_string(&log).await.unwrap();
+        assert_eq!(calls.lines().filter(|c| c.contains(" --oom-score-adj 1000 ")).count(), 2, "{calls}");
+        tokio::fs::remove_dir_all(log.parent().unwrap()).await.unwrap();
     }
 
     #[test]

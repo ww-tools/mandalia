@@ -28,6 +28,7 @@ No check catches these:
 
 ## Learned here
 
+- Not every container comes from a `Spec`: several helpers build their own `docker run` line. What all containers of a kind need goes to those too (helpers: `docker::HELPER`), not only into `Docker::args`.
 - Sibling parts of a ticket that remember what was typed need a `key` per ticket or question, or one ticket shows another's draft; two siblings with the same key draw one of them twice.
 - A ticket's key changes while it is open (a move to another product). What the browser keeps, and what decides whether a part of the page is built anew, goes by the ticket's id. A key in the address or in `key={}` threw away what the person had typed, on the full page and once more in the panel beside the board (`TicketPanel.tsx`): try both.
 - `template/vendor/petal` is Petal's: never edit it, and keep no part of its own in `template/`. Petal's finder runs on every product that uses it and reports a file in `src/` that no page imports, so the stand-in marks each it writes (`images/step/scripted.mjs`). A new product's `mandalia.json` already has `"libraries"`: add to that list, a second key is silently dropped.

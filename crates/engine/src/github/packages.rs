@@ -332,8 +332,8 @@ impl Engine {
         }
         let before = self.store.kept(NEWEST).await?.unwrap_or_else(|| json!({})).to_string();
         let label = format!("mandalia.name={}", self.config.name);
-        let mut args = vec!["run", "--rm", "--label", &label, "--label", "mandalia.kind=helper", "--network", "bridge", "--user", "1000:1000", "--cap-drop", "ALL"];
-        args.extend([self.config.step_image.as_str(), "node", "/opt/mandalia/publish.mjs", "newest", &before].into_iter().chain(repos.iter().map(String::as_str)));
+        let mut args = vec!["run", "--rm", "--label", &label, "--network", "bridge", "--user", "1000:1000", "--cap-drop", "ALL"];
+        args.extend(crate::docker::HELPER.into_iter().chain([self.config.step_image.as_str(), "node", "/opt/mandalia/publish.mjs", "newest", &before]).chain(repos.iter().map(String::as_str)));
         let said = self.docker.call(&args, Duration::from_secs(120)).await?;
         ensure!(said.ok, "{}", crate::run::tail(&said.stderr, 300));
         self.store.keep(NEWEST, Some(&serde_json::from_str(&said.stdout)?)).await
