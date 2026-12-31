@@ -382,10 +382,10 @@ esac"#
         Command::new("node").args(["check.mjs", "check"]).current_dir(dir).output().unwrap()
     }
 
-    /// A library that shares `petal`, with the plan `check_commit` writes for it. `finder` is tried once.
+    /// A library that shares `petal`, with what `check_commit` adds to the plan for it. `finder` is tried once.
     fn library_check(dir: &Path, finder: &str) -> Output {
         let mut plan = step_check(dir);
-        crate::steps::add_shared(&mut plan, Some("petal"), "petal");
+        (plan["shares"], plan["slug"]) = ("petal".into(), "petal".into());
         fs::write(dir.join("in/checks.json"), plan.to_string()).unwrap();
         fs::create_dir_all(dir.join("workspace/petal/design")).unwrap();
         fs::write(dir.join("workspace/petal/design/drift.mjs"), finder).unwrap();

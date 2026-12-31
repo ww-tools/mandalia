@@ -67,15 +67,6 @@ pub(crate) enum Said<A> {
     Done(Done),
 }
 
-/// What `check.mjs` needs to try the finder of a product that shares a folder. Others get nothing
-/// new, so that their kept check results stay valid.
-pub(crate) fn add_shared(plan: &mut serde_json::Value, shares: Option<&str>, slug: &str) {
-    if let Some(folder) = shares {
-        plan["shares"] = folder.into();
-        plan["slug"] = slug.into();
-    }
-}
-
 impl Engine {
     pub(crate) fn step_name(&self, attempt: i64) -> String {
         format!("{}-step-{attempt}", self.config.name)
@@ -823,7 +814,9 @@ impl Engine {
             "libraries": m.libraries,
             "pages": m.run.pages,
         });
-        add_shared(&mut plan, m.shares.as_deref(), p.home());
+        // What `check.mjs` needs to try the finder of a product that shares a folder. Others get
+        // nothing new, so that their kept check results stay valid.
+        m.shares.iter().for_each(|f| (plan["shares"], plan["slug"]) = (json!(f), json!(p.home())));
         let plan = plan.to_string();
         let image = m.tools.image(&self.config.step_image);
         let used = self.used_versions(&m.uses).await?;
