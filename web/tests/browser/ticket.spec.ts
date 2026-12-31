@@ -159,3 +159,55 @@ test("a ticket moved to another product keeps its old number working", async ({ 
   await page.getByRole("button", { name: "Move ticket" }).click();
   await expect(page).toHaveURL(/\/ticket\/PDF-4$/);
 });
+
+test("what is typed but not sent stays with a ticket that moves to another product", async ({ page, request }) => {
+  const move = async (to: string): Promise<void> => {
+    await page.getByLabel("Product", { exact: true }).selectOption(to);
+    await page.getByRole("button", { name: "Move ticket" }).click();
+    await expect(page).toHaveURL(new RegExp(`/ticket/${to}-\\d+$`));
+  };
+  const comment = page.getByLabel("A comment for Claude");
+  const condition = page.getByLabel("Another thing that must be true");
+  const file = page.getByRole("button", { name: "Remove note.txt" });
+  await page.goto("/ticket/PDF-4");
+  await comment.fill("Please keep the old counting rule");
+  await page
+    .getByLabel("Add files", { exact: true })
+    .and(page.locator("input"))
+    .setInputFiles({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("note") });
+  await page.getByRole("button", { name: "Add a condition" }).click();
+  await condition.fill("Blank pages are counted");
+  await move("BOOK");
+  await expect(comment).toHaveValue("Please keep the old counting rule");
+  await expect(file).toBeVisible();
+  await expect(condition).toHaveValue("Blank pages are counted");
+  await page.reload();
+  await expect(comment).toHaveValue("Please keep the old counting rule");
+  await expect(file).toBeVisible();
+
+  // Moved somewhere else, such as in another tab: the old address still finds them.
+  await request.post("/api/v1/tickets/PDF-4/product", { data: { product: "PDF" } });
+  await page.goto("/ticket/PDF-4");
+  await expect(comment).toHaveValue("Please keep the old counting rule");
+  await expect(file).toBeVisible();
+
+  // A draft saved under the number, as before, is taken over.
+  await page.evaluate(() => localStorage.setItem("draft/comment-PDF-12", "From before"));
+  await page.goto("/ticket/PDF-12");
+  await expect(comment).toHaveValue("From before");
+  await move("BOOK");
+  await expect(comment).toHaveValue("From before");
+});
+
+test("an answer not sent yet stays with a waiting ticket that moves to another product", async ({ page, request }) => {
+  await request.post("/test/ticket", { data: { key: "PDF-12", part: { status: "needs_you", assignee: "person" } } });
+  await page.goto("/ticket/PDF-12");
+  const answer = page.getByLabel("Answer in your own words");
+  await answer.fill("The receipt is in the folder");
+  await page.getByLabel("Product", { exact: true }).selectOption("BOOK");
+  await page.getByRole("button", { name: "Move ticket" }).click();
+  await expect(page).toHaveURL(/\/ticket\/BOOK-\d+$/);
+  await expect(answer).toHaveValue("The receipt is in the folder");
+  await page.reload();
+  await expect(answer).toHaveValue("The receipt is in the folder");
+});

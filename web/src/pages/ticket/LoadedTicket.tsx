@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Button, EditableText, Link, toast, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State, TicketDetail } from "../../api/shapes.ts";
 import type { Measured } from "../../api/types/Measured.ts";
@@ -66,8 +66,11 @@ function Outcome({ ticket: t, measured, product, own }: { ticket: Ticket; measur
 }
 
 /** A ticket that waits for the person without asking anything: what they bring puts it back to work. */
-function Waiting({ ticketKey }: { ticketKey: string }) {
-  const draft = useDraft(`answer-${ticketKey}`);
+function Waiting({ ticket: t }: { ticket: Ticket }) {
+  const draft = useDraft(
+    `answer-${t.id}`,
+    [t.key, ...t.old_keys].map((k) => `answer-${k}`),
+  );
   return (
     <div className="need-box ticket-question">
       <h3>This ticket waits for you</h3>
@@ -76,7 +79,7 @@ function Waiting({ ticketKey }: { ticketKey: string }) {
         label="Answer in your own words"
         send="Send answer"
         kind="main"
-        onSend={(body) => send("POST", `/tickets/${ticketKey}/answer`, body, ["state", "tickets"])}
+        onSend={(body) => send("POST", `/tickets/${t.key}/answer`, body, ["state", "tickets"])}
       />
     </div>
   );
@@ -119,7 +122,7 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
             <QuestionView key={detail.question.id} question={detail.question} source={false} />
           </div>
         )}
-        {waiting && <Waiting key={`waiting-${t.key}`} ticketKey={t.key} />}
+        {waiting && <Waiting key={`waiting-${t.id}`} ticket={t} />}
         <TicketWork ticket={t} usual={state.usual} detailed />
         {t.status !== "done" && t.waits_for.length > 0 && <p className="stuck">Waits for {listed(t.waits_for)}.</p>}
         {t.cannot_start && <p className="stuck">{CANNOT_START}</p>}
@@ -131,8 +134,8 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
         <Criteria ticket={t} edits={edits} />
         <Children tickets={detail.children} />
         <Comments
-          key={t.key}
-          ticketKey={t.key}
+          key={t.id}
+          ticket={t}
           comments={detail.comments}
           files={detail.attachments}
           main={detail.question === null && !waiting && edits.conflict.kind === "none"}
@@ -153,6 +156,10 @@ export function LoadedTicket({ ticketKey, state, layout }: { ticketKey: string; 
   const loaded = useQuery<TicketDetail>(`/tickets/${encodeURIComponent(ticketKey)}`);
   // A number the ticket had before leads to it: the address then takes the one it has now.
   const now = dataOf(loaded)?.ticket.key ?? ticketKey;
+  // While the new address loads, the ticket stays: built anew, it would lose what is typed into it.
+  const last = useRef(dataOf(loaded));
+  last.current = dataOf(loaded) ?? last.current;
+  const stays = loaded.kind === "loading" && last.current?.ticket.key === ticketKey ? last.current : null;
   const address = useAddress();
   useEffect(() => {
     if (now === ticketKey) return;
@@ -162,8 +169,8 @@ export function LoadedTicket({ ticketKey, state, layout }: { ticketKey: string; 
   }, [now, ticketKey, layout, address]);
   const product = dataOf(useQuery<ProductDetail>(`/products/${encodeURIComponent(now.replace(/-\d+$/, ""))}`));
   return (
-    <When {...fetched(loaded)} rows={10} height={48}>
-      {(detail) => <TicketView detail={detail} product={product} state={state} layout={layout} />}
+    <When {...(stays === null ? fetched(loaded) : { data: stays, error: null })} rows={10} height={48}>
+      {(detail) => <TicketView key={detail.ticket.id} detail={detail} product={product} state={state} layout={layout} />}
     </When>
   );
 }

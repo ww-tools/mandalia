@@ -29,6 +29,7 @@ No check catches these:
 ## Learned here
 
 - Sibling parts of a ticket that remember what was typed need a `key` per ticket or question, or one ticket shows another's draft; two siblings with the same key draw one of them twice.
+- A ticket's key changes while it is open (a move to another product). What the browser keeps, and what decides whether a part of the page is built anew, goes by the ticket's id. A key in the address or in `key={}` threw away what the person had typed.
 - `template/vendor/petal` is Petal's: never edit it, and keep no part of its own in `template/`. Petal's finder runs on every product that uses it and reports a file in `src/` that no page imports, so the stand-in marks each it writes (`images/step/scripted.mjs`). A new product's `mandalia.json` already has `"libraries"`: add to that list, a second key is silently dropped.
 - A product's key can change. Its old ones are in `old_keys` for good, and the database's `product_of` leads from any of them to the product: look a key up through the store, never compare it as text with what a commit, an answer of Claude or a file name holds. Work folders and branches keep the name they were begun under (`steps::names`). Commit titles keep theirs, so the release scripts take every key of mandalia's product (`release/common.mjs`).
 - mandalia's repositories are bare, test repositories mostly are not. Git commands that need a work tree (`add`, `rm --cached`, `read-tree --prefix`) pass alone in tests and fail for real: go through `git::with_index` and test against a bare clone too.
