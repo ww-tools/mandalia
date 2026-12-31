@@ -213,8 +213,9 @@ impl Engine {
                 if !(running || moved) || !holds(&repo, &main, &due.tickets).await? {
                     return Ok(stopped);
                 }
-                // The write never takes its parent's place: a further restart knows it by that.
-                if !moved {
+                // The write never takes its parent's place: a further restart knows it by that. An attempt
+                // with none yet notes main even so, or the same main would be tried without end.
+                if !moved || a.input_commit.is_none() {
                     self.store.input_commit(a.id, &main).await?;
                 }
                 let commit = written(&repo, &main, self.manifest(&p, &main).await?.shares.as_deref(), due.number, &due.before).await?;
