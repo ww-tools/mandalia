@@ -9,6 +9,7 @@ import { Under } from "../../app/under.tsx";
 import { fetched, useSteadyQuery } from "../../data/cache.ts";
 import { ticketsPath } from "../../data/tickets.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
+import { HoursWait } from "../../parts/HoursWait.tsx";
 import { isKey, keysOf, STATUS } from "../../words/words.ts";
 import { TicketPanel } from "../ticket/TicketPanel.tsx";
 import { BoardSkeleton } from "./BoardSkeleton.tsx";
@@ -130,6 +131,7 @@ export function BoardPage({ state, address }: { state: State; address: Address }
           <Filters state={state} address={address} />
         </Under>
         <Turns state={state} />
+        <HoursWait state={state} />
         {data !== undefined ? <Board state={state} address={address} tickets={data} drag={drag} /> : null}
         {data === undefined && error === null && <BoardSkeleton />}
         {error !== null && <p className="needs">{error.message}</p>}

@@ -2,6 +2,7 @@ import { Button } from "../../../vendor/petal/ui";
 import type { State } from "../api/shapes.ts";
 import type { Usage } from "../api/types/Usage.ts";
 import { send } from "../data/cache.ts";
+import { HoursWait } from "../parts/HoursWait.tsx";
 import { until } from "../words/time.ts";
 import { usageName } from "../words/words.ts";
 
@@ -38,6 +39,7 @@ export function StatusLine({ state }: { state: State }) {
     // Petal's BackToTop moves aside from what has a tip: the empty one keeps it off this whole line, not only its buttons.
     <footer className="status-line small" data-tip="">
       {words !== null && <p className="stuck">{words}</p>}
+      <HoursWait state={state} small />
       <Button kind="bare" onPress={() => send("POST", paused ? "/resume" : "/pause", undefined, ["state"])}>
         {paused ? "Go on with the work" : "Pause all work"}
       </Button>

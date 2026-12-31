@@ -281,7 +281,7 @@ pub(crate) mod tests {
     }
 
     /// A product with a finished version, which a hunt asks for.
-    async fn finished(e: &Engine, key: &str) -> Product {
+    pub(crate) async fn finished(e: &Engine, key: &str) -> Product {
         let p = product(e, key).await;
         e.store.finished_through(p.id, "0.1.0", &[]).await.unwrap();
         p
@@ -292,7 +292,7 @@ pub(crate) mod tests {
         e.store.add_ticket(&n, "person").await.unwrap()
     }
 
-    async fn hunting(e: &Engine, p: &Product) -> Attempt {
+    pub(crate) async fn hunting(e: &Engine, p: &Product) -> Attempt {
         e.store.start(&Start { product: p.id, plan: None, ticket: None, kind: StepKind::Hunt, model: Some(Model::Opus), fresh: false }).await.unwrap().unwrap()
     }
 
@@ -455,7 +455,7 @@ pub(crate) mod tests {
         e.start_hunt(&p).await.unwrap();
     }
 
-    fn finding(title: &str, win: &str, risk: &str) -> HuntFinding {
+    pub(crate) fn finding(title: &str, win: &str, risk: &str) -> HuntFinding {
         serde_json::from_value(serde_json::json!({
             "title": title, "place": "database", "measured": "Time to list the words", "method": "node list.js", "today": 900.5, "unit": "ms",
             "expected": 60, "bad_conditions": "4 s", "win": win, "risk": risk, "why_risk": "w", "lower_risk": "l", "body": "Add an index.", "size": 2,

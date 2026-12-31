@@ -810,6 +810,11 @@ export function newWorld(): World {
         setup_done: true,
         terms_accepted_at: daysAgo(21),
         use_reserve_until: null,
+        hours: {
+          zone: "Europe/Berlin",
+          tickets: { when: "any", days: [[], [], [], [], [], [], []], lifted_until: null },
+          hunts: { when: "never", days: [[], [], [], [], [], [], []], lifted_until: null },
+        },
       },
       products: [
         product({
@@ -867,6 +872,7 @@ export function newWorld(): World {
       publishing: null,
       updating: null,
       paused_until: null,
+      hours: { tickets: { open: true, next: null, waiting: 0, lifted_until: null }, hunts: { open: false, next: null, waiting: 0, lifted_until: null } },
       takes_turns: null,
       apps_in_the_way: [],
       usual: { plan: 4, build: 11, check: 2, review: 5 },

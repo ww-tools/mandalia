@@ -2,6 +2,7 @@ import type { State } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { Turns } from "../../app/Turns.tsx";
 import { dataOf, useQuery } from "../../data/cache.ts";
+import { HoursWait } from "../../parts/HoursWait.tsx";
 import { AskBox } from "./AskBox.tsx";
 import { NeedsYou } from "./NeedsYou.tsx";
 import { ProductList } from "./ProductList.tsx";
@@ -12,6 +13,7 @@ export function HomePage({ state }: { state: State }) {
   return (
     <main>
       <AskBox name={state.settings.person_name} />
+      <HoursWait state={state} />
       {state.questions.length > 0 && <NeedsYou questions={state.questions} />}
       <section className="page">
         <div className="head">
