@@ -1,6 +1,7 @@
 //! The command line: a client of the API, run inside the engine's container.
 use anyhow::{Context, Result, bail};
 use axum::body::Body;
+use domain::hours::{When, WorkHours};
 use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use serde_json::{Value, json};
 
@@ -8,6 +9,7 @@ const HELP: &str = "mandalia turns ideas into working products.
 
   mandalia open                          a link that opens mandalia in the browser
   mandalia status                        what is going on
+  mandalia hours                         the work hours, and what waits for them
   mandalia product list
   mandalia product new \"<idea>\"
   mandalia product change <KEY> \"<what should be different>\"
@@ -200,7 +202,7 @@ pub async fn run(args: &[String]) -> Result<u8> {
             return Ok(0);
         }
         ["open"] => ("POST", "/links".into(), None),
-        ["status" | "questions" | "doctor"] | ["product", "list"] => ("GET", "/state".into(), None),
+        ["status" | "hours" | "questions" | "doctor"] | ["product", "list"] => ("GET", "/state".into(), None),
         ["product", "new", idea] => ("POST", "/products".into(), Some(json!({ "idea": idea }))),
         ["product", "change", key, what] => ("POST", format!("/products/{}/plans", enc(key)), Some(json!({ "request": what }))),
         ["product", "adopt", folder] => {
@@ -300,6 +302,7 @@ pub async fn run(args: &[String]) -> Result<u8> {
                 println!("{:<7} {:<9} {}{}", t(&p["key"]), t(&p["run_state"]), t(&p["name"]), version_of(&p));
             }
         }
+        ["hours"] => print!("{}", hours(&v)?),
         ["questions"] => {
             for q in list("questions") {
                 println!("{}  {} {}", q["id"], t(&q["ticket_key"]), t(&q["ask"]["text"]));
@@ -345,9 +348,58 @@ pub async fn run(args: &[String]) -> Result<u8> {
     Ok(0)
 }
 
+/// The two rows of work hours, each with what waits for it.
+fn hours(v: &Value) -> Result<String> {
+    let w: WorkHours = serde_json::from_value(v["settings"]["hours"].clone())?;
+    let zone = if w.zone.is_empty() { "UTC" } else { &w.zone };
+    let mut out = format!("Time zone: {zone}\n");
+    for (name, key, h) in [("Tickets", "tickets", &w.tickets), ("Performance hunts", "hunts", &w.hunts)] {
+        let now = &v["hours"][key];
+        let chosen = match h.when {
+            When::Any => "any time",
+            When::Chosen => "chosen hours",
+            When::Never => "never",
+        };
+        let state = match now["next"].as_str().and_then(|at| at.parse().ok()) {
+            _ if now["open"] == true => ", open now".to_owned(),
+            Some(next) => format!(", goes on {}", domain::hours::local(zone, next)),
+            None => String::new(),
+        };
+        out += &format!("{name}: {chosen}{state}, {} waiting\n", now["waiting"]);
+        if h.when == When::Chosen {
+            for (day, hours) in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].iter().zip(&h.days) {
+                let mut hours = hours.clone();
+                hours.sort_unstable();
+                let mut runs: Vec<(u8, u8)> = vec![];
+                for h in hours {
+                    match runs.last_mut() {
+                        Some(run) if run.1 >= h => run.1 = h + 1,
+                        _ => runs.push((h, h + 1)),
+                    }
+                }
+                let runs: Vec<String> = runs.iter().map(|(from, to)| format!("{from:02}-{to:02}")).collect();
+                out += &format!("  {day} {}\n", if runs.is_empty() { "never".to_owned() } else { runs.join(", ") });
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hours_are_listed_by_day_with_what_waits() {
+        let v = json!({
+            "settings": { "hours": { "zone": "Europe/Berlin", "tickets": { "when": "chosen", "days": [[23, 0, 1, 22], [], [], [], [], [], []] } } },
+            "hours": { "tickets": { "open": false, "next": "2026-12-30T21:00:00Z", "waiting": 2 }, "hunts": { "open": false, "next": null, "waiting": 0 } },
+        });
+        let text = hours(&v).unwrap_or_default();
+        for line in ["Time zone: Europe/Berlin", "Tickets: chosen hours, goes on Wed 22:00, 2 waiting", "  Mon 00-02, 22-24", "  Tue never", "Performance hunts: never, 0 waiting"] {
+            assert!(text.lines().any(|l| l == line), "{line}: {text}");
+        }
+    }
 
     #[test]
     fn words_and_files_go_as_a_form() {

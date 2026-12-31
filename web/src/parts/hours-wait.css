@@ -1,0 +1,11 @@
+.hours-waits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s5);
+  margin-bottom: var(--s3);
+}
+/* On Home it stands on its own, with the page's edge. */
+main > .hours-waits {
+  padding-inline: var(--edge);
+  margin-top: 0;
+}

@@ -428,6 +428,7 @@ name = "domain"
 version = "0.14.0"
 dependencies = [
  "chrono",
+ "chrono-tz",
  "proptest",
  "serde",
  "serde_json",

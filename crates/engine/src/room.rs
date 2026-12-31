@@ -170,8 +170,9 @@ impl Engine {
         }
         let (all, edges) = self.store.board().await?;
         let running = self.store.running().await?;
-        let taken = all.values().filter(|t| t.under_way()).count() + running.iter().filter(|a| holds_a_place(a)).count();
-        let waits = !domain::tickets::ready(&all, &edges).is_empty() && taken < full && (tight || taken >= self.room());
+        let gate = self.gate(s).await?;
+        let taken = all.values().filter(|t| t.under_way() && gate.open(t.id)).count() + running.iter().filter(|a| holds_a_place(a)).count();
+        let waits = domain::tickets::ready(&all, &edges).iter().any(|t| gate.open(t.id)) && taken < full && (tight || taken >= self.room());
         if !waits {
             return Ok(vec![]);
         }
