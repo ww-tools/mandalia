@@ -44,9 +44,7 @@ test("a key is saved and removed in the settings and never shown again", async (
 
   // Held, as for every delete.
   const remove = missing.getByRole("button", { name: "Remove ISBNDB_API_KEY" });
-  await remove.focus();
-  await page.keyboard.down("Enter");
+  await remove.click({ delay: 1300 });
   await expect(missing.getByText("Missing", { exact: true })).toBeVisible();
-  await page.keyboard.up("Enter");
   await expect(remove).toHaveCount(0);
 });
