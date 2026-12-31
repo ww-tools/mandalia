@@ -1,8 +1,8 @@
 import "../../vendor/petal/base.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { Toasts } from "../../vendor/petal/ui";
 import { App } from "./app/App.tsx";
+import { Messages } from "./app/Messages.tsx";
 import { dressFromMemory } from "./look.ts";
 
 dressFromMemory();
@@ -11,6 +11,6 @@ if (root !== null)
   createRoot(root).render(
     <StrictMode>
       <App />
-      <Toasts />
+      <Messages />
     </StrictMode>,
   );
