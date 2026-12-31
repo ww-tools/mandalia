@@ -18,8 +18,8 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `DELETE /products/{key}` | | `{ used_by }`. The person's folder is kept |
 | `POST /products/{key}/sources` | `{ host, purpose }` | `Product`. Adds an outside site to `sources`, or gives one that is there new words. The host is trimmed and taken in small letters; a name that is not a public site's, or an empty purpose, is refused with `bad_source`. The internet switch stays as it is |
 | `DELETE /products/{key}/sources/{host}` | | `Product`. The site is closed for running steps too. A saved key that no other source asks for is removed |
-| `POST /products/{key}/keys/{name}` | `{ value }` | `{}`. Saves or replaces the key that a source of the product asks for under `name` (another name is `not_found`). Spaces around it are taken off; a line break, nothing or more than 4000 bytes is refused with `bad_secret`. A running product is started anew; one that is starting then, within seconds of running. No answer of the API ever holds a key |
-| `DELETE /products/{key}/keys/{name}` | | `{}`. Removes it, and starts a running product anew |
+| `POST /products/{key}/keys/{name}` | `{ value }` | `{}`. Saves or replaces the key that a source of the product asks for under `name` (another name is `not_found`). Spaces around it are taken off; a line break, nothing or more than 4000 bytes is refused with `bad_secret`. The answer comes once it is saved. A running product is started anew after that, also when the connection is closed, and its `run_state` says how that went; one that is starting then, within seconds of running. No answer of the API ever holds a key |
+| `DELETE /products/{key}/keys/{name}` | | `{}`. Removes it. A running product is started anew after the answer, as for saving |
 | `GET /products/{key}/icon` | | The product's picture, as bytes: the one its built `index.html` names, else mandalia's drawing from its name |
 | `POST /products/{key}/start` | | `{}`. Also starts the products it uses, and starts this one even when one of those does not |
 | `POST /products/{key}/stop` | | `{ used_by }`: the names of the products that use this one |

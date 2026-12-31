@@ -963,6 +963,45 @@ esac
 
     #[tokio::test]
     #[ignore = "needs a database"]
+    async fn a_product_gets_its_new_key_also_when_the_page_that_saved_it_is_closed() {
+        let w = World::new("product_keys_closed").await;
+        let p = w.product("club", "CLB", &format!(r#"{{"schema":1,{RUN}"#), false).await;
+        let key = domain::sources::SourceKey { name: "A_KEY".into(), from: "Free.".into() };
+        w.e.store.add_source(p.id, &domain::sources::Source { host: "boundrift.com".into(), purpose: "Books.".into(), key: Some(key) }).await.unwrap();
+        w.notes_keys(["A_KEY", "B_KEY"]).await;
+        // Closing the app takes a while, so that the request can end in the middle of it.
+        let script = fs::read_to_string(w.base.join("docker.sh")).await.unwrap();
+        fs::write(w.base.join("docker.sh"), format!("[ \"$1\" != rm ] || sleep 0.5\n{script}")).await.unwrap();
+        for value in ["first", "second"].map(|v| ["made", "up", v].join("-")) {
+            fs::write(w.base.join("up"), "t-app-club\n").await.unwrap();
+            w.e.store.run_state(p.id, RunState::Running).await.unwrap();
+            let (e, p, new) = (w.e.clone(), w.e.store.product_by_id(p.id).await.unwrap(), value.clone());
+            let id = p.id;
+            let request = tokio::spawn(async move { e.save_key(&p, "A_KEY", &new).await });
+            let until = async |what: &str, done: &dyn Fn(RunState) -> bool| {
+                for _ in 0..200 {
+                    if done(w.e.store.product_by_id(id).await.unwrap().run_state) {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                panic!("never: {what}");
+            };
+            until("it is closed", &|s| s != RunState::Running).await;
+            // What the server does with a request whose connection is gone.
+            request.abort();
+            until("it is no longer noted as under repair", &|_| locked(&w.e.live).is_empty()).await;
+            let given = fs::read_to_string(w.base.join("given")).await.unwrap_or_default();
+            assert_eq!(given.lines().last().map(str::trim), Some(format!("given {value}").as_str()), "{given}");
+            // Without an app that answers the start fails. Even so it is not left as if it starts.
+            assert_ne!(w.e.store.product_by_id(id).await.unwrap().run_state, RunState::Starting);
+        }
+        let left: Vec<_> = std::fs::read_dir(w.e.config.data.join("secrets/products/club")).unwrap().map(|f| f.unwrap().file_name()).collect();
+        assert_eq!(left, ["A_KEY"]);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
     async fn tests_cover_open_and_the_product_s_address_lead_to_the_app_itself_no_copy_is_running_after_a_finished_change_and_its_checks_still_use_the_stand_in() {
         an_app_that_answers().await;
         let w = World::new("itself").await;

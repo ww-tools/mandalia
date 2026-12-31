@@ -1,18 +1,17 @@
 //! The keys a product's sources ask for. One file each under `data/secrets/products`: never in the database,
 //! a backup, an answer or a step that runs Claude or the checks.
-use crate::{Engine, locked};
+use crate::Engine;
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use base64::engine::general_purpose as b64;
-use domain::RunState;
 use domain::sources::{KeyState, SourceKey};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::Product;
 use tokio::fs;
-use tokio::io::AsyncWriteExt;
 
 /// The most bytes a key has. Every one of the known kinds is far shorter.
 const LONGEST: usize = 4000;
@@ -71,6 +70,16 @@ fn hide(text: &str, keys: &[(String, String)]) -> String {
     forms.iter().fold(text.to_owned(), |t, f| t.replace(f.as_str(), "[key]"))
 }
 
+/// Written whole beside its place first, so that there is never half a key. No key's name starts so.
+fn write_key(dir: &Path, name: &str, value: &str) -> Result<()> {
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let new = dir.join(format!(".{name}-{}", std::time::UNIX_EPOCH.elapsed()?.as_nanos()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
+    file.write_all(value.as_bytes())?;
+    file.sync_all()?;
+    Ok(std::fs::rename(&new, dir.join(name))?)
+}
+
 impl Engine {
     fn keys_dir(&self, p: &Product) -> PathBuf {
         self.config.data.join("secrets/products").join(p.home())
@@ -101,8 +110,8 @@ impl Engine {
         Ok(hide(&self.docker.logs(&id, lines).await, &given))
     }
 
-    /// Starts a running app anew when it was not given the keys that are saved now. They can change
-    /// while it starts, which `keys_changed` leaves to this.
+    /// Starts a running app anew when it was not given the keys that are saved now. They can also
+    /// change while it starts, so `watch_products` asks this at every turn.
     pub(crate) async fn renew_keys(self: &Arc<Self>, p: &Product) -> Result<()> {
         let given: BTreeMap<_, _> = self.docker.given(&self.app_name(p)).await?.1.into_iter().collect();
         if given != self.saved_keys(p).await?.into_iter().collect() {
@@ -133,15 +142,11 @@ impl Engine {
         if value.is_empty() || value.len() > LONGEST {
             return store::refuse("bad_secret", if value.is_empty() { "Paste the key first." } else { "That is too long to be a key." });
         }
-        let dir = self.keys_dir(p);
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).await?;
-        // Written whole beside it first, so that there is never half a key. No key's name starts so.
-        let new = dir.join(format!(".{name}-{}", std::time::UNIX_EPOCH.elapsed()?.as_nanos()));
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new).await?;
-        file.write_all(value.as_bytes()).await?;
-        file.sync_all().await?;
-        fs::rename(&new, dir.join(name)).await?;
-        self.keys_changed(p).await
+        let (dir, name, value) = (self.keys_dir(p), name.to_owned(), value.to_owned());
+        // On a thread of its own, which ends its work also when the page that asked is closed.
+        tokio::task::spawn_blocking(move || write_key(&dir, &name, &value)).await??;
+        self.keys_changed(p);
+        Ok(())
     }
 
     pub async fn remove_key(self: &Arc<Self>, p: &Product, name: &str) -> Result<()> {
@@ -150,7 +155,8 @@ impl Engine {
             return Ok(());
         }
         fs::remove_file(self.keys_dir(p).join(name)).await?;
-        self.keys_changed(p).await
+        self.keys_changed(p);
+        Ok(())
     }
 
     /// After a source went: a key that no source asks for any more is not kept. `before` is the
@@ -172,16 +178,12 @@ impl Engine {
         }
     }
 
-    async fn keys_changed(self: &Arc<Self>, before: &Product) -> Result<()> {
-        let p = self.store.product_by_id(before.id).await?;
+    /// Has a running product started anew by the one that watches them, now and not at its next turn.
+    /// Never within the request: a page that is closed ends that wherever it is, with the product down.
+    fn keys_changed(self: &Arc<Self>, p: &Product) {
         self.tell("state", Some(p.id), None);
-        // Noted as under repair, so that `watch_products` does not start it at the same time.
-        if p.run_state == RunState::Running && locked(&self.live).insert(-p.id) {
-            let done = self.start_anew(&p, &p).await;
-            locked(&self.live).remove(&-p.id);
-            done?;
-        }
-        Ok(())
+        let e = self.clone();
+        tokio::spawn(async move { e.phase("products", e.watch_products()).await });
     }
 }
 
