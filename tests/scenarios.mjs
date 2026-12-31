@@ -790,7 +790,7 @@ const all = {
     await post(`/products/${p.key}/keys/STAND_IN_KEY`, { value });
     const m = JSON.parse(sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`));
     m.schedules = [{ name: "say", cron: "* * * * *", command: 'echo "key is $STAND_IN_KEY, length ${#STAND_IN_KEY}"' }];
-    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
+    command(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: laidOut(m) });
     sh(`${g} commit -qam key`);
     const t = await settled((await post("/tickets", { product: p.key, title: "After the key", body: "Plain", status: "todo" })).key);
     const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at), 80);
