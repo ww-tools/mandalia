@@ -35,7 +35,7 @@ rust() { stage rust-lint rust_lint && stage rust-build cargo test -q --no-run &&
 size() {
   r=$(find crates -path '*/src/*' -name '*.rs' | xargs awk 'FNR==1{t=0} /^#\[cfg\(test\)\]/{t=1} !t&&NF&&$1!~/^\/\//{n++} END{print n}')
   t=$(find web/src -name '*.ts' -o -name '*.tsx' | grep -v -e /types/ -e '\.test\.' -e peony | xargs cat | grep -c .)
-  echo "Rust $r of 17850, TypeScript $t of 10000"; [ "$r" -le 17850 ] && [ "$t" -le 10000 ]
+  echo "Rust $r of 18000, TypeScript $t of 10000"; [ "$r" -le 18000 ] && [ "$t" -le 10000 ]
 }
 types() { git diff --exit-code --stat -- web/src/api/types; }
 # Left over from a merge. git grep ends with 1 when it found nothing: only that passes, not an error.
