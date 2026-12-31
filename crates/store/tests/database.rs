@@ -511,7 +511,7 @@ async fn the_commands_of_work() {
     let t = s.ticket(t.id).await.unwrap();
     assert_eq!((t.branch_commit.as_deref(), t.plain_summary.as_deref(), t.merged_commit.as_deref()), (Some("b"), Some("plain"), Some("m")));
     s.main_commit(p.id, "main").await.unwrap();
-    s.released(p.id, "rel").await.unwrap();
+    s.released(p.id, "rel", false).await.unwrap();
     s.run_state(p.id, RunState::Broken).await.unwrap();
     s.folder_note(p.id, Some("note")).await.unwrap();
     s.publish_state(p.id, "https://example.com").await.unwrap();

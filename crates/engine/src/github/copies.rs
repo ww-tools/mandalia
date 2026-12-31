@@ -457,7 +457,7 @@ impl Helpers {
     pub(super) fn args(&self, network: &str, env: &[&str], more: &[String], command: &[&str]) -> Vec<String> {
         let c = &self.engine.config;
         let mut a: Vec<String> = ["run", "--rm", "--init", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", network].map(String::from).to_vec();
-        a.extend(["--label".into(), format!("mandalia.name={}", c.name), "--label".into(), "mandalia.kind=helper".into()]);
+        a.extend(["--label".into(), format!("mandalia.name={}", c.name)].into_iter().chain(crate::docker::HELPER.map(String::from)));
         for e in env {
             a.extend(["-e".into(), (*e).into()]);
         }

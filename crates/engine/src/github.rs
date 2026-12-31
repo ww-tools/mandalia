@@ -165,7 +165,7 @@ impl Gh {
         if let Some(name) = container {
             a.extend(["--name".into(), name.into()]);
         }
-        a.extend(["--label".into(), format!("mandalia.name={}", self.docker.name), "--label".into(), "mandalia.kind=helper".into()]);
+        a.extend(["--label".into(), format!("mandalia.name={}", self.docker.name)].into_iter().chain(crate::docker::HELPER.map(String::from)));
         for e in ["HOME=/tmp", "GH_CONFIG_DIR=/gh/config", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1"] {
             a.extend(["-e".into(), e.into()]);
         }

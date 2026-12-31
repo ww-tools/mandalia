@@ -139,7 +139,7 @@ pub(crate) fn new_page_question(name: &str, gone: bool) -> Ask {
 /// No rights, and labelled as a helper of this installation.
 fn locked_down(config: &Config, name: &str, network: &str) -> Vec<String> {
     let mut a: Vec<String> = ["run", "--rm", "--init", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", network].map(String::from).to_vec();
-    a.extend(["--name".into(), name.into(), "--label".into(), format!("mandalia.name={}", config.name), "--label".into(), "mandalia.kind=helper".into()]);
+    a.extend(["--name".into(), name.into(), "--label".into(), format!("mandalia.name={}", config.name)].into_iter().chain(crate::docker::HELPER.map(String::from)));
     a
 }
 
