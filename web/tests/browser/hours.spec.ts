@@ -72,3 +72,22 @@ test("Work hours lists the products with a switch for performance hunts and the 
   await page.reload();
   await expect(one).not.toBeChecked();
 });
+
+test("the switch of a product moves at once, and goes back with a message if it cannot be saved", async ({ page }) => {
+  const { products } = await (await page.request.get("/api/v1/state")).json();
+  let answer = () => {};
+  const asked = new Promise<void>((done) => {
+    answer = done;
+  });
+  await page.route("**/api/v1/products/*", async (route) => {
+    await asked;
+    await route.abort();
+  });
+  await page.goto("/settings/hours");
+  const one = page.getByRole("switch", { name: `Performance hunts of ${products[0].name}` });
+  await one.click();
+  await expect(one).not.toBeChecked();
+  answer();
+  await expect(page.getByText("That was not saved, because mandalia is not answering.")).toBeVisible();
+  await expect(one).toBeChecked();
+});

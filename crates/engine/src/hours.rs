@@ -2,6 +2,7 @@
 use crate::Engine;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use domain::StepKind;
 use domain::hours::{self, Open, Purpose, When};
 use std::collections::{HashMap, HashSet};
 use store::Settings;
@@ -89,8 +90,10 @@ impl Engine {
                     tickets += self.store.unsorted(c.product.id).await?.len();
                 }
             }
-            if !gate.hunts.now {
-                hunts += self.store.open_hunts().await?.iter().filter(|h| !h.by_hand).count();
+            // With "Never" none waits: the next beat stops it. Nor does one that is being measured.
+            if !gate.hunts.now && !gate.never {
+                let measured = |product| running.iter().any(|a| a.kind == StepKind::Hunt && a.product_id == product);
+                hunts += self.store.open_hunts().await?.iter().filter(|h| !h.by_hand && !h.stopped && !measured(h.product_id)).count();
             }
         }
         let line = |open: Open, waiting, lifted: Option<DateTime<Utc>>| Line { open: open.now, next: open.next, waiting, lifted_until: lifted.filter(|t| *t > Utc::now()) };
@@ -113,8 +116,8 @@ mod tests {
     use super::*;
     use crate::hunt::tests::{engine, finding, finished, hunting, ticket};
     use crate::tick::Beat;
+    use domain::Status;
     use domain::hours::{Hours, WorkHours};
-    use domain::{Status, StepKind};
     use std::sync::{Arc, atomic::Ordering};
     use store::work::{End, Start};
     use store::{Attempt, Product};
@@ -377,6 +380,59 @@ mod tests {
         advance(&e).await;
         assert_eq!(e.store.running().await.unwrap().iter().map(|a| a.kind).collect::<Vec<_>>(), [StepKind::Hunt]);
         assert_eq!((e.store.own_hunts().await.unwrap()[0].round, status(&e, waiting).await), (2, Status::Todo));
+    }
+
+    /// mandalia's own hunt of the product, its first round filed, waiting for hours that are not now.
+    async fn waiting_own_hunt(name: &str) -> (Arc<Engine>, Product) {
+        let (e, p) = held(name).await;
+        set(&e, any(), any()).await;
+        advance(&e).await;
+        let a = e.store.running().await.unwrap().remove(0);
+        e.store.file_hunt(&a, &[], &[], &[]).await.unwrap();
+        set(&e, any(), closed()).await;
+        advance(&e).await;
+        assert!(e.store.running().await.unwrap().is_empty());
+        (e, p)
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_hunt_started_by_hand_takes_over_the_one_that_waits_for_its_hours() {
+        let (e, p) = waiting_own_hunt("hunt_taken_over").await;
+        e.start_hunt(&p).await.unwrap();
+        advance(&e).await;
+        assert_eq!(e.store.running().await.unwrap().iter().map(|a| a.kind).collect::<Vec<_>>(), [StepKind::Hunt]);
+        // It goes on where it was, as the person's now, and a second start is one too many.
+        assert!(own(&e).await.is_empty());
+        let open = e.store.open_hunts().await.unwrap();
+        assert_eq!(open.iter().map(|h| (h.round, h.by_hand)).collect::<Vec<_>>(), [(2, true)]);
+        assert!(e.start_hunt(&p).await.is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn never_ends_the_unfinished_hunt_mandalia_started() {
+        let never = Hours { when: When::Never, ..Hours::default() };
+        let (e, p) = waiting_own_hunt("hunt_never").await;
+        set(&e, any(), never.clone()).await;
+        // Nothing is said to wait, also before the next beat.
+        let waiting = async || e.hours_now(&e.store.settings().await.unwrap()).await.unwrap().hunts.waiting;
+        assert_eq!(waiting().await, 0);
+        advance(&e).await;
+        assert!(e.store.open_hunts().await.unwrap().is_empty() && e.store.measured_rounds().await.unwrap().is_empty());
+        e.start_hunt(&p).await.unwrap();
+        advance(&e).await;
+        assert_eq!(e.store.running().await.unwrap().len(), 1);
+        // A round that is being measured is finished, and no next one follows it.
+        let (e, _) = held("hunt_never_running").await;
+        set(&e, any(), any()).await;
+        advance(&e).await;
+        set(&e, any(), never).await;
+        advance(&e).await;
+        let a = e.store.running().await.unwrap().remove(0);
+        e.store.file_hunt(&a, &[], &[], &[]).await.unwrap();
+        advance(&e).await;
+        assert!(e.store.open_hunts().await.unwrap().is_empty() && e.store.measured_rounds().await.unwrap().is_empty());
     }
 
     #[tokio::test]

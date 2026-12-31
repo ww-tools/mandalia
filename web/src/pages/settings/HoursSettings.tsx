@@ -4,8 +4,7 @@ import { useMatches } from "../../../../vendor/petal/ui/scroller.ts";
 import type { State } from "../../api/shapes.ts";
 import type { Hours } from "../../api/types/Hours.ts";
 import type { WorkHours } from "../../api/types/WorkHours.ts";
-import { send } from "../../data/cache.ts";
-import { saveSettings } from "../../data/settings.ts";
+import { saveHuntsItself, saveSettings } from "../../data/settings.ts";
 import { HoursWait } from "../../parts/HoursWait.tsx";
 import { Section } from "../../parts/Section.tsx";
 import { Switch } from "../../parts/Switch.tsx";
@@ -142,11 +141,7 @@ function Hunted({ products }: { products: State["products"] }) {
               <span>{p.name}</span>
               <span className="soft small">{p.hunting ? "Being hunted now" : p.hunted_at === null ? "Never hunted" : `Last hunt ${day(p.hunted_at)}`}</span>
             </span>
-            <Switch
-              label={`Performance hunts of ${p.name}`}
-              on={p.hunts_itself}
-              onChange={(on) => void send("PATCH", `/products/${p.key}`, { hunts_itself: on }, ["state"])}
-            />
+            <Switch label={`Performance hunts of ${p.name}`} on={p.hunts_itself} onChange={(on) => void saveHuntsItself(p.key, on)} />
           </li>
         ))}
       </ul>

@@ -2,7 +2,7 @@
 
 **What is there.** When mandalia builds tickets and when it works on performance hunts. "Is this open, and when next" is `hours::open` in `crates/domain/src/hours.rs`; the engine asks it in one place (`Gate` in `engine/src/hours.rs`), used by `tick.rs` for starts and next steps. The page is `web/src/pages/settings/HoursSettings.tsx`, the sentence `words/hours.ts`, and `parts/HoursWait.tsx` the line with "Work now" on Home, Board, this page and the status line. Command line: `mandalia hours`.
 
-Under it, "Products to hunt": each product with its last hunt and a switch (`parts/Switch.tsx`).
+Under it, "Products to hunt": each product with its last hunt and a switch (`parts/Switch.tsx`, saved by `saveHuntsItself` in `data/settings.ts`: it moves at once and goes back with a message when not saved).
 
 **How to get there.** Settings, Work hours (`/settings/hours`).
 

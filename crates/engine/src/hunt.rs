@@ -98,8 +98,14 @@ impl Engine {
     }
 
     /// Goes on from each round whose tickets are all closed, or wait for the person: with the next
-    /// round, or with the end of the hunt.
-    pub(crate) async fn keep_hunting(&self) -> Result<()> {
+    /// round, or with the end of the hunt. With hunts "Never", those mandalia started are stopped.
+    pub(crate) async fn keep_hunting(&self, never: bool) -> Result<()> {
+        if never {
+            for h in self.store.own_hunts().await? {
+                self.store.stop_hunt(h.product_id).await?;
+                self.tell("state", Some(h.product_id), None);
+            }
+        }
         for h in self.store.open_hunts().await?.iter().filter(|h| h.stopped) {
             self.store.drop_stopped_round(h.product_id).await?;
         }
@@ -603,7 +609,7 @@ pub(crate) mod tests {
 
     /// The round that waits to be measured, if the hunt has one.
     async fn waits(e: &Engine) -> Option<i32> {
-        e.keep_hunting().await.unwrap();
+        e.keep_hunting(false).await.unwrap();
         e.store.open_hunts().await.unwrap().first().map(|h| h.round)
     }
 

@@ -155,7 +155,7 @@ impl Engine {
         let may = |claude: usize| closed.is_none() && claude < room;
         let mut started = 0;
 
-        self.keep_hunting().await?;
+        self.keep_hunting(s.hours.hunts.when == domain::hours::When::Never).await?;
         let (all, edges) = self.store.board().await?;
         let gate = self.gate(&s).await?;
         let busy = |id: i64| running.iter().any(|a| a.ticket_id == Some(id));

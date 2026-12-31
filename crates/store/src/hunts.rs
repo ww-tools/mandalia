@@ -70,11 +70,20 @@ impl Store {
     }
 
     /// Begins a hunt with its first round. Refused while one of this product is going on; one that
-    /// was stopped and only waits for its last tickets is ended first.
+    /// was stopped and only waits for its last tickets is ended first, and one that mandalia started
+    /// becomes the person's when they start one: it goes on where it was, at any hour.
     pub async fn start_hunt(&self, product: i64, by_hand: bool) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         if sqlx::query_scalar::<_, bool>("select exists (select 1 from hunts where product_id = $1 and closed_at is null and stopped)").bind(product).fetch_one(&mut *tx).await? {
             end_hunt(&mut tx, product).await?;
+        }
+        if by_hand {
+            let sql = format!("update hunts h set by_hand = true where {LAST_HUNT} and exists (select 1 from hunts where product_id = $1 and closed_at is null and not by_hand and not stopped)");
+            if sqlx::query(sqlx::AssertSqlSafe(sql)).bind(product).execute(&mut *tx).await?.rows_affected() > 0 {
+                event(&mut tx, Some(product), None, "person", "product.hunt_asked", json!({})).await?;
+                tx.commit().await?;
+                return Ok(());
+            }
         }
         if sqlx::query("insert into hunts (product_id, by_hand) values ($1, $2) on conflict do nothing").bind(product).bind(by_hand).execute(&mut *tx).await?.rows_affected() == 0 {
             return refuse("busy", "A performance hunt of this product is already going on.");
