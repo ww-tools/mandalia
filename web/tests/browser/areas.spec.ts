@@ -85,7 +85,10 @@ test("An area is renamed, joined into another and removed, and its tickets alway
   await page.getByRole("button", { name: "Add area" }).click();
   await expect(page.getByRole("textbox", { name: "Name of area Printing" })).toBeVisible();
   await page.getByRole("button", { name: "More for Printing" }).click();
-  await page.getByRole("menuitem", { name: "Remove", exact: true }).focus();
+  // The menu takes the focus to its first item a moment after it opens.
+  await expect(page.getByRole("menuitem", { name: "Join into…" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "Remove", exact: true })).toBeFocused();
   await page.keyboard.down("Enter");
   await expect(page.getByRole("link", { name: "Printing", exact: true })).toHaveCount(0);
   await page.keyboard.up("Enter");
