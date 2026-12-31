@@ -10,14 +10,13 @@
 //   MANDALIA_RELEASE_WAIT   milliseconds the new version has to come up (600000)
 //   MANDALIA_RELEASE_STEP_LIMIT  milliseconds the check and build, and the installation, may each take
 //                                (14400000), for tests
-import { spawnSync } from 'node:child_process';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { homes, lock, ownKeys, secretIn, titled } from './common.mjs';
+import { homes, lock, ownKeys, secretIn, titled, within } from './common.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const repo = readFileSync(new URL('repository', import.meta.url), 'utf8').trim();
@@ -35,7 +34,6 @@ const FILLED_IN = ['NAME', 'PORT', 'PRODUCTS', 'DB_PASSWORD', 'ENGINE_IMAGE', 'S
 const port = Number(process.env.MANDALIA_RELEASE_PORT || 7700);
 const limit = Number(process.env.MANDALIA_RELEASE_WAIT || 600_000);
 const stepLimit = Number(process.env.MANDALIA_RELEASE_STEP_LIMIT || 4 * 3_600_000);
-const WITHIN = fileURLToPath(new URL('within.mjs', import.meta.url));
 const args = process.argv.slice(2);
 const dry = args.includes('--dry-run');
 const HOURS = 20;
@@ -82,12 +80,10 @@ function save() {
 
 // ---- other programs ------------------------------------------------------------------------
 
-/** Runs a program. When its time is over, it and all it started are ended, and `late` says so,
- *  naming the step. */
-function within(program, list, { step, timeout, stdio, ...options }) {
-  // The longer limit here is only for a within.mjs that does not end itself.
-  const o = spawnSync(process.execPath, [WITHIN, String(timeout), program, ...list], { ...options, timeout: timeout + 180_000, stdio: [...stdio, 'pipe'] });
-  if (String(o.output?.[3] ?? '') !== 'late' && o.error?.code !== 'ETIMEDOUT') return o;
+/** Runs a program within its time. When that is over, `late` says so, naming the step. */
+function timed(program, list, { step, timeout, ...options }) {
+  const o = within(timeout, program, list, options);
+  if (!o.late) return { ...o, late: '' };
   const time = timeout < 60_000 ? `${timeout / 1000} seconds` : `${Math.round(timeout / 60_000)} minutes`;
   const late = `Out of time: ${step} did not end within ${time}, so it was ended with everything it had started.`;
   say(late);
@@ -95,7 +91,7 @@ function within(program, list, { step, timeout, stdio, ...options }) {
 }
 
 function run(program, list, { cwd = root, env = clean, timeout = 300_000, step = `${program} ${list[0]}` } = {}) {
-  const o = within(program, list, { step, timeout, cwd, env, encoding: 'utf8', maxBuffer: 2 ** 27, stdio: ['ignore', 'pipe', 'pipe'] });
+  const o = timed(program, list, { step, timeout, cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const stderr = o.late ? `${o.stderr}\n${o.late}` : o.stderr || String(o.error?.message ?? '');
   return { ok: o.status === 0, code: o.status, stdout: o.stdout ?? '', stderr };
 }
@@ -104,7 +100,7 @@ function run(program, list, { cwd = root, env = clean, timeout = 300_000, step =
 function long(program, list, { step, cwd, env = clean }) {
   const file = join(home, 'step.log');
   const out = openSync(file, 'w');
-  const o = within(program, list, { step, timeout: stepLimit, cwd, env, stdio: ['ignore', out, out] });
+  const o = timed(program, list, { step, timeout: stepLimit, cwd, env, stdio: ['ignore', out, out] });
   closeSync(out);
   const output = [readFileSync(file, 'utf8'), o.error?.message, o.late].filter(Boolean).join('\n');
   return { ok: o.status === 0, late: !!o.late, output };

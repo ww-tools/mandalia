@@ -1,22 +1,11 @@
 // Whole-system scenarios against a running scripted instance: node tests/scenarios.mjs PORT TOKEN [names...]
 const [port, token, ...only] = process.argv.slice(2);
 const base = `http://127.0.0.1:${port}/api/v1`;
-const { execSync } = await import("node:child_process");
+const { command } = await import("./command.mjs");
 const { readFileSync } = await import("node:fs");
 const http = await import("node:http");
 const name = process.env.NAME;
-// A command that never ends fails its scenario, so that the others go on.
-function command(c, options) {
-  const o = { timeout: 300_000, ...options };
-  try {
-    return execSync(c, o);
-  } catch (e) {
-    if (e.code !== "ETIMEDOUT") throw e;
-    throw new Error(`no end after ${o.timeout / 1000} s: ${c.slice(0, 200)}`);
-  }
-}
-// What a command says on the side goes into its error, not into the output: much of it is expected.
-const sh = (c, env, timeout = 300_000) => command(c, { encoding: "utf8", env, stdio: "pipe", timeout }).trim();
+const sh = (c, env, timeout) => command(c, { env, timeout }).trim();
 
 async function call(method, path, body) {
   const r = await fetch(base + path, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body && JSON.stringify(body) });
@@ -1043,7 +1032,7 @@ const all = {
     await until("both to run", async () => (await running("SNS")) && running("SRF"));
     same(await at(using, "/api/ask"), "200 ok", "asked through the variable");
 
-    const inside = (slug, script) => command(`docker exec -i ${name}-app-${slug} node -`, { input: script, encoding: "utf8", timeout: 30_000 }).trim();
+    const inside = (slug, script) => command(`docker exec -i ${name}-app-${slug} node -`, { input: script, timeout: 30_000 }).trim();
     const piece = inside(using, `fetch(process.env.SMALL_NASHOR_URL + "/api/moves", { signal: AbortSignal.timeout(10000) }).then(async (r) => { const { value } = await r.body.getReader().read(); console.log(new TextDecoder().decode(value)); process.exit(0); });`);
     same(piece, "data: one", "the first piece of a stream, before the second is sent");
     const get_in = (url, host) => `require("node:http").get(${JSON.stringify(url)}, { headers: { host: ${JSON.stringify(host)} }, timeout: 5000 }, (r) => { console.log(r.statusCode); process.exit(0); }).on("error", () => { console.log("none"); process.exit(0); });`;
@@ -1149,7 +1138,7 @@ const all = {
     } finally {
       sh(`docker ps -aq --filter label=mandalia.name=${u}`).split(/\s+/).filter(Boolean).forEach((id) => sh(`docker rm -f ${id}`));
       for (const kind of ["network", "volume"]) sh(`docker ${kind} ls -q --filter label=mandalia.name=${u}`).split(/\s+/).filter(Boolean).forEach((id) => sh(`docker ${kind} rm ${id}`));
-      for (const image of [first, good, broken]) command(`docker image rm -f ${image}`, { stdio: "ignore" });
+      for (const image of [first, good, broken]) command(`docker image rm -f ${image}`);
       fs.rmSync(dir, { recursive: true, force: true });
     }
   },

@@ -1131,6 +1131,46 @@ fi
         assert!(!pid.is_empty() && !running(&pid), "{pid} still runs");
     }
 
+    /// Runs JavaScript that has `command` of tests/command.mjs, as an argument of `before`, and gives
+    /// what it printed. `$F` is a file for the ids of what it starts, which must all be ended after.
+    fn leaves_nothing(name: &str, before: &[&str], script: &str) -> String {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let pids = std::env::temp_dir().join(format!("mandalia-{name}-{}", std::process::id()));
+        let script = format!("const {{ command }} = await import('{root}/tests/command.mjs'); {script}");
+        let node = ["node", "--input-type=module", "-e", &script];
+        let all = [before, &node].concat();
+        let o = Command::new("sh").args(["-c", "exec \"$@\" 3>/dev/null", "sh"]).args(all).current_dir(root).env("F", &pids).output().unwrap();
+        let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let started = read(&pids);
+        fs::remove_file(&pids).unwrap();
+        assert_eq!(started.split_whitespace().count(), 2, "{out}");
+        for _ in 0..20 {
+            if !started.split_whitespace().any(running) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        for pid in started.split_whitespace() {
+            assert!(!running(pid), "{pid} still runs: {out}");
+        }
+        out
+    }
+
+    #[test]
+    fn a_scenario_command_that_never_ends_fails_by_name_and_leaves_nothing_running() {
+        let script = r#"try { command('sleep 60 & echo $$ $! > "$F"; wait', { timeout: 3000 }); } catch (e) { console.log(e.message); }
+            console.log(command('cat; echo "a b"', { input: 'in ' }));
+            try { command('echo why >&2; exit 3'); } catch (e) { console.log(e.message); }"#;
+        let out = leaves_nothing("command", &[], script);
+        assert!(out.contains("no end after 3 s: sleep 60") && out.contains("in a b\n") && out.contains("Command failed: echo why >&2; exit 3\nwhy"), "{out}");
+    }
+
+    #[test]
+    fn a_step_that_runs_out_of_time_during_a_scenario_command_ends_that_too() {
+        // The command has a process group of its own, inside that of the step.
+        leaves_nothing("nested", &["node", "release/within.mjs", "5000"], r#"command('sleep 60 & echo $$ $! > "$F"; wait')"#);
+    }
+
     #[test]
     fn a_copy_that_cannot_be_removed_does_not_hide_the_first_failure() {
         let o = Owner::new("held");
