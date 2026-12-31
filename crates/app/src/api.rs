@@ -94,6 +94,7 @@ pub fn routes() -> Router<App> {
         .route("/tickets/bulk", post(bulk))
         .route("/tickets/{key}", get(ticket).patch(edit_ticket))
         .route("/tickets/{key}/move", post(move_ticket))
+        .route("/tickets/{key}/product", post(change_product))
         .route("/tickets/{key}/links", post(link).delete(unlink))
         .route("/tickets/{key}/comments", post(comment).layer(DefaultBodyLimit::max(UPLOAD)))
         .route("/tickets/{key}/answer", post(answer_ticket).layer(DefaultBodyLimit::max(UPLOAD)))
@@ -513,8 +514,7 @@ async fn add_ticket(State(a): S, Json(v): In) -> Out {
 async fn ticket(State(a): S, Path(key): Path<String>) -> Out {
     let s = &a.engine.store;
     let t = s.ticket_by_key(&key).await?;
-    let children: Vec<Ticket> =
-        s.tickets(&Filter { product: key.rsplit_once('-').map(|k| k.0.to_uppercase()), ..Filter::default() }).await?.into_iter().filter(|c| c.parent_id == Some(t.id)).collect();
+    let children: Vec<Ticket> = s.tickets(&Filter { product: t.key.rsplit_once('-').map(|k| k.0.to_owned()), ..Filter::default() }).await?.into_iter().filter(|c| c.parent_id == Some(t.id)).collect();
     let question = s.questions().await?.into_iter().find(|q| q.ticket_id == Some(t.id));
     out(json!({
         "links": s.links(t.id).await?,
@@ -553,6 +553,20 @@ async fn move_ticket(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
     let t = a.engine.store.ticket_by_key(&key).await?;
     move_one(&a, &t, &body(v)?).await?;
     out(a.engine.store.ticket(t.id).await?)
+}
+
+#[derive(Deserialize)]
+struct ProductTo {
+    product: String,
+}
+async fn change_product(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
+    let t = a.engine.store.ticket_by_key(&key).await?;
+    a.engine.store.change_product(t.id, &body::<ProductTo>(v)?.product, PERSON).await?;
+    let moved = a.engine.store.ticket(t.id).await?;
+    // Both products' pages change.
+    ticket_changed(&a, &t);
+    ticket_changed(&a, &moved);
+    out(moved)
 }
 
 #[derive(Deserialize)]

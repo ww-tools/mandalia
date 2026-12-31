@@ -2,7 +2,20 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 
 const LONG = Array.from({ length: 40 }, (_, n) => `Paragraph ${n + 1} says more about what the finished file should look like.`).join("\n\n");
 /** The control of each detail that can be changed, by its name, in the order they stand. */
-const CONTROLS = ["Status", "Priority", "Who does it", "Kind", "Size", "Due", "Milestone", "Area", "Version", "Group", "Labels, with commas between"];
+const CONTROLS = [
+  "Product",
+  "Status",
+  "Priority",
+  "Who does it",
+  "Kind",
+  "Size",
+  "Due",
+  "Milestone",
+  "Area",
+  "Version",
+  "Group",
+  "Labels, with commas between",
+];
 
 test.beforeEach(async ({ request }) => {
   await request.post("/test/reset", { data: {} });
@@ -30,7 +43,7 @@ async function tabbed(page: Page): Promise<string[]> {
   return passed;
 }
 
-const inOrder = [...CONTROLS.slice(0, 9), "About 0.3.0", ...CONTROLS.slice(9), "Description"];
+const inOrder = [...CONTROLS.slice(0, 10), "About 0.3.0", ...CONTROLS.slice(10), "Description"];
 
 test("A browser test opens a ticket with a long description beside the board and finds every detail above the description, in sight without scrolling, and changes one there.", async ({
   page,
@@ -131,4 +144,18 @@ test("labels that were refused stay when the full page narrows, also after the f
   await page.setViewportSize({ width: 768, height: 1024 });
   await page.getByRole("textbox", { name: "Description" }).click();
   await expect(labels).toHaveValue("invoices, printing");
+});
+
+test("a ticket moved to another product keeps its old number working", async ({ page }) => {
+  await page.goto("/ticket/PDF-4");
+  await page.getByLabel("Product", { exact: true }).selectOption("BOOK");
+  await page.getByRole("button", { name: "Move ticket" }).click();
+  await expect(page).toHaveURL(/\/ticket\/BOOK-\d+$/);
+  await expect(page.getByLabel("Details")).toContainText("PDF-4");
+  await page.goto("/ticket/PDF-4");
+  await expect(page).toHaveURL(/\/ticket\/BOOK-\d+$/);
+  // And back, to the number it had, without the two answers from before sending each other around.
+  await page.getByLabel("Product", { exact: true }).selectOption("PDF");
+  await page.getByRole("button", { name: "Move ticket" }).click();
+  await expect(page).toHaveURL(/\/ticket\/PDF-4$/);
 });

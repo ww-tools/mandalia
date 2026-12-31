@@ -94,7 +94,7 @@ function changeKey(key: string, to: string): void {
 
 function find(written: string): Ticket {
   const key = written.replace(/^\w+(?=-)/, keyNow);
-  const t = world.tickets.find((x) => x.key === key);
+  const t = world.tickets.find((x) => x.key === key) ?? world.tickets.find((x) => x.old_keys.includes(written.toUpperCase()));
   if (t === undefined) throw new Refused(404, "not_found", `There is no ticket ${key}.`);
   return t;
 }
@@ -121,6 +121,56 @@ function moveTicket(key: string, b: Body): Ticket {
   }
   const resolution = done ? ((b.resolution as Ticket["resolution"] | undefined) ?? (t.assignee === "person" ? "done" : "dropped")) : null;
   return change(key, { status, rank, resolution, closed_at: done ? new Date().toISOString() : null, working_on: status === t.status ? t.working_on : null });
+}
+
+/** As the engine: a new number in the other product, and the old one goes on leading to it. */
+function changeProduct(key: string, into: string): Ticket {
+  const t = find(key);
+  const product = world.state.products.find((p) => p.key === into);
+  if (product === undefined) throw new Refused(404, "not_found", "There is no such product.");
+  if (product.id === t.product_id) return t;
+  if (t.working_on !== null || (t.assignee === "claude" && ["in_progress", "in_review", "needs_you"].includes(t.status)))
+    throw new Refused(409, "cannot_move", "This ticket is being worked on. Move it back to To do first.");
+  const taken = world.tickets.flatMap((x) => [x.key, ...x.old_keys]).filter((k) => k.startsWith(`${into}-`));
+  const had = t.old_keys.find((k) => k.startsWith(`${into}-`));
+  const number = had === undefined ? Math.max(0, ...taken.map((k) => Number(k.slice(into.length + 1)))) + 1 : Number(had.slice(into.length + 1));
+  const next: Ticket = {
+    ...t,
+    key: `${into}-${number}`,
+    number,
+    product_id: product.id,
+    old_keys: [...t.old_keys.filter((k) => k !== had), t.key].sort(),
+    release_id: null,
+    milestone_id: null,
+    component_id: null,
+    parent_id: null,
+    merged_commit: null,
+    version: t.version + 1,
+  };
+  const known = detail(t.key);
+  world.tickets = world.tickets.map((x) => (x.id === t.id ? next : x));
+  const event = {
+    id: Date.now(),
+    product_id: product.id,
+    ticket_id: t.id,
+    kind: "ticket.product_changed",
+    actor: "person",
+    payload: { from: t.key, to: next.key },
+    at: new Date().toISOString(),
+  };
+  world.details.delete(t.key);
+  world.details.set(next.key, {
+    links: known.links,
+    comments: known.comments,
+    attachments: known.attachments,
+    attempts: known.attempts,
+    events: [event, ...known.events],
+  });
+  follow(world, t, next);
+  countProducts(world);
+  tell("tickets");
+  tell("state");
+  return next;
 }
 
 function editTicket(key: string, b: Body): Ticket {
@@ -240,6 +290,7 @@ function addTicket(b: NewTicket): Ticket {
     product_id: product.id,
     key: `${product.key}-${number}`,
     number,
+    old_keys: [],
     type: b.type ?? "task",
     title: b.title.trim(),
     body: b.body ?? "",
@@ -295,7 +346,7 @@ function addTicket(b: NewTicket): Ticket {
 
 function detail(key: string): TicketDetail {
   const t = find(key);
-  const known = world.details.get(key) ?? {
+  const known = world.details.get(t.key) ?? {
     links: [],
     comments: [],
     attachments: [],
@@ -307,7 +358,7 @@ function detail(key: string): TicketDetail {
     measured: null,
     ...known,
     children: world.tickets.filter((x) => x.parent_id === t.id),
-    question: world.state.questions.find((q) => q.ticket_key === key) ?? null,
+    question: world.state.questions.find((q) => q.ticket_key === t.key) ?? null,
   };
 }
 
@@ -450,6 +501,7 @@ async function ticketCall(method: string, written: string, what: string, b: Body
   if (method === "GET") return detail(key);
   if (method === "PATCH") return editTicket(key, b);
   if (what === "move") return moveTicket(key, b);
+  if (what === "product") return changeProduct(key, String(b.product));
   if (what === "comments") await keep(key, b, { asked: null, chose: null });
   if (what === "attachments") await keep(key, b, null);
   if (what === "answer") {

@@ -1,10 +1,11 @@
+import { useEffect } from "react";
 import { Button, EditableText, Link, toast, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State, TicketDetail } from "../../api/shapes.ts";
 import type { Measured } from "../../api/types/Measured.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
-import { dataOf, fetched, send, useQuery } from "../../data/cache.ts";
+import { dataOf, fetched, forget, send, useQuery } from "../../data/cache.ts";
 import { useDraft } from "../../data/draft.ts";
-import { go } from "../../data/url.ts";
+import { go, useAddress, withQuery } from "../../data/url.ts";
 import { QuestionView } from "../../parts/QuestionView.tsx";
 import { Reply } from "../../parts/Reply.tsx";
 import { TicketWork } from "../../parts/TicketWork.tsx";
@@ -97,7 +98,7 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
   const waiting = t.status === "needs_you" && detail.question === null;
   // Asked in script, not only in CSS: the details move in the document, so the keyboard follows what is on screen.
   const beside = useBeside() && layout === "page";
-  const fields = <Fields ticket={t} product={product} edits={edits} />;
+  const fields = <Fields ticket={t} product={product} products={state.products} edits={edits} />;
   return (
     <div className="ticket" key={edits.round}>
       <div className="ticket-main">
@@ -150,7 +151,16 @@ function TicketView({ detail, product, state, layout }: ViewProps) {
 
 export function LoadedTicket({ ticketKey, state, layout }: { ticketKey: string; state: State; layout: Layout }) {
   const loaded = useQuery<TicketDetail>(`/tickets/${encodeURIComponent(ticketKey)}`);
-  const product = dataOf(useQuery<ProductDetail>(`/products/${encodeURIComponent(ticketKey.replace(/-\d+$/, ""))}`));
+  // A number the ticket had before leads to it: the address then takes the one it has now.
+  const now = dataOf(loaded)?.ticket.key ?? ticketKey;
+  const address = useAddress();
+  useEffect(() => {
+    if (now === ticketKey) return;
+    // Asked anew, or two answers from before a move could send each other back and forth.
+    forget(`/tickets/${encodeURIComponent(now)}`);
+    go(layout === "page" ? `/ticket/${now}` : withQuery(address, { ticket: now }), "replace");
+  }, [now, ticketKey, layout, address]);
+  const product = dataOf(useQuery<ProductDetail>(`/products/${encodeURIComponent(now.replace(/-\d+$/, ""))}`));
   return (
     <When {...fetched(loaded)} rows={10} height={48}>
       {(detail) => <TicketView detail={detail} product={product} state={state} layout={layout} />}

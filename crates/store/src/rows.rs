@@ -205,6 +205,9 @@ pub struct Ticket {
     /// Such as PDF-12.
     pub key: String,
     pub number: i32,
+    /// Keys it had in products it moved out of, which lead to it still.
+    #[sqlx(default)]
+    pub old_keys: Vec<String>,
     #[serde(rename = "type")]
     #[sqlx(rename = "type")]
     pub kind: TicketType,

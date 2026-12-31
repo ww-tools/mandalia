@@ -27,7 +27,7 @@ pub struct Found {
     pub measured: Option<Json<Measured>>,
 }
 
-const LABEL: &str = "10WH";
+pub(crate) const LABEL: &str = "10WH";
 const ROUNDS: &str = "select id, product_id, started_at, round, stopped from hunts where closed_at is null";
 /// The rounds of the hunt of product $1 that began last.
 const LAST_HUNT: &str = "h.product_id = $1 and h.id >= (select max(id) from hunts where product_id = $1 and round = 1)";

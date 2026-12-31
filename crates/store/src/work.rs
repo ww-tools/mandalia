@@ -33,7 +33,7 @@ pub struct Spent {
 impl Store {
     /// None when that ticket or plan already has work running.
     pub async fn start(&self, s: &Start) -> Result<Option<Attempt>> {
-        let sql = "insert into attempts (product_id, plan_id, ticket_id, kind, model, fresh) values ($1,$2,$3,$4,$5,$6) on conflict do nothing returning *";
+        let sql = "insert into attempts (product_id, plan_id, ticket_id, kind, model, fresh) values (coalesce((select product_id from tickets where id = $3), $1),$2,$3,$4,$5,$6) on conflict do nothing returning *";
         Ok(sqlx::query_as(sql).bind(s.product).bind(s.plan).bind(s.ticket).bind(s.kind).bind(s.model).bind(s.fresh).fetch_optional(&self.pool).await?)
     }
 
