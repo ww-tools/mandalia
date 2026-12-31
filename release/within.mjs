@@ -75,8 +75,11 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   });
 }
 const timer = setTimeout(() => {
-  writeSync(3, 'late');
   end();
+  // The caller may be gone, and then there is nobody to tell: the tree is ended first.
+  try {
+    writeSync(3, 'late');
+  } catch {}
   process.exit(1);
 }, Number(time));
 child.on('error', (error) => {
