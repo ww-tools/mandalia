@@ -8,9 +8,9 @@ import { type Address, go } from "../../data/url.ts";
 import { ProductMark } from "../../parts/ProductMark.tsx";
 import { isKey, keysOf } from "../../words/words.ts";
 import { TicketPanel } from "../ticket/TicketPanel.tsx";
+import { Areas } from "./Areas.tsx";
 import { HowItRuns } from "./HowItRuns.tsx";
 import { Milestones } from "./Milestones.tsx";
-import { NamedThings } from "./NamedThings.tsx";
 import { Overview } from "./Overview.tsx";
 import { Releases } from "./Releases.tsx";
 import "./product.css";
@@ -48,14 +48,13 @@ export function OldProductSettings({ state, address }: { state: State; address: 
 }
 
 function Body({ part, card, detail, state, address }: { part: Part; card: ProductCard; detail: ProductDetail; state: State; address: Address }) {
-  const path = `/products/${card.key}`;
   switch (part) {
     case "overview":
       return <Overview product={card} detail={detail} usual={state.usual} />;
     case "milestones":
       return <Milestones product={card} milestones={detail.milestones} address={address} />;
     case "areas":
-      return <NamedThings path={`${path}/components`} things={detail.components} what="area" />;
+      return <Areas product={card} areas={detail.components} address={address} />;
     case "releases":
       return <Releases detail={detail} address={address} />;
     case "how-it-runs":
@@ -98,7 +97,7 @@ function OneProduct({ card, part, state, address }: { card: ProductCard; part: P
           </When>
         </div>
       </div>
-      {(part === "milestones" || part === "releases") && <TicketPanel state={state} address={address} />}
+      {(part === "milestones" || part === "areas" || part === "releases") && <TicketPanel state={state} address={address} />}
     </main>
   );
 }

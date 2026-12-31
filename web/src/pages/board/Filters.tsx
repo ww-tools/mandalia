@@ -106,7 +106,7 @@ export function ProductSelect({ state, address }: { state: State; address: Addre
       items={state.products.map((p) => ({ id: p.key, name: p.name }))}
       empty="All products"
       value={key}
-      onChoose={(chosen) => go(withQuery(address, { product: chosen, milestone: null, release: null, ticket: null, only: null, finished: null }))}
+      onChoose={(chosen) => go(withQuery(address, { product: chosen, milestone: null, release: null, area: null, ticket: null, only: null, finished: null }))}
     />
   );
 }
@@ -134,6 +134,15 @@ export function Filters({ state, address, status = false, about = true }: { stat
           value={milestone === 0 ? "" : String(milestone)}
           empty="Any milestone"
           onChoose={(id) => go(withQuery(address, { milestone: id }))}
+        />
+      )}
+      {product !== null && (
+        <Select
+          label="Area"
+          items={(detail?.components ?? []).map((a) => ({ id: String(a.id), name: a.name }))}
+          value={address.query.get("area") ?? ""}
+          empty="Any area"
+          onChoose={(id) => go(withQuery(address, { area: id }))}
         />
       )}
       {product !== null && (

@@ -54,7 +54,9 @@ const judged = () => ({ size: 2, milestone: "First", release: release(), area: "
 
 if (kind === "fill") {
   const tickets = JSON.parse(readFileSync("/in/tickets.json", "utf8"));
+  const areas = existsSync("/in/areas.json") ? JSON.parse(readFileSync("/in/areas.json", "utf8")) : [];
   give({
+    areas: areas.map(({ id, name }) => ({ id, line: `What belongs to ${name}.` })),
     items: tickets.map(({ ticket, title, lacks }) => ({
       ticket,
       ...judged(),
