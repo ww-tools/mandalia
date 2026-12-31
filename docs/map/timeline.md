@@ -14,6 +14,7 @@
 - What is outside the window in time is not drawn. A test that wants a version or a milestone's end far off chooses Weeks first.
 - What is above the rows and how high they are decides how many tickets show on a phone: look at 390 by 844 with long names and several milestones after changing either.
 - On a phone Petal's rules hold: a button 44 px and a name's link 36 px high, no words cut off. The drawing starts in the empty lower part of what is above it (negative `margin-top`).
+- The zoom's words must stay whole in every typeface and size. Petal's `.radio` breaks inside words (`overflow-wrap: anywhere`), so it counts as almost no width and a line that may not wrap squeezes it to "Hour/s". Never `nowrap` on `.tl-tools`: the words are kept whole and "Today" goes to a second line where the letters are wide. Looking at the usual typeface alone does not show it.
 - On a phone a drawing has no height from its name: each kind of row with a drawing needs a `min-height`, or its bars are clipped away.
 - One save of a milestone's day is on its way at a time, then the latest asked for (`ends.ts`); meanwhile the page shows that one, not the answer's.
 - A changed date that was taken back counts as set by the person, also when mandalia had set it before.

@@ -15,6 +15,11 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* Petal lets a choice break inside its word, so a full line squeezed it to "Hour/s": here the line wraps instead. */
+.tl-tools .radio /* petal: Radios cannot be told to keep their words whole */ {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
 .tl-legend {
   display: flex;
   flex-wrap: wrap;
@@ -345,14 +350,14 @@
   }
   .tl-tools {
     margin-top: calc(-1 * var(--s3));
-    flex-wrap: nowrap;
     gap: var(--s2);
   }
-  .tl-tools .across /* petal: Radios cannot be set closer, and on a phone they share their line */ {
-    flex-wrap: nowrap;
+  /* Close together, so that one line holds them in most looks. Where the letters are too wide, "Today" goes below. */
+  .tl-tools .across /* petal: Radios cannot be set closer */ {
     gap: var(--s1);
   }
   .tl-tools .radio /* petal: the same */ {
+    gap: var(--s1);
     padding-inline: var(--s2);
   }
   .tl-row.done-row .tl-name,

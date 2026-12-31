@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { lookChoices } from "../../../vendor/petal/ui/look.ts";
 import type { ProductDetail } from "../../src/api/shapes.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
 
@@ -148,4 +149,33 @@ test("on a phone the finished tickets are drawn, and what comes next is in sight
   await expect(page.locator(".tl-bar.next").first()).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("button", { name: /Step 4$/ })).toBeInViewport({ ratio: 1 });
   await expect(page.locator(".tl-row.group .tl-milestone").last()).toBeInViewport({ ratio: 1 });
+});
+
+test("on a phone no word of the zoom and Today is broken, in every typeface and size", async ({ page }) => {
+  test.setTimeout(60_000);
+  for (const typefaces of Object.keys(lookChoices.type))
+    for (const text_size of Object.keys(lookChoices.size)) {
+      await page.request.post("/test/state", { data: { settings: { typefaces, text_size } } });
+      for (const width of [390, 360, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto("/timeline?product=PDF");
+        await expect(page.locator("html")).toHaveAttribute("data-type", typefaces);
+        await expect(page.getByRole("radio", { name: "Hours" })).toBeVisible();
+        const measured = await page.locator(".tl-tools").evaluate(async (tools) => {
+          await document.fonts.ready;
+          const lines: string[] = [];
+          const words = document.createTreeWalker(tools, NodeFilter.SHOW_TEXT);
+          for (let word = words.nextNode(); word !== null; word = words.nextNode()) {
+            const range = document.createRange();
+            range.selectNodeContents(word);
+            if (word.parentElement?.closest("legend") === null) lines.push(`${word.textContent} ${range.getClientRects().length}`);
+          }
+          const right = Math.max(...[...tools.querySelectorAll(".radio, .button")].map((part) => part.getBoundingClientRect().right));
+          return { lines, right };
+        });
+        const look = `${typefaces} ${text_size} ${width}`;
+        expect(measured.lines, look).toEqual(["Hours 1", "Days 1", "Weeks 1", "Today 1"]);
+        expect(measured.right, look).toBeLessThanOrEqual(width);
+      }
+    }
 });
