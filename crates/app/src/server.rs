@@ -1,6 +1,7 @@
 //! Hosts, sessions, pages and the live stream.
 use crate::access::{Access, COOKIE};
 use crate::api;
+use crate::entry;
 use crate::proxy::{self, Asked};
 use anyhow::Result;
 use axum::extract::{ConnectInfo, Query, Request, State};
@@ -46,6 +47,7 @@ pub fn router(app: App, pages: &str) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/enter", get(enter))
+        .route("/pass", get(entry::ask))
         .nest("/api/v1", api)
         .fallback_service(ServeDir::new(pages).fallback(ServeFile::new(format!("{pages}/index.html"))))
         .layer(middleware::from_fn_with_state(app.clone(), by_host))
@@ -64,7 +66,7 @@ async fn by_host(State(app): State<App>, ConnectInfo(from): ConnectInfo<SocketAd
     if let Some(slug) = name.strip_suffix(".localhost").filter(|s| !s.is_empty() && !s.contains('.')) {
         // A product reaches only those it uses, and not by the person's way in.
         return match app.engine.is_a_product(from.ip()).await {
-            Ok(false) => proxy::forward(&app.engine, Asked::Name(slug), req).await,
+            Ok(false) => proxy::forward(&app.engine, Asked::Name(slug, &app.access), req).await,
             Ok(true) => (StatusCode::FORBIDDEN, "A product cannot open another product here.").into_response(),
             Err(why) => {
                 eprintln!("who asks for {slug}: {why:#}");
@@ -142,7 +144,7 @@ async fn health(State(app): State<App>) -> Response {
 }
 
 async fn new_link(State(app): State<App>) -> Json<serde_json::Value> {
-    Json(json!({ "link": format!("http://localhost:{}/enter?k={}", app.engine.config.port, app.access.new_link()) }))
+    Json(json!({ "link": format!("http://localhost:{}/enter?k={}", app.engine.config.port, app.access.new_code(None)) }))
 }
 
 #[derive(Deserialize)]
@@ -154,7 +156,7 @@ async fn enter(State(app): State<App>, phone: Option<Extension<AtPhone>>, Query(
     let mut res = Redirect::to("/").into_response();
     // Never at the phone's address: cookies are shared between ports, so a product would be sent it.
     if phone.is_none()
-        && app.access.use_link(&q.k)
+        && app.access.use_code(&q.k, None)
         && let Ok(v) = format!("{COOKIE}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000", app.access.session()).parse()
     {
         res.headers_mut().insert(header::SET_COOKIE, v);

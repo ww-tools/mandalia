@@ -1,4 +1,6 @@
 //! `http://<product>.localhost:7700`, and a product's port at the phone's address, go to that product.
+use crate::access::Access;
+use crate::entry;
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::{body::Body, extract::Request};
@@ -15,15 +17,17 @@ static CLIENT: OnceLock<Client<HttpConnector, Body>> = OnceLock::new();
 /// address, where nothing else of mandalia's can be fetched.
 const TOKENS: &str = include_str!("../../../vendor/petal/tokens.css");
 /// Day or lamplight, as the computer says, before anything is painted.
-const LIGHT: &str = "<script>document.documentElement.dataset.light=matchMedia('(prefers-color-scheme: dark)').matches?'lamplight':'day'</script>";
+pub const LIGHT: &str = "<script>document.documentElement.dataset.light=matchMedia('(prefers-color-scheme: dark)').matches?'lamplight':'day'</script>";
+/// The one button of a page that has one, in the colors of Petal's main button.
+const BUTTON: &str = "a.go{display:inline-block;padding:.6rem 1.5rem;border-radius:999px;background:var(--btn);color:var(--on-btn);text-decoration:none}a.go:hover{background:var(--btn-hover)}";
 
-fn page(status: StatusCode, title: &str, text: &str, again: bool) -> Response {
+pub fn page(status: StatusCode, title: &str, text: &str, again: bool) -> Response {
     let refresh = if again { "<meta http-equiv=refresh content=2>" } else { "" };
     let safe = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;");
     (
         status,
         Html(format!(
-            "<!doctype html><meta charset=utf-8>{refresh}<title>{0}</title>{LIGHT}<style>{TOKENS}body{{font:1.125rem/1.5 var(--serif);background:var(--ground);color:var(--ink);padding:12vh 8vw}}</style><h1>{0}</h1><p>{1}</p>", // petal: a page with nothing to fetch
+            "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>{refresh}<title>{0}</title>{LIGHT}<style>{TOKENS}body{{font:1.125rem/1.5 var(--serif);background:var(--ground);color:var(--ink);padding:12vh 8vw}}{BUTTON}</style><h1>{0}</h1><p>{1}</p>", // petal: a page with nothing to fetch
             safe(title),
             safe(text)
         )),
@@ -80,6 +84,8 @@ async fn never_empty(res: Response) -> Response {
     let Ok(bytes) = axum::body::to_bytes(body, 16 << 20).await else { return StatusCode::BAD_GATEWAY.into_response() };
     let Ok(html) = std::str::from_utf8(&bytes) else { return Response::from_parts(parts, bytes.into()) };
     let html = html.replace("href=\"data:,\"", "href=\"/favicon.ico\"").replace("href='data:,'", "href='/favicon.ico'");
+    // A browser asks for a manifest without cookies, so without the pass, unless the page says so.
+    let html = html.replace("rel=\"manifest\"", "rel=\"manifest\" crossorigin=\"use-credentials\"");
     parts.headers.remove(header::CONTENT_LENGTH);
     Response::from_parts(parts, html.into())
 }
@@ -87,7 +93,8 @@ async fn never_empty(res: Response) -> Response {
 /// How a product was asked for: by what stands before `.localhost`, or by its port at the phone's host.
 #[derive(Clone, Copy)]
 pub enum Asked<'a> {
-    Name(&'a str),
+    /// With what says who the person let in: at this address only their browser gets through.
+    Name(&'a str, &'a Access),
     Port(&'a str, u16),
 }
 
@@ -117,7 +124,7 @@ fn turned_back(res: &mut Response, local: &str, public: &str) {
 pub async fn forward(e: &Engine, asked: Asked<'_>, mut req: Request) -> Response {
     let nothing = || page(StatusCode::NOT_FOUND, "Nothing is here", "No product has this address.", false);
     let (found, phone) = match asked {
-        Asked::Name(slug) => (e.store.product_by_slug(slug).await, None),
+        Asked::Name(slug, _) => (e.store.product_by_slug(slug).await, None),
         Asked::Port(host, port) => (Ok(e.store.product_by_id(i64::from(port) - FIRST_PORT).await.ok()), Some(host)),
     };
     let p = match found {
@@ -135,10 +142,15 @@ pub async fn forward(e: &Engine, asked: Asked<'_>, mut req: Request) -> Response
     if let Some(own) = e.own_address(p.id) {
         return Redirect::temporary(&phone.map_or(own, |_| format!("{}/", e.address_of(&p, phone)))).into_response();
     }
-    if let Asked::Name(slug) = asked
+    if let Asked::Name(slug, _) = asked
         && let Some(to) = e.moved_to(&p, slug, req.uri().path_and_query().map_or("/", |x| x.as_str()))
     {
         return Redirect::temporary(&to).into_response();
+    }
+    if let Asked::Name(_, access) = asked
+        && let Some(answer) = entry::gate(access, e.config.port, &p, &mut req)
+    {
+        return answer;
     }
     // Who the person is on Tailscale is no product's business.
     let theirs: Vec<HeaderName> = req.headers().keys().filter(|k| k.as_str().starts_with("tailscale-")).cloned().collect();
@@ -193,6 +205,13 @@ mod tests {
             let body = axum::body::to_bytes(never_empty(html(kind)).await.into_body(), usize::MAX).await.unwrap();
             assert_eq!(std::str::from_utf8(&body).unwrap(), format!("<link rel=\"icon\" href=\"{named}\"><link rel=\"icon\" href=\"data:,x\">"));
         }
+    }
+
+    #[tokio::test]
+    async fn a_manifest_is_asked_for_with_the_pass() {
+        let page = ([(header::CONTENT_TYPE, "text/html")], "<link rel=\"manifest\" href=\"/m.json\">").into_response();
+        let body = axum::body::to_bytes(never_empty(page).await.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(&body[..], b"<link rel=\"manifest\" crossorigin=\"use-credentials\" href=\"/m.json\">");
     }
 
     #[tokio::test]
