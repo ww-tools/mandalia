@@ -16,9 +16,9 @@ To try: the mock server starts connected, with nothing to choose. `POST /test/gi
 - Goes wrong: with one place there is no choice at all. Before "Put them there" a pick is not saved, and a reload loses it. A change counts for new repositories only.
 
 ## Be signed out
-- There: "GitHub signed you out. Connect again to go on." and one button, "Connect again". Products say nothing of it by themselves.
-- Try: set `failed` with that sentence as `message`; "Connect again" shows a code.
-- Goes wrong: nothing on Home or a product's page tells the person, so this page is where they find out.
+- There: "GitHub signed you out. Connect again to go on." and one button, "Connect again". Home says nothing of it. A product that keeps a copy there says on its How it runs, under On GitHub, "GitHub is not connected, so nothing is sent there.", with "Connect GitHub" leading here.
+- Try: set `failed` with that sentence as `message`, open `/products/PDF/how-it-runs` and press "Connect GitHub" under On GitHub; here "Connect again" shows a code.
+- Goes wrong: the reason ("GitHub signed you out…") is on this page only. How it runs says just that GitHub is not connected.
 
 ## Disconnect
 - There: "Disconnect", done at once without a question. The repositories on GitHub stay; the page says so and links to GitHub's list of programs, where "GitHub CLI" can be removed too.
