@@ -28,8 +28,10 @@ pub(crate) struct Count {
     /// The room there would be with no app taking any.
     pub full: usize,
     pub spare_cpus: u64,
-    /// So little memory is free that no new ticket is begun.
+    /// So little memory is free that nothing is begun beside what is under way.
     pub tight: bool,
+    /// How many steps may begin until memory is measured again. None when its use is not known.
+    pub fits: Option<usize>,
     /// The containers that take room, or that memory is being kept free for.
     pub takers: Vec<String>,
 }
@@ -37,30 +39,30 @@ pub(crate) struct Count {
 /// `size` is the processors and bytes of memory there are, `others` the bytes that everything but
 /// the holders uses, None when not measured. An app takes only what it uses, and nothing while it
 /// stays within the ordinary 1 processor and 1 GB. A quarter of the memory (at most 4 GB) is the
-/// reserve for one that starts to calculate. It is kept also while an app given more than 1 GB is
-/// idle: with less than that free, memory is tight, and stays so until a quarter more is free.
+/// reserve: with less than that free, whatever uses it, memory is tight, and stays so until a
+/// quarter more is free. Above the reserve a step counts with 2 GB.
 pub(crate) fn count(size: (u64, u64), holders: &[Holder], others: Option<u64>, was_tight: bool) -> Count {
     let (cpus, memory) = size;
     let used = holders.iter().fold(others, |all, h| all.zip(h.used).map(|(all, u)| all + u.memory));
-    let line = (memory / 4).min(4 * GIB);
-    let line = if was_tight { line + line / 4 } else { line };
-    let low = used.is_some_and(|u| memory.saturating_sub(u) < line);
-    let (mut taken_cpus, mut taken, mut takers, mut tight) = (0, 0, vec![], false);
+    let reserve = (memory / 4).min(4 * GIB);
+    let line = if was_tight { reserve + reserve / 4 } else { reserve };
+    let tight = used.is_some_and(|u| memory.saturating_sub(u) < line);
+    // Steps take a while to use their memory, so not all that wait begin at once.
+    let fits = used.map(|u| (memory.saturating_sub(u + reserve) / 2_000_000_000).max(1) as usize);
+    let (mut taken_cpus, mut taken, mut takers) = (0, 0, vec![]);
     for h in holders {
         let (c, m) = match h.used {
             None => (h.given.0, h.given.1 * GIB),
             Some(u) => (if u.cpus > 1.0 { (u.cpus.ceil() as u64).min(h.given.0) } else { 0 }, if u.memory > GIB { u.memory.min(h.given.1 * GIB) } else { 0 }),
         };
         let takes = (c, m) != (0, 0);
-        let kept_for = low && (h.given.1 > 1 || takes);
-        tight |= kept_for;
-        if takes || kept_for {
+        if takes || tight && h.given.1 > 1 {
             takers.push(h.name.clone());
         }
         (taken_cpus, taken) = (taken_cpus + c, taken + m);
     }
     let spare_cpus = cpus.saturating_sub(taken_cpus);
-    Count { room: room(spare_cpus, memory.saturating_sub(taken)), full: room(cpus, memory), spare_cpus, tight, takers }
+    Count { room: room(spare_cpus, memory.saturating_sub(taken)), full: room(cpus, memory), spare_cpus, tight, fits, takers }
 }
 
 /// Whether a step that belongs to no ticket takes one of the places.
@@ -81,23 +83,21 @@ pub(crate) struct Gauge {
     samples: HashMap<String, VecDeque<(Instant, Use)>>,
     others: Option<u64>,
     tight: bool,
+    fits: Option<usize>,
+    /// Docker did not say what there is or what is used.
+    unanswered: bool,
     takers: Vec<String>,
     full: usize,
 }
 
 impl Gauge {
     fn due(&self, holders: &[Seen], now: Instant) -> bool {
-        self.at.is_none_or(|at| now - at >= EVERY) || holders.iter().any(|h| !self.samples.contains_key(&h.name))
+        self.unanswered || self.at.is_none_or(|at| now - at >= EVERY) || holders.iter().any(|h| !self.samples.contains_key(&h.name))
     }
 
-    /// Takes in one measurement of every container, or forgets all when there is none.
-    fn note(&mut self, all: Option<Vec<(String, Use)>>, holders: &[Seen], now: Instant) {
+    /// Takes in one measurement of every container.
+    fn note(&mut self, all: Vec<(String, Use)>, holders: &[Seen], now: Instant) {
         self.at = Some(now);
-        let Some(all) = all else {
-            self.samples.clear();
-            self.others = None;
-            return;
-        };
         let holds = |name: &str| holders.iter().any(|h| h.name == name);
         self.others = Some(all.iter().filter(|(n, _)| !holds(n)).map(|(_, u)| u.memory).sum());
         for (name, u) in all.into_iter().filter(|(n, _)| holds(n)) {
@@ -116,26 +116,27 @@ impl Gauge {
 }
 
 impl Engine {
-    /// Counts again how many tickets there is room for, with what apps and used products use.
+    /// Counts again how many tickets there is room for, with what runs and what it uses.
     pub(crate) async fn recount(&self) -> Result<()> {
         let mut holders = vec![];
         for kind in ["app", "beside"] {
-            holders.extend(self.docker.list(kind).await?.into_iter().filter(|c| c.running && c.holds != (0, 0)));
+            let seen = self.docker.list(kind).await.inspect_err(|_| locked(&self.gauge).unanswered = true)?;
+            holders.extend(seen.into_iter().filter(|c| c.running && c.holds != (0, 0)));
         }
-        // Asking Docker anything more is only needed while something holds more, and once after.
-        let held = !holders.is_empty();
-        if self.held_room.swap(held, Ordering::Relaxed) || held {
-            self.count_room(&holders).await;
-        }
+        self.count_room(&holders).await;
         Ok(())
     }
 
     pub(crate) async fn count_room(&self, holders: &[Seen]) {
-        let Some(size) = self.docker.size().await else { return };
         let now = Instant::now();
-        if !holders.is_empty() && locked(&self.gauge).due(holders, now) {
+        let Some(size) = self.docker.size().await else { return locked(&self.gauge).unanswered = true };
+        let due = locked(&self.gauge).due(holders, now);
+        if due {
             let all = self.docker.stats().await;
-            locked(&self.gauge).note(all, holders, now);
+            let mut g = locked(&self.gauge);
+            g.unanswered = all.is_none();
+            let Some(all) = all else { return };
+            g.note(all, holders, now);
         }
         let changed = {
             let mut g = locked(&self.gauge);
@@ -145,36 +146,56 @@ impl Engine {
             let room = self.room.swap(c.room, Ordering::Relaxed) != c.room;
             let changed = room || g.tight != c.tight || g.takers != c.takers;
             (g.tight, g.takers, g.full) = (c.tight, c.takers, c.full);
+            if due {
+                g.fits = c.fits;
+            }
             changed
         };
-        // Open pages say when apps take room, or there is too little for every product.
+        // Open pages say when memory or apps hold tickets back, or there is too little for every product.
         if changed {
             self.tell("state", None, None);
         }
     }
 
-    /// Whether so little memory is free that no new ticket is begun. The person's own number wins.
-    pub(crate) fn memory_tight(&self, s: &store::Settings) -> bool {
-        s.tickets_at_once == 0 && locked(&self.gauge).tight
+    /// Whether no step may begin now. `more` says that something is under way already: one always
+    /// may be, so that work never stands still for good. Holds for the person's own number too.
+    pub(crate) fn holds_back(&self, more: bool) -> bool {
+        let g = locked(&self.gauge);
+        g.unanswered || more && self.minds_memory() && (g.tight || g.fits == Some(0))
     }
 
-    /// The names of the products whose apps are the reason that a ticket which is ready is not
-    /// being built. Empty when apps are not the reason.
-    pub async fn apps_in_the_way(&self, s: &store::Settings) -> Result<Vec<String>> {
+    /// The stand-in's steps use very little, and a test instance shares Docker with the person's
+    /// mandalia, which may have filled it.
+    fn minds_memory(&self) -> bool {
+        !self.config.scripted
+    }
+
+    /// A step began, which the last measurement does not show.
+    pub(crate) fn one_more(&self) {
+        let mut g = locked(&self.gauge);
+        g.fits = g.fits.map(|n| n.saturating_sub(1));
+    }
+
+    /// Why a ticket which is ready is not being built: whether it waits for free memory, and the
+    /// names of the products whose apps take room.
+    pub async fn in_the_way(&self, s: &store::Settings) -> Result<(bool, Vec<String>)> {
         let (tight, takers, full) = {
             let g = locked(&self.gauge);
-            (g.tight, g.takers.clone(), g.full)
+            (g.tight && self.minds_memory(), g.takers.clone(), g.full)
         };
-        if takers.is_empty() || s.tickets_at_once != 0 || s.paused || !self.sign_in.status().signed_in || self.held_until().await?.is_some() {
-            return Ok(vec![]);
+        // With the person's number, apps take no places: only tight memory holds tickets back.
+        let apps = !takers.is_empty() && s.tickets_at_once == 0;
+        if !(tight || apps) || s.paused || !self.sign_in.status().signed_in || self.held_until().await?.is_some() {
+            return Ok(Default::default());
         }
         let (all, edges) = self.store.board().await?;
         let running = self.store.running().await?;
         let gate = self.gate(s).await?;
         let taken = all.values().filter(|t| t.under_way() && gate.open(t.id)).count() + running.iter().filter(|a| holds_a_place(a)).count();
-        let waits = domain::tickets::ready(&all, &edges).iter().any(|t| gate.open(t.id)) && taken < full && (tight || taken >= self.room());
+        let tight = tight && taken > 0;
+        let waits = domain::tickets::ready(&all, &edges).iter().any(|t| gate.open(t.id)) && (tight || apps && taken < full && taken >= self.room());
         if !waits {
-            return Ok(vec![]);
+            return Ok(Default::default());
         }
         let products = self.store.products().await?;
         let theirs = |c: &&store::ProductCard| {
@@ -182,13 +203,17 @@ impl Engine {
             let beside = (format!("{}-beside-", self.config.name), format!("-{}", c.product.id));
             takers.iter().any(|t| *t == app || (t.starts_with(&beside.0) && t.ends_with(&beside.1)))
         };
-        Ok(products.iter().filter(theirs).map(|c| c.product.name.clone()).collect())
+        Ok((tight, products.iter().filter(theirs).map(|c| c.product.name.clone()).collect()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hunt::tests::{engine, product, ticket};
+    use crate::tick::Beat;
+    use domain::Status;
+    use std::sync::Arc;
 
     /// What Docker said on the computer this was found on.
     const SIZE: (u64, u64) = (24, 14_653_816_832);
@@ -238,15 +263,15 @@ mod tests {
         assert!(with(1).takers.is_empty());
         // One that was given no more memory than the ordinary needs none while idle.
         let small = Holder { given: (8, 1), ..app(Some((0.0, 33 << 20))) };
-        assert!(!count(SIZE, &[small], Some(13 * GIB), false).tight);
-        // With no app given more, it is as it always was.
-        assert!(!count(SIZE, &[], Some(13 * GIB), false).tight);
+        assert!(count(SIZE, &[small], Some(13 * GIB), false).takers.is_empty());
+        // Whatever uses the memory.
+        assert!(count(SIZE, &[], Some(13 * GIB), false).tight);
     }
 
     #[test]
     fn an_app_counts_with_the_most_it_used_lately() {
-        let seen = [Seen { name: "m-app-nashor".into(), running: true, holds: (16, 9) }];
-        let at = |memory| Some(vec![("m-app-nashor".to_owned(), Use { cpus: 0.0, memory }), ("m-engine".to_owned(), Use { cpus: 0.0, memory: GIB })]);
+        let seen = [Seen { name: "m-app-nashor".into(), running: true, holds: (16, 9), keyed: false }];
+        let at = |memory| vec![("m-app-nashor".to_owned(), Use { cpus: 0.0, memory }), ("m-engine".to_owned(), Use { cpus: 0.0, memory: GIB })];
         let (mut g, start) = (Gauge::default(), Instant::now());
         assert!(g.due(&seen, start));
         g.note(at(8 * GIB), &seen, start);
@@ -255,12 +280,93 @@ mod tests {
         assert_eq!((g.holder(&seen[0]).used.map(|u| u.memory), g.others), (Some(8 * GIB), Some(GIB)));
         g.note(at(GIB), &seen, start + KEPT);
         assert_eq!(g.holder(&seen[0]).used.map(|u| u.memory), Some(GIB));
-        g.note(None, &seen, start + KEPT + EVERY);
-        assert!(g.holder(&seen[0]).used.is_none() && g.others.is_none());
     }
 
     #[test]
     fn a_small_computer_is_not_overloaded_and_a_large_one_is_used() {
         assert_eq!([room(4, 4_000_000_000), room(8, 8_000_000_000), room(24, 14_653_816_832), room(64, 128_000_000_000)], [1, 3, 6, 8]);
+    }
+
+    /// An engine whose Docker has one step, using `gib` of the memory, and no app.
+    async fn filled(name: &str, set: i32) -> (Arc<Engine>, impl Fn(u64), i64, i64) {
+        let mut e = engine(name).await;
+        let at = std::env::temp_dir().join(format!("mandalia-{name}-docker-{}", std::process::id()));
+        std::fs::create_dir_all(&at).unwrap();
+        let script = format!("case $1 in\ninfo) echo '{} {}' ;;\nstats) cat '{}/stats' ;;\nps) ;;\n*) exit 1 ;;\nesac\n", SIZE.0, SIZE.1, at.display());
+        std::fs::write(at.join("docker.sh"), script).unwrap();
+        Arc::get_mut(&mut e).unwrap().docker.program = vec!["sh".into(), at.join("docker.sh").display().to_string()];
+        let uses = move |gib: u64| std::fs::write(at.join("stats"), format!("t-step-1\t0.00%\t{gib}GiB / 14GiB\n")).unwrap();
+        e.look_at_sign_in().await.unwrap();
+        // A real instance: one with the stand-in for Claude does not wait for memory.
+        Arc::get_mut(&mut e).unwrap().config.scripted = false;
+        let mut s = e.store.settings().await.unwrap();
+        s.tickets_at_once = set;
+        e.store.save_settings(&s).await.unwrap();
+        let p = product(&e, "ONE").await;
+        let first = ticket(&e, &p, "Sort the list").await;
+        e.store.set_status(first, Status::InProgress, None, "mandalia").await.unwrap();
+        let second = ticket(&e, &p, "Print the page").await;
+        (e, uses, first, second)
+    }
+
+    /// Time enough passed for another measurement, and the loop looks once.
+    async fn look(e: &Arc<Engine>, ticket: i64) -> Status {
+        locked(&e.gauge).at = None;
+        e.recount().await.unwrap();
+        e.advance(&mut Beat::new(0)).await.unwrap();
+        e.store.ticket(ticket).await.unwrap().status
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn with_12_tickets_set_and_less_than_the_reserve_of_memory_free_no_new_ticket_starts_while_one_is_under_way_and_one_starts_again_once_enough_is_free() {
+        let (e, uses, _, second) = filled("reserve_with_a_number", 12).await;
+        uses(12);
+        assert_eq!(look(&e, second).await, Status::Todo);
+        assert_eq!(e.in_the_way(&e.store.settings().await.unwrap()).await.unwrap(), (true, vec![]));
+        // Just above the reserve is not enough after it was short.
+        uses(10);
+        assert_eq!(look(&e, second).await, Status::Todo);
+        uses(2);
+        assert_eq!(look(&e, second).await, Status::InProgress);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn memory_filled_by_steps_alone_with_no_app_that_was_given_more_also_holds_new_tickets_back() {
+        let (e, uses, first, second) = filled("steps_alone", 0).await;
+        uses(12);
+        assert_eq!(look(&e, second).await, Status::Todo);
+        // One may always run: with nothing under way, a ticket starts however full the memory is.
+        e.store.set_status(first, Status::Done, Some(domain::Resolution::Done), "mandalia").await.unwrap();
+        assert_eq!(look(&e, second).await, Status::InProgress);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn with_the_stand_in_for_claude_several_tickets_start_side_by_side_although_less_than_the_reserve_of_memory_is_free_and_without_it_they_do_not() {
+        let (mut e, uses, _, second) = filled("stand_in_reserve", 12).await;
+        let product = e.store.products().await.unwrap().remove(0).product;
+        let third = ticket(&e, &product, "Name the file").await;
+        uses(12);
+        assert_eq!([look(&e, second).await, look(&e, third).await], [Status::Todo; 2]);
+        // The step begun for the first ticket holds the engine until it ends.
+        while Arc::get_mut(&mut e).is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Arc::get_mut(&mut e).unwrap().config.scripted = true;
+        assert_eq!([look(&e, second).await, look(&e, third).await], [Status::InProgress; 2]);
+        assert_eq!(e.in_the_way(&e.store.settings().await.unwrap()).await.unwrap(), (false, vec![]));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_docker_that_does_not_answer_starts_nothing_new_until_it_does() {
+        let (e, uses, first, second) = filled("no_answer", 12).await;
+        e.store.set_status(first, Status::Done, Some(domain::Resolution::Done), "mandalia").await.unwrap();
+        // No file: measuring fails.
+        assert_eq!(look(&e, second).await, Status::Todo);
+        uses(2);
+        assert_eq!(look(&e, second).await, Status::InProgress);
     }
 }

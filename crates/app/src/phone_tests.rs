@@ -17,7 +17,7 @@ const TAILSCALE: &str = "127.0.0.5";
 const OTHER: &str = "127.0.0.6";
 const COMPUTER: &str = "localhost:7700";
 
-async fn head(c: &mut TcpStream) -> String {
+pub async fn head(c: &mut TcpStream) -> String {
     let mut got = Vec::new();
     while !got.ends_with(b"\r\n\r\n") {
         got.push(c.read_u8().await.unwrap());
@@ -66,19 +66,19 @@ fn products_answer() {
     });
 }
 
-struct World {
-    e: Arc<Engine>,
-    access: Arc<Access>,
+pub struct World {
+    pub e: Arc<Engine>,
+    pub access: Arc<Access>,
     at: SocketAddr,
-    books: Product,
-    games: Product,
+    pub books: Product,
+    pub games: Product,
 }
 
 fn phone() -> Option<Phone> {
     Some(Phone { host: HOST.into(), login: LOGIN.into(), from: TAILSCALE.parse().unwrap() })
 }
 
-async fn world(name: &str) -> World {
+pub async fn world(name: &str) -> World {
     products_answer();
     let server = std::env::var("TEST_DATABASE_URL").expect("run these with sh tools/database-tests.sh");
     let mut c = <sqlx::PgConnection as sqlx::Connection>::connect(&server).await.unwrap();
@@ -112,14 +112,14 @@ async fn world(name: &str) -> World {
 }
 
 impl World {
-    async fn connect(&self, from: &str) -> TcpStream {
+    pub async fn connect(&self, from: &str) -> TcpStream {
         let s = TcpSocket::new_v4().unwrap();
         s.bind(SocketAddr::new(from.parse::<IpAddr>().unwrap(), 0)).unwrap();
         s.connect(self.at).await.unwrap()
     }
 
     /// The whole answer to `what`, such as `GET /`.
-    async fn send(&self, from: &str, what: &str, host: &str, headers: &[(&str, &str)]) -> String {
+    pub async fn send(&self, from: &str, what: &str, host: &str, headers: &[(&str, &str)]) -> String {
         let mut c = self.connect(from).await;
         let headers: String = headers.iter().map(|(n, v)| format!("{n}: {v}\r\n")).collect();
         c.write_all(format!("{what} HTTP/1.1\r\nHost: {host}\r\n{headers}content-length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
@@ -134,7 +134,8 @@ impl World {
     }
 
     async fn computer(&self, what: &str, host: &str) -> String {
-        let cookie = format!("{COOKIE}={}", self.access.session());
+        let pass = format!("mandalia_entry_7700={}", self.access.pass(self.books.id));
+        let cookie = format!("{COOKIE}={}; {pass}", self.access.session());
         self.send("127.0.0.1", what, host, &[("Cookie", &cookie)]).await
     }
 }
@@ -144,7 +145,7 @@ fn port_of(p: &Product) -> String {
     format!("{HOST}:{}", FIRST_PORT + p.id)
 }
 
-fn status(answer: &str) -> &str {
+pub fn status(answer: &str) -> &str {
     answer.split(' ').nth(1).unwrap_or("")
 }
 
@@ -222,7 +223,7 @@ async fn a_write_from_a_product_s_port_at_the_phone_address_is_refused_the_manda
     }
     assert_eq!(status(&w.phone("POST /api/v1/pause", HOST, &[("Origin", &own)]).await), "200");
     // The cookie: not handed out by a link, and worth nothing without the login.
-    let link = w.access.new_link();
+    let link = w.access.new_code(None);
     let entered = w.phone(&format!("GET /enter?k={link}"), HOST, &[]).await;
     assert!(status(&entered) == "303" && !entered.to_lowercase().contains("set-cookie"), "{entered}");
     let cookie = format!("{COOKIE}={}", w.access.session());

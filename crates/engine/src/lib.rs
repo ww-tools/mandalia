@@ -27,6 +27,7 @@ mod room;
 pub mod rules;
 pub mod run;
 pub mod schedule;
+mod secrets;
 pub mod sign_in;
 mod sorting;
 mod sources;
@@ -45,7 +46,7 @@ use docker::Docker;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use store::Store;
 use tokio::sync::{Notify, broadcast, watch};
@@ -97,10 +98,8 @@ pub struct Engine {
     room: AtomicUsize,
     /// Processors that no running app is using above the ordinary.
     spare_cpus: AtomicUsize,
-    /// What running apps were measured to use.
+    /// What runs was measured to use.
     pub(crate) gauge: Mutex<room::Gauge>,
-    /// Whether `room` was last counted with something held by apps.
-    pub(crate) held_room: AtomicBool,
     /// One app is given its share at a time, so that two do not both take what is left.
     pub(crate) starting: tokio::sync::Mutex<()>,
     /// Held while a file of a ticket is written or removed, so that removing one never takes
@@ -143,7 +142,6 @@ impl Engine {
             room: AtomicUsize::new(2),
             spare_cpus: AtomicUsize::new(0),
             gauge: Mutex::default(),
-            held_room: AtomicBool::new(false),
             starting: tokio::sync::Mutex::default(),
             files: tokio::sync::Mutex::default(),
             containers: uses::Known::default(),

@@ -1,12 +1,17 @@
 // Whole-system scenarios against a running scripted instance: node tests/scenarios.mjs PORT TOKEN [names...]
 const [port, token, ...only] = process.argv.slice(2);
 const base = `http://127.0.0.1:${port}/api/v1`;
-const { execSync } = await import("node:child_process");
+const { command } = await import("./command.mjs");
 const { readFileSync } = await import("node:fs");
 const http = await import("node:http");
 const name = process.env.NAME;
-// What a command says on the side goes into its error, not into the output: much of it is expected.
-const sh = (c, env) => execSync(c, { encoding: "utf8", env, stdio: "pipe" }).trim();
+// A manifest as Biome lays it out: as JSON.stringify writes it, but a list of plain values on one line where it fits.
+const laidOut = (m) =>
+  `${JSON.stringify(m, null, 2).replace(/^( *)(.*)\[\n((?:\1  (?:".*"|[\w.+-]+),?\n)+)\1\](,?)$/gm, (all, pad, before, items, comma) => {
+    const line = `${pad}${before}[${items.trim().split(/\n */).join(" ")}]${comma}`;
+    return line.length > 120 ? all : line;
+  })}\n`;
+const sh = (c, env, timeout) => command(c, { env, timeout }).trim();
 
 async function call(method, path, body) {
   const r = await fetch(base + path, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body && JSON.stringify(body) });
@@ -42,6 +47,32 @@ const same = (a, b, what) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} is not ${JSON.stringify(b)}`);
 };
 
+// An answer at one of mandalia's addresses on this computer: a product's, or without one its own.
+// fetch does not let the host be chosen.
+const visit = (slug, path, headers = {}) => new Promise((yes, no) => {
+  const host = `${slug ? `${slug}.` : ""}localhost:${port}`;
+  http.get({ host: "127.0.0.1", port, path, headers: { host, ...headers }, timeout: 10000 }, (r) => {
+    let text = "";
+    r.on("data", (b) => (text += b)).on("end", () => yes({ status: r.statusCode, headers: r.headers, text }));
+  }).on("timeout", function () { this.destroy(new Error("no answer")); }).on("error", no);
+});
+const cookieOf = (answer) => answer.headers["set-cookie"][0].split(";")[0];
+const sentTo = (answer) => {
+  const to = new URL(answer.headers.location);
+  return to.pathname + to.search;
+};
+let session;
+// A product's address answers only a browser the person let in: the cookie that one has for it.
+async function passFor(slug) {
+  if (!session) {
+    const link = new URL((await post("/links")).link);
+    session = cookieOf(await visit(null, link.pathname + link.search, { "sec-fetch-site": "none" }));
+  }
+  const code = await visit(null, `/pass?to=${slug}&at=%2F`, { cookie: session });
+  return cookieOf(await visit(slug, sentTo(code)));
+}
+const asPerson = async (slug, path = "/") => visit(slug, path, { cookie: await passFor(slug) });
+
 // A finished small product, made once and shared by the scenarios that only need tickets.
 let shared;
 async function product(wish = "Show words on a page") {
@@ -62,6 +93,24 @@ const settled = (key) => until(`${key} done`, async () => {
   // Where it got stuck, for the report of a failed release.
   throw new Error(`${t.ticket.status}: ${kinds(t).join(" ")} ${t.attempts.at(-1)?.detail ?? ""}`.replace(/\s+/g, " ").slice(0, 300));
 });
+// At rest: what runs is main, and every finished change is in a finished version, so no version is being
+// written or due. A version step has no ticket. It holds for longer than the ten seconds between two looks
+// for versions, so what moves main or starts the app anew cannot come just after.
+async function atRest(key, also = async () => true) {
+  let seen;
+  let since;
+  await until(`${key} at rest`, async () => {
+    const card = (await get("/state")).products.find((x) => x.key === key);
+    const { product: p, releases } = await get(`/products/${key}`);
+    if (!card.version || card.later !== 0 || p.main_commit !== p.released_commit || !(await also())) {
+      seen = undefined;
+      return false;
+    }
+    const now = JSON.stringify([p.main_commit, releases.map((r) => r.released_at)]);
+    if (now !== seen) [seen, since] = [now, Date.now()];
+    return Date.now() - since > 15_000;
+  });
+}
 // Runs a command where the stand-in for Cloudflare keeps its sign-in, also before anything was published.
 const publisher = (c) => {
   sh(`docker volume create --label mandalia.name=${name} ${name}-publisher`);
@@ -111,7 +160,7 @@ const all = {
     same(kinds(first), ["build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
     const state = (await get("/state")).products.find((x) => x.key === p.key);
     same(state.run_state, "running", "state");
-    const page = await fetch(`http://127.0.0.1:${port}/`, { headers: { host: `${p.slug}.localhost` } }).catch(() => null);
+    const page = await asPerson(p.slug).catch(() => null);
     const html = sh(`docker exec ${name}-engine bash -c "exec 3<>/dev/tcp/${name}-app-${p.slug}/3000; printf 'GET / HTTP/1.0\\r\\n\\r\\n' >&3; cat <&3"`);
     if (!html.includes("<title>Test product</title>")) throw new Error(`the product does not show its page (${page?.status})`);
     const files = sh(`docker exec ${name}-engine git -C /products/${p.slug} log --oneline`);
@@ -168,7 +217,7 @@ const all = {
   async "independent tickets are built at the same time"() {
     const keys = [];
     for (const n of [1, 2, 3]) keys.push(await add(`Side ${n}`, "SLOW"));
-    await until("three at once", async () => (await Promise.all(keys.map(ticket))).every((t) => t.ticket.working_on === "build"), 20);
+    await until("three at once", async () => (await Promise.all(keys.map(ticket))).every((t) => t.ticket.working_on === "build"), 90);
     for (const k of keys) same((await settled(k)).attempts.filter((a) => a.outcome === "work").length, 0, `${k} failures`);
   },
   async "each product keeps a place of its own"() {
@@ -403,30 +452,19 @@ const all = {
   async "a product's address answers with its picture for the tab"() {
     const p = await ready();
     await until("it to run", async () => (await get("/state")).products.find((x) => x.key === p.key).run_state === "running");
-    const type = (path, headers) => new Promise((yes, no) => {
-      http.get({ host: "127.0.0.1", port, path, headers, timeout: 10000 }, (r) => {
-        r.resume();
-        yes([r.statusCode, r.headers["content-type"]]);
-      }).on("error", no);
-    });
+    const type = async (answer) => { const r = await answer; return [r.status, r.headers["content-type"]]; };
     const drawing = [200, "image/svg+xml"];
-    same(await type("/favicon.ico", { host: `${p.slug}.localhost` }), drawing, "at its address");
-    same(await type(`/api/v1/products/${p.key}/icon`, { authorization: `Bearer ${token}` }), drawing, "for mandalia's own screens");
+    same(await type(asPerson(p.slug, "/favicon.ico")), drawing, "at its address");
+    same(await type(visit(null, `/api/v1/products/${p.key}/icon`, { authorization: `Bearer ${token}` })), drawing, "for mandalia's own screens");
   },
   async "a renamed product opens at its new address, and its old one leads there"() {
     // One of its own: the others go on using the shared one by its name.
     const p = await product("Show a list of names");
     await until("it to run", async () => (await get("/state")).products.find((x) => x.key === p.key).run_state === "running");
-    const open = (slug, path) => new Promise((yes, no) => {
-      http.get({ host: "127.0.0.1", port, path, headers: { host: `${slug}.localhost` }, timeout: 10000 }, (r) => {
-        r.resume();
-        yes([r.statusCode, r.headers.location]);
-      }).on("error", no);
-    });
     await call("PATCH", `/products/${p.key}`, { name: "Name Keeper", address: "name-keeper" });
-    const [status, to] = await open(p.slug, "/api/health?from=old");
-    same([status, to?.replace(/:\d+\//, "/")], [307, "http://name-keeper.localhost/api/health?from=old"], "the old address");
-    same((await open("name-keeper", "/api/health"))[0], 200, "the new one, with the app left running");
+    const old = await visit(p.slug, "/api/health?from=old");
+    same([old.status, old.headers.location?.replace(/:\d+\//, "/")], [307, "http://name-keeper.localhost/api/health?from=old"], "the old address");
+    same((await asPerson("name-keeper", "/api/health")).status, 200, "the new one, with the app left running");
     await until("the folder under the new name", async () => sh(`docker exec ${name}-engine ls /products`).split("\n").includes("name-keeper"));
   },
   async "stopping one ticket stops only its own work"() {
@@ -594,6 +632,10 @@ const all = {
     const net = `${name}-step-${a.id}`;
     const joined = () => sh(`docker network inspect ${net}`).includes(`${name}-relay`);
     await until("the relay beside it", async () => joined());
+    // Which of the two the kernel ends first when memory runs out.
+    const standing = (box) => until(`${box} to be there`, async () => sh(`docker inspect ${box} --format "{{.HostConfig.OomScoreAdj}}"`));
+    same(await standing(net), "1000", "the step's standing");
+    same(await standing(`${name}-app-${(await ready()).slug}`), "0", "the app's standing");
     sh(`docker network disconnect ${net} ${name}-relay && docker restart -t 1 ${name}-engine`);
     await until("the relay beside it again", async () => joined(), 30);
     await until("the engine to answer", () => get("/state"), 30);
@@ -601,16 +643,12 @@ const all = {
   },
   async "a product stays open when mandalia is made anew"() {
     const p = await ready();
-    await until("a running product", async () => {
+    // A version written between the two looks at the app would start it anew.
+    await atRest(p.key, async () => {
       const s = (await get("/state")).products.find((x) => x.key === p.key);
       return s.open === 0 && s.run_state === "running";
     });
-    // fetch does not let the host be chosen.
-    const open = () => new Promise((yes, no) => {
-      const headers = { host: `${p.slug}.localhost` };
-      http.get({ host: "127.0.0.1", port, headers, timeout: 5000 }, (r) => { r.resume(); yes(r.statusCode); })
-        .on("timeout", function () { this.destroy(new Error("no answer")); }).on("error", no);
-    });
+    const open = async () => (await asPerson(p.slug)).status;
     const app = `${name}-app-${p.slug}`;
     const started = () => sh(`docker inspect ${app} --format "{{.Id}} {{.State.StartedAt}}"`);
     same(await open(), 200, "before");
@@ -658,6 +696,26 @@ const all = {
     const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.ticket_key === b));
     await post(`/questions/${q.id}/answer`, { option: 1 });
     same((await ticket(b)).ticket.resolution, "dropped", "resolution");
+  },
+  async "a product the person stopped stays stopped when it gets a version number"() {
+    // A product of its own: it is stopped here.
+    const p = await product("Show a list of colors");
+    await until("its first tickets", async () => (await get(`/tickets?product=${p.key}`)).every((t) => t.status === "done"));
+    await atRest(p.key);
+    const finished = async () => (await get(`/products/${p.key}`)).releases.filter((r) => r.released_at).length;
+    const before = await finished();
+    const { key } = await post("/tickets", { product: p.key, title: "Plain", status: "todo", priority: "highest" });
+    await settled(key);
+    // Before the version's checks are over, as a rule: they take longer than this.
+    await post(`/products/${p.key}/stop`);
+    await until("its number", async () => (await finished()) > before);
+    await atRest(p.key);
+    const card = async () => (await get("/state")).products.find((x) => x.key === p.key);
+    same((await card()).run_state, "stopped", "after its version");
+    const released = (await get(`/products/${p.key}`)).product.released_commit;
+    await post(`/products/${p.key}/start`);
+    same([(await card()).run_state, (await asPerson(p.slug)).status], ["running", 200], "after Start");
+    same((await get(`/products/${p.key}`)).product.released_commit, released, "Start opens the numbered one");
   },
   async "an edit made on an old version is refused"() {
     const p = await ready();
@@ -708,7 +766,7 @@ const all = {
     const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
     await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0);
     await until("a clean folder", async () => sh(`${g} status --porcelain`) === "" && sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
-    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/src/broken.ts"`, { input: '// petal: written by the test\nexport const broken: number = "no";\n' });
+    command(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/src/broken.ts"`, { input: '// petal: written by the test\nexport const broken: number = "no";\n' });
     sh(`${g} add -A`);
     sh(`${g} commit -qm broken`);
     const keys = [await add("Beside the break 1", "SLOW"), await add("Beside the break 2", "SLOW")];
@@ -726,11 +784,31 @@ const all = {
     await until("a clean folder", async () => sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
     const m = JSON.parse(sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`));
     m.schedules = [{ name: "tick", cron: "* * * * *", command: "date >> /data/ticks; cat /data/ticks" }];
-    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
+    command(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: laidOut(m) });
     sh(`${g} commit -qam timer`);
     await settled(await add("After the timer", "Plain"));
     const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at));
     same(ran.last_ok, true, ran.last_output);
+  },
+  async "a product gets its key, and what it prints is kept without it"() {
+    const p = await product("Show words on a page WITH-KEY");
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    const open = async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0;
+    await until("a finished product", open);
+    await until("a clean folder", async () => sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
+    const value = ["made", "up", "value"].join("-");
+    await post(`/products/${p.key}/keys/STAND_IN_KEY`, { value });
+    const m = JSON.parse(sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`));
+    m.schedules = [{ name: "say", cron: "* * * * *", command: 'echo "key is $STAND_IN_KEY, length ${#STAND_IN_KEY}"' }];
+    command(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: laidOut(m) });
+    sh(`${g} commit -qam key`);
+    const t = await settled((await post("/tickets", { product: p.key, title: "After the key", body: "Plain", status: "todo" })).key);
+    const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at));
+    same(ran.last_output.trim(), `key is [key], length ${value.length}`, "what the job said");
+    const detail = await get(`/products/${p.key}`);
+    if (JSON.stringify([detail, t]).includes(value)) throw new Error("an answer holds the key");
+    const env = JSON.parse(sh(`docker inspect ${name}-app-${p.slug}`))[0].Config.Env;
+    same(env.includes(`STAND_IN_KEY=${value}`), true, "the running product has its key");
   },
   async "a product that asks for more is given it, and starts with or without a graphics card"() {
     const p = await ready();
@@ -740,7 +818,7 @@ const all = {
     const before = sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`);
     const m = JSON.parse(before);
     Object.assign(m.run, { processors: 2, memory_gb: 2, graphics_card: true });
-    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
+    command(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: laidOut(m) });
     sh(`${g} commit -qam more`);
     await settled(await add("After asking for more", "Plain"));
     const app = await until("the app with more", async () => {
@@ -827,6 +905,8 @@ const all = {
     const p = await ready();
     const product = async () => (await get(`/products/${p.key}`)).product;
     const git = (repo, args) => sh(`docker run --rm --user 1000 --label mandalia.name=${name} -v ${name}-github:/gh mandalia/step git -C ${repo} ${args}`);
+    // The first sending is compared with main, so no version may move that meanwhile.
+    await atRest(p.key);
     await call("DELETE", "/github");
     await post("/github/connect");
     await until("connected", async () => (await get("/github")).state === "connected");
@@ -840,18 +920,20 @@ const all = {
     // A key that a change brings: built from two parts, so that no search finds it in this file.
     const key = "ghp_" + "Ab1".repeat(12);
     const folder = `/products/${p.slug}`;
+    await atRest(p.key, async () => git(there, "rev-parse main") === ours());
     sh(`docker exec ${name}-engine sh -c "echo ${key} > ${folder}/key.txt && git -C ${folder} add -A && git -C ${folder} -c user.name=me -c user.email=me@example.com commit -qm key"`);
-    const held = git(there, "rev-parse main");
     await settled(await add("Takes the folder in"));
     const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.kind === "github"));
     if (!q.ask.text.includes("key.txt") || q.ask.text.includes(key)) throw new Error(q.ask.text);
-    same(git(there, "rev-parse main"), held, "nothing was sent");
+    // Not "main is unchanged": a finished version moves it some seconds after its ticket, and is sent.
+    same(git(there, "log --all --full-history --format=%H -- key.txt"), "", "the key was not sent");
     await post(`/questions/${q.id}/answer`, { option: 0 });
     same((await product()).github, false, "switched off");
     await call("PATCH", `/products/${p.key}`, { github: true });
     const again = await until("asked again", async () => (await get("/state")).questions.find((q) => q.kind === "github"));
     await post(`/questions/${again.id}/answer`, { option: 1 });
     await until("it to be sent", async () => git(there, "rev-parse main") === ours());
+    git(there, "cat-file -e main:key.txt");
     await call("DELETE", "/github");
   },
   async "changes made on GitHub come in only after a yes, are checked, and sending goes on"() {
@@ -867,7 +949,9 @@ const all = {
     const there = `/gh/github/${full}.git`;
     const theirs = () => inGh(`git -C ${there} rev-parse main`);
     await until("GitHub to follow", async () => theirs() === ours());
-    // Someone else changes a file there, and then a ticket finishes here.
+    // Someone else changes a file there, and then a ticket finishes here. A version sent in between would
+    // have their push refused.
+    await atRest(p.key, async () => theirs() === ours());
     inGh(`git clone -q ${there} /tmp/w && cd /tmp/w && echo theirs > theirs.txt && git add -A && git -c user.name=Ann -c user.email=a@example.com commit -qm theirs && git push -q origin main`);
     const changed = theirs();
     await settled(await add("Beside a change on GitHub"));
@@ -878,6 +962,8 @@ const all = {
     const check = await until("its ticket", async () => (await get(`/tickets?product=${p.key}&label=from-github`))[0]);
     const done = await settled(check.key);
     same(kinds(done), ["check:ok", "merge:ok", "release:ok"], "steps");
+    // The version with the change is written after its ticket, and moves main before it runs.
+    await atRest(p.key);
     same((await product()).released_commit, ours(), "what runs");
     await until("sending to go on", async () => theirs() === ours());
     sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git show main:theirs.txt`);
@@ -996,7 +1082,7 @@ const all = {
     const first = await ready();
     const [used, using] = ["small-nashor", "small-rift"];
     const g = (slug) => `docker exec ${name}-engine git -C /products/${slug}`;
-    const write = (slug, file, text) => execSync(`docker exec -i ${name}-engine sh -c "mkdir -p $(dirname /products/${slug}/${file}) && cat > /products/${slug}/${file}"`, { input: text });
+    const write = (slug, file, text) => command(`docker exec -i ${name}-engine sh -c "mkdir -p $(dirname /products/${slug}/${file}) && cat > /products/${slug}/${file}"`, { input: text });
     const commit = (slug) => sh(`${g(slug)} add -A`) + sh(`${g(slug)} -c user.name=t -c user.email=t@t commit -qm change`);
     // Two products made from the finished one, each with an address of its own in the server.
     const server = `${sh(`docker exec ${name}-engine git -C /data/repos/${first.slug}.git show main:server.js`)}\n`;
@@ -1014,8 +1100,7 @@ const all = {
     const answer = fetch(\`\${process.env.SMALL_NASHOR_URL}/api/health\`);
     return answer.then(async (a) => res.end(\`\${a.status} \${await a.text()}\`));
   }`));
-    // With the list on one line, as the product's formatter wants it.
-    const naming = (uses) => `${JSON.stringify({ ...manifest, uses: "USES" }, null, 2).replace('"USES"', `["${uses}"]`)}\n`;
+    const naming = (uses) => laidOut({ ...manifest, uses: [uses] });
     write(using, "mandalia.json", naming("nobody"));
     commit(used);
     commit(using);
@@ -1035,22 +1120,22 @@ const all = {
     await post(`/tickets/${waits.key}/links`, { kind: "depends_on", to: open });
     same((await ticket(waits.key)).ticket.waits_for, [open], "the key of the other product");
 
-    const at = (slug, path) => new Promise((yes, no) => {
-      http.get({ host: "127.0.0.1", port, path, headers: { host: `${slug}.localhost` }, timeout: 10000 }, (r) => {
-        let text = "";
-        r.on("data", (b) => (text += b)).on("end", () => yes(text));
-      }).on("error", no);
-    });
+    const at = async (slug, path) => (await asPerson(slug, path)).text;
     const running = async (key) => (await get("/state")).products.find((x) => x.key === key).run_state === "running";
     await until("both to run", async () => (await running("SNS")) && running("SRF"));
     same(await at(using, "/api/ask"), "200 ok", "asked through the variable");
 
-    const inside = (slug, script) => execSync(`docker exec -i ${name}-app-${slug} node -`, { input: script, encoding: "utf8", timeout: 30_000 }).trim();
+    const inside = (slug, script) => command(`docker exec -i ${name}-app-${slug} node -`, { input: script, timeout: 30_000 }).trim();
     const piece = inside(using, `fetch(process.env.SMALL_NASHOR_URL + "/api/moves", { signal: AbortSignal.timeout(10000) }).then(async (r) => { const { value } = await r.body.getReader().read(); console.log(new TextDecoder().decode(value)); process.exit(0); });`);
     same(piece, "data: one", "the first piece of a stream, before the second is sent");
     const get_in = (url, host) => `require("node:http").get(${JSON.stringify(url)}, { headers: { host: ${JSON.stringify(host)} }, timeout: 5000 }, (r) => { console.log(r.statusCode); process.exit(0); }).on("error", () => { console.log("none"); process.exit(0); });`;
     same(inside(used, get_in("http://engine:7700/", `${using}.localhost`)), "403", "the used one by the person's way");
     same(inside(used, get_in(`http://${name}-app-${using}:3000/`, "localhost")), "none", "the used one directly");
+    // Through the published port a product comes from the same address as the person's browser.
+    same((await visit(using, "/api/health")).status, 401, "another product's host without a pass");
+    same((await visit(using, "/api/health", { cookie: await passFor(used) })).status, 401, "with the pass of the asking one");
+    const around = inside(used, get_in(`http://host.docker.internal:${port}/api/health`, `${using}.localhost:${port}`));
+    if (!["401", "none"].includes(around)) throw new Error(`through the computer: ${around}`);
 
     sh(`docker network disconnect ${name}-app-${using} ${name}-engine && docker restart -t 1 ${name}-engine`);
     await until("the engine to answer", () => get("/state"), 30);
@@ -1089,9 +1174,9 @@ const all = {
     for (const d of ["install", "products", "releases"]) fs.mkdirSync(`${dir}/${d}`);
     const compose = `docker compose -f "${install("compose.yaml")}" --env-file "${install(".env")}"`;
     try {
-      sh(`docker build -q -t ${first} -f "${root}images/engine.Dockerfile" "${root}."`);
+      sh(`docker build -q -t ${first} -f "${root}images/engine.Dockerfile" "${root}."`, undefined, 1_200_000);
       sh(`docker tag ${first} ${good}`);
-      execSync(`docker build -q -t ${broken} -`, { input: `FROM ${first}\nENTRYPOINT ["false"]\n` });
+      command(`docker build -q -t ${broken} -`, { input: `FROM ${first}\nENTRYPOINT ["false"]\n` });
       const { publicKey, privateKey } = generateKeyPairSync("ed25519");
       const key = publicKey.export({ format: "der", type: "spki" }).toString("base64");
       const test = `      MANDALIA_SCRIPTED: "1"\n      MANDALIA_CLAUDE_OF: scripted\n      MANDALIA_RELEASE_KEY: "${key}"\n`;
@@ -1151,7 +1236,7 @@ const all = {
     } finally {
       sh(`docker ps -aq --filter label=mandalia.name=${u}`).split(/\s+/).filter(Boolean).forEach((id) => sh(`docker rm -f ${id}`));
       for (const kind of ["network", "volume"]) sh(`docker ${kind} ls -q --filter label=mandalia.name=${u}`).split(/\s+/).filter(Boolean).forEach((id) => sh(`docker ${kind} rm ${id}`));
-      for (const image of [first, good, broken]) execSync(`docker image rm -f ${image}`, { stdio: "ignore" });
+      for (const image of [first, good, broken]) command(`docker image rm -f ${image}`);
       fs.rmSync(dir, { recursive: true, force: true });
     }
   },

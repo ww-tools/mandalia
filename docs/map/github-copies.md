@@ -14,7 +14,7 @@
 - A yes is for the commit that was shown (`Sending.theirs`), never for whatever is there by then.
 - Names and file names in the question come from anyone with access there: cut and shown as text only (`shown`).
 - Signed out or offline at the yes: refused, or asked again shortly.
-- Signed out: nothing is sent and no product says anything; Settings, GitHub does.
+- Signed out: nothing is sent. Home says nothing; a product's How it runs says GitHub is not connected and links to Settings, GitHub, which gives the reason.
 - A failure is silent for a day, then `github_note` says it. What only the person can fix is said at once.
 - A product with an open question is left out until it is answered.
 - After a restart, everything comes from the product's row; a repository made just before is taken up again only if empty.

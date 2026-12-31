@@ -22,8 +22,8 @@ export function SiteName({ name }: { name: string }) {
   );
 }
 
-/** Outside sites, each with what it is for, and what can be done with it. */
-export function Sites({ sites, action }: { sites: readonly Source[]; action?: (site: Source) => ReactNode }) {
+/** Outside sites, each with what it is for, and what can be done with it. `keys` says which ask for one. */
+export function Sites({ sites, action, keys }: { sites: readonly Source[]; action?: (site: Source) => ReactNode; keys?: boolean }) {
   return (
     <ul className="ruled sites">
       {sites.map((site) => (
@@ -33,6 +33,7 @@ export function Sites({ sites, action }: { sites: readonly Source[]; action?: (s
               <SiteName name={site.host} />
             </p>
             <p>{site.purpose}</p>
+            {keys && site.key && <p>It needs a key. {site.key.from}</p>}
           </div>
           {action?.(site)}
         </li>

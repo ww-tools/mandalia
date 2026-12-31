@@ -1,15 +1,16 @@
 // Answers of the engine that are not generated from Rust. See docs/api.md.
+import type { AreaRow } from "./types/AreaRow.ts";
 import type { Attachment } from "./types/Attachment.ts";
 import type { Attempt } from "./types/Attempt.ts";
 import type { Comment } from "./types/Comment.ts";
 import type { Edit } from "./types/Edit.ts";
 import type { Event } from "./types/Event.ts";
 import type { InterviewItem } from "./types/InterviewItem.ts";
+import type { KeyState } from "./types/KeyState.ts";
 import type { Libraries } from "./types/Libraries.ts";
 import type { Link } from "./types/Link.ts";
 import type { Measured } from "./types/Measured.ts";
 import type { MilestoneRow } from "./types/MilestoneRow.ts";
-import type { Named } from "./types/Named.ts";
 import type { NewTicket } from "./types/NewTicket.ts";
 import type { PlanRow } from "./types/PlanRow.ts";
 import type { Problem } from "./types/Problem.ts";
@@ -98,7 +99,9 @@ export interface State {
   paused_until: string | null;
   /** The tickets built at once, only when that is fewer than one for each product. */
   takes_turns: number | null;
-  /** The products whose apps are the reason a ready ticket is not being built. Often empty. */
+  /** Ready tickets wait until more memory is free. */
+  waits_for_memory: boolean;
+  /** The products whose apps take the room a ready ticket needs. Often empty. */
   apps_in_the_way: string[];
   usual: Usual;
 }
@@ -116,11 +119,13 @@ export interface ProductDetail {
   product: Product;
   plans: PlanRow[];
   milestones: MilestoneRow[];
-  components: Named[];
+  components: AreaRow[];
   releases: Release[];
   /** Where its versions are to be seen outside mandalia; `github` by version. */
   version_pages: { download: string | null; github: Record<number, string> };
   schedules: Schedule[];
+  /** The keys its sources ask for. */
+  keys: KeyState[];
   events: Event[];
   libraries: Libraries;
   address: string;

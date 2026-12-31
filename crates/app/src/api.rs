@@ -11,9 +11,10 @@ use domain::{hours::Purpose, sources::Source, *};
 use engine::answers::Upload;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use store::areas::AreaEdit;
 use store::milestones::{MilestoneEdit, NewMilestone};
 use store::tickets::{Edit, Filter, NewTicket};
-use store::{Product, Refused, Rule, Settings, Ticket, versions::ReleaseEdit};
+use store::{Refused, Rule, Settings, Ticket, versions::ReleaseEdit};
 
 const PERSON: &str = "person";
 
@@ -69,6 +70,7 @@ pub fn routes() -> Router<App> {
         .route("/products/{key}/rename", get(rename_preview))
         .route("/products/{key}/sources", post(add_source))
         .route("/products/{key}/sources/{host}", delete(remove_source))
+        .route("/products/{key}/keys/{name}", post(save_key).delete(remove_key))
         .route("/products/{key}/icon", get(icon))
         .route("/products/{key}/start", post(start))
         .route("/products/{key}/stop", post(stop))
@@ -77,6 +79,7 @@ pub fn routes() -> Router<App> {
         .route("/products/{key}/plans", post(add_plan))
         .route("/products/{key}/milestones", post(add_milestone))
         .route("/products/{key}/components", post(add_component))
+        .route("/components/{id}", patch(edit_area).delete(remove_area))
         .route("/products/{key}/releases", post(add_release))
         .route("/products/{key}/releases/done", post(release_done))
         .route("/releases/{id}", patch(edit_release).delete(remove_release))
@@ -103,7 +106,7 @@ pub fn routes() -> Router<App> {
         .route("/attachments/{id}", get(attachment))
         .route("/questions/{id}/answer", post(answer).layer(DefaultBodyLimit::max(UPLOAD)))
         .route("/attempts/{id}/log", get(log))
-        .route("/reports/{key}", get(report))
+        .route("/reports", get(report))
         .route("/views", get(views).post(save_view))
         .route("/views/{id}", delete(drop_view))
         .route("/rules", get(rules).post(save_rule))
@@ -132,12 +135,14 @@ async fn state(State(a): S) -> Out {
     products.iter_mut().for_each(|c| e.as_it_runs(c));
     // Only when the computer cannot carry one ticket for each product.
     let takes_turns = Some(e.places(&settings, products.len())).filter(|n| *n < products.len());
+    let (waits_for_memory, apps) = e.in_the_way(&settings).await?;
     out(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "settings": settings,
         "products": products,
         "takes_turns": takes_turns,
-        "apps_in_the_way": e.apps_in_the_way(&settings).await?,
+        "waits_for_memory": waits_for_memory,
+        "apps_in_the_way": apps,
         "questions": s.questions().await?,
         "problems": s.problems().await?,
         "usage": s.usage().await?,
@@ -196,11 +201,12 @@ async fn product(State(a): S, phone: Option<Extension<AtPhone>>, Path(key): Path
     out(json!({
         "plans": s.plans(p.id).await?,
         "milestones": s.milestones(Some(p.id)).await?,
-        "components": s.components(p.id).await?,
+        "components": s.areas(p.id).await?,
         // What cannot be read is left out: the page has more to show.
         "version_pages": a.engine.version_pages(&p, &releases).await.inspect_err(|e| eprintln!("versions: {}: {e:#}", p.name)).unwrap_or_default(),
         "releases": releases,
         "schedules": s.schedules(Some(p.id)).await?,
+        "keys": a.engine.keys(&p).await?,
         "events": s.product_events(p.id).await?,
         "libraries": a.engine.libraries_of(&p.slug).await?,
         "address": a.engine.address_of(&p, phone.as_ref().map(|p| p.0.0.as_str())),
@@ -271,14 +277,25 @@ async fn add_source(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
     let n: NewSource = body(v)?;
     let p = a.engine.store.product(&key).await?;
     // Names mean the same in capitals, and some keyboards start with one.
-    let source = Source { host: n.host.trim().to_lowercase(), purpose: n.purpose };
+    let source = Source { host: n.host.trim().to_lowercase(), purpose: n.purpose, key: None };
     a.engine.store.add_source(p.id, &source).await?;
     sources_changed(&a, p.id, &key).await
 }
 async fn remove_source(State(a): S, Path((key, host)): Path<(String, String)>) -> Out {
     let p = a.engine.store.product(&key).await?;
     a.engine.store.remove_source(p.id, &host).await?;
+    a.engine.drop_unused_keys(&p).await?;
     sources_changed(&a, p.id, &key).await
+}
+async fn save_key(State(a): S, Path((key, name)): Path<(String, String)>, Json(v): In) -> Out {
+    // Read by hand: an error of the reader would repeat what was sent.
+    let value = v["value"].as_str().unwrap_or_default();
+    a.engine.save_key(&a.engine.store.product(&key).await?, &name, value).await?;
+    nothing()
+}
+async fn remove_key(State(a): S, Path((key, name)): Path<(String, String)>) -> Out {
+    a.engine.remove_key(&a.engine.store.product(&key).await?, &name).await?;
+    nothing()
 }
 async fn remove_product(State(a): S, Path(key): Path<String>) -> Out {
     let p = a.engine.store.product(&key).await?;
@@ -344,6 +361,18 @@ async fn add_component(State(a): S, Path(key): Path<String>, Json(v): In) -> Out
     let p = a.engine.store.product(&key).await?;
     out(json!({ "id": a.engine.store.add_component(p.id, &body::<Name>(v)?.name).await? }))
 }
+async fn edit_area(State(a): S, Path(id): Path<i64>, Json(v): In) -> Out {
+    let product = a.engine.store.edit_area(id, &body::<AreaEdit>(v)?).await?;
+    places_changed(&a, product)
+}
+#[derive(Deserialize)]
+struct MoveTo {
+    move_to: Option<i64>,
+}
+async fn remove_area(State(a): S, Path(id): Path<i64>, Query(q): Query<MoveTo>) -> Out {
+    let product = a.engine.store.remove_area(id, q.move_to).await?;
+    places_changed(&a, product)
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewRelease {
@@ -390,7 +419,7 @@ async fn edit_milestone(State(a): S, Path(id): Path<i64>, Json(v): In) -> Out {
     let e: MilestoneEdit = body(v)?;
     let product = a.engine.store.milestone(id).await?.product_id;
     a.engine.store.edit_milestone(id, &e).await?;
-    milestones_changed(&a, product)
+    places_changed(&a, product)
 }
 #[derive(Deserialize)]
 struct OpenTo {
@@ -405,7 +434,7 @@ async fn remove_milestone(State(a): S, Path(id): Path<i64>, Query(q): Query<Open
     };
     let product = a.engine.store.milestone(id).await?.product_id;
     a.engine.store.remove_milestone(id, to).await?;
-    milestones_changed(&a, product)
+    places_changed(&a, product)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -416,10 +445,10 @@ async fn order_milestones(State(a): S, Path(key): Path<String>, Json(v): In) -> 
     let o: Order = body(v)?;
     let p = a.engine.store.product(&key).await?;
     a.engine.store.order_milestones(p.id, &o.ids).await?;
-    milestones_changed(&a, p.id)
+    places_changed(&a, p.id)
 }
 /// Tickets may have moved with it, and their dates follow.
-fn milestones_changed(a: &App, product: i64) -> Out {
+fn places_changed(a: &App, product: i64) -> Out {
     a.engine.tell("tickets", Some(product), None);
     a.engine.tell("state", Some(product), None);
     a.engine.nudge();
@@ -719,12 +748,17 @@ async fn log(State(a): S, Path(id): Path<i64>) -> Result<Response, Fail> {
 
 #[derive(Deserialize)]
 struct Range {
+    product: Option<String>,
     milestone: Option<i64>,
     days: Option<i32>,
+    zone: Option<String>,
 }
-async fn report(State(a): S, Path(key): Path<String>, Query(r): Query<Range>) -> Out {
-    let p: Product = a.engine.store.product(&key).await?;
-    out(a.engine.store.burndown(p.id, r.milestone, r.days.unwrap_or(30).clamp(1, 365)).await?)
+async fn report(State(a): S, Query(r): Query<Range>) -> Out {
+    let product = match r.product {
+        Some(key) => Some(a.engine.store.product(&key).await?.id),
+        None => None,
+    };
+    out(a.engine.store.report(product, r.milestone, r.days.unwrap_or(30).clamp(1, 365), &r.zone.unwrap_or_default()).await?)
 }
 async fn dismiss_publishing(State(a): S) -> Out {
     a.engine.publisher.dismiss();

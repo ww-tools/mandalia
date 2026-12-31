@@ -1,0 +1,64 @@
+.area {
+  display: grid;
+  gap: var(--s1);
+  padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+.area-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1) var(--s3);
+}
+.area-head h3 {
+  font-size: 1.0625rem;
+}
+.area-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--s2) var(--s4);
+  align-items: start;
+}
+.area-work {
+  display: grid;
+  gap: var(--s1);
+}
+/* How much open work, beside the area that has most. */
+.area-bar {
+  display: flex;
+  height: 10px;
+  background: var(--rule);
+}
+.area-bar span {
+  background: var(--ink);
+}
+.area-inside {
+  display: grid;
+  gap: var(--s3);
+  padding-block: var(--s2);
+}
+.area-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 5fr);
+  gap: var(--s2) var(--s3);
+  align-items: start;
+}
+.area-ticket {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s3);
+  min-height: var(--control);
+  cursor: pointer;
+}
+.area-ticket > a {
+  flex: 1 1 240px;
+}
+
+@media (max-width: 860px) {
+  .area-facts,
+  .area-edit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
