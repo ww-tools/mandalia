@@ -257,6 +257,25 @@ impl Docker {
         Ok(self.call(&["image", "inspect", image, "--format", "x"], SHORT).await?.ok)
     }
 
+    /// Makes an image from a Dockerfile alone, with nothing of this computer's beside it.
+    pub async fn build(&self, image: &str, dockerfile: &str, limit: Duration) -> Result<Out> {
+        let (program, before) = self.program.split_first().context("no docker program")?;
+        let all: Vec<&str> = before.iter().map(String::as_str).chain(["build", "--progress=plain", "-t", image, "-"]).collect();
+        run_on(program, &all, dockerfile, limit).await
+    }
+
+    /// The images of tools this installation made. Never a step image.
+    pub async fn images_of_tools(&self) -> Result<Vec<String>> {
+        let label = format!("label=mandalia.name={}", self.name);
+        let out = self.must(&["image", "ls", "--filter", &label, "--filter", "label=mandalia.kind=tools", "--format", "{{.Repository}}:{{.Tag}}"]).await?;
+        Ok(out.lines().filter(|l| !l.contains("<none>")).map(str::to_owned).collect())
+    }
+
+    /// One that a container still uses stays.
+    pub async fn remove_image(&self, image: &str) {
+        let _ = self.call(&["image", "rm", image], SHORT).await;
+    }
+
     /// Containers of this installation of one kind.
     pub async fn list(&self, kind: &str) -> Result<Vec<Seen>> {
         let (a, b) = (format!("label=mandalia.name={}", self.name), format!("label=mandalia.kind={kind}"));

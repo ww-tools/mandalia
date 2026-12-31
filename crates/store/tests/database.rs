@@ -395,6 +395,8 @@ async fn the_commands_of_planning() {
     assert_eq!(s.plan_items(plan).await.unwrap()[0].answer.as_deref(), Some("Yes"));
 
     let document = Plan {
+        tools: Default::default(),
+        technology: String::new(),
         name: "Bird List".into(),
         key: "BRD".into(),
         kind: ProductKind::Website,

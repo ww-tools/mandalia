@@ -11,6 +11,8 @@ pub const UPDATE: &str = include_str!("../../../roles/update.md");
 /// Added to the briefs of a ticket from a performance hunt.
 pub const MEASURE: &str = include_str!("../../../roles/measure.md");
 pub const MEASURE_REVIEW: &str = include_str!("../../../roles/measure-review.md");
+/// Added to the build brief of a product with tools named one by one.
+pub const TOOLS: &str = include_str!("../../../roles/tools.md");
 /// Added instead when the product is to move from its copy of a library to the package.
 pub const MOVE: &str = include_str!("../../../roles/move.md");
 /// Added to the build brief of a product that is published as a Claude artifact.
@@ -187,6 +189,7 @@ mod tests {
             ("diagnose", DIAGNOSE),
             ("sort", SORT),
             ("helpers", HELPERS),
+            ("tools", TOOLS),
             ("fill", FILL),
             ("hunt", HUNT),
             ("measure", MEASURE),

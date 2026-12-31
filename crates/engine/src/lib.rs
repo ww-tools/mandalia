@@ -33,6 +33,7 @@ mod sources;
 pub mod steps;
 pub mod tailscale;
 pub mod tick;
+mod tools;
 pub mod update;
 mod uses;
 mod versions;
@@ -89,6 +90,10 @@ pub struct Engine {
     pub(crate) relay_has: tokio::sync::Mutex<Option<relay::Table>>,
     /// Attempts this process is looking after.
     pub(crate) live: Mutex<HashSet<i64>>,
+    /// The tools each running step was given.
+    equipped: Mutex<HashMap<i64, manifest::Tools>>,
+    /// One making of each image of tools at a time; holds why it can never be made.
+    making: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<String>>>>>,
     /// One turn a product, for what must not happen side by side.
     turns: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
     /// The product that is mandalia itself, or 0.
@@ -138,6 +143,8 @@ impl Engine {
             wake: Notify::new(),
             relay_has: tokio::sync::Mutex::default(),
             live: Mutex::default(),
+            equipped: Mutex::default(),
+            making: Mutex::default(),
             turns: Mutex::default(),
             itself: AtomicI64::new(0),
             room: AtomicUsize::new(2),

@@ -92,6 +92,7 @@ export function Draft({ detail, document: p, products, address }: Props) {
           <p>For {p.audience.charAt(0).toLowerCase() + p.audience.slice(1)}</p>
           {plan.state === "draft" && <Decide plan={plan.id} />}
         </div>
+        <Items name="What it is built with" items={p.tools !== "web" && p.technology ? [p.technology] : []} />
         <Outside sites={p.sources} draft={plan.state === "draft"} />
         <Items name="What it does" items={p.features} />
         <Items name="What it leaves out" items={p.left_out} />

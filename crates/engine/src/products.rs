@@ -133,6 +133,11 @@ impl Engine {
             let _ = fs::remove_dir_all(&work).await;
             must(&self.config.data, &["clone", "-q", path(&repo)?, path(&work)?]).await?;
             self.start_files(&work, p).await?;
+            // The first ticket has the plan's tools from the start.
+            let plan = self.store.plans(p.id).await?.into_iter().find(|x| x.state == PlanState::Approved);
+            if let Some(tools) = plan.and_then(|x| x.document).map(|d| d.0.tools) {
+                manifest::name_tools(&work, &tools).await?;
+            }
             must(&work, &["add", "-A"]).await?;
             must(&work, &["commit", "-q", "-m", "Start"]).await?;
             must(&work, &["push", "-q", "origin", "HEAD:refs/heads/main"]).await?;
@@ -385,9 +390,11 @@ impl Engine {
         anyhow::ensure!(self.tree_dir(&tree).exists(), "the built files of this version are gone");
         let m = self.manifest(p, commit).await?;
         let name = self.app_name(p);
-        let image = m.tools.image(&self.config.step_image);
-        if m.tools != manifest::Tools::Web && !self.docker.has_image(&image).await? {
-            return Ok(Some(m.tools.missing()));
+        let mut s = self.app_spec(p, &tree, &name);
+        // Before the old one is stopped. Trouble with it is the computer's, not the version's.
+        if let Err(why) = self.equip(&mut s, &m.tools, None).await {
+            // A fixed set that is not here is told as it was before; it is not made by this computer.
+            return if matches!(m.tools, manifest::Tools::Named { .. }) { Err(why) } else { Ok(Some(format!("{why:#}"))) };
         }
         self.docker.remove(&name).await;
         let data = self.volume(&format!("app-{}", p.home()));
@@ -398,8 +405,6 @@ impl Engine {
         let engine = format!("{}-engine", self.config.name);
         // Made anew when the person allows or stops internet use.
         self.docker.network(&name, !p.internet, &[(&engine, "engine")]).await?;
-        let mut s = self.app_spec(p, &tree, &name);
-        s.image = image;
         s.network = Some(name.clone());
         s.command = vec!["sh".into(), "-c".into(), format!("exec {}", m.run.command)];
         self.give_ways(&mut s, &m.uses).await?;

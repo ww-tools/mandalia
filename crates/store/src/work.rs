@@ -41,6 +41,12 @@ impl Store {
         found(sqlx::query_as("select * from attempts where id = $1").bind(id).fetch_optional(&self.pool).await?, "That attempt is gone.")
     }
 
+    /// Time spent before the step's program could start does not count against it.
+    pub async fn restart_clock(&self, id: i64) -> Result<Attempt> {
+        sqlx::query("update attempts set started_at = now() where id = $1 and state = 'running'").bind(id).execute(&self.pool).await?;
+        self.attempt(id).await
+    }
+
     pub async fn running(&self) -> Result<Vec<Attempt>> {
         Ok(sqlx::query_as("select * from attempts where state = 'running' order by id").fetch_all(&self.pool).await?)
     }

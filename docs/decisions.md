@@ -178,3 +178,18 @@
 - **"Work now" with no hour chosen holds until taken back**, as there is no next hour to end at.
 - **The hours are whole hours by the clock of one saved time zone.** An hour the clocks leave out does not happen that night, and one that happens twice is open both times.
 - **The limit on Rust lines is 17400** (17150 before), for the hours. They were built beside MAND-154, MAND-138 and MAND-139, which each raised it for themselves: the raises add up.
+
+## Tools named one by one (MAND-46)
+
+- **`tools` may be `{ "languages", "packages" }`** beside web, rust and rust-ml. The one check of it is `crates/domain/src/tools.rs`, used for `mandalia.json` and for plans. Python, Rust and Go take three numbers, Java three or four. The C and C++ compiler is Debian's own, so only `"c": "14"` is accepted. Packages are Debian trixie's, at most 30.
+- **mandalia writes the whole Dockerfile** and builds it from standard input, with no files beside it. The image is `<name>-tools:<hash of the Dockerfile>`: the Dockerfile holds the sorted set and the step image, so either changing gives a new one, as does a new recipe.
+- **Languages come from official images**: `python:x-slim-trixie`, `rust:x-slim-trixie`, `golang:x-trixie`, and `sapmachine:x` for Java, whose tags are plain version numbers (Temurin's carry a build number). Maven is fixed at 3.9.9.
+- **The engine image now carries buildx.** Without it Docker's program falls back to the old builder, which is on its way out.
+- **A version or package that does not exist is no failed try.** The ticket goes back to the builder the way a clash does, with the name. After three such returns it is given up, or nothing would end it. The builder's step then has main's tools, or the ordinary ones.
+- **Each further language lies in a folder of its name**, so that mandalia knows where its lock file is: `python/requirements.txt` (only `name==version` lines), `rust/Cargo.lock`, `go/go.sum`, `java/pom.xml`. Code of that language anywhere (outside `vendor/`) without the file is refused. Maven has no lock file: exact versions in `pom.xml` are all that is asked. Gradle is not supported.
+- **Python has no virtual environment**: packages go to `.python-packages` and `PYTHONPATH` names it at `/workspace` and at `/app`. `PIP_NO_DEPS=1`, so what the requirements file does not name is not installed.
+- **What a step fetched** is kept in `/cache/tools/<product>/`, apart for each product, or in the product's folder where the running product needs it.
+- **A ticket's steps have the tools of its own branch**, so it can use what it added from its next step on. A new product's `mandalia.json` is given its plan's tools when it is made.
+- **The limit on Rust lines is 17960** (17450 before).
+
+**Not tried with real Docker:** making any such image; the tags and folders of the official images (Java's `JAVA_HOME`, Maven's `/usr/share/maven`); the Debian names Python needs; the words of a failed build by which a missing version or package is told from trouble; `docker build` from the engine with buildx; fetching through the relay with pip, cargo, Go and Maven; the scenario "a product gets tools of its own".

@@ -82,7 +82,11 @@ if (phase === "install") {
   console.log("::Fetching packages");
   const r = await run(plan.install);
   if (!r.ok) {
-    const network = /ECONN|ETIMEDOUT|EAI_AGAIN|ENOSPC|socket hang up|network|50[0-9] /i.test(r.out);
+    // npm's words, then those of pip, cargo, Go and Maven.
+    const network =
+      /ECONN|ETIMEDOUT|EAI_AGAIN|ENOSPC|socket hang up|network|50[0-9] |NewConnectionError|ReadTimeoutError|ProxyError|Max retries exceeded|name resolution|No space left|spurious|Could ?n.t (connect|resolve)|download of config\.json failed|dial tcp|i\/o timeout|TLS handshake timeout|proxyconnect|Could not transfer|Connect(ion)? (timed out|refused|reset)|UnknownHost/i.test(
+        r.out,
+      );
     fail("install", "The packages could not be installed:", r.out, network ? 3 : 1);
   }
   process.exit(0);

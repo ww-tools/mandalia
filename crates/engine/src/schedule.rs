@@ -1,5 +1,5 @@
 //! Jobs a product asks for, run with its own data.
-use crate::manifest::{PORT, Tools};
+use crate::manifest::PORT;
 use crate::run::tail;
 use crate::{Engine, docker::Spec};
 use anyhow::{Context, Result};
@@ -51,13 +51,9 @@ impl Engine {
         }
         self.docker.remove(&name).await;
         let m = self.manifest(&p, commit).await?;
-        let image = m.tools.image(&self.config.step_image);
-        if m.tools != Tools::Web && !self.docker.has_image(&image).await? {
-            return Ok((false, m.tools.missing()));
-        }
         let mut spec: Spec = self.app_spec(&p, &tree, &name);
         // The same tools as the app, but the ordinary size and never the graphics card.
-        spec.image = image;
+        self.equip(&mut spec, &m.tools, None).await?;
         if m.run.graphics_card.is_some() {
             spec.env.push(("GRAPHICS_CARD".into(), "0".into()));
         }

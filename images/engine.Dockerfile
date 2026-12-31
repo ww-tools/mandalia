@@ -23,6 +23,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
 # "docker compose", with which mandalia replaces itself by a newer version.
 COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+# "docker build", with which the image of a product's tools is made; without this it is the old builder.
+COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 
 FROM base
 COPY --from=rust /mandalia /usr/local/bin/mandalia

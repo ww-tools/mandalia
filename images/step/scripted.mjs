@@ -2,7 +2,7 @@
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS, TWICE,
 // PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, MAKES-LIBRARY, USES-LIBRARY,
 // CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY, BRINGS-FINDER, KEEPS-OWN, HELPERS, LEAVES-SERVER,
-// SPEEDUP (in a ticket's title: a performance hunt of that product finds two speed-ups, one without a number).
+// SPEEDUP (in a ticket's title: a performance hunt of that product finds two speed-ups, one without a number), NEEDS-TOOLS.
 // Sorting, tickets and filling answer the fields that take judgement.
 import { execSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -140,6 +140,13 @@ if (kind === "build") {
   // An artifact is opened in a browser before it is published, and an empty page is refused.
   if (has("ARTIFACT")) writeFileSync("/workspace/src/App.tsx", "export function App() {\n  return <main>Words to see</main>;\n}\n");
   const manifest = (line) => writeFileSync("/workspace/mandalia.json", readFileSync("/workspace/mandalia.json", "utf8").replace('"schema": 1,', `"schema": 1,\n  ${line},`));
+  // A tool of the product's own, asked for by a name Debian does not have until the builder is told so.
+  if (has("NEEDS-TOOLS")) {
+    const file = "/workspace/mandalia.json";
+    const text = readFileSync(file, "utf8");
+    if (has("A tool this product names does not exist")) writeFileSync(file, text.replace("no-such-package", "jq"));
+    else if (!text.includes('"tools"')) manifest('"tools": { "packages": ["no-such-package"] }');
+  }
   if (has("MAKES-LIBRARY")) {
     mkdirSync("/workspace/petal", { recursive: true });
     writeFileSync("/workspace/petal/word.ts", 'export const shared = "petal";\n');

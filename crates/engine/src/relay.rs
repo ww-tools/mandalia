@@ -77,7 +77,7 @@ fn may(table: &Table, at: IpAddr, host: &str) -> bool {
 }
 
 /// The host asked for, when it may be reached.
-fn allowed(table: &Table, at: IpAddr, head: &str) -> Result<String, String> {
+pub(crate) fn allowed(table: &Table, at: IpAddr, head: &str) -> Result<String, String> {
     let mut w = head.split_whitespace();
     let (method, target) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
     if method != "CONNECT" {

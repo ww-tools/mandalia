@@ -237,7 +237,7 @@ impl Engine {
             "health": { "command": m.run.command, "path": m.run.health, "port": manifest::PORT },
         })
         .to_string();
-        let image = m.tools.image(&self.config.step_image);
+        let image = self.image_of(&m.tools);
         let used = self.used_versions(&m.uses).await?;
         let config: String = Sha256::digest(format!("main{plan}{image}{used}")).iter().map(|b| format!("{b:02x}")).collect();
         if let Some((false, detail)) = self.store.check_result(&tree, &config).await? {
@@ -255,13 +255,16 @@ impl Engine {
         git::git(&dir, &["checkout", "-q", "--detach", commit]).await?;
         own(&dir).await?;
         self.put(a, "checks.json", &plan).await?;
+        if self.made(&m.tools, Some(a)).await.is_err() {
+            return Ok(None);
+        }
         let since = Utc::now();
         let mut found = vec![];
         self.let_fetch(a.id, p, commit).await?;
         for phase in ["install", "check"] {
             self.docker.remove(&name).await;
             let mut s = self.step_spec(a, &format!("runs/{}/main", a.id), false, vec!["node".into(), "/opt/mandalia/check.mjs".into(), phase.into()]);
-            s.image.clone_from(&image);
+            self.equip(&mut s, &m.tools, Some(a)).await?;
             if phase == "install" {
                 self.join_relay(&mut s).await?;
             } else if self.start_beside(a, &mut s, &m.uses).await?.is_some() {

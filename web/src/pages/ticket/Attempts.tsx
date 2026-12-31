@@ -20,6 +20,8 @@ function ended(a: Attempt): string | null {
   if (a.outcome === null || a.outcome === "ok") return null;
   if (a.kind === "review" && a.fingerprint?.startsWith("time:")) return "It ran out of time.";
   if (a.kind === "review" && a.fingerprint?.startsWith("pictures:")) return "It did not show what it saw.";
+  // A tool that does not exist goes back to the builder the way a clash does, and is none.
+  if (a.outcome === "conflict" && a.fingerprint?.startsWith("tools:")) return "It names a tool that does not exist, so it goes back to be changed.";
   return OUTCOME[a.outcome];
 }
 

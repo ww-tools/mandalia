@@ -73,6 +73,8 @@ const DOCUMENT: Plan = {
     { host: "date.nager.at", purpose: "It knows the holidays, so no meeting is set on one." },
   ],
   uses: ["pdf-binder"],
+  tools: { languages: { python: "3.13.11" }, packages: [] },
+  technology: "Book covers are read with Python, because the best tool for reading them is written in it.",
   milestones: [
     { name: "One meeting", try_it: "Set a date and see the days count down on the vote page." },
     { name: "Who is coming", try_it: "Open the page as two members and answer differently." },
