@@ -76,18 +76,21 @@ if packages; then
 fi
 wait
 database() { sh tools/database-tests.sh ${sealed:+--sealed}; }
-stage database database
-grep '^Left out' "$tmp/database"
+# Sealed, it runs beside the stages below, as it mostly waits: the whole check has 900 seconds.
+stage database database &
+[ -n "$sealed" ] || wait
 stage size size; stage direction direction; stage types types; stage markers markers; stage drift drift
 if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage pages web npm run build
   # In parts, so that each says when it is done: a step that is silent for 5 minutes is ended.
   # One after another: two Playwright runs at once need more processes than a step has.
   for n in 1 2 3 4; do stage browser-$n web npx playwright test --grep-invert " design: " --shard=$n/4; done
-  # A design test waits half a second for its page to fall silent, so there three at once finish sooner.
-  export WORKERS=3
+  # A design test waits half a second for its page to fall silent, so there four at once finish sooner.
+  export WORKERS=4
   for n in 1 2; do stage design-$n web npx playwright test --grep " design: " --shard=$n/2; done
 fi
+wait
+grep '^Left out' "$tmp/database"
 if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   # A failed run leaves its instances running, with folders of the last copy mounted.
   for n in 1 2 3 4; do tests/down.sh mcheck$n; done
