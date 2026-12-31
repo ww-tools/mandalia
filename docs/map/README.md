@@ -17,7 +17,8 @@ Notes on what is where. Areas in the order a person walks through them. Only the
 13. [Performance hunt](performance-hunt.md) (no screen of its own: command line, API, and a finished ticket's page)
 14. [Settings: Phone](settings-phone.md)
 15. [Settings: Work hours](settings-hours.md)
-16. [Timeline](timeline.md)
+16. [Reports](reports.md)
+17. [Timeline](timeline.md)
 
 To try any screen: `cd web && npm run build && node tests/mock/server.ts`, then open http://localhost:7799.
 `POST /test/reset` puts the made-up data back; the switches are in `web/tests/mock/server.ts`.

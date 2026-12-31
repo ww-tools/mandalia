@@ -15,7 +15,9 @@ import "./list.css";
 
 function Rows({ tickets, address }: { tickets: readonly Ticket[]; address: Address }) {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const rows = sorted(tickets, address.query.get("sort"));
+  // What the reports page opens: the tickets of one day, by their keys.
+  const only = address.query.get("only")?.split(",");
+  const rows = sorted(only === undefined ? tickets : tickets.filter((t) => only.includes(t.key)), address.query.get("sort"));
   // A ticket that a filter has hidden must not be changed unseen.
   const chosen = rows.filter((t) => picked.has(t.key)).map((t) => t.key);
   const pick = (keys: readonly string[], on: boolean): void => {

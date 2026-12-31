@@ -889,13 +889,10 @@ async fn the_commands_of_system() {
     s.note(Some(p.id), Some(t), "mandalia", "ticket.overdue", json!({})).await.unwrap();
     assert!(s.overdue().await.unwrap().is_empty());
 
-    let days = s.burndown(p.id, None, 7).await.unwrap();
-    assert_eq!(days.last().map(|d| (d.left, d.finished)), Some((3, 0)));
     let stage = s.add_milestone(p.id, &NewMilestone::named("Stage")).await.unwrap();
     assert!(s.told_milestones().await.unwrap().is_empty());
     s.edit_ticket(t, &Edit { milestone_id: Some(Some(stage)), ..Edit::default() }, "person").await.unwrap();
     s.set_status(t, Status::Done, Some(Resolution::Done), "mandalia").await.unwrap();
-    assert_eq!(s.burndown(p.id, Some(stage), 7).await.unwrap().last().map(|d| (d.left, d.finished)), Some((0, 3)));
     assert_eq!(s.told_milestones().await.unwrap().len(), 1);
     assert!(s.told_milestones().await.unwrap().is_empty());
 
@@ -1248,6 +1245,119 @@ async fn a_moved_ticket_keeps_its_old_number() {
     let t = s.ticket(id).await.unwrap();
     assert_eq!((t.key.as_str(), t.release_id, t.merged_commit), ("PSC-2", None, None));
     assert!(s.planned(to.id).await.unwrap().iter().all(|p| p.id != id));
+}
+
+/// A ticket of the product with this key, made `made` days ago. Finished, it was closed `closed`
+/// hours ago after `took` hours of work.
+async fn aged(s: &Store, product: &str, kind: &str, made: i32, closed: Option<(i32, Option<i32>)>) -> i64 {
+    let id = s.add_ticket(&new_ticket(product, kind), "person").await.unwrap();
+    sqlx::query("update tickets set type = $2, status = 'todo', created_at = now() - make_interval(days => $3) where id = $1").bind(id).bind(kind).bind(made).execute(&s.pool).await.unwrap();
+    if let Some((closed, took)) = closed {
+        sqlx::query("update tickets set status = 'done', resolution = 'done', closed_at = now() - make_interval(hours => $2), started_at = now() - make_interval(hours => $2 + $3) where id = $1")
+            .bind(id)
+            .bind(closed)
+            .bind(took)
+            .execute(&s.pool)
+            .await
+            .unwrap();
+    }
+    id
+}
+
+/// A step on the ticket that began this many days ago and took ten minutes.
+async fn stepped(s: &Store, ticket: i64, kind: &str, outcome: &str, days: i32) {
+    sqlx::query(
+        "insert into attempts (product_id, ticket_id, kind, state, outcome, model, started_at, finished_at)
+         select product_id, id, $2, 'finished', $3, 'claude-sonnet-5-6', now() - make_interval(days => $4), now() - make_interval(days => $4) + interval '10 minutes' from tickets where id = $1",
+    )
+    .bind(ticket)
+    .bind(kind)
+    .bind(outcome)
+    .bind(days)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+}
+
+async fn run(s: &Store, sql: &'static str, id: i64) {
+    sqlx::query(sql).bind(id).execute(&s.pool).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn tests_cover_every_figure_on_tickets_made_for_it_also_none_finished_one_day_old_reopened_dropped_and_undone() {
+    let s = store("figures").await;
+    let none = s.report(None, None, 30, "").await.unwrap();
+    assert_eq!((none.finished, none.before, none.rest, none.days_left, none.middle, none.slow, none.tried), (0, None, 0, None, None, None, 0));
+    assert!(none.over.is_empty() && none.took.is_empty() && none.stops.is_empty() && none.products.is_empty());
+    assert!(none.days.len() == 7 && none.days.iter().all(|d| d.tickets.is_empty()));
+
+    // One day old: nothing finished yet, then three things on the first day.
+    let young = s.adopt_product("NEW", "young", "Young", "c0").await.unwrap();
+    for _ in 0..2 {
+        aged(&s, "NEW", "story", 1, None).await;
+    }
+    let r = s.report(Some(young.id), None, 30, "Europe/Zurich").await.unwrap();
+    assert_eq!((r.finished, r.before, r.rest, r.days_left, r.middle, r.unit.as_str()), (0, None, 2, None, None, "hour"));
+    assert!(r.over.len() > 20 && r.over.first().is_some_and(|p| p.known == 0) && r.over.last().is_some_and(|p| (p.known, p.finished) == (2, 0)));
+    for hours in [1, 2, 3] {
+        aged(&s, "NEW", "story", 1, Some((hours, Some(1)))).await;
+    }
+    let r = s.report(Some(young.id), None, 30, "no such zone").await.unwrap();
+    assert_eq!((r.finished, r.before, r.rest, r.days_left, r.days.len()), (3, None, 2, None, 7));
+
+    let (p, _) = product(&s).await;
+    let before_period = aged(&s, "KEY", "story", 70, Some((40 * 24, Some(1)))).await;
+    let first_time = aged(&s, "KEY", "story", 20, Some((3 * 24, Some(2)))).await;
+    let sent_back = aged(&s, "KEY", "bug", 20, Some((2 * 24, Some(4)))).await;
+    // Finished by hand: no start, so it says nothing about how long.
+    aged(&s, "KEY", "task", 20, Some((24, None))).await;
+    let waiting = aged(&s, "KEY", "task", 9, None).await;
+    let building = aged(&s, "KEY", "task", 9, None).await;
+    let asks = aged(&s, "KEY", "task", 9, None).await;
+    let aside = aged(&s, "KEY", "task", 9, None).await;
+    let dropped = aged(&s, "KEY", "task", 9, Some((5 * 24, Some(1)))).await;
+    let reopened = aged(&s, "KEY", "task", 9, Some((5 * 24, Some(1)))).await;
+    let undone = aged(&s, "KEY", "task", 9, Some((4 * 24, Some(1)))).await;
+    let undoing = aged(&s, "KEY", "task", 4, None).await;
+    run(&s, "update tickets set status = 'in_progress' where id = $1", building).await;
+    run(&s, "update tickets set status = 'needs_you' where id = $1", asks).await;
+    run(&s, "update tickets set status = 'backlog', parked = true where id = $1", aside).await;
+    run(&s, "update tickets set resolution = 'dropped' where id = $1", dropped).await;
+    s.set_status(reopened, Status::Todo, None, "person").await.unwrap();
+    sqlx::query("update tickets set reverts = $2 where id = $1").bind(undoing).bind(undone).execute(&s.pool).await.unwrap();
+    let pages = s.add_component(p.id, "Pages").await.unwrap();
+    let stage = s.add_milestone(p.id, &NewMilestone::named("Stage")).await.unwrap();
+    sqlx::query("update tickets set component_id = $2, milestone_id = $3 where id = $1").bind(waiting).bind(pages).bind(stage).execute(&s.pool).await.unwrap();
+    stepped(&s, first_time, "build", "ok", 3).await;
+    stepped(&s, sent_back, "build", "ok", 2).await;
+    stepped(&s, sent_back, "check", "work", 2).await;
+    // Before the period: counts neither as a stop nor as Claude's time in it.
+    stepped(&s, before_period, "review", "work", 40).await;
+
+    let r = s.report(Some(p.id), None, 30, "UTC").await.unwrap();
+    assert_eq!((r.finished, r.before, r.building, r.waits), (3, Some(1), 1, 1));
+    // Waiting, building, asking, reopened and the undoing one; three finished in two weeks.
+    assert_eq!((r.rest, r.days_left, r.unit.as_str()), (5, Some(24), "week"));
+    assert_eq!(r.over.last().map(|p| (p.known, p.finished)), Some((9, 4)));
+    assert!(r.over.len() >= 10);
+    let on: Vec<(usize, &str)> = r.days.iter().rev().enumerate().flat_map(|(ago, d)| d.tickets.iter().map(move |t| (ago, t.kind.as_str()))).collect();
+    assert_eq!((r.days.len(), on), (30, vec![(1, "small"), (2, "repair"), (3, "new")]));
+    let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    assert_eq!(r.took.len(), 2);
+    assert!(near(r.took[0].hours, 2.0) && near(r.took[1].hours, 4.0) && r.middle.is_some_and(|m| near(m, 3.0)) && r.slow.is_some_and(|m| near(m, 3.8)));
+    assert_eq!((r.passed, r.tried), (1, 2));
+    assert_eq!(r.stops.iter().map(|s| (s.step, s.outcome, s.tickets)).collect::<Vec<_>>(), [(Some(StepKind::Check), Outcome::Work, 1)]);
+    assert_eq!(r.areas.iter().map(|a| (a.name.as_str(), a.id, a.open)).collect::<Vec<_>>(), [("", None, 5), ("Pages", Some(pages), 1)]);
+    assert_eq!(r.milestones.iter().map(|m| (m.id, m.name.as_str(), m.open)).collect::<Vec<_>>(), [(Some(stage), "Stage", 1)]);
+    let mine = &r.products[0];
+    assert_eq!((r.products.len(), mine.key.as_str(), mine.finished, mine.open, mine.waits), (2, "KEY", 3, 6, 1));
+    assert!(mine.middle.is_some_and(|m| near(m, 3.0)) && near(mine.seconds, 1800.0));
+
+    let narrowed = s.report(Some(p.id), Some(stage), 30, "UTC").await.unwrap();
+    assert_eq!((narrowed.finished, narrowed.rest, narrowed.over.last().map(|p| p.known)), (0, 1, Some(1)));
+    let all = s.report(None, None, 30, "UTC").await.unwrap();
+    assert_eq!((all.finished, all.rest, all.areas.len(), all.milestones.len()), (6, 7, 0, 0));
 }
 
 #[tokio::test]
