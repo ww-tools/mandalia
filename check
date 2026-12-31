@@ -10,6 +10,11 @@ fast=; [ "$1" = --fast ] && fast=1
 sealed=; [ "$1" = --sealed ] && sealed=1 && export TS_RS_EXPORT_DIR="$root/web/src/api/types"
 # The Rust tests wait for programs they start, so twice as many as a step has processors finish sooner.
 [ -n "$sealed" ] && export RUST_TEST_THREADS=4
+# A sealed pass is remembered by what the files were, and is not earned twice: a ticket whose criterion is this
+# very command has it run a second time by the check step, and both runs do not fit into that step's 15 minutes.
+state() { { echo "$root"; git rev-parse 'HEAD^{tree}'; git diff HEAD; git ls-files -o --exclude-standard -z | xargs -0 -r sha256sum; } 2>&1 | sha256sum; }
+passed=${TMPDIR:-/tmp}/mandalia-sealed-pass
+if [ -n "$sealed" ] && [ "$(cat "$passed" 2>/dev/null)" = "$(state)" ]; then echo "All good. Nothing changed since it last passed here, so it was not run again."; exit 0; fi
 cargo() { if [ -n "$sealed" ]; then command cargo "$@"; else ./cargo.sh "$@"; fi; }
 web() {
   if [ -n "$sealed" ]; then while [ "$1" != npm ] && [ "$1" != npx ]; do shift; done; (cd web && "$@"); return; fi
@@ -97,4 +102,6 @@ if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage browser web --ipc=host mcr.microsoft.com/playwright:v1.66.1-noble npx playwright test &
   wait
 fi
-[ ! -e "$tmp/failed" ] && echo "All good." 
+[ -e "$tmp/failed" ] && exit 1
+[ -n "$sealed" ] && state > "$passed"
+echo "All good."
