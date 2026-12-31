@@ -17,15 +17,26 @@ async function call(method, path, body) {
 }
 const get = (p) => call("GET", p);
 const post = (p, b) => call("POST", p, b ?? {});
-async function until(what, look, seconds = 300) {
-  const end = Date.now() + seconds * 1000;
-  let last;
-  while (Date.now() < end) {
+// Waits until `look` finds something. Without a limit it gives up only when no ticket has moved for
+// QUIET seconds: how long many steps take together depends on the computer.
+const QUIET = 300;
+const AT_MOST = 1800;
+const moves = async () => JSON.stringify((await get("/tickets")).map((t) => [t.key, t.status, t.working_on, t.working_since]));
+async function until(what, look, seconds) {
+  const begun = Date.now();
+  let [last, seen, since, asked] = [null, null, begun, 0];
+  while (Date.now() < Math.min(since + (seconds ?? QUIET) * 1000, begun + AT_MOST * 1000)) {
     last = await look().catch((e) => e);
     if (last && !(last instanceof Error)) return last;
+    if (!seconds && Date.now() - asked > 2000) {
+      asked = Date.now();
+      // While a scenario restarts the engine nothing answers, and so nothing is known to have moved.
+      const now = await moves().catch(() => seen);
+      if (now !== seen) [seen, since] = [now, Date.now()];
+    }
     await new Promise((r) => setTimeout(r, 400));
   }
-  throw new Error(`waited ${seconds} s for: ${what} (${last instanceof Error ? last.message : "not yet"})`);
+  throw new Error(`waited ${Math.round((Date.now() - begun) / 1000)} s for: ${what} (${last instanceof Error ? last.message : "not yet"})`);
 }
 const same = (a, b, what) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} is not ${JSON.stringify(b)}`);
@@ -45,13 +56,12 @@ async function product(wish = "Show words on a page") {
 }
 const ready = () => (shared ??= product());
 const ticket = (key) => get(`/tickets/${key}`);
-// Long enough for a version of the product to be checked first: that holds the product's turn.
-const settled = (key, seconds = 300) => until(`${key} done`, async () => {
+const settled = (key) => until(`${key} done`, async () => {
   const t = await ticket(key);
   if (t.ticket.status === "done") return t;
   // Where it got stuck, for the report of a failed release.
   throw new Error(`${t.ticket.status}: ${kinds(t).join(" ")} ${t.attempts.at(-1)?.detail ?? ""}`.replace(/\s+/g, " ").slice(0, 300));
-}, seconds);
+});
 // Runs a command where the stand-in for Cloudflare keeps its sign-in, also before anything was published.
 const publisher = (c) => {
   sh(`docker volume create --label mandalia.name=${name} ${name}-publisher`);
@@ -95,7 +105,7 @@ const all = {
     const work = await until("both tickets done", async () => {
       const t = await get(`/tickets?product=${p.key}`);
       return t.every((x) => x.status === "done") && t;
-    }, 300);
+    });
     same(work.filter((t) => t.type === "epic").length, 1, "epics");
     const first = await ticket(work.find((t) => t.type !== "epic").key);
     same(kinds(first), ["build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
@@ -123,7 +133,7 @@ const all = {
   },
   async "a test that proves nothing is handed back once"() {
     const criteria = [{ kind: "test", text: "The words are there", run: "the new words are there" }];
-    const t = await settled(await add("Weak test", "PROVES-NOTHING", { criteria }), 300);
+    const t = await settled(await add("Weak test", "PROVES-NOTHING", { criteria }));
     same(kinds(t), ["build:ok", "check:work", "build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
     const why = t.attempts[1].detail;
     if (!/passes without your change/.test(why) || !why.includes("the new words are there")) throw new Error(why);
@@ -163,7 +173,7 @@ const all = {
   },
   async "each product keeps a place of its own"() {
     const both = [await ready(), await product("Count the words")];
-    for (const p of both) await until(`${p.key} quiet`, async () => (await get(`/tickets?product=${p.key}`)).every((t) => t.status === "done" || t.type === "epic"), 300);
+    for (const p of both) await until(`${p.key} quiet`, async () => (await get(`/tickets?product=${p.key}`)).every((t) => t.status === "done" || t.type === "epic"));
     await call("PATCH", "/settings", { tickets_at_once: 1 });
     try {
       const keys = [];
@@ -195,12 +205,12 @@ const all = {
     const key = await add("Notices", "NOTICES");
     // Sorting can start before the ticket has settled, so this watches from the start.
     const sorting = async () => (await get("/state")).products.find((x) => x.key === p.key).sorting;
-    await until("it to say that it sorts", sorting, 300);
+    await until("it to say that it sorts", sorting);
     await until("it to say that sorting is over", async () => !(await sorting()));
     await settled(key);
     const all = () => get(`/tickets?product=${p.key}&q=Noticed`);
     const find = async (title) => (await all()).find((t) => t.title === title);
-    const plain = await until("the plain one built", async () => ((await find("Noticed plain"))?.status === "done" ? find("Noticed plain") : null), 300);
+    const plain = await until("the plain one built", async () => ((await find("Noticed plain"))?.status === "done" ? find("Noticed plain") : null));
     same(plain.resolution, "done", "plain");
     same([(await find("Noticed again")).resolution, (await find("Noticed untrue")).resolution], ["duplicate", "dropped"], "again and untrue");
     const asked = async (title) => (await get("/state")).questions.find((q) => q.ticket_title === title);
@@ -227,7 +237,7 @@ const all = {
     const refused = async () => post(`/products/${p.key}/hunt`).then(() => "started", (e) => e.code);
     const { key } = await post("/tickets", { product: p.key, title: "SPEEDUP", status: "todo", priority: "highest" });
     await settled(key);
-    await until("a finished version", async () => (await get(`/products/${p.key}`)).releases.some((r) => r.released_at), 300);
+    await until("a finished version", async () => (await get(`/products/${p.key}`)).releases.some((r) => r.released_at));
     await post("/pause");
     try {
       same(await refused(), "started", "the first round");
@@ -236,14 +246,14 @@ const all = {
       await post("/resume");
     }
     const found = async () => (await get(`/tickets?product=${p.key}`)).filter((t) => t.labels.includes("10WH"));
-    const [t] = await until("its ticket", async () => (await found()).length && found(), 300);
+    const [t] = await until("its ticket", async () => (await found()).length && found());
     same([(await found()).length, t.title, t.priority], [1, "Replace the slow word list query", "highest"], "the measured one alone");
     const body = (await ticket(t.key)).ticket.body;
     if (!body.startsWith("10WH (10x Win Hunt)") || !body.includes("Today: 900 ms")) throw new Error(body);
     const built = await settled(t.key);
     same([built.ticket.resolution, built.measured.conditions[0].after], ["done", 90], "measured and merged");
     // Two more rounds find nothing new, and the hunt ends by itself.
-    const over = await until("the end of the hunt", async () => (await get(`/products/${p.key}`)).events.find((e) => e.kind === "product.hunt_over"), 300);
+    const over = await until("the end of the hunt", async () => (await get(`/products/${p.key}`)).events.find((e) => e.kind === "product.hunt_over"));
     if (!over.payload.said.includes("1 speed-up is in.") || !over.payload.said.includes(t.key)) throw new Error(over.payload.said);
     same((await found()).length, 1, "nothing filed again");
   },
@@ -269,7 +279,7 @@ const all = {
     const filled = await until("every field", async () => {
       const t = (await ticket(key)).ticket;
       return t.lacks.length === 0 ? t : null;
-    }, 300);
+    });
     same([filled.status, filled.estimate, filled.body], ["backlog", 2, "Only a title"], "filled and still set aside");
     // Emptying a date hands it back: mandalia's own comes in its place.
     await call("PATCH", `/tickets/${key}`, { due_on: "2099-01-01" });
@@ -314,7 +324,7 @@ const all = {
     const p = await ready();
     await settled(await add("Digs", "DIGS"));
     const deeper = () => get(`/tickets?product=${p.key}&q=Deeper`);
-    const last = await until("the end", async () => { const t = await deeper(); return t.length === 3 && t.filter((x) => x.status === "done").length === 2 && t.find((x) => x.parked); }, 300);
+    const last = await until("the end", async () => { const t = await deeper(); return t.length === 3 && t.filter((x) => x.status === "done").length === 2 && t.find((x) => x.parked); });
     await new Promise((r) => setTimeout(r, 6000));
     same([(await deeper()).length, (await ticket(last.key)).ticket.status], [3, "backlog"], "it stays");
     await post(`/tickets/${last.key}/move`, { status: "done" });
@@ -329,7 +339,7 @@ const all = {
     const [made] = await until("the check", async () => { const t = await checks(); return t.length && t; });
     const body = (await ticket(made.key)).ticket.body;
     for (const k of [first.ticket.key, second.ticket.key]) if (!body.includes(k)) throw new Error(`${k} is not named: ${body}`);
-    await settled(made.key, 300);
+    await settled(made.key);
     if (!(await ticket(made.key)).ticket.body.includes("## The two cases")) throw new Error("sorting lost the cases");
     await settled(await add("Mistake 3", "SAME-MISTAKE"));
     same((await checks()).length, 1, "after three tickets");
@@ -352,7 +362,7 @@ const all = {
     const key = await add("Never works", "NEVER");
     const aside = async () => { const t = await ticket(key); return t.ticket.status === "backlog" && t; };
     const simpler = (t) => t.comments.filter((c) => c.body.includes("trying a simpler version")).length;
-    const t = await until("it to be set aside", aside, 300);
+    const t = await until("it to be set aside", aside);
     same([t.ticket.parked, simpler(t)], [true, 1], "set aside after one simpler version");
     const said = t.comments.at(-1).body;
     if (!said.includes("is set aside") || !said.includes("Move it to To do")) throw new Error(said);
@@ -362,13 +372,13 @@ const all = {
     await new Promise((r) => setTimeout(r, 6000));
     same((await ticket(key)).attempts.length, t.attempts.length, "it stays");
     await post(`/tickets/${key}/move`, { status: "todo" });
-    const again = await until("it to be set aside again", async () => { const x = await aside(); return x && x.attempts.length > t.attempts.length && x; }, 300);
+    const again = await until("it to be set aside again", async () => { const x = await aside(); return x && x.attempts.length > t.attempts.length && x; });
     same(simpler(again), 2, "made simpler once more after the person moved it");
     await post(`/tickets/${key}/move`, { status: "done" });
   },
   async "a product's address answers with its picture for the tab"() {
     const p = await ready();
-    await until("it to run", async () => (await get("/state")).products.find((x) => x.key === p.key).run_state === "running", 300);
+    await until("it to run", async () => (await get("/state")).products.find((x) => x.key === p.key).run_state === "running");
     const type = (path, headers) => new Promise((yes, no) => {
       http.get({ host: "127.0.0.1", port, path, headers, timeout: 10000 }, (r) => {
         r.resume();
@@ -382,7 +392,7 @@ const all = {
   async "a renamed product opens at its new address, and its old one leads there"() {
     // One of its own: the others go on using the shared one by its name.
     const p = await product("Show a list of names");
-    await until("it to run", async () => (await get("/state")).products.find((x) => x.key === p.key).run_state === "running", 300);
+    await until("it to run", async () => (await get("/state")).products.find((x) => x.key === p.key).run_state === "running");
     const open = (slug, path) => new Promise((yes, no) => {
       http.get({ host: "127.0.0.1", port, path, headers: { host: `${slug}.localhost` }, timeout: 10000 }, (r) => {
         r.resume();
@@ -450,7 +460,7 @@ const all = {
       same([now.sources.map((s) => s.host), now.internet], [[host], true], "after the yes");
 
       // A running product reads pages that need scripts with the image's own browser. Not tried yet.
-      await until("the product to run", async () => (await get(`/products/${p.key}`)).product.run_state === "running", 300);
+      await until("the product to run", async () => (await get(`/products/${p.key}`)).product.run_state === "running");
       const page = "const {chromium}=require('/opt/mandalia/node_modules/playwright-core');(async()=>{const b=await chromium.launch();const p=await b.newPage();await p.setContent('<script>document.write(6*7)</script>');console.log(await p.innerText('body'));await b.close()})()";
       same(sh(`docker exec ${name}-app-${p.slug} node -e "${page}"`), "42", "a page read by the running product");
     } finally {
@@ -498,11 +508,11 @@ const all = {
     const user = await product("Keeps a part of its own");
     await settled(await add("Makes a part of its own", "KEEPS-OWN", { product: user.key }));
     const mine = async () => (await get(`/products/${library.key}`)).libraries.products.find((p) => p.key === user.key);
-    const found = await until("the leftover to be found", async () => { const p = await mine(); return p?.leftovers.ticket && p; }, 300);
+    const found = await until("the leftover to be found", async () => { const p = await mine(); return p?.leftovers.ticket && p; });
     same(found.leftovers.count, 1, "how many");
     same(found.copy, null, "it does not use the library");
     await settled(found.leftovers.ticket);
-    await until("nothing to be left", async () => (await mine()).leftovers.count === 0, 300);
+    await until("nothing to be left", async () => (await mine()).leftovers.count === 0);
     const title = (t) => t.title.endsWith("instead of own parts");
     same((await get(`/tickets?product=${user.key}`)).filter(title).length, 1, "one ticket");
   },
@@ -534,7 +544,7 @@ const all = {
     const title = (t) => t.title.startsWith("Update ") && t.title.endsWith(" to the latest version");
     const update = await until("the update ticket", async () => (await get(`/tickets?product=${user.key}`)).find(title));
     const aside = async () => { const t = await ticket(update.key); return t.ticket.status === "backlog" && t.ticket.parked && t; };
-    const t = await until("it to be set aside", aside, 300);
+    const t = await until("it to be set aside", aside);
     same(kinds(t).slice(0, 3), ["check:ok", "merge:ok", "release:work"], "first steps");
     const said = t.comments.at(-1).body;
     if (!said.includes("is in, but the version with it does not start") || !said.includes("To do")) throw new Error(said);
@@ -570,7 +580,7 @@ const all = {
     await until("a running product", async () => {
       const s = (await get("/state")).products.find((x) => x.key === p.key);
       return s.open === 0 && s.run_state === "running";
-    }, 300);
+    });
     // fetch does not let the host be chosen.
     const open = () => new Promise((yes, no) => {
       const headers = { host: `${p.slug}.localhost` };
@@ -590,11 +600,10 @@ const all = {
   async "the engine is killed in the middle and the work still finishes once"() {
     const key = await add("Survives", "Plain");
     for (const step of ["build", "check", "review", "merge", "release"]) {
-      // A step shows only when the one before is done, and a check takes minutes on a busy computer.
-      await until(step, async () => (await ticket(key)).attempts.some((a) => a.kind === step), 300);
+      await until(step, async () => (await ticket(key)).attempts.some((a) => a.kind === step));
       sh(`docker kill ${name}-engine && docker start ${name}-engine`);
     }
-    const t = await settled(key, 300);
+    const t = await settled(key);
     const merges = sh(`docker exec ${name}-engine git -C /data/repos/${(await ready()).slug}.git log --oneline --merges --grep="^${key}:" main`).split("\n");
     same(merges.length, 1, "merges");
     same(t.attempts.filter((a) => a.outcome === "work").length, 0, "failures held against it");
@@ -673,14 +682,14 @@ const all = {
   async "a break made by hand is repaired once, and no ticket is blamed for it"() {
     const p = await ready();
     const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
-    await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0, 300);
+    await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0);
     await until("a clean folder", async () => sh(`${g} status --porcelain`) === "" && sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
     execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/src/broken.ts"`, { input: '// petal: written by the test\nexport const broken: number = "no";\n' });
     sh(`${g} add -A`);
     sh(`${g} commit -qm broken`);
     const keys = [await add("Beside the break 1", "SLOW"), await add("Beside the break 2", "SLOW")];
     for (const k of keys) {
-      const t = await settled(k, 300);
+      const t = await settled(k);
       same([t.ticket.resolution, t.attempts.filter((a) => a.outcome === "work").length], ["done", 0], `${k} is not blamed`);
     }
     const repairs = await get(`/tickets?product=${p.key}&label=repairs-main`);
@@ -689,20 +698,20 @@ const all = {
   async "a product's own timed job runs with its data"() {
     const p = await ready();
     const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
-    await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0, 300);
+    await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0);
     await until("a clean folder", async () => sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
     const m = JSON.parse(sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`));
     m.schedules = [{ name: "tick", cron: "* * * * *", command: "date >> /data/ticks; cat /data/ticks" }];
     execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
     sh(`${g} commit -qam timer`);
     await settled(await add("After the timer", "Plain"));
-    const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at), 80);
+    const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at));
     same(ran.last_ok, true, ran.last_output);
   },
   async "a product that asks for more is given it, and starts with or without a graphics card"() {
     const p = await ready();
     const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
-    await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0, 300);
+    await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0);
     await until("a clean folder", async () => sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
     const before = sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`);
     const m = JSON.parse(before);
@@ -738,9 +747,11 @@ const all = {
       inside("touch /tmp/signed-in");
       same((await inState("connected")).address, "https://mandalia.tail1234.ts.net", "address");
       same(JSON.parse(inside("cat /tmp/served.json"))[String(10000 + p.id)], `http://${name}-engine:7700`, "served");
+      // The engine lets in only the login the stand-in signs in with, to the letter.
+      const login = /LoginName: "([^"]+)"/.exec(readFileSync(new URL("../images/step/scripted-tailscale.mjs", import.meta.url), "utf8"))[1];
       // From the container, with the person's name, the engine answers at that address. An answer
       // nothing reads would keep node running.
-      const ask = `require('http').get({host:'${name}-engine',port:7700,path:'/api/v1/state',headers:{host:'mandalia.tail1234.ts.net','tailscale-user-login':'test-person.com'},timeout:10000},r=>{r.resume();console.log(r.statusCode)}).on('timeout',()=>process.exit(1)).on('error',e=>{console.log(e.message);process.exit(1)})`;
+      const ask = `require('http').get({host:'${name}-engine',port:7700,path:'/api/v1/state',headers:{host:'mandalia.tail1234.ts.net','tailscale-user-login':'${login}'},timeout:10000},r=>{r.resume();console.log(r.statusCode)}).on('timeout',()=>process.exit(1)).on('error',e=>{console.log(e.message);process.exit(1)})`;
       same(inside(`node -e "${ask}"`), "200", "from the phone");
       sh(`docker restart ${name}-engine`);
       await until("it to be there after a restart", async () => (await now()).state === "connected");
@@ -808,7 +819,7 @@ const all = {
     sh(`docker exec ${name}-engine sh -c "echo ${key} > ${folder}/key.txt && git -C ${folder} add -A && git -C ${folder} -c user.name=me -c user.email=me@example.com commit -qm key"`);
     const held = git(there, "rev-parse main");
     await settled(await add("Takes the folder in"));
-    const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.kind === "github"), 300);
+    const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.kind === "github"));
     if (!q.ask.text.includes("key.txt") || q.ask.text.includes(key)) throw new Error(q.ask.text);
     same(git(there, "rev-parse main"), held, "nothing was sent");
     await post(`/questions/${q.id}/answer`, { option: 0 });
@@ -831,26 +842,26 @@ const all = {
     const full = (await until("the repository", async () => (await product()).github_url && product())).github_url.replace("https://github.com/", "");
     const there = `/gh/github/${full}.git`;
     const theirs = () => inGh(`git -C ${there} rev-parse main`);
-    await until("GitHub to follow", async () => theirs() === ours(), 300);
+    await until("GitHub to follow", async () => theirs() === ours());
     // Someone else changes a file there, and then a ticket finishes here.
     inGh(`git clone -q ${there} /tmp/w && cd /tmp/w && echo theirs > theirs.txt && git add -A && git -c user.name=Ann -c user.email=a@example.com commit -qm theirs && git push -q origin main`);
     const changed = theirs();
     await settled(await add("Beside a change on GitHub"));
-    const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.kind === "github"), 300);
+    const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.kind === "github"));
     same([q.ask.options.map((o) => o.label), q.why], [["Bring them in", "Not now"], "1 change was made there, by Ann, in theirs.txt."], "question");
     same([theirs(), ours() === changed], [changed, false], "nothing moved without a yes");
     await post(`/questions/${q.id}/answer`, { option: 0 });
     const check = await until("its ticket", async () => (await get(`/tickets?product=${p.key}&label=from-github`))[0]);
-    const done = await settled(check.key, 300);
+    const done = await settled(check.key);
     same(kinds(done), ["check:ok", "merge:ok", "release:ok"], "steps");
     same((await product()).released_commit, ours(), "what runs");
-    await until("sending to go on", async () => theirs() === ours(), 300);
+    await until("sending to go on", async () => theirs() === ours());
     sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git show main:theirs.txt`);
     await call("DELETE", "/github");
   },
   async "a website is published only after a yes, and through the person's own sign-in"() {
     const p = await product("WEBSITE for a bakery");
-    await until("a finished website", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 300);
+    await until("a finished website", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit);
     const own = await ready();
     same((await post(`/products/${own.key}/publish`).catch((e) => e)).code, "not_public", "an app");
     // An earlier scenario may have signed in, and may still show what it published.
@@ -873,7 +884,7 @@ const all = {
   },
   async "an artifact is published only after a yes, and updated at the same address"() {
     const p = await product("ARTIFACT for a tip calculator");
-    await until("a finished artifact", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 300);
+    await until("a finished artifact", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit);
     // An earlier scenario may still show what it published.
     await call("DELETE", "/publishing");
     await post(`/products/${p.key}/publish`);
@@ -895,7 +906,7 @@ const all = {
   },
   async "an artifact whose page was deleted gets a new one after a yes"() {
     const p = await product("ARTIFACT for a unit converter");
-    await until("a finished artifact", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 300);
+    await until("a finished artifact", async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit);
     const ended = async (state) => (await get("/state")).publishing?.state === state && (await get("/state")).publishing;
     const stored = async () => (await get(`/products/${p.key}`)).product.public_url;
     const asked = async (kind) => (await get("/state")).questions.find((q) => q.kind === kind && q.product_id === p.id);
@@ -920,7 +931,7 @@ const all = {
   async "a yes to publishing is not lost while something else is published"() {
     const made = async (wish) => {
       const p = await product(wish);
-      await until(`a finished ${wish}`, async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit, 300);
+      await until(`a finished ${wish}`, async () => (await get("/state")).products.find((x) => x.key === p.key).released_commit);
       return p;
     };
     const site = await made("WEBSITE for a florist");
@@ -991,7 +1002,7 @@ const all = {
     commit(using);
     await post("/products/adopt", { folder: using, key: "SRF", name: "Small Rift" });
 
-    const land = async (product) => (await settled((await post("/tickets", { product, title: "Land", body: "Plain", status: "todo", priority: "highest" })).key, 300)).ticket.key;
+    const land = async (product) => (await settled((await post("/tickets", { product, title: "Land", body: "Plain", status: "todo", priority: "highest" })).key)).ticket.key;
     const theirs = await land("SNS");
     const ours = await land("SRF");
     const waits = await post("/tickets", { product: "SRF", title: "Waits", status: "backlog", depends_on: [theirs] });
@@ -1095,7 +1106,7 @@ const all = {
         return until("the update to end", async () => {
           const { updating } = await ask("GET", "/state");
           return ["done", "failed"].includes(updating?.state) && updating;
-        }, 300);
+        });
       };
       const chosen = () => fs.readFileSync(install(".env"), "utf8");
 
