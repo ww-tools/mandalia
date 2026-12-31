@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
 test("The built page names a 180 px touch icon and a manifest whose name, start address and icons all load under mandalia's own content security policy.", async ({
@@ -10,9 +10,11 @@ test("The built page names a 180 px touch icon and a manifest whose name, start 
   page.on("console", (said) => said.text().includes("Content Security Policy") && refused.push(said.text()));
   const answer = await page.goto("/");
 
-  // The policy the test server sends is the engine's, word for word.
+  // The policy the test server sends is the engine's, word for word. A release runs the web tests without crates/.
   const policy = answer?.headers()["content-security-policy"] ?? "";
-  expect(readFileSync("../crates/app/src/server.rs", "utf8")).toContain(`"${policy}"`);
+  expect(policy).toContain("default-src 'self'");
+  const engine = "../crates/app/src/server.rs";
+  if (existsSync(engine)) expect(readFileSync(engine, "utf8")).toContain(`"${policy}"`);
 
   /** The size the picture at this address really has, loaded by the page itself. */
   const size = (address: string) =>

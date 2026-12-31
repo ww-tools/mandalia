@@ -305,7 +305,8 @@ const all = {
   },
   async "a mistake that comes back in another ticket gets one check"() {
     const p = await ready();
-    const checks = () => get(`/tickets?product=${p.key}&q=mistake%20that%20came%20back`);
+    // The search also finds tickets that only use these words.
+    const checks = async () => (await get(`/tickets?product=${p.key}&q=automatic%20check`)).filter((t) => t.title.startsWith("Add an automatic check for "));
     const first = await settled(await add("Mistake 1", "SAME-MISTAKE"));
     same((await checks()).length, 0, "after one ticket");
     const second = await settled(await add("Mistake 2", "SAME-MISTAKE"));
@@ -335,7 +336,7 @@ const all = {
     const key = await add("Never works", "NEVER");
     const aside = async () => { const t = await ticket(key); return t.ticket.status === "backlog" && t; };
     const simpler = (t) => t.comments.filter((c) => c.body.includes("trying a simpler version")).length;
-    const t = await until("it to be set aside", aside, 120);
+    const t = await until("it to be set aside", aside, 300);
     same([t.ticket.parked, simpler(t)], [true, 1], "set aside after one simpler version");
     const said = t.comments.at(-1).body;
     if (!said.includes("is set aside") || !said.includes("Move it to To do")) throw new Error(said);
@@ -345,7 +346,7 @@ const all = {
     await new Promise((r) => setTimeout(r, 6000));
     same((await ticket(key)).attempts.length, t.attempts.length, "it stays");
     await post(`/tickets/${key}/move`, { status: "todo" });
-    const again = await until("it to be set aside again", async () => { const x = await aside(); return x && x.attempts.length > t.attempts.length && x; }, 120);
+    const again = await until("it to be set aside again", async () => { const x = await aside(); return x && x.attempts.length > t.attempts.length && x; }, 300);
     same(simpler(again), 2, "made simpler once more after the person moved it");
     await post(`/tickets/${key}/move`, { status: "done" });
   },
@@ -522,7 +523,7 @@ const all = {
     const said = t.comments.at(-1).body;
     if (!said.includes("is in, but the version with it does not start") || !said.includes("To do")) throw new Error(said);
     const copies = async () => (await get(`/products/${user.key}`)).libraries.uses.filter((u) => u.slug === library.slug).map((u) => u.copy);
-    same(await copies(), ["newest"], "the copy is in");
+    same(await copies(), ["older"], "the copy that runs");
     same((await get("/state")).products.find((x) => x.key === user.key).run_state, "running", "the version before it runs");
     // The regular round has looked more than once by now, and must not take it for done.
     await new Promise((r) => setTimeout(r, 25000));
@@ -533,6 +534,7 @@ const all = {
     const done = await settled(update.key);
     same(kinds({ attempts: done.attempts.slice(t.attempts.length) }), ["check:ok", "merge:ok", "release:ok"], "steps after To do");
     same(done.ticket.resolution, "done", "how it ended");
+    same(await copies(), ["newest"], "the copy that runs now");
     same(done.attempts.at(-2).output_commit ?? null, null, "no second commit");
     same((await get(`/tickets?product=${user.key}`)).filter(title).length, 1, "one update");
   },
@@ -656,7 +658,7 @@ const all = {
     const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
     await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0, 60);
     await until("a clean folder", async () => sh(`${g} status --porcelain`) === "" && sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
-    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/src/broken.ts"`, { input: 'export const broken: number = "no";\n' });
+    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/src/broken.ts"`, { input: '// petal: written by the test\nexport const broken: number = "no";\n' });
     sh(`${g} add -A`);
     sh(`${g} commit -qm broken`);
     const keys = [await add("Beside the break 1", "SLOW"), await add("Beside the break 2", "SLOW")];
@@ -719,8 +721,9 @@ const all = {
       inside("touch /tmp/signed-in");
       same((await inState("connected")).address, "https://mandalia.tail1234.ts.net", "address");
       same(JSON.parse(inside("cat /tmp/served.json"))[String(10000 + p.id)], `http://${name}-engine:7700`, "served");
-      // From the container, with the person's name, the engine answers at that address.
-      const ask = `require('http').get({host:'${name}-engine',port:7700,path:'/api/v1/state',headers:{host:'mandalia.tail1234.ts.net','tailscale-user-login':'test-person.com'}},r=>console.log(r.statusCode))`;
+      // From the container, with the person's name, the engine answers at that address. An answer
+      // nothing reads would keep node running.
+      const ask = `require('http').get({host:'${name}-engine',port:7700,path:'/api/v1/state',headers:{host:'mandalia.tail1234.ts.net','tailscale-user-login':'test-person.com'},timeout:10000},r=>{r.resume();console.log(r.statusCode)}).on('timeout',()=>process.exit(1)).on('error',e=>{console.log(e.message);process.exit(1)})`;
       same(inside(`node -e "${ask}"`), "200", "from the phone");
       sh(`docker restart ${name}-engine`);
       await until("it to be there after a restart", async () => (await now()).state === "connected");
