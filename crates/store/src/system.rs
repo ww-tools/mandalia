@@ -2,17 +2,172 @@
 use crate::*;
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::*;
+use ts_rs::TS;
 
-#[derive(Clone, Debug, serde::Serialize, sqlx::FromRow, TS)]
+/// Every figure of the reports page, for one product or for all.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, TS)]
 #[ts(export)]
-pub struct Day {
-    pub day: NaiveDate,
-    /// Points not finished at the end of the day.
-    pub left: i64,
-    /// Points finished that day.
+pub struct Report {
+    /// Finished in the period, and in the one before it. None when the work is younger than that.
+    pub finished: i64,
+    pub before: Option<i64>,
+    pub building: i64,
+    pub waits: i64,
+    /// Not finished and not set aside, and in how many days that is done at the pace of late.
+    pub rest: i64,
+    pub days_left: Option<i64>,
+    /// How far apart the points of `over` are: hour, day or week.
+    pub unit: String,
+    pub over: Vec<Point>,
+    pub days: Vec<FinishedDay>,
+    /// From start to finish, quickest first, with the middle one and what 9 of 10 stay within.
+    pub took: Vec<Took>,
+    pub middle: Option<f64>,
+    pub slow: Option<f64>,
+    /// Of the `tried` tickets that Claude built, those no check or review sent back.
+    pub passed: i64,
+    pub tried: i64,
+    pub stops: Vec<Stop>,
+    /// Open tickets. An area without an id gathers those in none.
+    pub areas: Vec<Place>,
+    pub milestones: Vec<Place>,
+    pub products: Vec<Compared>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, TS)]
+#[ts(export)]
+pub struct Point {
+    pub at: DateTime<Utc>,
+    pub known: i64,
     pub finished: i64,
 }
-use ts_rs::TS;
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, TS)]
+#[ts(export)]
+pub struct FinishedDay {
+    pub day: NaiveDate,
+    pub tickets: Vec<Finished>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, TS)]
+#[ts(export)]
+pub struct Finished {
+    pub key: String,
+    pub title: String,
+    /// new, repair or small.
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, TS)]
+#[ts(export)]
+pub struct Took {
+    pub key: String,
+    pub title: String,
+    pub hours: f64,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, TS)]
+#[ts(export)]
+pub struct Stop {
+    /// The step that sent the work back. None when something else got in the way.
+    pub step: Option<StepKind>,
+    pub outcome: Outcome,
+    pub tickets: i64,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, TS)]
+#[ts(export)]
+pub struct Place {
+    pub id: Option<i64>,
+    pub name: String,
+    pub open: i64,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, TS)]
+#[ts(export)]
+pub struct Compared {
+    pub key: String,
+    pub name: String,
+    pub finished: i64,
+    pub open: i64,
+    pub waits: i64,
+    pub middle: Option<f64>,
+    /// How long Claude worked on it in the period.
+    pub seconds: f64,
+}
+
+/// $1 product or null, $2 milestone or null, $3 days, $4 the person's time zone.
+const REPORT: &str = "
+with z as (select coalesce((select name from pg_timezone_names where name = $4), 'UTC') as z),
+every as (
+  select t.id, t.product_id, p.key || '-' || t.number as key, t.title, t.status, t.component_id, t.milestone_id, t.created_at, t.started_at,
+    case t.type when 'story' then 'new' when 'bug' then 'repair' else 'small' end as kind,
+    case when t.status = 'done' and t.resolution = 'done' then t.closed_at end as done_at,
+    case when t.status = 'done' and t.resolution is distinct from 'done' then t.closed_at end as gone_at,
+    t.status = 'backlog' and t.parked as aside,
+    -- An undone ticket and the one that undoes it are neither work nor something finished.
+    t.reverts is null and not exists (select 1 from tickets u where u.reverts = t.id and u.resolution is distinct from 'dropped') as counts
+  from tickets t join products p on p.id = t.product_id and p.removed_at is null where t.type <> 'epic'),
+mine as (select * from every where ($1::bigint is null or product_id = $1) and ($2::bigint is null or milestone_id = $2)),
+w as (select z, today, first, (today - ($3::int - 1))::timestamp at time zone z as since, (today - (2 * $3::int - 1))::timestamp at time zone z as earlier,
+    case when now() - first < interval '4 days' then 'hour' when now() - first >= interval '60 days' then 'week' else 'day' end as unit
+  from (select z, (now() at time zone z)::date as today, (select min(created_at) from mine where counts) as first from z) a),
+done as (select m.* from mine m, w where m.counts and m.done_at >= w.since),
+took as (select key, title, (extract(epoch from done_at - started_at) / 3600)::float8 as hours from done where done_at >= started_at),
+built as (select exists (select 1 from attempts a where a.ticket_id = d.id and a.outcome = 'work') as sent_back from done d
+  where exists (select 1 from attempts a where a.ticket_id = d.id and a.kind = 'build')),
+pace as (select count(*) filter (where status <> 'done' and not aside) as rest,
+    count(*) filter (where counts and done_at >= now() - interval '14 days') as recent,
+    extract(epoch from now() - (select first from w)) / 86400 as age from mine)
+select jsonb_build_object(
+  'finished', (select count(*) from done),
+  'before', (select case when w.first < w.earlier then (select count(*) from mine m where m.counts and m.done_at >= w.earlier and m.done_at < w.since) end from w),
+  'building', (select count(*) from mine where status in ('in_progress', 'in_review')),
+  'waits', (select count(*) from mine where status = 'needs_you'),
+  'rest', (select rest from pace),
+  'days_left', (select case when rest > 0 and recent >= 3 and age >= 2 then ceil(rest * least(age, 14) / recent)::bigint end from pace),
+  'unit', (select unit from w),
+  -- One point before the first ticket, so that there are always two.
+  'over', (select coalesce(jsonb_agg(x order by x.at), '[]') from (
+      select g at time zone w.z as at,
+        count(m.id) filter (where m.created_at <= e and (m.gone_at is null or m.gone_at > e)) as known,
+        count(m.id) filter (where m.done_at <= e) as finished
+      from w cross join lateral generate_series(date_trunc(w.unit, w.first at time zone w.z) - ('1 ' || w.unit)::interval,
+          date_trunc(w.unit, now() at time zone w.z), ('1 ' || w.unit)::interval) g
+        cross join lateral (select least((g + ('1 ' || w.unit)::interval) at time zone w.z, now()) as e) b
+        left join mine m on m.counts
+      group by g, w.z) x),
+  'days', (select jsonb_agg(x order by x.day) from (
+      select g::date as day, coalesce(jsonb_agg(jsonb_build_object('key', d.key, 'title', d.title, 'kind', d.kind) order by d.done_at) filter (where d.id is not null), '[]') as tickets
+      from w cross join lateral generate_series(greatest(w.today - ($3::int - 1), least((w.first at time zone w.z)::date, w.today - 6)), w.today, interval '1 day') g
+        left join done d on (d.done_at at time zone w.z)::date = g::date
+      group by g) x),
+  'took', (select coalesce(jsonb_agg(t order by t.hours), '[]') from took t),
+  'middle', (select percentile_cont(0.5) within group (order by hours) from took),
+  'slow', (select percentile_cont(0.9) within group (order by hours) from took),
+  'passed', (select count(*) filter (where not sent_back) from built),
+  'tried', (select count(*) from built),
+  'stops', (select coalesce(jsonb_agg(x order by x.tickets desc, x.step, x.outcome), '[]') from (
+      select case when a.outcome = 'work' then a.kind end as step, a.outcome, count(distinct m.id) as tickets from attempts a join mine m on m.id = a.ticket_id, w
+      where a.started_at >= w.since and a.outcome not in ('ok', 'stopped') group by 1, a.outcome order by tickets desc, step, a.outcome limit 4) x),
+  'areas', (select coalesce(jsonb_agg(x order by x.open desc, x.name), '[]') from (
+      select c.id, coalesce(c.name, '') as name, count(*) as open from mine m left join components c on c.id = m.component_id
+      where $1::bigint is not null and m.status <> 'done' group by c.id) x),
+  'milestones', (select coalesce(jsonb_agg(x order by x.position, x.id), '[]') from (
+      select s.id, s.name, s.position, count(*) as open from mine m join milestones s on s.id = m.milestone_id
+      where $1::bigint is not null and m.status <> 'done' group by s.id) x),
+  'products', (select coalesce(jsonb_agg(x order by x.name), '[]') from (
+      select p.key, p.name,
+        count(*) filter (where e.counts and e.done_at >= w.since) as finished,
+        count(*) filter (where e.status <> 'done') as open,
+        count(*) filter (where e.status = 'needs_you') as waits,
+        percentile_cont(0.5) within group (order by (extract(epoch from e.done_at - e.started_at) / 3600)::float8)
+          filter (where e.counts and e.done_at >= w.since and e.done_at >= e.started_at) as middle,
+        (select coalesce(sum(extract(epoch from coalesce(a.finished_at, now()) - a.started_at)), 0)::float8
+          from attempts a where a.product_id = p.id and a.model is not null and a.started_at >= w.since) as seconds
+      from every e join products p on p.id = e.product_id, w group by p.id, w.since) x))
+";
+
 
 impl Store {
     pub async fn settings(&self) -> Result<Settings> {
@@ -171,20 +326,11 @@ impl Store {
         event(&mut c, product, ticket, actor, kind, payload).await
     }
 
-    /// Points left and finished for each of the last `days` days. A ticket with no estimate counts as 1.
-    pub async fn burndown(&self, product: i64, milestone: Option<i64>, days: i32) -> Result<Vec<Day>> {
-        Ok(sqlx::query_as(
-            "select d::date as day,
-              coalesce(sum(coalesce(t.estimate,1)) filter (where t.created_at < d + interval '1 day' and (t.closed_at is null or t.closed_at >= d + interval '1 day')),0)::bigint as left,
-              coalesce(sum(coalesce(t.estimate,1)) filter (where t.closed_at >= d and t.closed_at < d + interval '1 day' and t.resolution = 'done'),0)::bigint as finished
-             from generate_series(greatest(current_date - ($3 - 1), (select min(created_at)::date from tickets where product_id = $1)), current_date, interval '1 day') d
-             left join tickets t on t.product_id = $1 and t.type <> 'epic' and ($2::bigint is null or t.milestone_id = $2) group by d order by d",
-        )
-        .bind(product)
-        .bind(milestone)
-        .bind(days)
-        .fetch_all(&self.pool)
-        .await?)
+    /// The reports of one product (also narrowed to a milestone) or of all, over the last `days`
+    /// days as they fall in `zone`. Sizes do not count: every ticket is one.
+    pub async fn report(&self, product: Option<i64>, milestone: Option<i64>, days: i32, zone: &str) -> Result<Report> {
+        let query = sqlx::query_scalar::<_, Json<Report>>(REPORT).bind(product).bind(milestone).bind(days).bind(zone);
+        Ok(query.fetch_one(&self.pool).await?.0)
     }
 
     pub async fn told_milestones(&self) -> Result<Vec<MilestoneRow>> {

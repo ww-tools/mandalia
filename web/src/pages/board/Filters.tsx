@@ -6,6 +6,7 @@ import { attempt, dataOf, send, sends, useQuery } from "../../data/cache.ts";
 import { FILTERS } from "../../data/tickets.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
 import { AboutProduct } from "../../parts/AboutProduct.tsx";
+import { day } from "../../words/time.ts";
 import { isKey, PRIORITY, STATUS, TYPE, WHO, type Words } from "../../words/words.ts";
 import "./filters.css";
 
@@ -97,15 +98,15 @@ function Views({ address }: { address: Address }) {
   );
 }
 
-export function ProductSelect({ state, address, all = true }: { state: State; address: Address; all?: boolean }) {
+export function ProductSelect({ state, address }: { state: State; address: Address }) {
   const key = address.query.get("product") ?? "";
   return (
     <Select
       label="Product"
       items={state.products.map((p) => ({ id: p.key, name: p.name }))}
-      {...(all ? { empty: "All products" } : {})}
+      empty="All products"
       value={key}
-      onChoose={(chosen) => go(withQuery(address, { product: chosen, milestone: null, release: null, ticket: null }))}
+      onChoose={(chosen) => go(withQuery(address, { product: chosen, milestone: null, release: null, ticket: null, only: null, finished: null }))}
     />
   );
 }
@@ -153,6 +154,11 @@ export function Filters({ state, address, status = false, about = true }: { stat
       {address.query.has("label") && (
         <Link go={go} href={withQuery(address, { label: null })} className="button">
           Label {address.query.get("label")}, show all
+        </Link>
+      )}
+      {address.query.has("only") && (
+        <Link go={go} href={withQuery(address, { only: null, finished: null })} className="button">
+          Finished {day(address.query.get("finished") ?? "")}, show all
         </Link>
       )}
       {narrowed && (

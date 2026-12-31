@@ -11,7 +11,6 @@ import {
   ago,
   changesQuestion,
   countProducts,
-  days,
   follow,
   githubQuestion,
   newWorld,
@@ -21,6 +20,7 @@ import {
 } from "./fixtures.ts";
 import { picture } from "./pictures.ts";
 import { SCREENS, thinking } from "./plans.ts";
+import { history, report } from "./report.ts";
 
 const DIST = new URL("../../dist/", import.meta.url);
 const built = keeper();
@@ -756,7 +756,12 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
       await answerQuestion(Number(id), b);
       return {};
     case "reports":
-      return days(world, state.products.find((p) => p.key === id)?.id ?? 0, Number(url.searchParams.get("days") ?? 30));
+      return report(
+        world,
+        state.products.find((p) => p.key === keyNow(url.searchParams.get("product") ?? ""))?.id ?? null,
+        Number(url.searchParams.get("milestone")),
+        Number(url.searchParams.get("days") ?? 30),
+      );
     case "views":
       if (method === "POST") world.views.push({ id: Date.now(), name: String(b.name), query: String(b.query) });
       return world.views;
@@ -828,6 +833,8 @@ function test(what: string, b: Body): unknown {
   if (what === "phone") setPhone(b as Partial<Phone>);
   if (what === "github-question") askAboutKey(String(b.key));
   if (what === "github-changes") changedOnGitHub(String(b.key), String(b.note), b.ask === true);
+  // For the reports: a product whose work is as old as said.
+  if (what === "history") history(world, String(b.key), Number(b.days), Number(b.more ?? 0));
   if (what === "artifact") publishedArtifact(world, String(b.key));
   if (what === "ticket") change(String(b.key), b.part as Partial<Ticket>);
   // What the builder of a performance hunt's ticket measured.

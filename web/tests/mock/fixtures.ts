@@ -2,7 +2,6 @@
 import type { GitHub, Phone, PlanDetail, ProductDetail, State, TicketDetail } from "../../src/api/shapes.ts";
 import type { Attachment } from "../../src/api/types/Attachment.ts";
 import type { Attempt } from "../../src/api/types/Attempt.ts";
-import type { Day } from "../../src/api/types/Day.ts";
 import type { Event } from "../../src/api/types/Event.ts";
 import type { MilestoneRow } from "../../src/api/types/MilestoneRow.ts";
 import type { ProductCard } from "../../src/api/types/ProductCard.ts";
@@ -551,21 +550,6 @@ export function countProducts(world: World): void {
       ...(p.itself ? { later: 0 } : {}),
     };
   });
-}
-
-export function days(world: World, product_id: number, n: number): Day[] {
-  const own = world.tickets.filter((t) => t.product_id === product_id && t.type !== "epic");
-  const list: Day[] = [];
-  for (let back = Math.min(n, 19) - 1; back >= 0; back--) {
-    const day = date(-back);
-    const points = (keep: (t: Ticket) => boolean): number => own.filter(keep).reduce((sum, t) => sum + (t.estimate ?? 1), 0);
-    list.push({
-      day,
-      left: points((t) => t.closed_at === null || t.closed_at.slice(0, 10) > day),
-      finished: points((t) => t.closed_at?.slice(0, 10) === day && t.resolution === "done"),
-    });
-  }
-  return list;
 }
 
 function packageOf(world: World, p: ProductCard): ProductDetail["libraries"]["package"] {
