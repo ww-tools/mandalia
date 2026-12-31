@@ -56,19 +56,19 @@ async fn holds(repo: &Path, commit: &str, tickets: &[Planned]) -> Result<bool> {
     Ok(true)
 }
 
-/// Whether `commit` is mandalia's write of this version: it has the name and holds the version's
-/// work. A copied product brings commits with such names, from before any of its work.
-async fn is_write(repo: &Path, commit: &str, number: Number, tickets: &[Planned]) -> Result<bool> {
-    Ok(tickets.iter().any(|t| t.merged_commit.is_some()) && holds(repo, commit, tickets).await? && must(repo, &["log", "-1", "--format=%s", commit]).await? == message(number))
+/// Whether `commit` is mandalia's write of this version: it has the name, and it holds the version's
+/// work or lies right on `from`, the main this attempt set out to write on (all there is to go by
+/// when no ticket changed the product). A copied product brings commits with such names.
+async fn is_write(repo: &Path, commit: &str, number: Number, tickets: &[Planned], from: Option<&str>) -> Result<bool> {
+    let on_from = from.is_some() && git::rev(repo, &format!("{commit}^")).await?.as_deref() == from;
+    Ok((on_from || tickets.iter().any(|t| t.merged_commit.is_some()) && holds(repo, commit, tickets).await?) && must(repo, &["log", "-1", "--format=%s", commit]).await? == message(number))
 }
 
 /// Whether the tag with this number is on mandalia's own write of this version, which a restart left
 /// unfinished. Any other is someone else's.
-async fn ours(repo: &Path, number: Number, tickets: &[Planned]) -> Result<bool> {
-    match git::rev(repo, &format!("{}^{{commit}}", tag(number))).await? {
-        Some(there) => is_write(repo, &there, number, tickets).await,
-        None => Ok(false),
-    }
+async fn ours(repo: &Path, number: Number, tickets: &[Planned], from: Option<&str>) -> Result<bool> {
+    let Some(there) = git::rev(repo, &format!("{}^{{commit}}", tag(number))).await? else { return Ok(false) };
+    is_write(repo, &there, number, tickets, from).await
 }
 
 /// Where the tag of a version from before mandalia wrote numbers belongs: on the commit of its last
@@ -208,18 +208,22 @@ impl Engine {
         let Some(due) = due(&releases, &self.store.planned(p.id).await?) else { return Ok(stopped) };
 
         let there = git::rev(&repo, &format!("{}^{{commit}}", tag(due.number))).await?;
-        let ours = ours(&repo, due.number, &due.tickets).await?;
+        let ours = ours(&repo, due.number, &due.tickets, a.input_commit.as_deref()).await?;
         let commit = match &there {
             // The number is on main already: a restart came before it was written down.
             Some(t) if ours && git::is_ancestor(&repo, t, &main).await? => t.clone(),
             _ => {
                 // Main may be the write itself, without a tag to show it.
-                if !(running || is_write(&repo, &main, due.number, &due.tickets).await?) || !holds(&repo, &main, &due.tickets).await? {
+                let moved = is_write(&repo, &main, due.number, &due.tickets, a.input_commit.as_deref()).await?;
+                if !(running || moved) || !holds(&repo, &main, &due.tickets).await? {
                     return Ok(stopped);
                 }
-                self.store.input_commit(a.id, &main).await?;
-                let shares = self.manifest(&p, &main).await?.shares;
-                let commit = written(&repo, &main, shares.as_deref(), due.number, &due.before).await?;
+                // The write never takes its parent's place: a further restart knows it by that. An attempt
+                // with none yet notes main even so, or the same main would be tried without end.
+                if !moved || a.input_commit.is_none() {
+                    self.store.input_commit(a.id, &main).await?;
+                }
+                let commit = written(&repo, &main, self.manifest(&p, &main).await?.shares.as_deref(), due.number, &due.before).await?;
                 if commit != main {
                     let (d, _) = self.check_commit(a, &p, &commit, &[]).await?;
                     if d.outcome != Outcome::Ok {
@@ -240,8 +244,7 @@ impl Engine {
             }
         };
         // A tag someone else made is never moved.
-        let tagged = there.is_none() || ours;
-        if tagged {
+        if there.is_none() || ours {
             must(&repo, &["update-ref", &tag(due.number), &commit]).await?;
         } else {
             eprintln!("versions: {} {} is left without a tag: a tag with its number is already somewhere else.", p.name, due.number);
@@ -321,8 +324,8 @@ mod tests {
         let new = commit(&work, "page.txt", "new\n", "A ticket").await;
 
         let tickets = [ticket(Some(&new))];
-        assert!(!ours(&repo, NUMBER, &tickets).await.unwrap());
-        assert!(!is_write(&repo, &new, NUMBER, &tickets).await.unwrap());
+        assert!(!ours(&repo, NUMBER, &tickets, Some(&new)).await.unwrap());
+        assert!(!is_write(&repo, &new, NUMBER, &tickets, Some(&new)).await.unwrap());
         // The files say the number already, so nothing has to be written.
         assert_eq!(written(&repo, &new, None, NUMBER, &[]).await.unwrap(), new);
         assert_eq!(tagged(&repo).await, Some(old));
@@ -339,13 +342,13 @@ mod tests {
 
         // The tag is there and main has not moved yet.
         must(&repo, &["update-ref", &tag(NUMBER), &write]).await.unwrap();
-        assert!(ours(&repo, NUMBER, &tickets).await.unwrap());
+        assert!(ours(&repo, NUMBER, &tickets, None).await.unwrap());
         // Main moved, with the tag and, as beside someone else's tag, without.
         must(&repo, &["update-ref", "refs/heads/main", &write, &merged]).await.unwrap();
-        assert!(ours(&repo, NUMBER, &tickets).await.unwrap());
+        assert!(ours(&repo, NUMBER, &tickets, None).await.unwrap());
         must(&repo, &["update-ref", &tag(NUMBER), &start]).await.unwrap();
-        assert!(!ours(&repo, NUMBER, &tickets).await.unwrap());
-        assert!(is_write(&repo, &write, NUMBER, &tickets).await.unwrap());
+        assert!(!ours(&repo, NUMBER, &tickets, None).await.unwrap());
+        assert!(is_write(&repo, &write, NUMBER, &tickets, None).await.unwrap());
     }
 
     #[tokio::test]
@@ -353,7 +356,90 @@ mod tests {
         let (_, repo, work) = product("unchanged").await;
         let old = commit(&work, "page.txt", "start\n", &message(NUMBER)).await;
         must(&repo, &["update-ref", &tag(NUMBER), &old]).await.unwrap();
-        assert!(!ours(&repo, NUMBER, &[ticket(None)]).await.unwrap());
-        assert!(!ours(&repo, NUMBER, &[]).await.unwrap());
+        // Neither without an attempt's main nor with the commit itself as that.
+        for from in [None, Some(old.as_str())] {
+            assert!(!ours(&repo, NUMBER, &[ticket(None)], from).await.unwrap());
+            assert!(!ours(&repo, NUMBER, &[], from).await.unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_version_that_changed_nothing_is_recognised_after_a_restart() {
+        let (_, repo, work) = product("restarted").await;
+        let older = commit(&work, "package.json", "{\n  \"version\": \"0.0.0\"\n}\n", "Start").await;
+        let start = commit(&work, "page.txt", "start\n", "By hand").await;
+        let write = written(&repo, &start, None, NUMBER, &[]).await.unwrap();
+        let (tickets, from) = ([ticket(None)], Some(start.as_str()));
+
+        // The tag is set and main has not moved.
+        must(&repo, &["update-ref", &tag(NUMBER), &write]).await.unwrap();
+        assert!(ours(&repo, NUMBER, &tickets, from).await.unwrap());
+        assert!(!is_write(&repo, &start, NUMBER, &tickets, from).await.unwrap());
+        // Main moved, with the tag: it takes the number as it is.
+        must(&repo, &["update-ref", "refs/heads/main", &write, &start]).await.unwrap();
+        assert!(ours(&repo, NUMBER, &tickets, from).await.unwrap());
+        assert_eq!(written(&repo, &write, None, NUMBER, &[]).await.unwrap(), write);
+        // Beside someone else's tag.
+        must(&repo, &["update-ref", &tag(NUMBER), &older]).await.unwrap();
+        assert!(!ours(&repo, NUMBER, &tickets, from).await.unwrap());
+        assert!(is_write(&repo, &write, NUMBER, &tickets, from).await.unwrap());
+        // Its parent is another commit than the attempt's main, as with one that came with a copy.
+        assert!(!is_write(&repo, &write, NUMBER, &tickets, Some(&older)).await.unwrap());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_restarted_version_step_keeps_the_commit_it_started_from() {
+        let e = crate::hunt::tests::engine("version_restart").await;
+        let p = crate::hunt::tests::product(&e, "ONE").await;
+        let (_, _, work) = product("step").await;
+        std::fs::write(work.join("mandalia.json"), include_str!("../../../template/mandalia.json")).unwrap();
+        let start = commit(&work, "package.json", "{\n  \"version\": \"0.0.0\"\n}\n", "Start").await;
+        let repo = e.repo(p.home());
+        must(&work, &["clone", "-q", "--bare", path(&work).unwrap(), path(&repo).unwrap()]).await.unwrap();
+        e.store.released(p.id, &start, false).await.unwrap();
+        let release = e.store.add_release(p.id, "0.1.0", "").await.unwrap();
+        let ticket = crate::hunt::tests::ticket(&e, &p, "Nothing to change").await;
+        e.store.plan_into(ticket, None, release).await.unwrap();
+        e.store.set_status(ticket, Status::Done, Some(Resolution::Done), "mandalia").await.unwrap();
+        let a = e.store.start(&Start { product: p.id, plan: None, ticket: None, kind: StepKind::Version, model: None, fresh: false }).await.unwrap().unwrap();
+
+        // Stopped in its check: there is no Docker here.
+        let _ = e.version_step(&a).await;
+        let a = e.store.attempt(a.id).await.unwrap();
+        assert_eq!(a.input_commit, Some(start.clone()));
+        // As a restart right after main moved leaves it.
+        let write = written(&repo, &start, None, NUMBER, &[]).await.unwrap();
+        must(&repo, &["update-ref", "refs/heads/main", &write, &start]).await.unwrap();
+        // The start of the version fails here too, after it is written down.
+        let _ = e.version_step(&a).await;
+        assert_eq!(e.store.attempt(a.id).await.unwrap().input_commit, Some(start));
+        assert_eq!(tagged(&repo).await, Some(write.clone()));
+        assert_eq!(e.store.release(release).await.unwrap().commit_hash, Some(write));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_hand_named_version_commit_is_noted_as_tried() {
+        let e = crate::hunt::tests::engine("version_hand_named").await;
+        let p = crate::hunt::tests::product(&e, "ONE").await;
+        let (_, _, work) = product("hand").await;
+        std::fs::write(work.join("mandalia.json"), include_str!("../../../template/mandalia.json")).unwrap();
+        let merged = commit(&work, "package.json", "{\n  \"version\": \"0.0.0\"\n}\n", "A ticket").await;
+        // The person's own, with the name of the number that is due: the files do not say it yet.
+        let by_hand = commit(&work, "page.txt", "new\n", &message(NUMBER)).await;
+        let repo = e.repo(p.home());
+        must(&work, &["clone", "-q", "--bare", path(&work).unwrap(), path(&repo).unwrap()]).await.unwrap();
+        e.store.released(p.id, &by_hand, false).await.unwrap();
+        let release = e.store.add_release(p.id, "0.1.0", "").await.unwrap();
+        let ticket = crate::hunt::tests::ticket(&e, &p, "A change").await;
+        e.store.merged(ticket, p.id, &merged).await.unwrap();
+        e.store.plan_into(ticket, None, release).await.unwrap();
+        e.store.set_status(ticket, Status::Done, Some(Resolution::Done), "mandalia").await.unwrap();
+        let a = e.store.start(&Start { product: p.id, plan: None, ticket: None, kind: StepKind::Version, model: None, fresh: false }).await.unwrap().unwrap();
+
+        // Stopped in its check: there is no Docker here.
+        let _ = e.version_step(&a).await;
+        assert_eq!(e.store.attempt(a.id).await.unwrap().input_commit, Some(by_hand));
     }
 }
