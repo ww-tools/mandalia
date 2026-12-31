@@ -139,19 +139,18 @@ function HowLong({ report: r }: { report: Report }) {
   );
 }
 
-function HowItWent({ report: r, key_ }: { report: Report; key_: string | null }) {
+function HowItWent({ report: r }: { report: Report }) {
   const first =
     r.tried === 0
       ? "Claude finished no ticket in this period, so there is no first try to judge."
       : `${r.passed} of ${count(r.tried, "ticket")} that Claude built passed the first time.`;
-  const list = key_ === null ? "/list" : `/list?product=${key_}`;
   return (
     <Panel title="What stops tickets" says={first} head={["What got in the way", "Tickets"]} rows={r.stops.map((s) => [stopWords(s), s.tickets])}>
       {r.tried > 0 && <Meter label="Passed the first time" named value={r.passed / r.tried} />}
       {r.stops.length === 0 ? (
         <p className="soft">Nothing stopped a ticket in this period.</p>
       ) : (
-        <Bars tone="stopped" rows={r.stops.map((s) => ({ name: stopWords(s), value: s.tickets, words: count(s.tickets, "ticket"), href: list }))} />
+        <Bars tone="stopped" rows={r.stops.map((s) => ({ name: stopWords(s), value: s.tickets, words: count(s.tickets, "ticket") }))} />
       )}
     </Panel>
   );
@@ -270,7 +269,7 @@ function Reported({ state, product, address }: { state: State; product: ProductC
                 <Over report={report} />
                 <Done report={report} days={days} key_={key} />
                 <HowLong report={report} />
-                <HowItWent report={report} key_={key} />
+                <HowItWent report={report} />
                 {product === undefined ? <Compare report={report} days={days} /> : <Where report={report} product={product} />}
                 <Use report={report} days={days} key_={key} />
               </div>

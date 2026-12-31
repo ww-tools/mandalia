@@ -329,26 +329,39 @@ export interface BarRow {
   name: string;
   value: number;
   words: string;
-  href: string;
+  /** Its place, when it has one. */
+  href?: string;
   here?: boolean;
 }
 
-/** Rows with a bar each, every row a link to its place. */
+/** Rows with a bar each, a link where there is a place to lead to. */
 export function Bars({ rows, tone }: { rows: readonly BarRow[]; tone: "open" | "claude" | "stopped" }) {
   const most = Math.max(1, ...rows.map((r) => r.value));
   return (
     <ul className={`bars ${tone}`}>
-      {rows.map((r) => (
-        <li key={r.href + r.name}>
-          <Link go={go} href={r.href} className={r.here === true ? "bar-row here" : "bar-row"}>
+      {rows.map((r) => {
+        const inside = (
+          <>
             <span className="bar-name">{r.name}</span>
             <span className="bar-line" aria-hidden="true">
               <span style={{ width: `${(r.value / most) * 100}%` }} />
             </span>
             <span className="figures">{r.words}</span>
-          </Link>
-        </li>
-      ))}
+          </>
+        );
+        const look = r.here === true ? "bar-row here" : "bar-row";
+        return (
+          <li key={r.name}>
+            {r.href === undefined ? (
+              <div className={look}>{inside}</div>
+            ) : (
+              <Link go={go} href={r.href} className={look}>
+                {inside}
+              </Link>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

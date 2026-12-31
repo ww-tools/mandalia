@@ -167,7 +167,7 @@
   padding: 0;
   list-style: none;
 }
-.bars a {
+.bars .bar-row {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 1.5fr);
   gap: var(--s3);
@@ -178,7 +178,7 @@
   text-decoration: none;
   overflow-wrap: anywhere;
 }
-.bars a:hover {
+.bars a.bar-row:hover {
   background: var(--tab-hover);
 }
 .bars .here .bar-name {
