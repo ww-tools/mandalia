@@ -881,6 +881,10 @@ esac"#;
 
     const CHECK: &str = r#"echo check >> "$GH_DIR/log"
 echo "MANDALIA_KEY=${MANDALIA_KEY-unset}" > "$T/seen"
+# A command that never ends.
+if [ -e "$T/hangs" ]; then sleep 120 & echo "$$ $!" > "$T/pids"; wait; fi
+# A folder of the copy that cannot be removed.
+if [ -e "$T/held" ]; then mkdir held && touch held/file && chmod 500 held && echo "the first failure" && exit 1; fi
 if [ -e "$T/broken-check" ]; then
   echo "error in $HOME/someone-elses/file.rs"
   cat "$T/broken-check"
@@ -937,7 +941,7 @@ if [ -e "$T/fell-back" ]; then
 fi
 [ ! -e "$T/old-breaks" ] || touch "$T/dead-0.1.0"
 # The computer is switched off before the run can look.
-[ ! -e "$T/die" ] || { rm "$T/die"; kill -9 $PPID; }
+[ ! -e "$T/die" ] || { rm "$T/die"; kill -9 $(ps -o ppid= -p $PPID) $PPID; }
 "#;
 
     /// The owner's folder with version 0.1.0 published two days ago, and everything around it.
@@ -1093,6 +1097,117 @@ fi
 
         fn head(&self) -> String {
             self.git(&["rev-parse", "main"])
+        }
+    }
+
+    /// Whether a process is there and more than what is left until its parent has asked about it.
+    fn running(pid: &str) -> bool {
+        let o = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+        let state = String::from_utf8_lossy(&o.stdout);
+        !state.trim().is_empty() && !state.trim().starts_with('Z')
+    }
+
+    #[test]
+    fn a_test_starts_a_step_that_starts_a_child_of_its_own_lets_the_time_limit_pass_and_finds_neither_of_them_running() {
+        let o = Owner::new("late");
+        o.done(1, "roles/a.md", serde_json::json!({}));
+        put(&o.t.join("hangs"), "");
+        let (code, out) = o.auto_with(&[], &[("MANDALIA_RELEASE_STEP_LIMIT", "20000")]);
+        let late = "Out of time: the check and build of version 0.2.0 did not end within 20 seconds";
+        assert!(code == 1 && out.contains(late), "{out}");
+        let pids = read(&o.t.join("pids"));
+        let pids: Vec<&str> = pids.split_whitespace().collect();
+        assert_eq!(pids.len(), 2, "{out}");
+        // Ending them takes the computer a moment.
+        for _ in 0..20 {
+            if !pids.iter().any(|p| running(p)) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        for pid in pids {
+            assert!(!running(pid), "{pid} still runs");
+        }
+        assert!(read(&o.state().join("log")).contains(late), "{out}");
+        assert!(o.tickets().iter().any(|t| t["body"].as_str().is_some_and(|b| b.contains("ran out of time") && b.contains(late))), "{out}");
+        assert!(!o.state().join("copy").exists(), "{out}");
+    }
+
+    #[test]
+    fn a_child_that_holds_the_output_of_an_ended_program_is_ended_at_the_time_limit() {
+        let late = std::env::temp_dir().join(format!("mandalia-within-{}", std::process::id()));
+        let within = concat!(env!("CARGO_MANIFEST_DIR"), "/../../release/within.mjs");
+        let script = r#"node "$0" 2000 sh -c 'sleep 60 & echo $!' 3>"$1""#;
+        let o = Command::new("sh").args(["-c", script, within]).arg(&late).output().unwrap();
+        let pid = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+        assert_eq!(read(&late), "late");
+        fs::remove_file(&late).unwrap();
+        for _ in 0..20 {
+            if !running(&pid) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(!pid.is_empty() && !running(&pid), "{pid} still runs");
+    }
+
+    /// Runs JavaScript that has `command` of tests/command.mjs, as an argument of `before`, and gives
+    /// what it printed. `$F` is a file for the ids of what it starts, which must all be ended after.
+    fn leaves_nothing(name: &str, before: &[&str], script: &str) -> String {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let pids = std::env::temp_dir().join(format!("mandalia-{name}-{}", std::process::id()));
+        let script = format!("const {{ command }} = await import('{root}/tests/command.mjs'); {script}");
+        let node = ["node", "--input-type=module", "-e", &script];
+        let all = [before, &node].concat();
+        let o = Command::new("sh").args(["-c", "exec \"$@\" 3>/dev/null", "sh"]).args(all).current_dir(root).env("F", &pids).output().unwrap();
+        let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let started = read(&pids);
+        fs::remove_file(&pids).unwrap();
+        assert_eq!(started.split_whitespace().count(), 2, "{out}");
+        for _ in 0..20 {
+            if !started.split_whitespace().any(running) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        for pid in started.split_whitespace() {
+            assert!(!running(pid), "{pid} still runs: {out}");
+        }
+        out
+    }
+
+    #[test]
+    fn a_scenario_command_that_never_ends_fails_by_name_and_leaves_nothing_running() {
+        let script = r#"try { command('sleep 60 & echo $$ $! > "$F"; wait', { timeout: 3000 }); } catch (e) { console.log(e.message); }
+            console.log(command('cat; echo "a b"', { input: 'in ' }));
+            try { command('echo why >&2; exit 3'); } catch (e) { console.log(e.message); }"#;
+        let out = leaves_nothing("command", &[], script);
+        assert!(out.contains("no end after 3 s: sleep 60") && out.contains("in a b\n") && out.contains("Command failed: echo why >&2; exit 3\nwhy"), "{out}");
+    }
+
+    #[test]
+    fn a_step_that_runs_out_of_time_during_a_scenario_command_ends_that_too() {
+        // The command has a process group of its own, inside that of the step.
+        leaves_nothing("nested", &["node", "release/within.mjs", "5000"], r#"command('sleep 60 & echo $$ $! > "$F"; wait')"#);
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_removed_does_not_hide_the_first_failure() {
+        let o = Owner::new("held");
+        o.done(1, "roles/a.md", serde_json::json!({}));
+        put(&o.t.join("held"), "");
+        let (code, out) = o.auto();
+        let held = o.state().join("copy/held");
+        // Whoever may remove everything, as root does, cannot make such a folder.
+        if held.exists() {
+            let stays = "copy could not be removed";
+            assert!(code == 1 && out.contains("the first failure") && out.find("the first failure") < out.find(stays), "{out}");
+            assert!(out.trim_end().ends_with("The check or build of version 0.2.0 failed. Nothing was published."), "{out}");
+            assert_eq!(o.tickets().len(), 2, "{out}");
+            // The next try says the same in plain words and does not count as a failure of the release.
+            let (code, out) = o.auto_with(&["--again"], &[]);
+            assert!(code == 2 && out.contains(stays) && out.contains("No release can be built"), "{out}");
+            Command::new("chmod").arg("700").arg(&held).status().unwrap();
         }
     }
 

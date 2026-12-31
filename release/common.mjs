@@ -1,9 +1,24 @@
 // What release/github.mjs and release/auto.mjs both need: the look for what must not become public,
-// and the lock that lets only one run at a time.
+// and the lock that lets only one run at a time. Also running a program within a time limit, for
+// release/auto.mjs and tests/command.mjs.
 export { homes, secretIn } from '../images/step/secrets.mjs';
+import { spawnSync } from 'node:child_process';
 import { linkSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// ---- a time limit --------------------------------------------------------------------------
+
+const WITHIN = fileURLToPath(new URL('within.mjs', import.meta.url));
+
+/** spawnSync, but when the time is over the program and everything it started are ended, and `late`
+ *  is true. The program `--shell` with one argument runs that line in the system's shell. */
+export function within(timeout, program, list, { stdio = ['pipe', 'pipe', 'pipe'], ...options } = {}) {
+  // The longer limit here is only for a within.mjs that does not end itself.
+  const o = spawnSync(process.execPath, [WITHIN, String(timeout), program, ...list], { maxBuffer: 2 ** 27, ...options, timeout: timeout + 180_000, stdio: [...stdio, 'pipe'] });
+  return { ...o, late: String(o.output?.[3] ?? '') === 'late' || o.error?.code === 'ETIMEDOUT' };
+}
 
 // ---- one run at a time ---------------------------------------------------------------------
 

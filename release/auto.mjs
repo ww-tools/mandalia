@@ -8,14 +8,15 @@
 //   MANDALIA_GITHUB_REMOTE  another repository to talk to in place of GitHub's, for tests
 //   MANDALIA_RELEASE_PORT   the port mandalia answers on (7700)
 //   MANDALIA_RELEASE_WAIT   milliseconds the new version has to come up (600000)
-import { spawnSync } from 'node:child_process';
+//   MANDALIA_RELEASE_STEP_LIMIT  milliseconds the check and build, and the installation, may each take
+//                                (14400000), for tests
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { homes, lock, ownKeys, secretIn, titled } from './common.mjs';
+import { homes, lock, ownKeys, secretIn, titled, within } from './common.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const repo = readFileSync(new URL('repository', import.meta.url), 'utf8').trim();
@@ -32,6 +33,7 @@ const FILES = ['.env', 'compose.yaml'];
 const FILLED_IN = ['NAME', 'PORT', 'PRODUCTS', 'DB_PASSWORD', 'ENGINE_IMAGE', 'STEP_IMAGE', 'DB_IMAGE', 'RELEASES', 'MANDALIA_FOLDER'];
 const port = Number(process.env.MANDALIA_RELEASE_PORT || 7700);
 const limit = Number(process.env.MANDALIA_RELEASE_WAIT || 600_000);
+const stepLimit = Number(process.env.MANDALIA_RELEASE_STEP_LIMIT || 4 * 3_600_000);
 const args = process.argv.slice(2);
 const dry = args.includes('--dry-run');
 const HOURS = 20;
@@ -78,25 +80,36 @@ function save() {
 
 // ---- other programs ------------------------------------------------------------------------
 
-function run(program, list, { cwd = root, env = clean, timeout = 300_000 } = {}) {
-  const o = spawnSync(program, list, { cwd, env, timeout, encoding: 'utf8', maxBuffer: 2 ** 27, stdio: ['ignore', 'pipe', 'pipe'] });
-  return { ok: o.status === 0, code: o.status, stdout: o.stdout ?? '', stderr: o.stderr || String(o.error?.message ?? '') };
+/** Runs a program within its time. When that is over, `late` says so, naming the step. */
+function timed(program, list, { step, timeout, ...options }) {
+  const o = within(timeout, program, list, options);
+  if (!o.late) return { ...o, late: '' };
+  const time = timeout < 60_000 ? `${timeout / 1000} seconds` : `${Math.round(timeout / 60_000)} minutes`;
+  const late = `Out of time: ${step} did not end within ${time}, so it was ended with everything it had started.`;
+  say(late);
+  return { ...o, status: null, late };
+}
+
+function run(program, list, { cwd = root, env = clean, timeout = 300_000, step = `${program} ${list[0]}` } = {}) {
+  const o = timed(program, list, { step, timeout, cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const stderr = o.late ? `${o.stderr}\n${o.late}` : o.stderr || String(o.error?.message ?? '');
+  return { ok: o.status === 0, code: o.status, stdout: o.stdout ?? '', stderr };
 }
 
 /** A long run whose output goes to a file, so that none is too much. */
-function long(program, list, { cwd, env = clean }) {
+function long(program, list, { step, cwd, env = clean }) {
   const file = join(home, 'step.log');
   const out = openSync(file, 'w');
-  const o = spawnSync(program, list, { cwd, env, timeout: 4 * HOUR, stdio: ['ignore', out, out] });
+  const o = timed(program, list, { step, timeout: stepLimit, cwd, env, stdio: ['ignore', out, out] });
   closeSync(out);
-  const output = readFileSync(file, 'utf8');
-  return { ok: o.status === 0, output: o.error ? `${output}\n${o.error.message}` : output };
+  const output = [readFileSync(file, 'utf8'), o.error?.message, o.late].filter(Boolean).join('\n');
+  return { ok: o.status === 0, late: !!o.late, output };
 }
 
 const lastLine = (text) => scrub(String(text).trim().split('\n').at(-1) ?? '').slice(0, 300);
 
 function tryGit(list, cwd = root) {
-  return run('git', ['-C', cwd, '-c', 'core.quotePath=false', ...list]);
+  return run('git', ['-C', cwd, '-c', 'core.quotePath=false', ...list], { step: `git ${list[0]}` });
 }
 function git(list, cwd = root) {
   const o = tryGit(list, cwd);
@@ -106,7 +119,7 @@ function git(list, cwd = root) {
 const contains = (newer, older) => tryGit(['merge-base', '--is-ancestor', older, newer]).ok;
 
 function mandalia(...list) {
-  const o = run('docker', ['exec', 'mandalia-engine', 'mandalia', ...list]);
+  const o = run('docker', ['exec', 'mandalia-engine', 'mandalia', ...list], { step: `asking mandalia (${list[0]})` });
   if (!o.ok) throw new Stop(`mandalia did not answer. Is it running? ${lastLine(o.stderr)}`, 2);
   return o.stdout;
 }
@@ -195,7 +208,7 @@ function published() {
 }
 
 function send() {
-  const o = run(process.execPath, [join(root, 'release', 'github.mjs'), ...(dry ? ['--dry-run'] : [])], { timeout: HOUR });
+  const o = run(process.execPath, [join(root, 'release', 'github.mjs'), ...(dry ? ['--dry-run'] : [])], { step: 'sending the code to GitHub', timeout: HOUR });
   for (const line of o.stdout.split('\n').filter(Boolean)) say(line);
   if (!o.ok) throw new Stop(lastLine(o.stderr), o.code === 2 ? 2 : 1);
 }
@@ -342,6 +355,23 @@ function report() {
   }
 }
 
+/** Removes the copy, trying for a short while, as an ended program may not have let go of it yet.
+ *  When it stays, that is said and nothing is thrown, so that what failed before is still told. */
+function removeCopy() {
+  for (let tries = 1; ; tries++) {
+    try {
+      rmSync(copy, { recursive: true, force: true });
+      return true;
+    } catch (error) {
+      if (tries === 5) {
+        say(`The folder ~/.mandalia-release/copy could not be removed (${error.code}). A program is probably still using it: end that program or restart the computer.`);
+        return false;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+    }
+  }
+}
+
 /** A check, build or installation that did not work: nothing is published. */
 function failed(what, base, output, after = '', keepBuild = false) {
   const lines = tail(output);
@@ -351,10 +381,10 @@ function failed(what, base, output, after = '', keepBuild = false) {
   record.report = `${what}, with main at ${base.slice(0, 8)}. Nothing was published.${after && ` ${after}`} The last lines it printed:\n\n${lines}`;
   save();
   forget();
-  if (!keepBuild) rmSync(copy, { recursive: true, force: true });
   say(lines);
   if (after) say(after);
   report();
+  if (!keepBuild) removeCopy();
   const stopped = record.failures >= FAILURES ? ` That is ${FAILURES} in a row, so it stops until you run it with --again.` : '';
   throw new Stop(`${what}. Nothing was published.${stopped}`);
 }
@@ -413,7 +443,7 @@ async function opening(slugs) {
 
 /** Checks and builds the version in a copy of main. */
 function build(base, decision) {
-  rmSync(copy, { recursive: true, force: true });
+  if (!removeCopy()) throw new Stop('No release can be built while that folder is there. The next run tries again.', 2);
   git(['clone', '-q', '--no-checkout', '-c', 'core.autocrlf=false', root, copy]);
   git(['checkout', '-q', '-B', 'main', base], copy);
   for (const name of ['user.name', 'user.email']) {
@@ -426,8 +456,8 @@ function build(base, decision) {
   const notes = join(home, 'notes.txt');
   writeFileSync(notes, `${decision.notes}\n`);
   say(`Checking and building version ${version}. This takes a while.`);
-  const o = long('sh', ['release/update.sh', version, notes.replaceAll('\\', '/')], { cwd: copy });
-  if (!o.ok) failed(`The check or build of version ${version} failed`, base, o.output);
+  const o = long('sh', ['release/update.sh', version, notes.replaceAll('\\', '/')], { step: `the check and build of version ${version}`, cwd: copy });
+  if (!o.ok) failed(`The check or build of version ${version} ${o.late ? 'ran out of time' : 'failed'}`, base, o.output);
   record.pending = { version, base, commit: git(['rev-parse', 'HEAD'], copy), finished: decision.finished };
   save();
 }
@@ -521,7 +551,7 @@ async function closedAfter(time, products) {
  *  version does not answer. What Compose prints is not shown: it can hold the password. */
 async function start(version, products) {
   const env = Object.fromEntries(Object.entries(clean).filter(([name]) => !FILLED_IN.includes(name.toUpperCase())));
-  run('docker', ['compose', '-f', join(installed, FILES[1]), '--env-file', join(installed, FILES[0]), 'up', '-d', '--pull', 'never'], { env, timeout: HOUR / 6 });
+  run('docker', ['compose', '-f', join(installed, FILES[1]), '--env-file', join(installed, FILES[0]), 'up', '-d', '--pull', 'never'], { step: `starting version ${version}`, env, timeout: HOUR / 6 });
   const time = Math.min(120_000, limit);
   if (await waitFor(time, () => !answers(version))) return null;
   return closedAfter(time, products);
@@ -575,14 +605,15 @@ async function install() {
   }
   say(`Installing version ${version}.`);
   const dist = distOf(version).replaceAll('\\', '/');
+  const step = `the installation of version ${version}`;
   const o = process.platform === 'win32'
-    ? long('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `${dist}/install.ps1`, '-Yes', '-NoOpen'], { cwd: home })
-    : long('sh', [`${dist}/install.sh`], { cwd: home, env: { ...clean, YES: '1', NO_OPEN: '1' } });
+    ? long('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `${dist}/install.ps1`, '-Yes', '-NoOpen'], { step, cwd: home })
+    : long('sh', [`${dist}/install.sh`], { step, cwd: home, env: { ...clean, YES: '1', NO_OPEN: '1' } });
   const undo = async (what, output) => {
     const { after, keepBuild } = await goBack();
     failed(what, base, output, after, keepBuild);
   };
-  if (!o.ok) await undo(`Version ${version} could not be installed`, o.output);
+  if (!o.ok) await undo(o.late ? `The installation of version ${version} ran out of time` : `Version ${version} could not be installed`, o.output);
 
   const products = record.pending.products;
   const trouble = await waitFor(limit, async () => {
@@ -622,7 +653,7 @@ function finish() {
   if (!published().some((r) => r.version === version)) {
     const trouble = keyTrouble();
     if (trouble) throw new Stop(trouble);
-    const o = run('sh', ['release/publish.sh', '--yes', distOf(version).replaceAll('\\', '/')], { env: { ...clean, MANDALIA_KEY: keyFile }, timeout: 2 * HOUR });
+    const o = run('sh', ['release/publish.sh', '--yes', distOf(version).replaceAll('\\', '/')], { step: `publishing version ${version}`, env: { ...clean, MANDALIA_KEY: keyFile }, timeout: 2 * HOUR });
     if (!o.ok) throw new Stop(`Version ${version} is installed but could not be published: ${lastLine(o.stderr || o.stdout)} The next run goes on from here.`, 2);
   }
   // mandalia's board says which version each finished ticket went out in.
@@ -631,7 +662,7 @@ function finish() {
   delete record.tried;
   record.failures = 0;
   save();
-  rmSync(copy, { recursive: true, force: true });
+  removeCopy();
   say(`Version ${version} is released.`);
 }
 
