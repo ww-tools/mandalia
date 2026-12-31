@@ -105,7 +105,7 @@ async fn a_pass_opens_only_its_own_product() {
     assert!(set.starts_with(&books) && set.contains("HttpOnly") && set.contains("SameSite=Lax") && !set.contains("Domain"), "{set}");
     assert!(header(&used(BOOKS).await, "set-cookie").is_none(), "once");
     // A link into mandalia is no code for a product, nor the other way round.
-    let link = w.access.new_link();
+    let link = w.access.new_code(None);
     assert!(header(&w.send("127.0.0.1", &format!("GET /_mandalia/pass?k={link}"), BOOKS, &[]).await, "set-cookie").is_none());
     let code = w.access.new_code(Some(w.books.id));
     assert!(header(&w.send("127.0.0.1", &format!("GET /enter?k={code}"), HOME, &[]).await, "set-cookie").is_none());

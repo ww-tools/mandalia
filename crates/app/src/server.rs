@@ -144,7 +144,7 @@ async fn health(State(app): State<App>) -> Response {
 }
 
 async fn new_link(State(app): State<App>) -> Json<serde_json::Value> {
-    Json(json!({ "link": format!("http://localhost:{}/enter?k={}", app.engine.config.port, app.access.new_link()) }))
+    Json(json!({ "link": format!("http://localhost:{}/enter?k={}", app.engine.config.port, app.access.new_code(None)) }))
 }
 
 #[derive(Deserialize)]
@@ -156,7 +156,7 @@ async fn enter(State(app): State<App>, phone: Option<Extension<AtPhone>>, Query(
     let mut res = Redirect::to("/").into_response();
     // Never at the phone's address: cookies are shared between ports, so a product would be sent it.
     if phone.is_none()
-        && app.access.use_link(&q.k)
+        && app.access.use_code(&q.k, None)
         && let Ok(v) = format!("{COOKIE}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000", app.access.session()).parse()
     {
         res.headers_mut().insert(header::SET_COOKIE, v);

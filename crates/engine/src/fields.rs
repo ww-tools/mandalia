@@ -48,7 +48,7 @@ impl Engine {
     /// building, and like every step it waits while the person's share of the plan is all that is left.
     pub(crate) async fn fill_next(self: &Arc<Self>) -> Result<()> {
         let s = self.store.settings().await?;
-        if s.paused || self.closed(&s).await?.is_some() || self.store.running().await?.iter().any(|a| a.kind == StepKind::Fill) {
+        if s.paused || self.holds_back(true) || self.closed(&s).await?.is_some() || self.store.running().await?.iter().any(|a| a.kind == StepKind::Fill) {
             return Ok(());
         }
         let mut next: Option<(i64, ProductCard, Vec<Attempt>)> = None;

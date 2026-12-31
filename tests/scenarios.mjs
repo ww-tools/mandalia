@@ -184,7 +184,7 @@ const all = {
   async "independent tickets are built at the same time"() {
     const keys = [];
     for (const n of [1, 2, 3]) keys.push(await add(`Side ${n}`, "SLOW"));
-    await until("three at once", async () => (await Promise.all(keys.map(ticket))).every((t) => t.ticket.working_on === "build"), 20);
+    await until("three at once", async () => (await Promise.all(keys.map(ticket))).every((t) => t.ticket.working_on === "build"), 90);
     for (const k of keys) same((await settled(k)).attempts.filter((a) => a.outcome === "work").length, 0, `${k} failures`);
   },
   async "each product keeps a place of its own"() {

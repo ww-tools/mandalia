@@ -58,14 +58,7 @@ impl Access {
         &self.session
     }
 
-    pub fn new_link(&self) -> String {
-        self.new_code(None)
-    }
-
-    pub fn use_link(&self, s: &str) -> bool {
-        self.use_code(s, None)
-    }
-
+    /// A code that works once: for mandalia itself (no product), or for one product's pass.
     pub fn new_code(&self, product: Option<i64>) -> String {
         let s = secret();
         let mut l = self.links.lock().unwrap_or_else(PoisonError::into_inner);
@@ -77,11 +70,7 @@ impl Access {
     pub fn use_code(&self, s: &str, product: Option<i64>) -> bool {
         let mut l = self.links.lock().unwrap_or_else(PoisonError::into_inner);
         let life = if product.is_some() { PASS_LIFE } else { LINK_LIFE };
-        let good = l.get(s).is_some_and(|(p, t)| *p == product && t.elapsed() < life);
-        if good {
-            l.remove(s);
-        }
-        good
+        l.get(s).is_some_and(|(p, t)| *p == product && t.elapsed() < life) && l.remove(s).is_some()
     }
 
     /// What a browser holds for one product's address. It cannot be worked out from another's.
@@ -119,8 +108,8 @@ mod tests {
     #[test]
     fn a_link_lets_in_once() {
         let a = access();
-        let l = a.new_link();
-        assert!(a.use_link(&l) && !a.use_link(&l));
+        let l = a.new_code(None);
+        assert!(a.use_code(&l, None) && !a.use_code(&l, None));
     }
 
     #[test]

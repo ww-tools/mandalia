@@ -223,7 +223,7 @@ async fn a_write_from_a_product_s_port_at_the_phone_address_is_refused_the_manda
     }
     assert_eq!(status(&w.phone("POST /api/v1/pause", HOST, &[("Origin", &own)]).await), "200");
     // The cookie: not handed out by a link, and worth nothing without the login.
-    let link = w.access.new_link();
+    let link = w.access.new_code(None);
     let entered = w.phone(&format!("GET /enter?k={link}"), HOST, &[]).await;
     assert!(status(&entered) == "303" && !entered.to_lowercase().contains("set-cookie"), "{entered}");
     let cookie = format!("{COOKIE}={}", w.access.session());
