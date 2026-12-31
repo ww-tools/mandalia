@@ -335,10 +335,10 @@
     display: block;
     /* Petal's link reaches above its words too, out of its row: here it reaches down, to where the drawing begins. */
     margin-block: 0 /* petal: a link cannot be set without its reach */;
-    padding-block: 1px 12px;
+    padding-block: 0 var(--s3);
   }
   .tl-row.one .tl-track {
-    margin-top: -12px;
+    margin-top: calc(-1 * var(--s3));
   }
   .tl-row.product .tl-name {
     margin-block: calc(-1 * var(--s1));
@@ -378,7 +378,7 @@
   /* The drawing begins in the empty lower part of the button above it, which stays as high as a finger needs. */
   .tl-row.group .tl-track,
   .tl-row.done-row .tl-track {
-    margin-top: -10px;
+    margin-top: calc(-1 * var(--s2));
   }
   .tl-row.group .tl-milestone {
     bottom: 6px;
