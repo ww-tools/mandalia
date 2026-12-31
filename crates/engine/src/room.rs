@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn an_app_counts_with_the_most_it_used_lately() {
-        let seen = [Seen { name: "m-app-nashor".into(), running: true, holds: (16, 9) }];
+        let seen = [Seen { name: "m-app-nashor".into(), running: true, holds: (16, 9), keyed: false }];
         let at = |memory| vec![("m-app-nashor".to_owned(), Use { cpus: 0.0, memory }), ("m-engine".to_owned(), Use { cpus: 0.0, memory: GIB })];
         let (mut g, start) = (Gauge::default(), Instant::now());
         assert!(g.due(&seen, start));

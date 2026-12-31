@@ -182,3 +182,17 @@
 - **"Work now" with no hour chosen holds until taken back**, as there is no next hour to end at.
 - **The hours are whole hours by the clock of one saved time zone.** An hour the clocks leave out does not happen that night, and one that happens twice is open both times.
 - **The limit on Rust lines is 17400** (17150 before), for the hours. They were built beside MAND-154, MAND-138 and MAND-139, which each raised it for themselves: the raises add up.
+
+## Keys for outside services
+
+- **One file a key**, `data/secrets/products/<product>/<NAME>`, readable by the engine's user only, written beside it and moved into place. The database holds none of it, so no answer, event or log can take one from there.
+- **A backup holds no key.** It packs the database, the repositories and the attachments. After restoring on another computer every key shows as "Missing" and is entered again; on the same computer the files are still there.
+- **Who can still read them:** whoever controls Docker on this computer. They can look into mandalia's volume, or ask Docker for a running product's environment. The product itself has its own keys, and whatever it does with them: the build brief says never to print, store or send one, and nothing enforces that.
+- **Given as `-e NAME`**, with the value in the environment of the `docker` program, so that other programs cannot read it from the command line. Only the product's app and its timed jobs get it: not a step, and not the copy that runs beside a step of a product that uses it.
+- **A key can change while its product starts**, which takes up to 30 seconds and has read the keys already. So the watcher compares a running app's keys with the saved ones every 10 seconds and starts it anew when they differ. Until then the page says "Saved" and the app still has the old ones.
+- **Saving a key does not wait for the product.** The answer comes once the file is written; the watcher, woken at once, starts the product anew in a task of its own. Within the request, closing the page ended the start half done and left the product down.
+- **Hidden are the keys the container was given**, asked of Docker with its logs, not those saved by then: an old key stays covered after it was replaced or removed, also after mandalia itself started anew.
+- **Taken out of what a product printed** (a start that failed, "crashing repeatedly", a timed job's last words), as it is, as in an address, in JSON and in Base64, before anything is cut. A product that changes its key in another way before printing it, or prints only a part, is not caught.
+- **Names** that Claude, mandalia, the system or Docker reads are refused. A name a used product's address has (`<NAME>_URL`) is let through, and the address wins.
+- **A key goes with its source.** Removing the last source that asks for it removes the file; removing a product removes all of them. A website or Claude artifact cannot have one.
+- **The limit on Rust lines is 17850** (17600 before), for the keys.

@@ -33,7 +33,8 @@ function Outside({ sites, draft }: { sites: Plan["sources"]; draft: boolean }) {
         It uses the internet. {draft ? "Approving lets it reach these sites" : "It may reach these sites"}, and names below them, such as www in front of a
         name.
       </p>
-      <Sites sites={sites} />
+      <Sites sites={sites} keys />
+      {sites.some((s) => s.key) && <p className="outside-note">You enter keys in the product’s settings, once it is built.</p>}
     </section>
   );
 }
