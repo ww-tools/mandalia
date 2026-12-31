@@ -101,4 +101,5 @@ test("the_finished_pages_become_one_page", () => {
   ])
     expect(fits(code, { "data.json": "{}", "img/1.png": "png", "assets/more.js": "1", "more.html": "<p>" }), code).toContain(`${code}</script>`);
   // Many small runs of the tool, next to a Rust build in ./check.
-}, 60_000);
+  // And in a release from folders shared from Windows, which are read slowly.
+}, 300_000);
