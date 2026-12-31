@@ -22,3 +22,4 @@
 - A changed date that was taken back counts as set by the person, also when mandalia had set it before.
 - No tickets (a filter or search finds none): "No tickets to show." A refused date change shows the engine's message and no Undo.
 - Reload keeps the zoom only; folds and the place in time start over.
+- A test that compares what a ticket's name says under two filters first demands that it says it ("Expected ..., an estimate" in the link's `aria-description`). Without those words every answer is empty, all agree, and the test passed on the page before the redesign.

@@ -85,6 +85,8 @@ test("a ticket is expected at the same time whatever filter or search is on", as
     await page.goto(`/timeline?product=PDF${query}`);
     const link = page.getByRole("link", { name: "Protect the finished file with a password" });
     await expect(link).toBeVisible();
+    // The name itself says when: without those words three empty answers would agree and prove nothing.
+    await expect(link).toHaveAttribute("aria-description", /Expected .+, an estimate/);
     return ((await link.getAttribute("aria-description")) ?? "").replace(/^.*Expected /, "");
   };
   const unfiltered = await expected("");
