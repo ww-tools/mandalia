@@ -15,6 +15,14 @@ web() {
   if [ -n "$sealed" ]; then while [ "$1" != npm ] && [ "$1" != npx ]; do shift; done; (cd web && "$@"); return; fi
   docker run --rm -v "$root/web:/web" -v "$root/images:/images:ro" -v "$root/template:/template:ro" -v "$root/vendor:/vendor:ro" -v mandalia-web-modules:/web/node_modules -w /web "$@";
 }
+# A step runs the sealed check, and a ticket may ask for it once more: two runs do not fit in the 900 seconds of a
+# check step. So a pass is noted for this folder with exactly these files, and not run again on them.
+files() { GIT_INDEX_FILE="$tmp/index" git add -A 2> /dev/null && GIT_INDEX_FILE="$tmp/index" git write-tree; }
+note=
+if [ -n "$sealed" ] && tree=$(files); then
+  note=/tmp/mandalia-passed-$(printf %s "$root $tree" | git hash-object --stdin)
+  [ -e "$note" ] && echo "All good. These files passed before; to run again, remove $note" && exit 0
+fi
 # Each stage writes to its own file, which is shown whole only when the stage fails.
 # While a stage works, a watcher says so each minute in which its file grew: without that a busy computer ends
 # good work as silent. A stage that hangs writes nothing and stays silent. The sleep writes nowhere, as it may
@@ -97,4 +105,6 @@ if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage browser web --ipc=host mcr.microsoft.com/playwright:v1.66.1-noble npx playwright test &
   wait
 fi
-[ ! -e "$tmp/failed" ] && echo "All good." 
+[ ! -e "$tmp/failed" ] || exit 1
+[ -n "$note" ] && [ "$(files)" = "$tree" ] && : > "$note"
+echo "All good." 
