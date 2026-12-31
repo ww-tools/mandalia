@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use store::areas::AreaEdit;
 use store::milestones::{MilestoneEdit, NewMilestone};
 use store::tickets::{Edit, Filter, NewTicket};
-use store::{Product, Refused, Rule, Settings, Ticket, versions::ReleaseEdit};
+use store::{Refused, Rule, Settings, Ticket, versions::ReleaseEdit};
 
 const PERSON: &str = "person";
 
@@ -106,7 +106,7 @@ pub fn routes() -> Router<App> {
         .route("/attachments/{id}", get(attachment))
         .route("/questions/{id}/answer", post(answer).layer(DefaultBodyLimit::max(UPLOAD)))
         .route("/attempts/{id}/log", get(log))
-        .route("/reports/{key}", get(report))
+        .route("/reports", get(report))
         .route("/views", get(views).post(save_view))
         .route("/views/{id}", delete(drop_view))
         .route("/rules", get(rules).post(save_rule))
@@ -748,12 +748,17 @@ async fn log(State(a): S, Path(id): Path<i64>) -> Result<Response, Fail> {
 
 #[derive(Deserialize)]
 struct Range {
+    product: Option<String>,
     milestone: Option<i64>,
     days: Option<i32>,
+    zone: Option<String>,
 }
-async fn report(State(a): S, Path(key): Path<String>, Query(r): Query<Range>) -> Out {
-    let p: Product = a.engine.store.product(&key).await?;
-    out(a.engine.store.burndown(p.id, r.milestone, r.days.unwrap_or(30).clamp(1, 365)).await?)
+async fn report(State(a): S, Query(r): Query<Range>) -> Out {
+    let product = match r.product {
+        Some(key) => Some(a.engine.store.product(&key).await?.id),
+        None => None,
+    };
+    out(a.engine.store.report(product, r.milestone, r.days.unwrap_or(30).clamp(1, 365), &r.zone.unwrap_or_default()).await?)
 }
 async fn dismiss_publishing(State(a): S) -> Out {
     a.engine.publisher.dismiss();
