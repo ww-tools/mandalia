@@ -1,6 +1,7 @@
 import { API } from "../../api/client.ts";
 import type { Attachment } from "../../api/types/Attachment.ts";
 import type { Comment } from "../../api/types/Comment.ts";
+import type { Ticket } from "../../api/types/Ticket.ts";
 import { send } from "../../data/cache.ts";
 import { useDraft } from "../../data/draft.ts";
 import { Reply } from "../../parts/Reply.tsx";
@@ -28,7 +29,7 @@ function Attached({ files }: { files: readonly Attachment[] }) {
 }
 
 interface Props {
-  ticketKey: string;
+  ticket: Ticket;
   comments: readonly Comment[];
   files: readonly Attachment[];
   /** When nothing else on the ticket waits to be pressed. */
@@ -36,8 +37,12 @@ interface Props {
 }
 
 /** What was said on the ticket, answers to its questions among it. */
-export function Comments({ ticketKey, comments, files, main }: Props) {
-  const draft = useDraft(`comment-${ticketKey}`);
+export function Comments({ ticket: t, comments, files, main }: Props) {
+  // Under the id, which a move to another product keeps. Drafts used to be under the number.
+  const draft = useDraft(
+    `comment-${t.id}`,
+    [t.key, ...t.old_keys].map((k) => `comment-${k}`),
+  );
   const now = useMinute();
   return (
     <section>
@@ -63,7 +68,7 @@ export function Comments({ ticketKey, comments, files, main }: Props) {
           label="A comment for Claude"
           send="Add comment"
           kind={main ? "main" : "second"}
-          onSend={(body) => send("POST", `/tickets/${ticketKey}/comments`, body, ["tickets"])}
+          onSend={(body) => send("POST", `/tickets/${t.key}/comments`, body, ["tickets"])}
         />
       </div>
     </section>

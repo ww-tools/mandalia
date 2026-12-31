@@ -141,7 +141,7 @@ impl Store {
                t.type = 'bug' or $2 = any(t.labels) as repair, t.merged_commit, not 'release_id' = any(t.set_by_person) as auto,
                t.status = 'backlog' and not t.parked and t.assignee = 'claude' and p.main_commit is not null as waiting_to_be_sorted,
                coalesce(nullif(trim(t.plain_summary), ''), t.title) as says
-             from tickets t join products p on p.id = t.product_id where t.product_id = $1 and t.type <> 'epic' order by t.closed_at, t.id",
+             from tickets t join products p on p.id = t.product_id where t.product_id = $1 and t.type <> 'epic' and not t.moved_done order by t.closed_at, t.id",
         )
         .bind(product)
         .bind(domain::ladder::REPAIRS_MAIN)

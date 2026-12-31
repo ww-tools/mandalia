@@ -123,6 +123,7 @@ function ticket(product_id: number, prefix: string, t: Given): Ticket {
     rank: t.number,
     labels: [],
     takes: null,
+    old_keys: [],
     criteria: [{ kind: "screen", text: t.title, run: null }],
     plain_summary: done ? (NEW[key] ?? "It is in the product now.") : null,
     hold_until: null,

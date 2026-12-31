@@ -48,6 +48,7 @@ Each product in `GET /state` has `version` (its newest finished one, or null) an
 | `GET /tickets/{ticket}` | | `{ ticket: Ticket, links: Link[], comments: Comment[], attachments: Attachment[], attempts: Attempt[], events: Event[], children: Ticket[], question: Question \| null, measured: Measured \| null }` (`measured`: what the builder of a performance hunt's ticket measured) |
 | `PATCH /tickets/{ticket}` | `Edit` | `Ticket` |
 | `POST /tickets/{ticket}/move` | `{ status, resolution?, before? }` (`before`: ticket key to sit above) | `Ticket` |
+| `POST /tickets/{ticket}/product` | `{ product }` (its key). The ticket gets a number there, the old one goes on leading to it. Refused (`cannot_move`) while it is worked on, and for groups, updates and undos | `Ticket` |
 | `POST /tickets/bulk` | `{ tickets: string[], edit?: Edit, move?: Status }` | `{ failed: { ticket, message }[] }` |
 | `POST /tickets/{ticket}/links` | `{ to, kind }` | `{}` |
 | `DELETE /tickets/{ticket}/links` | `{ to, kind }` | `{}` |
