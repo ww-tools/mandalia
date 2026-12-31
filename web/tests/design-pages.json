@@ -5,6 +5,7 @@
   "/board?ticket=new",
   "/list",
   "/timeline",
+  "/timeline?product=PDF",
   "/ticket/PDF-4",
   "/ticket/PDF-8",
   "/ticket/PDF-10",

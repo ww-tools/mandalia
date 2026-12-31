@@ -10,7 +10,6 @@ The themes (colors, typefaces, text sizes), their names and their order are `loo
 
 **What easily goes wrong.**
 - Petal's rules are measured, with no exceptions: a link on its own is 36 px high (`app.css` gives it room without moving anything), a control 44 px, and no words are cut off, also at the largest size in every typeface. A new class of link has to be added to that rule.
-- Timeline: the lines between tickets are drawn by row number, so all rows stay equally high.
 - A theme without a name in `lookChoices` is not offered. A sample's usual values come from plain `:root` rules; the rules in `@media` are passed over.
 - A slow answer: a choice shows at once (`put` in `data/cache.ts`) and the engine confirms it. The answer to a fetch that began before the choice is dropped and asked again, or the last choice would come back for a moment. Test: "a color chosen while an older answer is on its way stays chosen" in `look.spec.ts`.
 - Board: six columns come from a rule of our own on Petal's ScrollColumns; keep it to wide windows, or a phone's one column is a sixth wide.
