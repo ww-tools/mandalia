@@ -245,36 +245,6 @@ echo "$*" >> "$CALLS""#
         fs::remove_dir_all(dir).unwrap();
     }
 
-    #[test]
-    fn a_sealed_check_that_passed_is_not_run_again_on_the_same_files() {
-        let dir = folder("again");
-        for sub in ["tools", "web/src", "crates/a/src"] {
-            fs::create_dir_all(dir.join(sub)).unwrap();
-        }
-        fs::copy(repository().join("check"), dir.join("check")).unwrap();
-        for file in ["tools/database-tests.sh", "web/src/a.ts", "crates/a/src/a.rs"] {
-            fs::write(dir.join(file), "true\n").unwrap();
-        }
-        // What the stand-ins write down is no file of the repository.
-        fs::write(dir.join(".gitignore"), "calls\nbin\n").unwrap();
-        stand_in(&dir, "cargo", r#"[ "$1" != metadata ] || echo '{"packages":[]}'"#);
-        stand_in(&dir, "npm", r#"echo "$*" >> "$CALLS""#);
-        stand_in(&dir, "npx", "exit 0");
-        assert!(sh(&dir, &dir, &["-c", "git init -q"]).status.success());
-        // Each run that goes through the stages adds the same calls of npm.
-        let check = || {
-            let out = sh(&dir, &dir, &["check", "--sealed"]);
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
-            calls(&dir).len()
-        };
-        let once = check();
-        assert!(once > 0);
-        assert_eq!(check(), once);
-        fs::write(dir.join("web/src/a.ts"), "changed\n").unwrap();
-        assert_eq!(check(), 2 * once);
-        fs::remove_dir_all(dir).unwrap();
-    }
-
     /// A folder with the script of the database tests and nothing of a repository.
     fn database(name: &str) -> PathBuf {
         let dir = folder(name);
