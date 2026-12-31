@@ -14,3 +14,5 @@
 - A drawing can measure 0 wide for a moment; keep the last width, or bars get negative widths.
 - Dots lie closer than a finger is wide: a press beside them opens the nearest one. Each is a link of its own for the keyboard.
 - Empty: with no tickets at all the page says so; with nothing finished, each section says there is too little to tell.
+- The four answers share their rows (subgrid), so a figure of two lines moves every sentence down. Figures in words are smaller (`.worded`); at large text in narrow columns they still take two lines.
+- To see a text size or lamplight in the mock, post it: `curl -d '{"settings":{"text_size":"largest","light":"lamplight"}}' localhost:7799/test/state`. `?size=` in the address does nothing here. Restart the mock server after a build.

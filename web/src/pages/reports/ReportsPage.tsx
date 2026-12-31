@@ -24,7 +24,7 @@ function Answer({ title, figure, says, href, tone }: { title: string; figure: Re
     <li>
       <Link go={go} href={href}>
         <span className="small">{title}</span>
-        <strong className={`figures ${tone ?? ""}`}>{figure}</strong>
+        <strong className={`figures ${tone ?? ""} ${typeof figure === "number" ? "" : "worded"}`}>{figure}</strong>
         <span className="soft">{says}</span>
       </Link>
     </li>

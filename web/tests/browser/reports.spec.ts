@@ -76,3 +76,22 @@ test("all products are a choice and are compared, and one with nothing finished 
   await expect(part(page, "What was finished")).toContainText("Nothing was finished");
   await expect(part(page, "How long a ticket takes")).toContainText("Too little to tell yet");
 });
+
+test("an answer in words overlaps neither its title nor its sentence, in narrow columns and large text", async ({ page, request }) => {
+  await request.post("/test/history", { data: { key: "PDF", days: 92, more: 45 } });
+  for (const [width, size] of [
+    [961, "regular"],
+    [1280, "regular"],
+    [768, "largest"],
+  ] as const) {
+    await request.post("/test/state", { data: { settings: { text_size: size } } });
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/reports?product=PDF");
+    await expect(page.locator("html")).toHaveAttribute("data-size", size);
+    const last = page.locator(".answers li").last();
+    await expect(last).toContainText("about");
+    const [title, figure, says] = await Promise.all(["span.small", "strong", "span.soft"].map(async (s) => (await last.locator(s).boundingBox())!));
+    expect(figure!.y, `${width} ${size}`).toBeGreaterThanOrEqual(title!.y + title!.height - 1);
+    expect(figure!.y + figure!.height, `${width} ${size}`).toBeLessThanOrEqual(says!.y + 1);
+  }
+});

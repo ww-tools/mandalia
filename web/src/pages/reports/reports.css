@@ -17,18 +17,25 @@
 .answers {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--s3) var(--s5);
+  column-gap: var(--s5);
   margin: 0;
-  padding: 0 0 var(--s3);
+  padding: 0;
   border-bottom: var(--heavy-rule);
   list-style: none;
 }
+/* Titles, figures and sentences share their rows across the answers: a tall one moves the others down. */
+.answers li,
 .answers a {
   display: grid;
-  grid-template-rows: auto minmax(64px, auto) auto;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+.answers li {
+  padding-bottom: var(--s3);
+}
+.answers a {
   align-items: center;
-  height: 100%;
-  align-content: start;
   color: var(--ink);
   text-decoration: none;
 }
@@ -39,6 +46,10 @@
   font-family: var(--figures-serif);
   font-size: calc(var(--title) * 1.6);
   line-height: 1.1;
+}
+/* "about 13 days" is longer than a number and is to stay on one line. */
+.answers .worded {
+  font-size: var(--title);
 }
 .answers .little {
   font-family: var(--serif);
@@ -229,11 +240,5 @@
   }
   .answers {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 560px) {
-  /* "about 13 days" stays on one line in half a phone's width. */
-  .answers strong {
-    font-size: var(--title);
   }
 }
