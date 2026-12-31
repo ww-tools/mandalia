@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Extension, Json, Router};
 use chrono::Utc;
-use domain::{sources::Source, *};
+use domain::{hours::Purpose, sources::Source, *};
 use engine::answers::Upload;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -112,6 +112,7 @@ pub fn routes() -> Router<App> {
         .route("/settings", patch(edit_settings))
         .route("/pause", post(pause))
         .route("/resume", post(resume))
+        .route("/hours/{purpose}/now", post(work_now).delete(stop_working_now))
         .route("/claude/terms", post(terms))
         .route("/claude/sign-in", get(sign_in).post(start_sign_in))
         .route("/claude/sign-in/code", post(sign_in_code))
@@ -145,6 +146,7 @@ async fn state(State(a): S) -> Out {
         "github": { "connected": e.github.connected() },
         "updating": e.updates.now(),
         "paused_until": e.held_until().await?,
+        "hours": e.hours_now(&settings).await?,
         "usual": {
             "plan": s.usual_minutes(StepKind::Plan).await?,
             "build": s.usual_minutes(StepKind::Build).await?,
@@ -767,7 +769,8 @@ async fn edit_settings(State(a): S, Json(v): In) -> Out {
     if let (Some(now), Value::Object(new)) = (now.as_object_mut(), v) {
         now.extend(new);
     }
-    let s: Settings = body(now)?;
+    let mut s: Settings = body(now)?;
+    s.hours.changed_from(&a.engine.store.settings().await?.hours);
     a.engine.store.save_settings(&s).await?;
     a.engine.tell("state", None, None);
     a.engine.nudge();
@@ -786,6 +789,14 @@ async fn pause(State(a): S) -> Out {
 }
 async fn resume(State(a): S) -> Out {
     set_pause(&a, false).await
+}
+async fn work_now(State(a): S, Path(purpose): Path<Purpose>) -> Out {
+    a.engine.work_now(purpose, true).await?;
+    nothing()
+}
+async fn stop_working_now(State(a): S, Path(purpose): Path<Purpose>) -> Out {
+    a.engine.work_now(purpose, false).await?;
+    nothing()
 }
 async fn terms(State(a): S) -> Out {
     let mut s = a.engine.store.settings().await?;

@@ -157,14 +157,18 @@ impl Engine {
 
         self.keep_hunting().await?;
         let (all, edges) = self.store.board().await?;
-        // What was begun goes on before anything new starts, oldest first.
+        let gate = self.gate(&s).await?;
+        let busy = |id: i64| running.iter().any(|a| a.ticket_id == Some(id));
+        // What was begun goes on before anything new starts: the person's first, then the oldest.
         let mut under_way: Vec<i64> = all.values().filter(|t| t.under_way() && t.buildable).map(|t| t.id).collect();
-        under_way.sort_unstable();
+        under_way.sort_unstable_by_key(|id| (gate.for_hunts(*id), *id));
+        // Tickets that waited for their hours held no place, so more can be begun than there are places.
+        let in_use = running.iter().filter(|a| a.ticket_id.is_some() || holds_a_place(a)).count();
         for id in under_way {
-            if running.iter().any(|a| a.ticket_id == Some(id)) {
+            if busy(id) {
                 continue;
             }
-            if self.step(id, may(claude), &mut claude).await? {
+            if self.step(id, gate.open(id), in_use + started < room, may(claude), &mut claude).await? {
                 started += 1;
             }
         }
@@ -177,22 +181,28 @@ impl Engine {
                 wants.push(Want { product: c.product.id, work: Work::Plan(id) });
             }
         }
-        let tickets = ready(&all, &edges);
-        // The person started these, and no other is under way for the product. A round after the
-        // first also lets every ready ticket of its product go ahead of it.
+        // Ready, and not waiting for their hours.
+        let mut tickets = ready(&all, &edges);
+        tickets.retain(|t| gate.open(t.id));
+        // No other is under way for the product, and the hours let it: one the person started runs at
+        // any. A round after the first also lets every such ticket of its product go ahead of it.
         let hunts = self.store.open_hunts().await?;
-        let due = hunts.iter().filter(|h| h.round == 1 || !tickets.iter().any(|t| t.product == h.product_id));
+        let due = hunts.iter().filter(|h| (h.by_hand || gate.hunts.now) && (h.round == 1 || !tickets.iter().any(|t| t.product == h.product_id)));
         wants.extend(due.filter(|h| !running.iter().any(|a| a.kind == StepKind::Hunt && a.product_id == h.product_id)).map(|h| Want { product: h.product_id, work: Work::Hunt }));
         wants.extend(tickets.iter().map(|t| Want { product: t.product, work: Work::Ticket(t.id) }));
         wants.extend(products.iter().map(|c| Want { product: c.product.id, work: Work::Sort }));
         // The product of every place in use.
-        let mut taken: Vec<i64> = all.values().filter(|t| t.under_way()).map(|t| t.product).collect();
+        let mut taken: Vec<i64> = all.values().filter(|t| t.under_way() && (gate.open(t.id) || busy(t.id))).map(|t| t.product).collect();
         taken.extend(running.iter().filter(|a| holds_a_place(a)).map(|a| a.product_id));
         // No new ticket while apps leave little memory free. What is being built goes on, above.
         let tight = self.memory_tight(&s);
         let some_ready = !tight && taken.is_empty() && !tickets.is_empty();
         let last = self.store.last_worked().await?;
-        while let Some(i) = next_place(&wants, room, &taken, &last) {
+        while let Some(mut i) = next_place(&wants, room, &taken, &last) {
+            // Ready tickets of the person come before those that follow the hours for hunts.
+            if matches!(wants[i].work, Work::Ticket(id) if gate.for_hunts(id)) {
+                i = wants.iter().position(|w| matches!(w.work, Work::Ticket(id) if !gate.for_hunts(id))).unwrap_or(i);
+            }
             let Want { product, work } = wants.remove(i);
             match work {
                 Work::Plan(id) => {
@@ -209,7 +219,7 @@ impl Engine {
                     }
                     self.store.set_status(id, Status::InProgress, None, "mandalia").await?;
                     taken.push(product);
-                    if self.step(id, may(claude), &mut claude).await? {
+                    if self.step(id, true, true, may(claude), &mut claude).await? {
                         started += 1;
                     }
                 }
@@ -224,7 +234,7 @@ impl Engine {
                 Work::Sort => {
                     let Some(c) = products.iter().find(|c| c.product.id == product) else { continue };
                     let busy = all.values().any(|t| t.product == product && t.under_way()) || tickets.iter().any(|t| t.product == product);
-                    if may(claude) && self.sort_next(&c.product, busy).await? {
+                    if gate.tickets_open() && may(claude) && self.sort_next(&c.product, busy).await? {
                         claude += 1;
                         started += 1;
                         taken.push(product);
@@ -248,7 +258,8 @@ impl Engine {
     }
 
     /// Does the next thing for one ticket. True when a step was started.
-    async fn step(self: &Arc<Self>, id: i64, may: bool, claude: &mut usize) -> Result<bool> {
+    /// `open` says whether the work hours let it go on, `room` whether there is a place for it.
+    async fn step(self: &Arc<Self>, id: i64, open: bool, room: bool, may: bool, claude: &mut usize) -> Result<bool> {
         let t = self.store.ticket(id).await?;
         let past = self.store.past(&t).await?;
         let next = if starts_at_checks(&t) {
@@ -277,6 +288,10 @@ impl Engine {
                 return Ok(false);
             }
         };
+        // What is finished is merged and released at any hour. The rest waits where it is.
+        if matches!(kind, StepKind::Build | StepKind::Review | StepKind::Diagnose | StepKind::Check) && !(open && room) {
+            return Ok(false);
+        }
         let status = if matches!(kind, StepKind::Review | StepKind::Merge | StepKind::Release) { Status::InReview } else { Status::InProgress };
         self.store.set_status(id, status, None, "mandalia").await?;
         if kind.uses_claude() && !may {

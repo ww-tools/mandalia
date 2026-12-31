@@ -494,6 +494,7 @@ pub struct Settings {
     pub terms_accepted_at: Option<Time>,
     /// Set when the person chooses to use the reserve; it ends at this time.
     pub use_reserve_until: Option<Time>,
+    pub hours: domain::hours::WorkHours,
 }
 
 impl Default for Settings {
@@ -511,6 +512,7 @@ impl Default for Settings {
             setup_done: false,
             terms_accepted_at: None,
             use_reserve_until: None,
+            hours: Default::default(),
         }
     }
 }
@@ -531,6 +533,6 @@ impl Settings {
         if self.person_name.chars().count() > 40 {
             return Err("The name can have at most 40 characters.".into());
         }
-        Ok(())
+        self.hours.check()
     }
 }

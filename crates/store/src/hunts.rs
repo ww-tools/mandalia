@@ -10,6 +10,8 @@ pub struct Hunt {
     pub id: i64,
     pub product_id: i64,
     pub started_at: DateTime<Utc>,
+    /// The person started it: such a hunt runs at any hour.
+    pub by_hand: bool,
     pub round: i32,
     pub stopped: bool,
 }
@@ -28,7 +30,7 @@ pub struct Found {
 }
 
 pub(crate) const LABEL: &str = "10WH";
-const ROUNDS: &str = "select id, product_id, started_at, round, stopped from hunts where closed_at is null";
+const ROUNDS: &str = "select id, product_id, started_at, by_hand, round, stopped from hunts where closed_at is null";
 /// The rounds of the hunt of product $1 that began last.
 const LAST_HUNT: &str = "h.product_id = $1 and h.id >= (select max(id) from hunts where product_id = $1 and round = 1)";
 /// Of a ticket `t`: finished, and not taken back since.
@@ -55,6 +57,19 @@ impl Store {
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{ROUNDS} and finished_at is null order by id"))).fetch_all(&self.pool).await?)
     }
 
+    /// The tickets hunts filed, each with whether a hunt the person started for it still goes on, in
+    /// whichever of its rounds.
+    pub async fn hunt_tickets(&self) -> Result<Vec<(i64, bool)>> {
+        Ok(sqlx::query_as(
+            "select t.id, bool_or(h.by_hand and exists (select 1 from hunts o where o.product_id = h.product_id and o.closed_at is null)
+               and h.id >= (select max(id) from hunts where product_id = h.product_id and round = 1))
+             from tickets t join hunt_findings f on f.ticket_id = t.id and f.filed join hunts h on h.id = f.hunt_id where $1 = any(t.labels) group by t.id",
+        )
+        .bind(LABEL)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// The rounds that were measured and whose tickets decide what comes next.
     pub async fn measured_rounds(&self) -> Result<Vec<Hunt>> {
         let sql = format!("{ROUNDS} and finished_at is not null and product_id in (select id from products where removed_at is null) order by id");
@@ -78,7 +93,7 @@ impl Store {
     pub async fn next_round(&self, h: &Hunt) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         if sqlx::query("update hunts set closed_at = now() where id = $1 and closed_at is null and not stopped").bind(h.id).execute(&mut *tx).await?.rows_affected() == 1 {
-            sqlx::query("insert into hunts (product_id, round) values ($1, $2)").bind(h.product_id).bind(h.round + 1).execute(&mut *tx).await?;
+            sqlx::query("insert into hunts (product_id, round, by_hand) values ($1, $2, $3)").bind(h.product_id).bind(h.round + 1).bind(h.by_hand).execute(&mut *tx).await?;
             event(&mut tx, Some(h.product_id), None, "mandalia", "product.hunt_round", json!({ "round": h.round + 1 })).await?;
         }
         tx.commit().await?;

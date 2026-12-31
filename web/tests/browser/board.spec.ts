@@ -155,7 +155,8 @@ test("the keyboard scrolls a column, and what is above the board leaves it half 
   await todo.focus();
   await page.keyboard.press("End");
   await expect.poll(() => top(todo)).toBeGreaterThan(500);
-  await expect.poll(() => edges(todo)).toEqual([true, false]);
+  // End again each time: the content can grow after the first, and the column then stands just short of its end.
+  await expect.poll(async () => (await page.keyboard.press("End"), edges(todo))).toEqual([true, false]);
   await todo.getByRole("link", { name: "Ticket number 1", exact: true }).focus();
   await expect(todo.getByRole("link", { name: "Ticket number 1", exact: true })).toBeInViewport();
   // With room for all of its cards, a column has no edge.
