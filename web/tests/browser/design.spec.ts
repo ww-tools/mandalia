@@ -18,4 +18,6 @@ const test = base.extend({
   },
 });
 
+// A page takes under 2 s here, but a release once ran past the usual 20 s while the computer built tickets beside it.
+test.describe.configure({ timeout: 60_000 });
 designTests({ test, expect }, addresses);
