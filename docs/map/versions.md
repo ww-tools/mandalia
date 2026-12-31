@@ -13,6 +13,6 @@ A library's package gives its changes numbers of their own in the same table (`p
 **What easily goes wrong.**
 - Empty: no finished version, no number anywhere. A version without tickets, or with only dropped ones, holds no higher one back.
 - Error: checks that fail with the number written are said under problems; the same main is not tried again. A tag someone else made is never moved; the version is then finished without one.
-- Copied product: `adopt` keeps the other product's tags and "Version " commits. One is this version's only when it holds the work of its tickets (`is_write`); else the tag stays, the version is recorded without one, and `copies.rs` does not send it (tag and `commit_hash` differ).
-- Restart: the step decides from main, the tags and the rows, so it can run again from any point.
+- Copied product: `adopt` keeps the other product's tags and "Version " commits. One is this version's only when it holds the work of its tickets, or its first parent is the main this attempt started from (`attempts.input_commit`; `is_write`); else the tag stays, the version is recorded without one, and `copies.rs` does not send it (tag and `commit_hash` differ).
+- Restart: the step decides from main, the tags, the rows and the attempt's `input_commit` (main before the write), so it can run again from any point. When no ticket changed the product, that commit is all that shows the write is its own: never replace it with the write (`version_step` keeps it when main already is the write).
 - A version from before (all its work closed before `products.versions_from`) is only tagged, at its last ticket, with that ticket's closing time.
