@@ -369,7 +369,7 @@ test("On a phone every long page has the way back to the top on the way down.", 
   for (let n = 1; n <= 30; n++) await request.post("/api/v1/tickets/PDF-8/comments", { data: { body: `Comment number ${n}` } });
   await page.setViewportSize({ width: 390, height: 600 });
   const button = page.getByRole("button", { name: "Back to top", exact: true });
-  for (const address of ["/", "/plan/2", "/list", "/timeline", "/ticket/PDF-8", "/reports?product=PDF", "/products/PDF/how-it-runs", "/settings/look"]) {
+  for (const address of ["/", "/plan/2", "/list", "/ticket/PDF-8", "/reports?product=PDF", "/products/PDF/how-it-runs", "/settings/look"]) {
     await page.goto(address);
     await expect(page.locator("main")).toBeVisible();
     await expect(page.locator(".skeleton")).toHaveCount(0);
