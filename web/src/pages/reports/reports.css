@@ -216,7 +216,7 @@
   border-bottom: var(--light-rule);
   text-align: left;
   font-weight: 400;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .figures-table td a {
   display: inline-flex;
