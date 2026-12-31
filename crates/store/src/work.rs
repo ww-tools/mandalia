@@ -130,6 +130,14 @@ impl Store {
         Ok(())
     }
 
+    /// Writes the released version, leaving a stopped product stopped and its crash count alone.
+    /// Any other runs it now. Says whether it is stopped.
+    pub async fn released_unless_stopped(&self, product: i64, commit: &str) -> Result<bool> {
+        // One statement, so that a stop cannot come between the look and the write.
+        let sql = "update products set released_commit = $2, run_state = case when run_state = 'stopped' then run_state else 'running' end, crashes = case when run_state = 'stopped' then crashes else 0 end, updated_at = now() where id = $1 returning run_state = 'stopped'";
+        Ok(sqlx::query_scalar(sql).bind(product).bind(commit).fetch_one(&self.pool).await?)
+    }
+
     pub async fn run_state(&self, product: i64, s: RunState) -> Result<()> {
         sqlx::query("update products set run_state = $2, updated_at = now() where id = $1").bind(product).bind(s).execute(&self.pool).await?;
         Ok(())

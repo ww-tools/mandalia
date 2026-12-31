@@ -339,9 +339,29 @@ impl Engine {
 
     /// Starts the version at main in place of the one that runs.
     pub(crate) async fn release(self: &Arc<Self>, p: &Product) -> Result<Done> {
+        self.release_as(p, false).await
+    }
+
+    /// The same for a version's number, which the person did not ask to see run: a product they
+    /// stopped stays stopped. Its checks have started this very commit once.
+    pub(crate) async fn release_version(self: &Arc<Self>, p: &Product) -> Result<Done> {
+        self.release_as(p, true).await
+    }
+
+    async fn release_as(self: &Arc<Self>, p: &Product, keeps_stop: bool) -> Result<Done> {
         let commit = p.main_commit.clone().context("nothing to release")?;
         self.find_itself().await?;
-        match self.launch(p, &commit).await? {
+        // Read anew each time: the person may press Stop during the checks or the start.
+        let stopped = async || anyhow::Ok(keeps_stop && !crate::versions::starts(self.store.product_by_id(p.id).await?.run_state));
+        let mut failed = None;
+        if !stopped().await? {
+            let started = self.launch(p, &commit).await;
+            // A stop takes the app away while it starts, which is no fault of the version.
+            if !stopped().await? {
+                failed = started?;
+            }
+        }
+        match failed {
             None => {
                 // Of mandalia itself this was a trial: the app that is used is not this one.
                 if self.is_itself(p.id) {
@@ -349,7 +369,11 @@ impl Engine {
                 }
                 // First, so that no version is ever the released one without being written down.
                 crate::libraries::keep_released(&self.repo(p.home()), &commit).await?;
-                self.store.released(p.id, &commit).await?;
+                if !keeps_stop {
+                    self.store.released(p.id, &commit).await?;
+                } else if self.store.released_unless_stopped(p.id, &commit).await? {
+                    self.close(p).await;
+                }
                 self.hand_over(p).await?;
                 let m = self.manifest(p, &commit).await?;
                 let timers: Vec<_> = m.schedules.into_iter().map(|t| (t.name, t.cron, t.timezone, t.command)).collect();
@@ -368,7 +392,12 @@ impl Engine {
                     eprintln!("{}: {e:#}", p.name);
                 }
                 if let Some(old) = p.released_commit.as_ref().filter(|_| !self.is_itself(p.id)) {
-                    self.launch(p, old).await?;
+                    let started = self.launch(p, old).await;
+                    if stopped().await? {
+                        self.close(p).await;
+                    } else {
+                        started?;
+                    }
                 }
                 Ok(Done::work("release", format!("The new version did not start.\n{why}")))
             }
@@ -960,6 +989,49 @@ esac
         }
         let given = fs::read_to_string(w.base.join("given")).await.unwrap();
         assert_eq!(given.lines().last(), Some(format!("given {second} {other}").as_str()), "{given}");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_stop_before_or_during_the_start_of_a_version_is_kept() {
+        an_app_that_answers().await;
+        let w = World::new("version_stopped").await;
+        let p = w.product("club", "CLB", &format!(r#"{{"schema":1,{RUN}"#), false).await;
+        let now = async || w.e.store.product_by_id(p.id).await.unwrap();
+        let next = async |text: &str| {
+            let commit = w.commit("club", "page.txt", text, text).await;
+            fs::create_dir_all(w.e.tree_dir(&must(&w.e.repo("club"), &["rev-parse", "main^{tree}"]).await.unwrap())).await.unwrap();
+            w.e.store.main_commit(p.id, &commit).await.unwrap();
+            commit
+        };
+
+        // Stopped since the step read the product: nothing is started.
+        let commit = next("one").await;
+        let mut before = now().await;
+        before.run_state = RunState::Running;
+        w.e.store.run_state(p.id, RunState::Stopped).await.unwrap();
+        w.calls().await;
+        assert_eq!(w.e.release_version(&before).await.unwrap().outcome, Outcome::Ok);
+        assert!(!w.calls().await.iter().any(|c| c.starts_with("run -d")));
+        let after = now().await;
+        assert_eq!((after.run_state, after.released_commit), (RunState::Stopped, Some(commit)));
+
+        // Stopped while the app is being started: what was started is closed.
+        let commit = next("two").await;
+        w.e.store.run_state(p.id, RunState::Running).await.unwrap();
+        let held = w.e.starting.lock().await;
+        let (e, started) = (w.e.clone(), now().await);
+        let release = tokio::spawn(async move { e.release_version(&started).await });
+        while !w.calls().await.iter().any(|c| c.starts_with("network create")) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        w.e.stop_product(&now().await).await.unwrap();
+        drop(held);
+        assert_eq!(release.await.unwrap().unwrap().outcome, Outcome::Ok);
+        assert!(w.calls().await.iter().any(|c| c.starts_with("run -d")));
+        assert!(!w.copy_is_up());
+        let after = now().await;
+        assert_eq!((after.run_state, after.released_commit), (RunState::Stopped, Some(commit)));
     }
 
     #[tokio::test]
