@@ -7,4 +7,8 @@ RUN rustup component add clippy rustfmt && apt-get update && apt-get install -y 
 COPY --from=node:26.15.1-trixie-slim /usr/local/bin/node /usr/local/bin/node
 COPY --from=node:26.15.1-trixie-slim /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
+# Downloads can hang behind Docker's network: no HTTP/2 multiplexing. For cargo.sh and the engine too,
+# which download with fetch-crates.sh: it limits the time of each try.
+ENV CARGO_HTTP_MULTIPLEXING=false
+COPY fetch-crates.sh /usr/local/bin/
 WORKDIR /src
