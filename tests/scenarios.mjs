@@ -622,6 +622,10 @@ const all = {
     const net = `${name}-step-${a.id}`;
     const joined = () => sh(`docker network inspect ${net}`).includes(`${name}-relay`);
     await until("the relay beside it", async () => joined());
+    // Which of the two the kernel ends first when memory runs out.
+    const standing = (box) => until(`${box} to be there`, async () => sh(`docker inspect ${box} --format "{{.HostConfig.OomScoreAdj}}"`));
+    same(await standing(net), "1000", "the step's standing");
+    same(await standing(`${name}-app-${(await ready()).slug}`), "0", "the app's standing");
     sh(`docker network disconnect ${net} ${name}-relay && docker restart -t 1 ${name}-engine`);
     await until("the relay beside it again", async () => joined(), 30);
     await until("the engine to answer", () => get("/state"), 30);
@@ -682,6 +686,26 @@ const all = {
     const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.ticket_key === b));
     await post(`/questions/${q.id}/answer`, { option: 1 });
     same((await ticket(b)).ticket.resolution, "dropped", "resolution");
+  },
+  async "a product the person stopped stays stopped when it gets a version number"() {
+    // A product of its own: it is stopped here.
+    const p = await product("Show a list of colors");
+    await until("its first tickets", async () => (await get(`/tickets?product=${p.key}`)).every((t) => t.status === "done"));
+    await atRest(p.key);
+    const finished = async () => (await get(`/products/${p.key}`)).releases.filter((r) => r.released_at).length;
+    const before = await finished();
+    const { key } = await post("/tickets", { product: p.key, title: "Plain", status: "todo", priority: "highest" });
+    await settled(key);
+    // Before the version's checks are over, as a rule: they take longer than this.
+    await post(`/products/${p.key}/stop`);
+    await until("its number", async () => (await finished()) > before);
+    await atRest(p.key);
+    const card = async () => (await get("/state")).products.find((x) => x.key === p.key);
+    same((await card()).run_state, "stopped", "after its version");
+    const released = (await get(`/products/${p.key}`)).product.released_commit;
+    await post(`/products/${p.key}/start`);
+    same([(await card()).run_state, (await asPerson(p.slug)).status], ["running", 200], "after Start");
+    same((await get(`/products/${p.key}`)).product.released_commit, released, "Start opens the numbered one");
   },
   async "an edit made on an old version is refused"() {
     const p = await ready();

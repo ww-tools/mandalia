@@ -182,7 +182,7 @@ impl Engine {
 
     fn wrangler_args(&self, site: Option<&str>, args: &[&str]) -> Vec<String> {
         let mut a: Vec<String> = ["run", "--rm", "--init", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "bridge"].map(String::from).to_vec();
-        a.extend(["--label".into(), format!("mandalia.name={}", self.config.name), "--label".into(), "mandalia.kind=helper".into()]);
+        a.extend(["--label".into(), format!("mandalia.name={}", self.config.name)].into_iter().chain(crate::docker::HELPER.map(String::from)));
         for e in ["HOME=/pub/home", "WRANGLER_SEND_METRICS=false", "NO_COLOR=1"] {
             a.extend(["-e".into(), e.into()]);
         }

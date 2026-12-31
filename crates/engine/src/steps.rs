@@ -467,7 +467,7 @@ impl Engine {
                 let newest = self.store.product_by_id(p.id).await?;
                 // One that had nothing to merge has its checked version on its branch.
                 let own = t.merged_commit.as_deref().or(t.branch_commit.as_deref().filter(|_| t.labels.iter().any(|l| l == FROM_GITHUB)));
-                self.release(&self.to_release(newest, own).await?).await
+                self.release(&self.to_release(newest, own).await?, false).await
             }
             StepKind::Diagnose => self.diagnose(a, adopted, &t, &p).await,
             StepKind::Plan | StepKind::Tickets | StepKind::Sort | StepKind::Version | StepKind::Fill | StepKind::Hunt => anyhow::bail!("not a step of one ticket"),
@@ -804,7 +804,7 @@ impl Engine {
             return Ok((Done::work("check", "Only the one product that holds mandalia's own code may say \"mandalia\" in mandalia.json."), None));
         }
         let runs = |k: CriterionKind| criteria.iter().filter(move |c| c.kind == k).filter_map(|c| c.run.clone()).collect::<Vec<_>>();
-        let plan = json!({
+        let mut plan = json!({
             "checks": m.checks.iter().map(|c| json!({ "name": c.name, "run": c.run })).collect::<Vec<_>>(),
             "install": m.install,
             "test": m.test,
@@ -813,8 +813,11 @@ impl Engine {
             "health": { "command": m.run.command, "path": m.run.health, "port": manifest::PORT },
             "libraries": m.libraries,
             "pages": m.run.pages,
-        })
-        .to_string();
+        });
+        // What `check.mjs` needs to try the finder of a product that shares a folder. Others get
+        // nothing new, so that their kept check results stay valid.
+        m.shares.iter().for_each(|f| (plan["shares"], plan["slug"]) = (json!(f), json!(p.home())));
+        let plan = plan.to_string();
         let image = m.tools.image(&self.config.step_image);
         let used = self.used_versions(&m.uses).await?;
         let config: String = Sha256::digest(format!("{plan}{image}{used}")).iter().map(|b| format!("{b:02x}")).collect();
