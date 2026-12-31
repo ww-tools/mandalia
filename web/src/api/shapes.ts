@@ -5,6 +5,7 @@ import type { Comment } from "./types/Comment.ts";
 import type { Edit } from "./types/Edit.ts";
 import type { Event } from "./types/Event.ts";
 import type { InterviewItem } from "./types/InterviewItem.ts";
+import type { KeyState } from "./types/KeyState.ts";
 import type { Libraries } from "./types/Libraries.ts";
 import type { Link } from "./types/Link.ts";
 import type { Measured } from "./types/Measured.ts";
@@ -121,6 +122,8 @@ export interface ProductDetail {
   /** Where its versions are to be seen outside mandalia; `github` by version. */
   version_pages: { download: string | null; github: Record<number, string> };
   schedules: Schedule[];
+  /** The keys its sources ask for. */
+  keys: KeyState[];
   events: Event[];
   libraries: Libraries;
   address: string;

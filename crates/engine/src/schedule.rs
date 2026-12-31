@@ -1,6 +1,7 @@
 //! Jobs a product asks for, run with its own data.
 use crate::manifest::{PORT, Tools};
 use crate::run::tail;
+use crate::secrets::hide;
 use crate::{Engine, docker::Spec};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -73,8 +74,9 @@ impl Engine {
             spec.network = Some(name.clone());
         }
         self.give_ways(&mut spec, &m.uses).await?;
+        spec.secrets = self.saved_keys(&p).await?;
         self.starting_one(self.docker.start(&spec)).await?;
-        let ran = self.job_end(&name).await;
+        let ran = self.job_end(&name).await.map(|(ok, said)| (ok, hide(&said, &spec.secrets)));
         if own {
             self.docker.drop_network(&name, &[&engine]).await;
         }

@@ -1,6 +1,6 @@
 //! Containers, through the docker program. Every name starts with this installation's name and
 //! every object carries its labels, so nothing else on the computer is ever touched.
-use crate::run::{Out, run, run_on};
+use crate::run::{Out, run_on, run_with};
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -83,6 +83,8 @@ pub struct Spec {
     /// (what, where, read only). `what` is `volume` or `volume:folder/inside`.
     pub mounts: Vec<(String, String, bool)>,
     pub env: Vec<(String, String)>,
+    /// As `env`, but no value stands in the command: it is in the environment of the docker program.
+    pub secrets: Vec<(String, String)>,
     pub cpus: u32,
     pub memory_gb: u32,
     /// The NVIDIA card. Only a product's own app is ever given it.
@@ -93,13 +95,21 @@ pub struct Spec {
 
 impl Docker {
     pub async fn call(&self, args: &[&str], limit: Duration) -> Result<Out> {
+        self.call_with(args, &[], limit).await
+    }
+
+    async fn call_with(&self, args: &[&str], env: &[(&str, &str)], limit: Duration) -> Result<Out> {
         let (program, before) = self.program.split_first().context("no docker program")?;
         let all: Vec<&str> = before.iter().map(String::as_str).chain(args.iter().copied()).collect();
-        run(program, &all, limit).await
+        run_with(program, &all, env, limit).await
     }
 
     async fn must(&self, args: &[&str]) -> Result<String> {
-        let o = self.call(args, SHORT).await?;
+        self.must_with(args, &[]).await
+    }
+
+    async fn must_with(&self, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
+        let o = self.call_with(args, env, SHORT).await?;
         if !o.ok {
             bail!("docker {}: {}", args.first().unwrap_or(&""), o.stderr.trim());
         }
@@ -191,6 +201,10 @@ impl Docker {
             }
             a.extend(["--mount".into(), m]);
         }
+        // First, so that what mandalia sets under the same name wins.
+        for (k, _) in &s.secrets {
+            a.extend(["-e".into(), k.clone()]);
+        }
         for (k, v) in &s.env {
             a.extend(["-e".into(), format!("{k}={v}")]);
         }
@@ -208,7 +222,8 @@ impl Docker {
     pub async fn start(&self, s: &Spec) -> Result<()> {
         let args = self.args(s);
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        self.must(&refs).await.map(drop)
+        let env: Vec<(&str, &str)> = s.secrets.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        self.must_with(&refs, &env).await.map(drop)
     }
 
     /// Runs one short program to its end, with every protection of a step. One that does not end
@@ -409,6 +424,21 @@ mod tests {
         }
         // What comes after the image is the product's command, so the card's arguments stand before it.
         assert_eq!(more.last().map(String::as_str), Some("step"));
+    }
+
+    #[tokio::test]
+    async fn a_key_is_never_on_the_command_line() {
+        let (d, log) = stand_in("key", "nothing").await;
+        let dir = log.parent().unwrap().to_owned();
+        // It also notes what it was given in its environment.
+        let script = format!("echo \"$*\" >> '{}'\necho \"$SERVICE_KEY\" >> '{}'\n", log.display(), dir.join("given").display());
+        tokio::fs::write(dir.join("docker.sh"), script).await.unwrap();
+        let value = ["made", "up", "value"].join("-");
+        d.start(&Spec { secrets: vec![("SERVICE_KEY".into(), value.clone())], ..spec() }).await.unwrap();
+        let calls = tokio::fs::read_to_string(&log).await.unwrap();
+        assert!(calls.contains(" -e SERVICE_KEY ") && !calls.contains(&value), "{calls}");
+        assert_eq!(tokio::fs::read_to_string(dir.join("given")).await.unwrap().trim(), value);
+        tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
     #[test]

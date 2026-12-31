@@ -1,6 +1,7 @@
 //! Products: their repository, the person's folder, and keeping them running.
 use crate::git::{self, must};
 use crate::manifest::{self, PORT};
+use crate::secrets::hide;
 use crate::steps::{Done, path};
 use crate::{Engine, docker::Spec, locked};
 use anyhow::{Context, Result};
@@ -403,11 +404,12 @@ impl Engine {
         s.network = Some(name.clone());
         s.command = vec!["sh".into(), "-c".into(), format!("exec {}", m.run.command)];
         self.give_ways(&mut s, &m.uses).await?;
+        s.secrets = self.saved_keys(p).await?;
         self.starting_one(self.start_app(&mut s, &m.run)).await?;
         if self.answers(&name, &m.run.health).await? {
             return Ok(None);
         }
-        let said = self.docker.logs(&name, 60).await;
+        let said = hide(&self.docker.logs(&name, 60).await, &s.secrets);
         self.close(p).await;
         Ok(Some(if said.trim().is_empty() { "It did not answer within 30 seconds.".into() } else { said }))
     }
@@ -487,6 +489,7 @@ impl Engine {
         self.store.remove_product(p.id).await?;
         self.store.solved(&crate::hunt::problem(p.id)).await?;
         self.close(p).await;
+        self.remove_keys(p).await?;
         // The repository and saved data are kept beside the backups, in case this was a mistake.
         let kept = self.config.data.join("backups").join("removed");
         fs::create_dir_all(&kept).await?;
@@ -546,7 +549,7 @@ impl Engine {
 
     async fn revive(&self, p: &Product, crashed: bool) -> Result<()> {
         if crashed {
-            let said = self.docker.logs(&self.app_name(p), 60).await;
+            let said = hide(&self.docker.logs(&self.app_name(p), 60).await, &self.saved_keys(p).await?);
             if self.store.crash(p.id).await? > 3 {
                 self.store.run_state(p.id, RunState::Broken).await?;
                 self.close(p).await;
@@ -857,6 +860,44 @@ mod tests {
                 let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").await;
             }
         });
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_product_alone_is_given_its_key_and_what_it_says_is_kept_without_it() {
+        let w = World::new("keys").await;
+        let p = w.product("shop", "SHP", &format!(r#"{{"schema":1,{RUN}"#), false).await;
+        let value = ["made", "up", "value"].join("-");
+        let key = domain::sources::SourceKey { name: "SERVICE_KEY".into(), from: "Free.".into() };
+        w.e.store.add_source(p.id, &domain::sources::Source { host: "boundrift.com".into(), purpose: "Prices.".into(), key: Some(key) }).await.unwrap();
+        // The stand-in notes what it is given, and prints it as the product's last words.
+        let at = w.base.display();
+        let script = fs::read_to_string(w.base.join("docker.sh")).await.unwrap();
+        let script = format!("[ \"$1\" != run ] || echo \"$SERVICE_KEY\" >> {at}/given\n[ \"$1\" != logs ] || cat {at}/given\n{script}");
+        fs::write(w.base.join("docker.sh"), script).await.unwrap();
+        let p = w.e.store.product_by_id(p.id).await.unwrap();
+        assert!(w.e.save_key(&p, "OTHER_KEY", &value).await.is_err() && w.e.save_key(&p, "SERVICE_KEY", "a\nb").await.is_err());
+        w.e.store.run_state(p.id, RunState::Stopped).await.unwrap();
+        w.e.save_key(&p, "SERVICE_KEY", &value).await.unwrap();
+        let file = w.e.config.data.join("secrets/products/shop/SERVICE_KEY");
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&file).await.unwrap().permissions()) & 0o777, 0o600);
+        assert!(w.e.keys(&p).await.unwrap()[0].saved);
+
+        // A copy beside a step is given none.
+        let beside = w.e.app_spec(&p, "tree", "beside");
+        assert!(beside.secrets.is_empty() && beside.env.iter().all(|(k, _)| k != "SERVICE_KEY"));
+
+        for _ in 0..4 {
+            w.e.revive(&w.e.store.product_by_id(p.id).await.unwrap(), true).await.unwrap();
+        }
+        let calls = w.calls().await.join("\n");
+        assert!(calls.contains("-e SERVICE_KEY") && !calls.contains(&value), "{calls}");
+        assert!(fs::read_to_string(w.base.join("given")).await.unwrap().contains(&value));
+        let bug = w.e.store.tickets(&store::tickets::Filter { product: Some("SHP".into()), ..Default::default() }).await.unwrap().remove(0);
+        assert!(bug.body.contains("[key]") && !bug.body.contains(&value), "{}", bug.body);
+
+        w.e.remove_product(&w.e.store.product_by_id(p.id).await.unwrap()).await.unwrap();
+        assert!(!file.exists());
     }
 
     #[tokio::test]

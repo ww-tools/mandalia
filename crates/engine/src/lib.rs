@@ -27,6 +27,7 @@ mod room;
 pub mod rules;
 pub mod run;
 pub mod schedule;
+mod secrets;
 pub mod sign_in;
 mod sorting;
 mod sources;
