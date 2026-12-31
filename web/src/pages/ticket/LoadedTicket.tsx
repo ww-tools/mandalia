@@ -97,13 +97,18 @@ interface ViewProps {
 function TicketView({ detail, product, state, layout }: ViewProps) {
   const { ticket: t } = detail;
   const edits = useEdits(t);
+  const top = useRef<HTMLDivElement>(null);
+  // The panel stays when another ticket opens in it, and that one begins at its top.
+  useEffect(() => {
+    top.current?.closest(".panel")?.scrollTo({ top: 0, behavior: "instant" });
+  }, []);
   const own = state.products.some((p) => p.id === t.product_id && p.itself);
   const waiting = t.status === "needs_you" && detail.question === null;
   // Asked in script, not only in CSS: the details move in the document, so the keyboard follows what is on screen.
   const beside = useBeside() && layout === "page";
   const fields = <Fields ticket={t} product={product} products={state.products} edits={edits} />;
   return (
-    <div className="ticket" key={edits.round}>
+    <div className="ticket" key={edits.round} ref={top}>
       <div className="ticket-main">
         {layout === "panel" && product !== null && (
           <p className="soft small">

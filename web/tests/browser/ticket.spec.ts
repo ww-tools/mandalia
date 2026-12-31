@@ -211,3 +211,27 @@ test("an answer not sent yet stays with a waiting ticket that moves to another p
   await page.reload();
   await expect(answer).toHaveValue("The receipt is in the folder");
 });
+
+test("what is typed stays with a ticket moved beside the board, and another ticket opens there at its top", async ({ page, request }) => {
+  await request.post("/test/ticket", { data: { key: "PDF-8", part: { body: LONG } } });
+  await page.goto("/board?ticket=PDF-4");
+  const panel = page.locator(".panel");
+  const condition = panel.getByLabel("Another thing that must be true");
+  await page.getByRole("button", { name: "Add a condition" }).click();
+  await condition.fill("Blank pages are counted");
+  await panel.getByLabel("Product", { exact: true }).selectOption("BOOK");
+  await page.getByRole("button", { name: "Move ticket" }).click();
+  await expect(page).toHaveURL(/ticket=BOOK-\d+$/);
+  await expect(condition).toHaveValue("Blank pages are counted");
+
+  await page.goto("/board?ticket=PDF-8");
+  await expect(panel).toContainText("Paragraph 40");
+  await panel.evaluate((e) => e.scrollTo({ top: e.scrollHeight, behavior: "instant" }));
+  await expect.poll(() => panel.evaluate((e) => e.scrollTop)).toBeGreaterThan(100);
+  await page.evaluate(() => {
+    history.pushState(null, "", "/board?ticket=PDF-4");
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(panel).toContainText("Put the files together into one");
+  await expect.poll(() => panel.evaluate((e) => e.scrollTop)).toBe(0);
+});
