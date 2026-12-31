@@ -82,12 +82,16 @@ if (phase === "install") {
   console.log("::Fetching packages");
   const r = await run(plan.install);
   if (!r.ok) {
-    // npm's words, then those of pip, cargo, Go and Maven.
+    // npm's words, then those of pip, cargo, Go and Maven. A package or version that does not exist
+    // must not match, so a package's name or a download's size is never enough.
     const network =
-      /ECONN|ETIMEDOUT|EAI_AGAIN|ENOSPC|socket hang up|network|50[0-9] |NewConnectionError|ReadTimeoutError|ProxyError|Max retries exceeded|name resolution|No space left|spurious|Could ?n.t (connect|resolve)|download of config\.json failed|dial tcp|i\/o timeout|TLS handshake timeout|proxyconnect|Could not transfer|Connect(ion)? (timed out|refused|reset)|UnknownHost/i.test(
+      /\bECONN|ETIMEDOUT|EAI_AGAIN|ENOSPC|socket hang up|(?<![\w-])network(?![\w-])|(?<![\d.])50[0-9] (?![kMG]?i?B\b)|NewConnectionError|ReadTimeoutError|ProxyError|Max retries exceeded|name resolution|No space left|spurious|Could ?n.t (connect to|resolve (host|proxy))|download of config\.json failed|dial tcp|i\/o timeout|TLS handshake timeout|proxyconnect|Could not transfer|Connect(ion)? (timed out|refused|reset)|UnknownHost/i.test(
         r.out,
       );
-    fail("install", "The packages could not be installed:", r.out, network ? 3 : 1);
+    // What the relay or Maven refuses stays refused: the product asks somewhere other than the
+    // official registry, whatever else the words say.
+    const refused = /403 Forbidden|Forbidden \(403\)|status code:? 403|response 403|HTTP code 403|: Forbidden\b|maven-default-http-blocker/i.test(r.out);
+    fail("install", "The packages could not be installed:", r.out, network && !refused ? 3 : 1);
   }
   process.exit(0);
 }

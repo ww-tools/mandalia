@@ -344,11 +344,9 @@ esac"#
         fs::remove_dir_all(dir).unwrap();
     }
 
-    #[test]
-    fn an_own_copy_of_a_shared_part_fails_the_check() {
-        let dir = folder("drift");
+    /// The step's script, with its folders moved into one of this test.
+    fn step_script(dir: &Path) {
         let at = dir.to_str().unwrap().replace('\\', "/");
-        // The step's script, with its folders moved into one of this test.
         let mut script = fs::read_to_string(repository().join("images/step/check.mjs")).unwrap();
         for from in ["/workspace", "/in/", "/out/", "/tmp/data"] {
             for quote in ['"', '\u{60}'] {
@@ -356,6 +354,52 @@ esac"#
             }
         }
         fs::write(dir.join("check.mjs"), script).unwrap();
+    }
+
+    #[test]
+    fn a_package_that_cannot_be_had_is_the_fault_of_the_work_and_a_broken_transfer_is_not() {
+        let dir = folder("install-words");
+        for d in ["workspace", "in", "out"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        step_script(&dir);
+        fs::write(dir.join("in/checks.json"), r#"{"install":"cat ../in/said; exit 1"}"#).unwrap();
+        let code = |said: &str| {
+            fs::write(dir.join("in/said"), said).unwrap();
+            Command::new("node").args(["check.mjs", "install"]).current_dir(&dir).output().unwrap().status.code()
+        };
+        const MAVEN: &str = "[ERROR] Failed to execute goal on project app: Could not resolve dependencies for project app:app:jar:1.0: ";
+        const CENTRAL: &str = "central (https://repo.maven.apache.org/maven2)";
+        const OTHER: &str = "[ERROR] Could not transfer artifact a:b:pom:1 from/to other (https://example.com/repo): ";
+        for work in [
+            format!("{MAVEN}Could not find artifact com.google.code.gson:gson:jar:99.0.0 in {CENTRAL} -> [Help 1]"),
+            format!("{OTHER}status code: 403, reason phrase: Forbidden (403)"),
+            "[ERROR] Could not transfer artifact a:b:pom:1 from/to maven-default-http-blocker (http://0.0.0.0/): Blocked".into(),
+            "WARNING: Retrying after connection broken by 'ProxyError('Cannot connect to proxy.', OSError('Tunnel connection failed: 403 Forbidden'))'".into(),
+            "warning: spurious network error: [56] CONNECT tunnel failed, response 403".into(),
+            "Downloading six-1.17.0-py2.py3-none-any.whl (502 kB)\nERROR: No matching distribution found for flask==99.0.0".into(),
+            "ERROR: No matching distribution found for networkx==99.0".into(),
+            "npm error notarget No matching version found for reconnecting-websocket@99.0.0.".into(),
+        ] {
+            assert_eq!(code(&work), Some(1), "{work}");
+        }
+        for trouble in [
+            format!("{MAVEN}Could not transfer artifact a:b:jar:1 from/to {CENTRAL}: Connect to repo.maven.apache.org:443 failed: Connect timed out"),
+            format!("{MAVEN}Could not transfer artifact a:b:jar:1 from/to {CENTRAL}: status code: 503, reason phrase: Service Unavailable (503)"),
+            "curl: (6) Could not resolve host: index.crates.io".into(),
+            "npm error code ECONNRESET\nnpm error network aborted".into(),
+            "go: module x: reading https://proxy.golang.org/x: 502 Bad Gateway".into(),
+            "OSError: [Errno 28] No space left on device".into(),
+        ] {
+            assert_eq!(code(&trouble), Some(3), "{trouble}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_own_copy_of_a_shared_part_fails_the_check() {
+        let dir = folder("drift");
+        step_script(&dir);
         fs::copy(repository().join("images/step/finder.mjs"), dir.join("finder.mjs")).unwrap();
         for d in ["workspace/vendor/petal/design", "workspace/src", "in", "out"] {
             fs::create_dir_all(dir.join(d)).unwrap();

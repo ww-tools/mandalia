@@ -28,6 +28,7 @@ No check catches these:
 
 ## Learned here
 
+- `check.mjs` tells a registry's trouble from a fault of the work by words in the whole install output, and trouble is retried for ever while the builder is told nothing. A new word must not match a missing package: "resolve" is in Maven's message for one, "502 kB" is a size, "networkx" a name. Add both kinds of message to its test in `engine/src/checks.rs`.
 - Sibling parts of a ticket that remember what was typed need a `key` per ticket or question, or one ticket shows another's draft; two siblings with the same key draw one of them twice.
 - A ticket's key changes while it is open (a move to another product). What the browser keeps, and what decides whether a part of the page is built anew, goes by the ticket's id. A key in the address or in `key={}` threw away what the person had typed, on the full page and once more in the panel beside the board (`TicketPanel.tsx`): try both.
 - `template/vendor/petal` is Petal's: never edit it, and keep no part of its own in `template/`. Petal's finder runs on every product that uses it and reports a file in `src/` that no page imports, so the stand-in marks each it writes (`images/step/scripted.mjs`). A new product's `mandalia.json` already has `"libraries"`: add to that list, a second key is silently dropped.
