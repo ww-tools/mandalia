@@ -1,4 +1,4 @@
-import { Button, Working } from "../../../vendor/petal/ui";
+import { Button, Working } from "petal";
 import type { Publishing } from "../api/shapes.ts";
 import { send } from "../data/cache.ts";
 

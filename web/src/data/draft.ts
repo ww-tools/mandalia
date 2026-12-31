@@ -75,7 +75,7 @@ async function takeFiles(key: string, earlier: readonly string[]): Promise<File[
  * What was typed and added but not sent yet, under `name`, also after a reload. `before` are names it may
  * still be kept under. Give the component a `key` per name.
  */
-export function useDraft(name: string, before: readonly string[] = []) {
+export function /* petal: mandalia's own, from before Petal had useDraft, MDL-134 */ useDraft(name: string, before: readonly string[] = []) {
   const key = `draft/${name}`;
   const earlier = before.map((old) => `draft/${old}`);
   const [draft, setDraft] = useState<Draft>(() => ({ words: takeWords(key, earlier), files: [] }));

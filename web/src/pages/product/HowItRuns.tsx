@@ -1,5 +1,5 @@
+import { Button, Confirm, Field, Link, Radios } from "petal";
 import { useState } from "react";
-import { Button, Confirm, Field, Link, Radios } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { Package } from "../../api/types/Package.ts";
 import type { Product } from "../../api/types/Product.ts";

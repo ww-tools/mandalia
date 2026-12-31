@@ -8,8 +8,6 @@ const at = (worker: number) => `http://localhost:${7799 - worker}`;
 
 export default defineConfig({
   testDir: "tests/browser",
-  // Petal lies beside web/, in ../vendor, and has no packages of its own: its parts take React from here.
-  tsconfig: "./tsconfig.playwright.json",
   workers: WORKERS,
   // Tests of one file run beside each other too: one file that waits a lot kept a worker for over a minute.
   fullyParallel: true,

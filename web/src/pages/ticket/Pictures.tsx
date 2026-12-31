@@ -1,5 +1,5 @@
+import { Button, Dialog } from "petal";
 import { useState } from "react";
-import { Button, Dialog } from "../../../../vendor/petal/ui";
 import { API } from "../../api/client.ts";
 import type { Attachment } from "../../api/types/Attachment.ts";
 

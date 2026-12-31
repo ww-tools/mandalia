@@ -1,5 +1,5 @@
+import { EditableText, Field, Link, Select } from "petal";
 import type { ReactNode } from "react";
-import { EditableText, Field, Link, Select } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { dataOf, useQuery } from "../../data/cache.ts";

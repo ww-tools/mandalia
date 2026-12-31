@@ -1,5 +1,5 @@
+import { Button, Link, Select } from "petal";
 import { useEffect, useRef, useState } from "react";
-import { Button, Link, Select } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { SavedView } from "../../api/types/SavedView.ts";
 import { attempt, dataOf, send, sends, useQuery } from "../../data/cache.ts";

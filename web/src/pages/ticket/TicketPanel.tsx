@@ -1,5 +1,5 @@
+import { Link } from "petal";
 import { type ReactNode, useEffect } from "react";
-import { Link } from "../../../../vendor/petal/ui";
 import type { State } from "../../api/shapes.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
 import { LoadedTicket } from "./LoadedTicket.tsx";

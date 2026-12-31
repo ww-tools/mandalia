@@ -1,4 +1,4 @@
-import { toast } from "../../../vendor/petal/ui";
+import { toast } from "petal";
 import type { Change } from "../api/shapes.ts";
 import type { Assignee } from "../api/types/Assignee.ts";
 import type { Filter } from "../api/types/Filter.ts";

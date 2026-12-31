@@ -1,5 +1,5 @@
+import { Button, Fold, When } from "petal";
 import { useState } from "react";
-import { Button, Fold, When } from "../../../../vendor/petal/ui";
 import type { RuleRow } from "../../api/types/RuleRow.ts";
 import { fetched, send, useQuery } from "../../data/cache.ts";
 import { Section } from "../../parts/Section.tsx";

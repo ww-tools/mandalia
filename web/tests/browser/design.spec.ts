@@ -1,6 +1,6 @@
-// The rules of vendor/petal/DESIGN.md on every screen listed in tests/design-pages.json. Add each new screen there.
+// The rules of Petal's DESIGN.md (node_modules/petal) on every screen listed in tests/design-pages.json. Add each new screen there.
 import { test as base, expect } from "@playwright/test";
-import { designTests } from "../../../vendor/petal/design/design.spec";
+import { designTests } from "petal/design";
 import addresses from "../design-pages.json" with { type: "json" };
 
 // The checks choose a typeface and size as Petal remembers them. mandalia keeps the choice in its settings, which

@@ -1,5 +1,5 @@
+import { Button, Field, Working } from "petal";
 import { useEffect, useState } from "react";
-import { Button, Field, Working } from "../../../../vendor/petal/ui";
 import { call } from "../../api/client.ts";
 import type { SignIn } from "../../api/shapes.ts";
 import { refresh, send, sends } from "../../data/cache.ts";

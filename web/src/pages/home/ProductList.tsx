@@ -1,7 +1,6 @@
+import type { MenuItem } from "petal";
+import { useReorder } from "petal";
 import { useLayoutEffect, useRef, useState } from "react";
-import type { MenuItem } from "../../../../vendor/petal/ui";
-import { moved } from "../../../../vendor/petal/ui/order.ts";
-import { useReorder } from "../../../../vendor/petal/ui/useReorder.ts";
 import type { Usual } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
@@ -35,7 +34,9 @@ export function ProductList({ products, usual, underWay }: { products: readonly 
 
   const movesOf = (p: ProductCard, at: number): MenuItem[] => {
     const to = (place: number): void => {
-      reorder(moved(products, at, place));
+      const next = [...products];
+      next.splice(place, 0, ...next.splice(at, 1));
+      reorder(next);
       setTold(`${p.name} moved to place ${place + 1} of ${products.length}.`);
     };
     return [

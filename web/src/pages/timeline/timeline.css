@@ -392,3 +392,15 @@
     bottom: 12px;
   }
 }
+
+/* A finger needs 44 px each way: only the room that takes a press grows (app.css does it for other links). */
+@media (pointer: coarse) {
+  .tl-version a {
+    margin-inline: calc(-1 * var(--s1));
+    padding: 14px var(--s2);
+  }
+  .tl-row.one .time-name {
+    margin-bottom: -6px /* petal: a link cannot be set without its reach */;
+    padding-bottom: 22px;
+  }
+}

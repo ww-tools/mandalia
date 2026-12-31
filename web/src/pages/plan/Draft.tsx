@@ -1,5 +1,5 @@
+import { Button, Field } from "petal";
 import { useState } from "react";
-import { Button, Field } from "../../../../vendor/petal/ui";
 import type { PlanDetail } from "../../api/shapes.ts";
 import type { Plan } from "../../api/types/Plan.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";

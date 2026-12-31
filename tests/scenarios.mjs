@@ -132,7 +132,7 @@ const kinds = (t) =>
 const all = {
   async "every theme of Petal is saved"() {
     // The Petal the instance was built with is the one in this folder. Its choices are a plain object written out.
-    const look = (await import("node:fs")).readFileSync(new URL("../vendor/petal/ui/look.ts", import.meta.url), "utf8");
+    const look = (await import("node:fs")).readFileSync(new URL("../web/node_modules/petal/ui/look.js", import.meta.url), "utf8");
     const choices = Function(`return ${look.match(/const lookChoices = (\{[\s\S]*?\}) as const/)[1]}`)();
     const fields = { colors: "colors", type: "typefaces", size: "text_size" };
     const settings = async () => (await get("/state")).settings;

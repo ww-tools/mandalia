@@ -1,4 +1,4 @@
-import { Button, Link, When } from "../../../../vendor/petal/ui";
+import { Button, Link, When } from "petal";
 import type { PlanDetail, State } from "../../api/shapes.ts";
 import { fetched, useQuery } from "../../data/cache.ts";
 import type { Address } from "../../data/url.ts";

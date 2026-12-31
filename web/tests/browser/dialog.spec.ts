@@ -5,16 +5,14 @@ import { createServer, type ViteDevServer } from "vite";
 
 // The app has no way to show a message at will, so its messages are served on a small page of their own.
 const web = join(import.meta.dirname, "../..");
-const vendor = join(web, "../vendor");
 
 /** Petal's Dialog, mandalia's messages and a button where the pile lies. window.say shows a message. */
 const smallPage = `
 import { createElement as h, StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Messages } from "${web}/src/app/Messages.tsx";
-import { Dialog } from "${vendor}/petal/ui/Dialog.tsx";
-import { toast } from "${vendor}/petal/ui/Toast.tsx";
-import "${vendor}/petal/base.css";
+import { Dialog, toast } from "petal";
+import "petal/base.css";
 
 window.say = toast;
 function App() {
@@ -41,7 +39,7 @@ test.beforeAll(async () => {
     appType: "custom",
     logLevel: "error",
     // Each worker has a server, and none of them watches or reloads.
-    server: { port: 0, hmr: false, watch: null, fs: { allow: [web, vendor] } },
+    server: { port: 0, hmr: false, watch: null, fs: { allow: [web] } },
     resolve: { dedupe: ["react", "react-dom"] },
     optimizeDeps: { noDiscovery: true, include: ["react", "react-dom", "react-dom/client", "react/jsx-dev-runtime"] },
     plugins: [

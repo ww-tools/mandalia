@@ -4,6 +4,12 @@ ARG STEP=mandalia/step
 FROM rust:1.100.1-slim-trixie AS rust
 RUN rustup component add clippy rustfmt
 
+# Petal, at the version web/ has: the Rust code reads two of its files.
+FROM node:26.15.1-trixie-slim AS petal
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
+
 FROM ${STEP}
 USER 0
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
@@ -16,8 +22,8 @@ WORKDIR /workspace
 COPY --chown=1000:1000 Cargo.toml Cargo.lock clippy.toml ./
 COPY --chown=1000:1000 crates crates
 COPY --chown=1000:1000 roles roles
-COPY --chown=1000:1000 vendor/petal/tokens.css vendor/petal/
-COPY --chown=1000:1000 vendor/petal/ui/look.ts vendor/petal/ui/
+COPY --chown=1000:1000 --from=petal /web/node_modules/petal/tokens.css web/node_modules/petal/
+COPY --chown=1000:1000 --from=petal /web/node_modules/petal/ui/look.js web/node_modules/petal/ui/
 COPY --chown=1000:1000 mandalia.json ./
 COPY --chown=1000:1000 template/mandalia.json template/CLAUDE.md template/
 COPY --chown=1000:1000 template/docs/map/README.md template/docs/map/

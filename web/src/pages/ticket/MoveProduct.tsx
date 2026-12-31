@@ -1,5 +1,5 @@
+import { Button, Dialog, Select, toast } from "petal";
 import { useState } from "react";
-import { Button, Dialog, Select, toast } from "../../../../vendor/petal/ui";
 import type { State } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { attempt, send } from "../../data/cache.ts";

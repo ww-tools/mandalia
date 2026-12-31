@@ -10,7 +10,8 @@ const part = (page: Page, title: string) => page.locator("section", { has: page.
 test("A browser test points at a day, sees its tickets and opens them in the list.", async ({ page }) => {
   await page.goto("/reports?product=PDF");
   const done = part(page, "What was finished");
-  const day = done.getByRole("link", { name: /1 ticket finished/ }).last();
+  // Under a finger a day is no link: it is too narrow to be one.
+  const day = done.locator('.day[aria-label$="1 ticket finished"]').last();
   await day.hover();
   await expect(done.getByRole("link", { name: "PDF-6 Save the finished file to the Documents folder" })).toBeVisible();
   await day.click();
@@ -26,7 +27,8 @@ test("on a touch screen the first press on a day shows its tickets and the secon
   const page = await context.newPage();
   await page.goto("/reports?product=PDF");
   const done = part(page, "What was finished");
-  const day = done.getByRole("link", { name: /1 ticket finished/ }).last();
+  // Under a finger a day is no link: it is too narrow to be one.
+  const day = done.locator('.day[aria-label$="1 ticket finished"]').last();
   await day.tap();
   await expect(done.getByRole("link", { name: "Open it in the list" })).toBeVisible();
   await expect(page).toHaveURL(/\/reports/);

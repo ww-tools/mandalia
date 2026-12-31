@@ -225,3 +225,36 @@ a:where(:not([class]), .time-name, .ticket-card-title, .needs, .soft, .small, .r
 .app:has(.panel) > .page-to-top {
   visibility: hidden;
 }
+
+/* An answer's name stands over what it does, at every width. */
+.choices .choice-words /* petal: Choices cannot be told to keep one column */ {
+  grid-template-columns: minmax(0, 1fr); /* petal: Choices cannot be told to keep one column */
+  grid-template-rows: none; /* petal: the same */
+}
+.choices .choice-words > .choice-effect /* petal: the same */ {
+  grid-area: auto; /* petal: the same */
+}
+.choices .choice-recommended /* petal: nor to leave the mark in the words' color */ {
+  color: inherit; /* petal: the same, for the mark's color */
+}
+
+/* A finger needs 44 px each way (DESIGN.md, "Phone and touch"). Again only the room that takes a press grows. */
+@media (pointer: coarse) {
+  a:where(:not([class]), .time-name, .ticket-card-title, .needs, .soft, .small, .row-link, .waiting) {
+    margin-block: calc(-1 * 14px);
+    padding-block: 14px;
+  }
+  a:where(:not([class]), .small) {
+    margin-inline: -9px;
+    padding-inline: 9px;
+  }
+  .phone-address {
+    margin-block: -4px;
+    padding-block: 4px;
+  }
+  .tickets label {
+    min-width: var(--control);
+    margin-inline: -4px;
+    padding-left: 4px;
+  }
+}

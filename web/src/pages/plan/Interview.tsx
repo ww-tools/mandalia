@@ -1,5 +1,5 @@
+import { Button, Choices, Link } from "petal";
 import { useState } from "react";
-import { Button, Choices, Link } from "../../../../vendor/petal/ui";
 import type { PlanDetail } from "../../api/shapes.ts";
 import type { InterviewItem } from "../../api/types/InterviewItem.ts";
 import { attempt, sends } from "../../data/cache.ts";

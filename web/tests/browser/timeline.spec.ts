@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { lookChoices } from "../../../vendor/petal/ui/look.ts";
+import { lookChoices } from "../../node_modules/petal/ui/look.js";
 import type { ProductDetail } from "../../src/api/shapes.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
 import { rest, steps, there } from "./to-top.ts";

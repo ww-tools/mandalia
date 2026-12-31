@@ -728,7 +728,7 @@ esac"#;
         w.finished("MDL-1: Take in the newest Petal", "vendor/petal/a.ts", "two\n");
         let (code, out) = w.send();
         assert_eq!(code, 0, "{out}");
-        assert!(w.pulls()[0]["text"].as_str().unwrap().contains("Only the copy of a library moved"));
+        assert!(w.pulls()[0]["text"].as_str().unwrap().contains("Only the version of a library moved"));
 
         // Anything beside the copy was written by someone, and needs its review.
         update("MDL-2", &[("check", "ok"), ("merge", "ok")]);
@@ -736,6 +736,29 @@ esac"#;
         let (code, out) = w.send();
         assert!(code == 1 && out.contains("MDL-2 was not sent"), "{out}");
         assert_eq!(w.pulls().len(), 1);
+    }
+
+    #[test]
+    fn a_newer_package_of_a_library_is_sent_without_a_review() {
+        let w = World::new("raise");
+        let package = |number: &str, react: &str| format!(r#"{{"dependencies":{{"petal":"https://github.com/o/petal/releases/download/v{number}/petal-{number}.tgz","react":"{react}"}}}}"#);
+        let w = World::new("raise");
+        w.commit("MDL-1: Add the pages", "web/package.json", &package("0.1.0", "1"));
+        w.good("MDL-1");
+        let update = |key: &str, text: String| {
+            w.ticket(key, "Newest Petal.", &[("check", "ok"), ("merge", "ok")]);
+            let at = w.t.join(format!("tickets/{key}.json"));
+            put(&at, &read(&at).replace(r#""plain_summary":"#, r#""takes":"petal","plain_summary":"#));
+            w.finished(&format!("{key}: Take in the newest Petal"), "web/package.json", &text);
+        };
+        update("MDL-2", package("0.2.0", "1"));
+        let (code, out) = w.send();
+        assert_eq!(code, 0, "{out}");
+        assert!(w.pulls()[1]["text"].as_str().unwrap().contains("Only the version of a library moved"));
+        // Another package changed beside it was written by someone.
+        update("MDL-3", package("0.3.0", "2"));
+        let (code, out) = w.send();
+        assert!(code == 1 && out.contains("MDL-3 was not sent"), "{out}");
     }
 
     #[test]
@@ -766,7 +789,7 @@ esac"#;
             w.finished("MDL-2: Something else", "two.txt", "two\n");
             let (code, out) = w.send();
             assert_eq!((code, w.pulls().len()), if sent { (0, 2) } else { (1, 0) }, "{name}: {out}");
-            assert!(!sent || w.pulls()[0]["text"].as_str().unwrap().contains("Only the copy of a library moved"), "{name}");
+            assert!(!sent || w.pulls()[0]["text"].as_str().unwrap().contains("Only the version of a library moved"), "{name}");
             // Nothing is left to stop at the next time.
             assert_eq!(w.send().0, code, "{name}");
         };

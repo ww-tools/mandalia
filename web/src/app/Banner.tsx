@@ -1,4 +1,4 @@
-import { Link } from "../../../vendor/petal/ui";
+import { Link } from "petal";
 import type { State } from "../api/shapes.ts";
 import { connection } from "../data/connection.ts";
 import { useStore } from "../data/store.ts";
