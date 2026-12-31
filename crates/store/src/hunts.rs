@@ -1,8 +1,9 @@
 //! Performance hunts: their rounds, what each found, and the tickets for it.
-use crate::tickets::{Insert, insert};
+use crate::tickets::{Insert, insert, set_status};
 use crate::*;
 use chrono::{DateTime, Utc};
-use domain::results::HuntFinding;
+use domain::results::{HuntFinding, Measured};
+use domain::{Resolution, Status};
 
 #[derive(sqlx::FromRow)]
 pub struct Hunt {
@@ -45,6 +46,39 @@ impl Store {
         .bind(product)
         .fetch_all(&self.pool)
         .await?)
+    }
+
+    /// None for a ticket that no performance hunt filed, or whose label was taken off: it is built
+    /// like any other. Otherwise what was last measured for it, if anything.
+    pub async fn from_hunt(&self, t: &Ticket) -> Result<Option<Option<Measured>>> {
+        if !t.labels.iter().any(|l| l == LABEL) {
+            return Ok(None);
+        }
+        let found: Option<Option<Json<Measured>>> = sqlx::query_scalar("select measured from hunt_findings where ticket_id = $1 and filed").bind(t.id).fetch_optional(&self.pool).await?;
+        Ok(found.map(|m| m.map(|m| m.0)))
+    }
+
+    /// Main as it was before anything of the ticket was merged, which its speed-up is measured against
+    /// ever after. None while nothing was. A repair is merged too, so `merged_commit` does not say it.
+    pub async fn main_before(&self, ticket: i64) -> Result<Option<String>> {
+        let sql = "select payload->>'commit' || '^1' from events where ticket_id = $1 and kind = 'ticket.merged' order by id limit 1";
+        Ok(sqlx::query_scalar(sql).bind(ticket).fetch_optional(&self.pool).await?)
+    }
+
+    pub async fn keep_measured(&self, ticket: i64, m: &Measured) -> Result<()> {
+        sqlx::query("update hunt_findings set measured = $2 where ticket_id = $1 and filed").bind(ticket).bind(Json(m)).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Closes a hunt's ticket as dropped and says why, in one go. Nobody is asked.
+    pub async fn drop_unproven(&self, ticket: i64, summary: &str, comment: &str) -> Result<()> {
+        let t = self.ticket(ticket).await?;
+        let mut tx = self.pool.begin().await?;
+        set_status(&mut tx, &t, Status::Done, Some(Resolution::Dropped), "mandalia").await?;
+        sqlx::query("update tickets set plain_summary = $2 where id = $1").bind(ticket).bind(summary).execute(&mut *tx).await?;
+        sqlx::query("insert into comments (ticket_id, author, body) values ($1,'mandalia',$2)").bind(ticket).bind(comment).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Files what a round found, each in the product named beside it, and ends the round and its

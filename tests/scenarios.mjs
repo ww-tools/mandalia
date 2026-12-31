@@ -240,6 +240,8 @@ const all = {
     same([(await found()).length, t.title, t.priority], [1, "Replace the slow word list query", "highest"], "the measured one alone");
     const body = (await ticket(t.key)).ticket.body;
     if (!body.startsWith("10WH (10x Win Hunt)") || !body.includes("Today: 900 ms")) throw new Error(body);
+    const built = await settled(t.key);
+    same([built.ticket.resolution, built.measured.conditions[0].after], ["done", 90], "measured and merged");
   },
   async "a ticket with only a title gets every field"() {
     const p = await ready();

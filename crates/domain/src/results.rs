@@ -166,6 +166,55 @@ pub struct Discovered {
     pub product: Option<String>,
 }
 
+/// One condition a speed-up was measured in, on main and with the change. A smaller number is better.
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct Condition {
+    pub condition: String,
+    pub before: f64,
+    pub after: f64,
+    pub unit: String,
+    /// How far two measurements of the same thing lie apart.
+    pub variation: f64,
+}
+
+/// What a builder measured for a ticket from a performance hunt. The first condition is the ticket's own.
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct Measured {
+    pub conditions: Vec<Condition>,
+    /// The risk that is left.
+    pub risk: Level,
+    pub why_risk: String,
+}
+
+impl Measured {
+    pub fn won(&self) -> bool {
+        self.conditions.first().is_some_and(|c| c.before - c.after > c.variation)
+    }
+
+    /// Why a win still may not go on, in the words the builder is given.
+    pub fn holds_back(&self) -> Option<String> {
+        let mut why: Vec<String> = self.conditions.iter().filter(|c| c.after - c.before > c.variation).map(|c| format!("It got worse here: {}.", c.condition)).collect();
+        if self.risk == Level::High {
+            why.push(format!("{STILL_HIGH} {}", self.why_risk));
+        }
+        (!why.is_empty()).then(|| why.join(" "))
+    }
+}
+
+/// How the reason begins that a builder is given for a risk that is too high.
+pub const STILL_HIGH: &str = "The risk is still high:";
+
+/// For the builder of a ticket from a performance hunt, after the other rules.
+pub fn measured_rule() -> String {
+    format!(
+        "- With \"done\", also \"measured\": {{ \"conditions\": [ {{ \"condition\", \"before\", \"after\", \"unit\", \"variation\" }} ], \"risk\": \"high\" | \"medium\" | \"low\", \"why_risk\" }}. First the ticket's own condition, then each bad one. `condition` (at most {TITLE} characters) and `unit` must read as plain words in \"<condition> takes <after> <unit>\", such as \"Opening the board with 5,000 tickets\" and \"seconds\": a smaller number is better. `variation` is how far runs of the same code lie apart, in that unit. `why_risk` at most {PLAIN} characters.\n"
+    )
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildAnswer {
@@ -175,6 +224,8 @@ pub struct BuildAnswer {
     pub question: Option<Ask>,
     #[serde(default)]
     pub discovered: Vec<Discovered>,
+    #[serde(default)]
+    pub measured: Option<Measured>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
@@ -289,7 +340,8 @@ pub struct FillAnswer {
 }
 
 /// How much a speed-up wins or risks. Declared from the most to the least, which is how it is ranked.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
     High,
@@ -724,8 +776,26 @@ impl Answer for TicketsAnswer {
 }
 
 impl Answer for BuildAnswer {
-    fn check(&self, _: usize) -> Result<(), Vec<String>> {
+    /// `n` is 1 for a ticket from a performance hunt, which is not done without its numbers.
+    fn check(&self, n: usize) -> Result<(), Vec<String>> {
         let mut p = Problems::default();
+        match &self.measured {
+            Some(m) => {
+                p.text("why_risk", &m.why_risk, PLAIN);
+                if m.conditions.is_empty() {
+                    p.0.push("`measured` has no condition.".into());
+                }
+                for c in &m.conditions {
+                    p.text("condition", &c.condition, TITLE);
+                    p.text("unit", &c.unit, NAME);
+                    if c.variation < 0.0 {
+                        p.0.push("`variation` cannot be below 0.".into());
+                    }
+                }
+            }
+            None if n == 1 && self.outcome == BuildOutcome::Done => p.0.push("`measured` is missing.".into()),
+            None => {}
+        }
         p.text("plain_summary", &self.plain_summary, PLAIN);
         p.text("summary", &self.summary, BODY);
         if self.outcome == BuildOutcome::Blocked && self.question.is_none() {

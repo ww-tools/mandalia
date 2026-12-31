@@ -540,6 +540,7 @@ impl Engine {
         let repo = self.repo(p.home());
         let (rel, work) = self.work(p, t);
         let branch = format!("t/{}", t.key);
+        let hunted = self.store.from_hunt(t).await?.is_some();
         let earlier = self.store.attempts_of(t.id).await?;
         if !(adopted && self.docker.exists(&self.step_name(a.id)).await?) {
             let turn = self.turn(p.id).await;
@@ -597,6 +598,10 @@ impl Engine {
             if p.kind == ProductKind::Artifact {
                 trouble.push_str(brief::ARTIFACT);
             }
+            if hunted {
+                let base = self.store.main_before(t.id).await?.unwrap_or_else(|| "origin/main".into());
+                trouble.push_str(&fill(brief::MEASURE, &[("base", &base)]));
+            }
             trouble.push_str(brief::HELPERS);
             trouble.push_str(&brief::sources(&p.sources));
             trouble.push_str(&self.library_brief(p.home()).await?);
@@ -616,13 +621,13 @@ impl Engine {
                     ("body", &t.body),
                     ("criteria", &brief::criteria(&t.criteria)),
                     ("trouble", &trouble),
-                    ("rules", &(BuildAnswer::rules(&brief::names(&p.sources)) + &filing)),
+                    ("rules", &(BuildAnswer::rules(&brief::names(&p.sources)) + &filing + &if hunted { results::measured_rule() } else { String::new() })),
                 ],
             );
             self.put(a, "brief.md", &text).await?;
         }
         let uses = self.uses_for_build(p, &work).await?;
-        let said = self.ask_claude_beside::<BuildAnswer>(a, adopted, &rel, false, 0, &uses).await?;
+        let said = self.ask_claude_beside::<BuildAnswer>(a, adopted, &rel, false, usize::from(hunted), &uses).await?;
         // Whatever was made is kept, also when the answer was wrong or time ran out.
         let head = self.keep_work(&work, &repo, &branch, t).await?;
         let r = match said {
@@ -651,6 +656,11 @@ impl Engine {
             }
             (BuildOutcome::Failed, _) | (BuildOutcome::Blocked, None) => Ok(Done::work("build", summary)),
             (BuildOutcome::Done, _) => {
+                if let Some(m) = r.measured.as_ref().filter(|_| hunted)
+                    && let Some(done) = self.weigh(t, m).await?
+                {
+                    return Ok(done);
+                }
                 self.store.plain_summary(t.id, &r.plain_summary).await?;
                 Ok(Done { outcome: Outcome::Ok, end, pictures: None })
             }
@@ -912,6 +922,10 @@ impl Engine {
             }
             if earlier.iter().any(|x| x.kind == StepKind::Review && x.id > written.max(t.tried_since) && !x.returned && showed_nothing(x.fingerprint.as_deref())) {
                 previous.push_str("\n## An earlier review did not show what it saw\nIt was not accepted. Save the pictures as you go and name each one in `seen`.\n");
+            }
+            if let Some(Some(m)) = self.store.from_hunt(t).await? {
+                let base = self.store.main_before(t.id).await?.unwrap_or(must(&repo, &["merge-base", "main", &head]).await?);
+                previous.push_str(&fill(brief::MEASURE_REVIEW, &[("base", &base), ("measured", &serde_json::to_string(&m)?)]));
             }
             previous.push_str(&Self::handed_back(&earlier, StepKind::Review));
             previous.push_str(&self.used_notes(a, &self.uses_at(p, Some(&head)).await, true).await?);

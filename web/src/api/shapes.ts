@@ -7,6 +7,7 @@ import type { Event } from "./types/Event.ts";
 import type { InterviewItem } from "./types/InterviewItem.ts";
 import type { Libraries } from "./types/Libraries.ts";
 import type { Link } from "./types/Link.ts";
+import type { Measured } from "./types/Measured.ts";
 import type { MilestoneRow } from "./types/MilestoneRow.ts";
 import type { Named } from "./types/Named.ts";
 import type { NewTicket } from "./types/NewTicket.ts";
@@ -131,6 +132,8 @@ export interface TicketDetail {
   events: Event[];
   children: Ticket[];
   question: Question | null;
+  /** Of a ticket from a performance hunt: what its builder measured, once it has. */
+  measured: Measured | null;
 }
 
 export interface SignIn {
