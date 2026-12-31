@@ -1203,3 +1203,47 @@ async fn found_checks_for_unrelated_mistakes_each_get_a_ticket_with_their_cases(
     assert_ne!(ids[0], ids[1]);
     assert!(!s.ticket(ids[0]).await.unwrap().body.contains("passwords"));
 }
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn a_moved_ticket_keeps_its_old_number() {
+    let s = store("moves").await;
+    let from = s.adopt_product("RIF", "rift", "Rift Study", "c0").await.unwrap();
+    let to = s.adopt_product("PSC", "poroscope", "Poroscope", "c0").await.unwrap();
+    s.add_ticket(&new_ticket("PSC", "Already there"), "person").await.unwrap();
+    let id = s.add_ticket(&new_ticket("RIF", "Count the pores"), "person").await.unwrap();
+    s.change_product(id, "PSC", "person").await.unwrap();
+    for written in ["RIF-1", "rif-1", "PSC-2"] {
+        let t = s.ticket_by_key(written).await.unwrap();
+        assert_eq!((t.id, t.key.as_str(), t.product_id, t.old_keys), (id, "PSC-2", to.id, vec!["RIF-1".to_owned()]), "{written}");
+    }
+    assert_eq!(s.tickets(&Filter { q: Some("RIF-1".into()), ..Filter::default() }).await.unwrap().len(), 1);
+    // It takes the places of the product it is in, and none of the one it left.
+    let (left, here) = (s.add_component(from.id, "Pores").await.unwrap(), s.add_component(to.id, "Scope").await.unwrap());
+    let why = s.edit_ticket(id, &Edit { component_id: Some(Some(left)), ..Edit::default() }, "person").await.unwrap_err().to_string();
+    assert_eq!((why.as_str(), s.ticket(id).await.unwrap().component_id), ("That area is gone.", None));
+    s.edit_ticket(id, &Edit { component_id: Some(Some(here)), ..Edit::default() }, "person").await.unwrap();
+    assert_eq!(s.ticket(id).await.unwrap().component_id, Some(here));
+    let group = s.add_ticket(&serde_json::from_value(json!({ "product": "RIF", "title": "Pores", "type": "epic" })).unwrap(), "person").await.unwrap();
+    assert!(s.edit_ticket(id, &Edit { parent_id: Some(Some(group)), ..Edit::default() }, "person").await.is_err());
+    assert!(s.add_ticket(&serde_json::from_value(json!({ "product": "RIF", "title": "Astray", "component_id": here })).unwrap(), "person").await.is_err());
+    // The number is never another ticket's.
+    let next = s.add_ticket(&new_ticket("RIF", "Next"), "person").await.unwrap();
+    assert_eq!(s.ticket(next).await.unwrap().key, "RIF-3");
+    // Back again, it has its first number, and the other one leads to it.
+    s.change_product(id, "RIF", "person").await.unwrap();
+    let t = s.ticket_by_key("PSC-2").await.unwrap();
+    assert_eq!((t.key.as_str(), t.product_id, t.old_keys), ("RIF-1", from.id, vec!["PSC-2".to_owned()]));
+    // A finished change waits for its version number, then moves and joins no version there.
+    s.set_status(id, Status::Done, Some(Resolution::Done), "mandalia").await.unwrap();
+    s.merged(id, from.id, "c1").await.unwrap();
+    let why = s.change_product(id, "PSC", "person").await.unwrap_err().to_string();
+    assert_eq!(why, "Its change has no version number yet. Move it once it has one.");
+    let release = s.add_release(from.id, "0.2.0", "").await.unwrap();
+    sqlx::query("update tickets set release_id = $2 where id = $1").bind(id).bind(release).execute(&s.pool).await.unwrap();
+    s.finish_release(release, "", None, None).await.unwrap();
+    s.change_product(id, "PSC", "person").await.unwrap();
+    let t = s.ticket(id).await.unwrap();
+    assert_eq!((t.key.as_str(), t.release_id, t.merged_commit), ("PSC-2", None, None));
+    assert!(s.planned(to.id).await.unwrap().iter().all(|p| p.id != id));
+}

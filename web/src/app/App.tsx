@@ -39,7 +39,7 @@ function Page({ state, address }: { state: State; address: Address }) {
     case "timeline":
       return <TimelinePage state={state} address={address} />;
     case "ticket":
-      return <TicketPage key={id} ticketKey={decodeURIComponent(id)} state={state} />;
+      return <TicketPage ticketKey={decodeURIComponent(id)} state={state} />;
     case "reports":
       return <ReportsPage state={state} address={address} />;
     case "products":
