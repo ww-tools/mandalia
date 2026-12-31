@@ -120,7 +120,7 @@ export function Fields({ ticket: t, product, products, edits }: Props) {
         />
         {product !== null && area !== undefined && (
           <Link go={go} href={`/products/${product.product.key}/areas?open=${area.id}`} className="small">
-            About {area.name}
+            About<span className="unseen"> {area.name}</span>
           </Link>
         )}
       </Row>
