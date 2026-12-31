@@ -1,0 +1,46 @@
+# Settings: Products (now a product's "How it runs")
+
+Settings has no Products page any more, and there is no `ProductSettings.tsx`. `/settings/products?product=<key>` goes on to `/products/<key>/how-it-runs` (without a key: the product last looked at; with no product: `/products`). What was there is `web/src/pages/product/HowItRuns.tsx`; the page around it is in [product-page.md](product-page.md), and so are Milestones and Releases, which are tabs of their own.
+
+To try: the mock server, `/products/PDF/how-it-runs` unless said otherwise. `npx playwright test app.spec github-copy.spec rename keys` in `web/` after `npm run build`.
+
+## Choose a product and rename it
+- There: the list "Product" at the top; under Name, "Rename" and "Change letters".
+- Get there: the tab "Products", then "How it runs".
+- Try: "Rename", type a name, "Continue": a dialog "Rename it to …?" says what changes and what stays; "Rename" does it. "Change letters", type, "Save letters".
+- Goes wrong: see Name and Key in [product-page.md](product-page.md).
+
+## Let it use the internet and outside sites
+- There: the choice "May it use the internet?"; under Outside sites, each site with its use and "Remove", and "Add site".
+- Try: fill "Name of the site" and "What it is for", press "Add site": it is listed, and with the internet off a line says the finished product cannot reach it.
+- Goes wrong: a refused name (such as one with `https://`) stays typed. No site: "None yet."
+
+## Publish it
+- There: "Ask me before publishing it" or "Publish it by itself"; "Publish it" or "Publish it again", and "Publish as a new page" for a published Claude artifact (`POST /test/artifact {"key":"PDF"}`).
+- Try: on BOOK press "Publish it": the question whether to publish shows below.
+- Goes wrong: for one already published, "Publish it again" asks nothing on the mock and nothing visible changes.
+
+## Keep a copy on GitHub
+- There: its address, when it was last updated, "Keep a private copy on GitHub" or "Only on this computer". Behind it: [github-copies.md](github-copies.md).
+- Try: on BOOK choose "Only on this computer": its note goes and "nothing was deleted" shows.
+- Goes wrong: not connected, it says so and links to [Settings, GitHub](settings-github.md). Turning it off deletes nothing there.
+
+## See libraries
+- There: what it builds in ("It uses"); for a library, who builds it in. See [libraries.md](libraries.md).
+- Try: under "It uses", press the library's name: its page lists the products that use it.
+- Goes wrong: see [libraries.md](libraries.md).
+
+## Areas
+- There: the tab "Areas", `/products/<key>/areas`: the names, and "Add area".
+- Try: fill "Name of a new area", press "Add area". The mock server takes the request (`GET /test/seen`) but does not add the name.
+- Goes wrong: an empty name does nothing. No area can be renamed or removed here.
+
+## Things it does by the clock
+- There: each with its next and last run, "What it said", "Turn off" or "Turn on". Without one: "None yet. Ask for a change to add one."
+- Try: on BOOK, "Remind everyone to vote": "What it said" shows "Reminded 6 people." The mock server has no `/schedules`: "Turn off" answers "schedules is not here."
+- Goes wrong: a run that failed says "and it did not work".
+
+## Remove it
+- There: last on the page, "Remove this product", held (with the keyboard, pressed twice). It says what stays (the folder, and the copy on GitHub) and who uses it.
+- Try: on KTM hold "Remove this product": the page goes to a product that is left.
+- Goes wrong: letting go early removes nothing.

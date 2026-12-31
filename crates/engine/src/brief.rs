@@ -116,6 +116,25 @@ mod tests {
     }
 
     #[test]
+    fn every_page_of_the_map_is_there() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/map");
+        let map = std::fs::read_to_string(dir.join("README.md")).unwrap();
+        // The pages beside the list: an address with a folder or a host in it is not one.
+        let links = |text: &str| -> Vec<String> {
+            let ends = text.split("](").skip(1).filter_map(|rest| rest.split_once(')'));
+            ends.map(|(to, _)| to.split('#').next().unwrap_or(to)).filter(|to| to.ends_with(".md") && !to.contains('/')).map(str::to_owned).collect()
+        };
+        let listed: Vec<String> = map.lines().filter(|l| l.starts_with(|c: char| c.is_ascii_digit())).flat_map(links).collect();
+        for page in links(&map) {
+            assert!(dir.join(&page).is_file(), "docs/map/README.md links to {page}, which is not there");
+        }
+        for file in std::fs::read_dir(&dir).unwrap() {
+            let page = file.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(page == "README.md" || !page.ends_with(".md") || listed.contains(&page), "docs/map/{page} is not in the list of docs/map/README.md");
+        }
+    }
+
+    #[test]
     fn a_new_product_starts_with_a_map_and_a_place_for_lessons() {
         let map = include_str!("../../../template/docs/map/README.md");
         for q in ["What is there?", "How does the person get to it?", "How to try it with Playwright?", "What easily goes wrong?"] {
