@@ -77,6 +77,48 @@ test("all products are a choice and are compared, and one with nothing finished 
   await expect(part(page, "How long a ticket takes")).toContainText("Too little to tell yet");
 });
 
+test("each color means one thing: a bar has the color of what its words count, on every view", async ({ page }) => {
+  const colorOf = (what: string, property: string) =>
+    part(page, "Work over time")
+      .locator(`path.of-${what}`)
+      .evaluate((e, p) => getComputedStyle(e).getPropertyValue(p), property);
+  const bars = (title: string) =>
+    part(page, title)
+      .locator(".bar-line")
+      .evaluateAll((lines) =>
+        lines.map((line) => {
+          const bar = line.firstElementChild as HTMLElement;
+          const words = line.nextElementSibling?.textContent ?? "";
+          return { words, value: Number.parseInt(words, 10), color: getComputedStyle(bar).backgroundColor, width: bar.getBoundingClientRect().width };
+        }),
+      );
+  await page.goto("/reports");
+  const finished = await colorOf("finished", "fill");
+  const open = await colorOf("open", "fill");
+  expect(finished).not.toBe(open);
+  const compared = await bars("The products side by side");
+  expect(compared.filter((b) => b.words.endsWith("finished")).length).toBeGreaterThan(1);
+  const most = compared.reduce((a, b) => (b.value > a.value ? b : a));
+  for (const b of compared) {
+    expect(b.color, b.words).toBe(b.words.endsWith("finished") ? finished : open);
+    expect(Math.abs(b.width - (b.value / most.value) * most.width), b.words).toBeLessThan(1);
+  }
+  for (const b of await bars("Claude’s work by product")) expect([finished, open]).not.toContain(b.color);
+
+  await page.goto("/reports?product=PDF");
+  await expect(part(page, "Where the work is").locator(".bar-line").first()).toBeVisible();
+  const where = await bars("Where the work is");
+  expect(where.length).toBeGreaterThan(1);
+  for (const b of where) expect(b.color, b.words).toBe(open);
+  const [passed, ...stops] = await bars("What stops tickets");
+  expect(passed?.color).toBe(finished);
+  expect(stops.length).toBeGreaterThan(0);
+  for (const b of stops) {
+    expect([finished, open]).not.toContain(b.color);
+    expect(Math.abs(b.width / b.value - (passed?.width ?? 0) / (passed?.value ?? 1)), b.words).toBeLessThan(1);
+  }
+});
+
 test("an answer in words overlaps neither its title nor its sentence, in narrow columns and large text", async ({ page, request }) => {
   await request.post("/test/history", { data: { key: "PDF", days: 92, more: 45 } });
   for (const [width, size] of [

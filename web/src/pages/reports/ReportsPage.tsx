@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Entrance, Link, Meter, Select, Skeleton, When } from "../../../../vendor/petal/ui";
+import { Entrance, Link, Select, Skeleton, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import type { Report } from "../../api/types/Report.ts";
@@ -9,7 +9,7 @@ import { AboutProduct } from "../../parts/AboutProduct.tsx";
 import { day, duration } from "../../words/time.ts";
 import { count } from "../../words/words.ts";
 import { ProductSelect } from "../board/Filters.tsx";
-import { Bars, DoneChart, OverChart, Panel, pointWords, TookChart } from "./charts.tsx";
+import { type BarRow, Bars, DoneChart, OverChart, Panel, pointWords, TookChart } from "./charts.tsx";
 import { byKind, change, lasted, stopWords } from "./figures.ts";
 import "./reports.css";
 
@@ -82,7 +82,7 @@ function Answers({ report: r, days, key_ }: { report: Report; days: number; key_
 function Over({ report: r }: { report: Report }) {
   const last = r.over.at(-1);
   if (last === undefined) return <Panel title="Work over time" says="There is no work to show yet." head={[]} rows={[]} />;
-  const says = `${last.finished} of ${count(last.known, "known ticket")} ${last.finished === 1 ? "is" : "are"} finished. The paler part is still open.`;
+  const says = `${last.finished} of ${count(last.known, "known ticket")} ${last.finished === 1 ? "is" : "are"} finished. The rest is still open.`;
   return (
     <Panel title="Work over time" says={says} head={["When", "Known", "Finished"]} rows={r.over.map((p) => [pointWords(p.at, r.unit), p.known, p.finished])}>
       <OverChart says={says} over={r.over} unit={r.unit} />
@@ -144,13 +144,23 @@ function HowItWent({ report: r }: { report: Report }) {
     r.tried === 0
       ? "Claude finished no ticket in this period, so there is no first try to judge."
       : `${r.passed} of ${count(r.tried, "ticket")} that Claude built passed the first time.`;
+  // One scale for both, so that five that failed are not longer than sixteen that passed.
+  const most = Math.max(1, r.tried, ...r.stops.map((s) => s.tickets));
   return (
     <Panel title="What stops tickets" says={first} head={["What got in the way", "Tickets"]} rows={r.stops.map((s) => [stopWords(s), s.tickets])}>
-      {r.tried > 0 && <Meter label="Passed the first time" named value={r.passed / r.tried} />}
+      {r.tried > 0 && (
+        <Bars
+          most={most}
+          rows={[{ name: "Passed the first time", lines: [{ of: "finished", value: r.passed, words: `${r.passed} of ${count(r.tried, "ticket")}` }] }]}
+        />
+      )}
       {r.stops.length === 0 ? (
         <p className="soft">Nothing stopped a ticket in this period.</p>
       ) : (
-        <Bars tone="stopped" rows={r.stops.map((s) => ({ name: stopWords(s), value: s.tickets, words: count(s.tickets, "ticket") }))} />
+        <Bars
+          most={most}
+          rows={r.stops.map((s) => ({ name: stopWords(s), lines: [{ of: "stopped", value: s.tickets, words: count(s.tickets, "ticket") }] }))}
+        />
       )}
     </Panel>
   );
@@ -158,25 +168,26 @@ function HowItWent({ report: r }: { report: Report }) {
 
 function Where({ report: r, product }: { report: Report; product: ProductCard }) {
   const page = `/products/${product.key}`;
-  const areas = r.areas.map((a) => ({ name: a.id === null ? "No area" : a.name, value: a.open, words: `${a.open} open`, href: `${page}/areas` }));
-  const milestones = r.milestones.map((m) => ({ name: m.name, value: m.open, words: `${m.open} open`, href: `${page}/milestones?open=${m.id}` }));
+  const lines = (n: number): BarRow["lines"] => [{ of: "open", value: n, words: `${n} open` }];
+  const areas = r.areas.map((a) => ({ name: a.id === null ? "No area" : a.name, lines: lines(a.open), href: `${page}/areas` }));
+  const milestones = r.milestones.map((m) => ({ name: m.name, lines: lines(m.open), href: `${page}/milestones?open=${m.id}` }));
   const open = r.areas.reduce((sum, a) => sum + a.open, 0);
   return (
     <Panel
       title="Where the work is"
       says={open === 0 ? "No work is open." : `${count(open, "ticket")} ${open === 1 ? "is" : "are"} open, by area and by milestone.`}
       head={["Area or milestone", "Open"]}
-      rows={[...areas, ...milestones].map((row) => [row.name, row.value])}>
+      rows={[...r.areas.map((a) => [a.id === null ? "No area" : a.name, a.open]), ...r.milestones.map((m) => [m.name, m.open])]}>
       {areas.length > 0 && (
         <>
           <h3 className="small">Areas</h3>
-          <Bars tone="open" rows={areas} />
+          <Bars rows={areas} />
         </>
       )}
       {milestones.length > 0 && (
         <>
           <h3 className="small">Milestones</h3>
-          <Bars tone="open" rows={milestones} />
+          <Bars rows={milestones} />
         </>
       )}
     </Panel>
@@ -184,10 +195,12 @@ function Where({ report: r, product }: { report: Report; product: ProductCard })
 }
 
 function Compare({ report: r, days }: { report: Report; days: number }) {
-  const rows = r.products.map((p) => ({
+  const rows: BarRow[] = r.products.map((p) => ({
     name: p.name,
-    value: p.finished,
-    words: `${p.finished} finished, ${p.open} open`,
+    lines: [
+      { of: "finished", value: p.finished, words: `${p.finished} finished` },
+      { of: "open", value: p.open, words: `${p.open} open` },
+    ],
     href: `/reports?product=${p.key}&days=${days}`,
   }));
   return (
@@ -196,7 +209,7 @@ function Compare({ report: r, days }: { report: Report; days: number }) {
       says={`What each finished in the last ${days} days and has still open.`}
       head={["Product", "Finished", "Open", "Waits for you", "Usual time"]}
       rows={r.products.map((p) => [p.name, p.finished, p.open, p.waits, p.middle === null ? "Too little to tell" : lasted(p.middle)])}>
-      <Bars tone="open" rows={rows} />
+      <Bars rows={rows} />
     </Panel>
   );
 }
@@ -214,8 +227,12 @@ function Use({ report: r, days, key_ }: { report: Report; days: number; key_: st
   return (
     <Panel title="Claude’s work by product" says={says} head={["Product", "Time Claude worked"]} rows={used.map((p) => [p.name, duration(p.seconds * 1000)])}>
       <Bars
-        tone="claude"
-        rows={used.map((p) => ({ name: p.name, value: p.seconds, words: duration(p.seconds * 1000), href: `/products/${p.key}`, here: p.key === key_ }))}
+        rows={used.map((p) => ({
+          name: p.name,
+          lines: [{ of: "claude", value: p.seconds, words: duration(p.seconds * 1000) }],
+          href: `/products/${p.key}`,
+          here: p.key === key_,
+        }))}
       />
     </Panel>
   );

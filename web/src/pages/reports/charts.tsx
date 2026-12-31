@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "../../../../vendor/petal/ui";
 import type { FinishedDay } from "../../api/types/FinishedDay.ts";
 import type { Point } from "../../api/types/Point.ts";
@@ -125,8 +125,8 @@ export function OverChart({ says, over, unit }: { says: string; over: readonly P
           const step = every(over.length, width);
           return (
             <>
-              <path className="known" d={area((p) => p.known)} />
-              <path className="finished" d={area((p) => p.finished)} />
+              <path className="of-open" d={area((p) => p.known)} />
+              <path className="of-finished" d={area((p) => p.finished)} />
               {over.map((p, i) =>
                 // Counted back from now, so that the newest point is named.
                 (over.length - 1 - i) % step === 0 && x(i) > LEFT + 20 ? (
@@ -141,11 +141,11 @@ export function OverChart({ says, over, unit }: { says: string; over: readonly P
       </Plot>
       <ul className="key small">
         <li>
-          <i className="tone-mark finished" />
+          <i className="tone-mark of-finished" />
           Finished
         </li>
         <li>
-          <i className="tone-mark known" />
+          <i className="tone-mark of-open" />
           Still open
         </li>
       </ul>
@@ -317,7 +317,7 @@ export function TookChart({ says, took, middle, slow }: { says: string; took: re
             }}>
             {/* As high as a link has to be; a press beside the dot goes to whichever dot is nearest. */}
             <rect className="reach" x={cx - 18} y={cy - 18} width={36} height={36} />
-            <circle className={t.hours > slow ? "dot slow" : "dot"} cx={cx} cy={cy} r={6} />
+            <circle className={t.hours > slow ? "dot slow" : "dot of-finished"} cx={cx} cy={cy} r={6} />
           </a>
         ))}
       </svg>
@@ -325,28 +325,36 @@ export function TookChart({ says, took, middle, slow }: { says: string; took: re
   );
 }
 
+/** What a drawing can count. Each has one color on the whole page (`.of-…` in reports.css), so a color is never chosen for a chart. */
+type Counted = "finished" | "open" | "stopped" | "claude";
+
 export interface BarRow {
   name: string;
-  value: number;
-  words: string;
+  /** A line for each figure, colored by what it counts, with its words beside it. */
+  lines: readonly { of: Counted; value: number; words: string }[];
   /** Its place, when it has one. */
   href?: string;
   here?: boolean;
 }
 
-/** Rows with a bar each, a link where there is a place to lead to. */
-export function Bars({ rows, tone }: { rows: readonly BarRow[]; tone: "open" | "claude" | "stopped" }) {
-  const most = Math.max(1, ...rows.map((r) => r.value));
+/** Rows with their figures as lines, a link where there is a place to lead to. The longest line is `most`, or the highest figure. */
+export function Bars({ rows, most = Math.max(1, ...rows.flatMap((r) => r.lines.map((l) => l.value))) }: { rows: readonly BarRow[]; most?: number }) {
   return (
-    <ul className={`bars ${tone}`}>
+    <ul className="bars">
       {rows.map((r) => {
         const inside = (
           <>
-            <span className="bar-name">{r.name}</span>
-            <span className="bar-line" aria-hidden="true">
-              <span style={{ width: `${(r.value / most) * 100}%` }} />
+            <span className="bar-name" style={{ gridRow: `span ${r.lines.length}` }}>
+              {r.name}
             </span>
-            <span className="figures">{r.words}</span>
+            {r.lines.map((l) => (
+              <Fragment key={l.of}>
+                <span className="bar-line" aria-hidden="true">
+                  <span className={`of-${l.of}`} style={{ width: `${(l.value / most) * 100}%` }} />
+                </span>
+                <span className="figures">{l.words}</span>
+              </Fragment>
+            ))}
           </>
         );
         const look = r.here === true ? "bar-row here" : "bar-row";

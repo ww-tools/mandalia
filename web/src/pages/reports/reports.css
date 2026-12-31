@@ -103,13 +103,21 @@
   stroke: var(--rule-2);
   stroke-dasharray: 4 3;
 }
-/* The colors of state: finished is leaf, open is the color of rules, stuck is cold. */
-.drawing path.known {
-  fill: var(--rule);
-}
-.drawing path.finished,
-.drawing .dot {
+/* What is counted has one color in every drawing: a line, an area, a dot, a mark of the key. */
+.of-finished {
   fill: var(--leaf-text);
+  background: var(--leaf-text);
+}
+.of-open {
+  fill: var(--rule-2);
+  background: var(--rule-2);
+}
+.of-stopped {
+  background: var(--cold);
+}
+/* Time is no state of a ticket. */
+.of-claude {
+  background: var(--ink);
 }
 .drawing .dot.slow {
   fill: var(--ground);
@@ -157,12 +165,6 @@
   height: 12px;
   margin-right: var(--s1);
 }
-.tone-mark.finished {
-  background: var(--leaf-text);
-}
-.tone-mark.known {
-  background: var(--rule);
-}
 .pointed ul {
   margin: 0 0 var(--s2);
   padding: 0;
@@ -181,9 +183,11 @@
 .bars .bar-row {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 1.5fr);
-  gap: var(--s3);
+  gap: 0 var(--s3);
+  align-content: center;
   align-items: center;
   min-height: var(--control);
+  padding-block: var(--s1);
   border-bottom: var(--light-rule);
   color: var(--ink);
   text-decoration: none;
@@ -201,13 +205,6 @@
 .bar-line span {
   display: block;
   height: 100%;
-  background: var(--rule-2);
-}
-.bars.claude .bar-line span {
-  background: var(--soft);
-}
-.bars.stopped .bar-line span {
-  background: var(--cold);
 }
 .figures-table summary {
   display: inline-flex;
@@ -235,6 +232,10 @@
   min-height: var(--row);
 }
 @media (max-width: 960px) {
+  /* Nothing stands beside a drawing here, so a short one leaves no gap. */
+  .drawing {
+    min-height: 0;
+  }
   .panels {
     grid-template-columns: minmax(0, 1fr);
   }
