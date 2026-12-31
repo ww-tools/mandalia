@@ -865,7 +865,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs a database"]
     async fn a_product_alone_is_given_its_key_and_what_it_says_is_kept_without_it() {
-        let w = World::new("keys").await;
+        let w = World::new("product_keys").await;
         let p = w.product("shop", "SHP", &format!(r#"{{"schema":1,{RUN}"#), false).await;
         let value = ["made", "up", "value"].join("-");
         let key = domain::sources::SourceKey { name: "SERVICE_KEY".into(), from: "Free.".into() };
