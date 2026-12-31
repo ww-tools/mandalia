@@ -161,7 +161,13 @@ impl Engine {
     /// may be, so that work never stands still for good. Holds for the person's own number too.
     pub(crate) fn holds_back(&self, more: bool) -> bool {
         let g = locked(&self.gauge);
-        g.unanswered || more && (g.tight || g.fits == Some(0))
+        g.unanswered || more && self.minds_memory() && (g.tight || g.fits == Some(0))
+    }
+
+    /// The stand-in's steps use very little, and a test instance shares Docker with the person's
+    /// mandalia, which may have filled it.
+    fn minds_memory(&self) -> bool {
+        !self.config.scripted
     }
 
     /// A step began, which the last measurement does not show.
@@ -175,7 +181,7 @@ impl Engine {
     pub async fn in_the_way(&self, s: &store::Settings) -> Result<(bool, Vec<String>)> {
         let (tight, takers, full) = {
             let g = locked(&self.gauge);
-            (g.tight, g.takers.clone(), g.full)
+            (g.tight && self.minds_memory(), g.takers.clone(), g.full)
         };
         // With the person's number, apps take no places: only tight memory holds tickets back.
         let apps = !takers.is_empty() && s.tickets_at_once == 0;
@@ -264,7 +270,7 @@ mod tests {
 
     #[test]
     fn an_app_counts_with_the_most_it_used_lately() {
-        let seen = [Seen { name: "m-app-nashor".into(), running: true, holds: (16, 9) }];
+        let seen = [Seen { name: "m-app-nashor".into(), running: true, holds: (16, 9), keyed: false }];
         let at = |memory| vec![("m-app-nashor".to_owned(), Use { cpus: 0.0, memory }), ("m-engine".to_owned(), Use { cpus: 0.0, memory: GIB })];
         let (mut g, start) = (Gauge::default(), Instant::now());
         assert!(g.due(&seen, start));
@@ -291,6 +297,8 @@ mod tests {
         Arc::get_mut(&mut e).unwrap().docker.program = vec!["sh".into(), at.join("docker.sh").display().to_string()];
         let uses = move |gib: u64| std::fs::write(at.join("stats"), format!("t-step-1\t0.00%\t{gib}GiB / 14GiB\n")).unwrap();
         e.look_at_sign_in().await.unwrap();
+        // A real instance: one with the stand-in for Claude does not wait for memory.
+        Arc::get_mut(&mut e).unwrap().config.scripted = false;
         let mut s = e.store.settings().await.unwrap();
         s.tickets_at_once = set;
         e.store.save_settings(&s).await.unwrap();
@@ -332,6 +340,23 @@ mod tests {
         // One may always run: with nothing under way, a ticket starts however full the memory is.
         e.store.set_status(first, Status::Done, Some(domain::Resolution::Done), "mandalia").await.unwrap();
         assert_eq!(look(&e, second).await, Status::InProgress);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn with_the_stand_in_for_claude_several_tickets_start_side_by_side_although_less_than_the_reserve_of_memory_is_free_and_without_it_they_do_not() {
+        let (mut e, uses, _, second) = filled("stand_in_reserve", 12).await;
+        let product = e.store.products().await.unwrap().remove(0).product;
+        let third = ticket(&e, &product, "Name the file").await;
+        uses(12);
+        assert_eq!([look(&e, second).await, look(&e, third).await], [Status::Todo; 2]);
+        // The step begun for the first ticket holds the engine until it ends.
+        while Arc::get_mut(&mut e).is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Arc::get_mut(&mut e).unwrap().config.scripted = true;
+        assert_eq!([look(&e, second).await, look(&e, third).await], [Status::InProgress; 2]);
+        assert_eq!(e.in_the_way(&e.store.settings().await.unwrap()).await.unwrap(), (false, vec![]));
     }
 
     #[tokio::test]

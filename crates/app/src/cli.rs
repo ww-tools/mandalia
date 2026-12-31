@@ -88,7 +88,7 @@ async fn send(method: &str, path: &str, kind: &str, body: Vec<u8>) -> Result<Res
     Ok(Ok(v))
 }
 
-fn enc(s: &str) -> String {
+pub fn enc(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.,".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 

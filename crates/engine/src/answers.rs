@@ -102,7 +102,7 @@ impl Engine {
         };
         // Only the person can let a product reach one more site.
         let adds = q.ask.adds.as_ref().filter(|a| actor == PERSON && q.kind == QuestionKind::Choice && option == Some(a.option as i32));
-        let adds = adds.map(|a| Source { host: a.host.clone(), purpose: a.purpose.clone() });
+        let adds = adds.map(|a| Source { host: a.host.clone(), purpose: a.purpose.clone(), key: None });
         let grown = match (&adds, q.product_id) {
             (Some(_), Some(p)) => Some(self.store.product_by_id(p).await?),
             _ => None,
