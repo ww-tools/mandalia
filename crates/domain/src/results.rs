@@ -1,6 +1,7 @@
 //! What each role must return. The limits here are the only copy: `check` enforces them and
 //! `rules` writes them into the brief, so Claude is always told what its answer is held to.
 use crate::fields::{Choose, Known, Pick};
+use crate::matching::{Fit, Said};
 use crate::sources::{Source, check_host};
 use crate::{CriterionKind, HOSTS, Priority, ProductKind, TicketType};
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,16 @@ pub const POINTS: [i32; 5] = [1, 2, 3, 5, 8];
 /// The most entries sorted in one go.
 pub const SORT: usize = 40;
 pub const ROUNDS: i64 = 4;
+/// A performance hunt ends after this many rounds,
+pub const HUNT_ROUNDS: usize = 5;
+/// and before that after this many in a row without a merged win of medium or high.
+pub const HUNT_DRY_ROUNDS: usize = 2;
+
+/// Whether no round follows. `wins` says for each round so far whether it brought such a win.
+pub fn hunt_is_over(wins: &[bool]) -> bool {
+    wins.len() >= HUNT_ROUNDS || wins.len() >= HUNT_DRY_ROUNDS && !wins[wins.len() - HUNT_DRY_ROUNDS..].contains(&true)
+}
+
 /// The most findings of one performance hunt that become tickets.
 pub const FINDINGS: usize = 10;
 /// The most pictures one review shows (more only to have one for each screen criterion), and the
@@ -166,6 +177,55 @@ pub struct Discovered {
     pub product: Option<String>,
 }
 
+/// One condition a speed-up was measured in, on main and with the change. A smaller number is better.
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct Condition {
+    pub condition: String,
+    pub before: f64,
+    pub after: f64,
+    pub unit: String,
+    /// How far two measurements of the same thing lie apart.
+    pub variation: f64,
+}
+
+/// What a builder measured for a ticket from a performance hunt. The first condition is the ticket's own.
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct Measured {
+    pub conditions: Vec<Condition>,
+    /// The risk that is left.
+    pub risk: Level,
+    pub why_risk: String,
+}
+
+impl Measured {
+    pub fn won(&self) -> bool {
+        self.conditions.first().is_some_and(|c| c.before - c.after > c.variation)
+    }
+
+    /// Why a win still may not go on, in the words the builder is given.
+    pub fn holds_back(&self) -> Option<String> {
+        let mut why: Vec<String> = self.conditions.iter().filter(|c| c.after - c.before > c.variation).map(|c| format!("It got worse here: {}.", c.condition)).collect();
+        if self.risk == Level::High {
+            why.push(format!("{STILL_HIGH} {}", self.why_risk));
+        }
+        (!why.is_empty()).then(|| why.join(" "))
+    }
+}
+
+/// How the reason begins that a builder is given for a risk that is too high.
+pub const STILL_HIGH: &str = "The risk is still high:";
+
+/// For the builder of a ticket from a performance hunt, after the other rules.
+pub fn measured_rule() -> String {
+    format!(
+        "- With \"done\", also \"measured\": {{ \"conditions\": [ {{ \"condition\", \"before\", \"after\", \"unit\", \"variation\" }} ], \"risk\": \"high\" | \"medium\" | \"low\", \"why_risk\" }}. First the ticket's own condition, then each bad one. `condition` (at most {TITLE} characters) and `unit` must read as plain words in \"<condition> takes <after> <unit>\", such as \"Opening the board with 5,000 tickets\" and \"seconds\": a smaller number is better. `variation` is how far runs of the same code lie apart, in that unit. `why_risk` at most {PLAIN} characters.\n"
+    )
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildAnswer {
@@ -175,6 +235,8 @@ pub struct BuildAnswer {
     pub question: Option<Ask>,
     #[serde(default)]
     pub discovered: Vec<Discovered>,
+    #[serde(default)]
+    pub measured: Option<Measured>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
@@ -289,7 +351,8 @@ pub struct FillAnswer {
 }
 
 /// How much a speed-up wins or risks. Declared from the most to the least, which is how it is ranked.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
     High,
@@ -370,6 +433,18 @@ impl HuntFinding {
         )
     }
 
+    /// Whether this is the speed-up `dropped` was, which its title or its whole measurement says.
+    pub fn repeats(&self, dropped: &HuntFinding) -> bool {
+        let title = Said::new(&dropped.title, "").fit(&Said::new(&self.title, "")).0 == Fit::Clear;
+        title || same_words(&self.method, &dropped.method) && same_words(&self.measured, &dropped.measured)
+    }
+
+    /// Whether it was measured anew: another thing, by another command. Other numbers alone are
+    /// the same measurement run again.
+    pub fn measured_anew(&self, dropped: &HuntFinding) -> bool {
+        !same_words(&self.method, &dropped.method) && !same_words(&self.measured, &dropped.measured)
+    }
+
     /// Why it does not become a ticket. `libraries` are those it may be filed in.
     fn refusals(&self, libraries: &[String]) -> Vec<String> {
         let mut p = Problems::default();
@@ -396,6 +471,10 @@ impl HuntFinding {
         }
         p.0
     }
+}
+
+fn same_words(a: &str, b: &str) -> bool {
+    a.split_whitespace().map(str::to_lowercase).eq(b.split_whitespace().map(str::to_lowercase))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -724,8 +803,26 @@ impl Answer for TicketsAnswer {
 }
 
 impl Answer for BuildAnswer {
-    fn check(&self, _: usize) -> Result<(), Vec<String>> {
+    /// `n` is 1 for a ticket from a performance hunt, which is not done without its numbers.
+    fn check(&self, n: usize) -> Result<(), Vec<String>> {
         let mut p = Problems::default();
+        match &self.measured {
+            Some(m) => {
+                p.text("why_risk", &m.why_risk, PLAIN);
+                if m.conditions.is_empty() {
+                    p.0.push("`measured` has no condition.".into());
+                }
+                for c in &m.conditions {
+                    p.text("condition", &c.condition, TITLE);
+                    p.text("unit", &c.unit, NAME);
+                    if c.variation < 0.0 {
+                        p.0.push("`variation` cannot be below 0.".into());
+                    }
+                }
+            }
+            None if n == 1 && self.outcome == BuildOutcome::Done => p.0.push("`measured` is missing.".into()),
+            None => {}
+        }
         p.text("plain_summary", &self.plain_summary, PLAIN);
         p.text("summary", &self.summary, BODY);
         if self.outcome == BuildOutcome::Blocked && self.question.is_none() {

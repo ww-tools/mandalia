@@ -21,7 +21,8 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 | `GET /products/{key}/icon` | | The product's picture, as bytes: the one its built `index.html` names, else mandalia's drawing from its name |
 | `POST /products/{key}/start` | | `{}`. Also starts the products it uses, and starts this one even when one of those does not |
 | `POST /products/{key}/stop` | | `{ used_by }`: the names of the products that use this one |
-| `POST /products/{key}/hunt` | | `{}`. Starts one round of a performance hunt: a step measures the product and files what it measured to be slow as tickets in To do, labelled `10WH`. Refused with `no_version` before a version is finished, and with `busy` while a round is going on. It uses much of the Claude plan and never starts by itself |
+| `POST /products/{key}/hunt` | | `{}`. Starts a performance hunt. In each round a step measures the product and files what it measured to be slow as tickets in To do, labelled `10WH`; once those are closed (or wait for the person) the next round starts by itself. It ends after two rounds in a row without a merged win of medium or high, after 5 rounds, or when stopped. Refused with `no_version` before a version is finished, and with `busy` while a hunt is going on. It uses much of the Claude plan and no hunt starts by itself |
+| `DELETE /products/{key}/hunt` | | `{}`. No new round starts; tickets under way finish. Refused with `not_hunting` when no hunt is going on |
 | `POST /products/{key}/publish` | nothing, or `{ new_page? }` | `{}`. With `new_page`, for a published artifact only, it asks whether to publish it as a new page (a question of kind `publish_new`) and publishes nothing before the yes. For a product that is already published it publishes at once, and is refused with `busy` while something is being published |
 | `POST /products/{key}/plans` | `{ request }` | `{ id }` |
 | `POST /products/{key}/components` | `{ name }` | `{ id }` |
@@ -44,7 +45,7 @@ Each product in `GET /state` has `version` (its newest finished one, or null) an
 | `POST /plans/{id}/retry` `/cancel` | | `{}` |
 | `GET /tickets?product&status&type&priority&assignee&label&milestone&q` | | `Ticket[]`. `status`, `type`, `priority` take comma lists |
 | `POST /tickets` | `NewTicket` | `Ticket`. Fields left out are filled in within a minute or so; `Ticket.lacks` names those still empty. `status: "backlog"` sets it aside (`parked`); without a status mandalia sorts it and starts it itself |
-| `GET /tickets/{ticket}` | | `{ ticket: Ticket, links: Link[], comments: Comment[], attachments: Attachment[], attempts: Attempt[], events: Event[], children: Ticket[], question: Question \| null }` |
+| `GET /tickets/{ticket}` | | `{ ticket: Ticket, links: Link[], comments: Comment[], attachments: Attachment[], attempts: Attempt[], events: Event[], children: Ticket[], question: Question \| null, measured: Measured \| null }` (`measured`: what the builder of a performance hunt's ticket measured) |
 | `PATCH /tickets/{ticket}` | `Edit` | `Ticket` |
 | `POST /tickets/{ticket}/move` | `{ status, resolution?, before? }` (`before`: ticket key to sit above) | `Ticket` |
 | `POST /tickets/bulk` | `{ tickets: string[], edit?: Edit, move?: Status }` | `{ failed: { ticket, message }[] }` |

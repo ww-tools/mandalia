@@ -443,7 +443,7 @@ export interface World {
   phone: Phone;
   state: State;
   tickets: Ticket[];
-  details: Map<string, Pick<TicketDetail, "links" | "comments" | "attachments" | "attempts" | "events">>;
+  details: Map<string, Pick<TicketDetail, "links" | "comments" | "attachments" | "attempts" | "events"> & { measured?: TicketDetail["measured"] }>;
   releases: Release[];
   /** What a test says of a product beside the rest, by its key: its pages outside mandalia. */
   said: Record<string, Partial<ProductDetail>>;

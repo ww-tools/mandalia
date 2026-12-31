@@ -13,7 +13,7 @@ Notes on what is where. Areas in the order a person walks through them. Only the
 9. [Versions](versions.md)
 10. [mandalia's own screens](pages.md) (the shared library in them, and Settings: the look)
 11. [The board](board.md)
-12. [Performance hunt](performance-hunt.md) (no screen yet: command line and API)
+12. [Performance hunt](performance-hunt.md) (no screen of its own: command line, API, and a finished ticket's page)
 13. [Settings: Phone](settings-phone.md)
 14. [Settings: Work hours](settings-hours.md)
 

@@ -206,7 +206,9 @@ mod tests {
     async fn found(e: &Engine, p: &Product) -> i64 {
         e.start_hunt(p).await.unwrap();
         let a = hunting(e, p).await;
-        e.store.file_hunt(&a, &[(finding("Index the words", "high", "low"), p.id)], &[], &[]).await.unwrap()[0].0
+        let filed = e.store.file_hunt(&a, &[(finding("Index the words", "high", "low"), p.id)], &[], &[]).await.unwrap();
+        e.store.end_hunt(p.id).await.unwrap();
+        filed[0].0
     }
 
     #[tokio::test]
@@ -244,16 +246,19 @@ mod tests {
         assert!(open(fast).await);
         set(&e, closed(), never).await;
         assert!(!open(fast).await);
-        // While a hunt the person started goes on, its tickets start at any hour.
+        // While a hunt the person started goes on, its tickets start at any hour, also in a later round.
         set(&e, closed(), closed()).await;
-        sqlx::query("update hunts set finished_at = null").execute(&e.store.pool).await.unwrap();
+        sqlx::query("update hunts set closed_at = null").execute(&e.store.pool).await.unwrap();
         assert!(open(fast).await);
+        e.store.next_round(&e.store.measured_rounds().await.unwrap()[0]).await.unwrap();
+        let next = &e.store.open_hunts().await.unwrap()[0];
+        assert_eq!((next.round, next.by_hand, open(fast).await), (2, true, true));
         sqlx::query("update hunts set by_hand = false").execute(&e.store.pool).await.unwrap();
         assert!(!open(fast).await);
         // Nor does the next round of a hunt that mandalia started.
         advance(&e).await;
         assert!(e.store.running().await.unwrap().is_empty());
-        sqlx::query("update hunts set finished_at = now()").execute(&e.store.pool).await.unwrap();
+        sqlx::query("update hunts set finished_at = now(), closed_at = now()").execute(&e.store.pool).await.unwrap();
         // In an hour for both, the person's ticket comes first, though the hunt's ranks higher.
         set(&e, any(), any()).await;
         advance(&e).await;

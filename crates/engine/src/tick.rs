@@ -155,6 +155,7 @@ impl Engine {
         let may = |claude: usize| closed.is_none() && claude < room;
         let mut started = 0;
 
+        self.keep_hunting().await?;
         let (all, edges) = self.store.board().await?;
         let gate = self.gate(&s).await?;
         let busy = |id: i64| running.iter().any(|a| a.ticket_id == Some(id));
@@ -180,16 +181,14 @@ impl Engine {
                 wants.push(Want { product: c.product.id, work: Work::Plan(id) });
             }
         }
-        // The person started these, and no other is under way for the product.
-        let hunts = self.store.open_hunts().await?;
-        wants.extend(
-            hunts
-                .iter()
-                .filter(|h| (h.by_hand || gate.hunts.now) && !running.iter().any(|a| a.kind == StepKind::Hunt && a.product_id == h.product_id))
-                .map(|h| Want { product: h.product_id, work: Work::Hunt }),
-        );
+        // Ready, and not waiting for their hours.
         let mut tickets = ready(&all, &edges);
         tickets.retain(|t| gate.open(t.id));
+        // No other is under way for the product, and the hours let it: one the person started runs at
+        // any. A round after the first also lets every such ticket of its product go ahead of it.
+        let hunts = self.store.open_hunts().await?;
+        let due = hunts.iter().filter(|h| (h.by_hand || gate.hunts.now) && (h.round == 1 || !tickets.iter().any(|t| t.product == h.product_id)));
+        wants.extend(due.filter(|h| !running.iter().any(|a| a.kind == StepKind::Hunt && a.product_id == h.product_id)).map(|h| Want { product: h.product_id, work: Work::Hunt }));
         wants.extend(tickets.iter().map(|t| Want { product: t.product, work: Work::Ticket(t.id) }));
         wants.extend(products.iter().map(|c| Want { product: c.product.id, work: Work::Sort }));
         // The product of every place in use.
@@ -263,7 +262,13 @@ impl Engine {
     async fn step(self: &Arc<Self>, id: i64, open: bool, room: bool, may: bool, claude: &mut usize) -> Result<bool> {
         let t = self.store.ticket(id).await?;
         let past = self.store.past(&t).await?;
-        let next = if starts_at_checks(&t) { ladder::next_update(&past, t.start_rung as usize, written(&self.store.attempts_of(id).await?, &t)) } else { ladder::next(&past, t.start_rung as usize) };
+        let next = if starts_at_checks(&t) {
+            ladder::next_update(&past, t.start_rung as usize, written(&self.store.attempts_of(id).await?, &t))
+        } else if self.store.from_hunt(&t).await?.is_some() {
+            ladder::next_measured(&past, t.start_rung as usize)
+        } else {
+            ladder::next(&past, t.start_rung as usize)
+        };
         let (kind, model, fresh) = match next {
             Next::Build { model, fresh } => (StepKind::Build, Some(model), fresh),
             Next::Review => (StepKind::Review, Some(Model::Opus), false),
@@ -308,6 +313,9 @@ impl Engine {
     /// Every try failed. The ticket is made simpler once, and set aside when that fails too.
     pub(crate) async fn give_up(&self, id: i64) -> Result<()> {
         let t = self.store.ticket(id).await?;
+        if self.drop_at_the_end(&t).await? {
+            return Ok(());
+        }
         let last = self.store.attempts_of(id).await?.into_iter().rev().find(|a| a.outcome == Some(Outcome::Work)).and_then(|a| a.detail);
         let last = last.map(|l| format!("\n\nThe last problem was:\n{}", crate::run::tail(&l, 400))).unwrap_or_default();
         let waited_for = if t.labels.iter().any(|l| l == ladder::REPAIRS_MAIN) { " Other work waits for this repair and goes on once it is done." } else { "" };

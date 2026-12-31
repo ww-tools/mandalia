@@ -15,7 +15,8 @@ const HELP: &str = "mandalia turns ideas into working products.
   mandalia product change <KEY> \"<what should be different>\"
   mandalia product adopt <folder> --key KEY --name \"<name>\"   takes in a project from the products folder
   mandalia product start|stop <KEY>
-  mandalia product hunt <KEY>            measures it and files tickets for speed-ups; uses much of your Claude plan
+  mandalia product hunt <KEY>            looks for speed-ups in rounds and files tickets; uses much of your Claude plan
+  mandalia product hunt <KEY> --stop     starts no new round; tickets under way finish
   mandalia ticket list [--product KEY] [--status todo,in_progress] [--search words] [--missing]
   mandalia ticket show <KEY-n>
   mandalia ticket add --product KEY --title \"...\" [--body \"...\"] [--type bug] [--priority high] [--later]
@@ -48,7 +49,7 @@ fn parse(args: &[String]) -> Result<Args> {
         match x.strip_prefix("--") {
             Some("json") => a.json = true,
             // `--now` is what older instructions say; it is how it works anyway.
-            Some(f @ ("now" | "later" | "missing")) => a.flags.push((f.to_owned(), "1".into())),
+            Some(f @ ("now" | "later" | "missing" | "stop")) => a.flags.push((f.to_owned(), "1".into())),
             Some(f) => a.flags.push((f.to_owned(), i.next().with_context(|| format!("--{f} needs a value"))?.clone())),
             None => a.words.push(x.clone()),
         }
@@ -208,6 +209,7 @@ pub async fn run(args: &[String]) -> Result<u8> {
             let b = json!({ "folder": folder, "key": a.flag("key").context("Give it a key with --key, such as PDF")?, "name": a.flag("name").context("Give it a name with --name")? });
             ("POST", "/products/adopt".into(), Some(b))
         }
+        ["product", "hunt", key] if a.flag("stop").is_some() => ("DELETE", format!("/products/{}/hunt", enc(key)), None),
         ["product", verb @ ("start" | "stop" | "hunt"), key] => ("POST", format!("/products/{}/{verb}", enc(key)), None),
         ["ticket", "list"] => {
             let q: Vec<String> = [("product", "product"), ("status", "status"), ("search", "q")]
@@ -337,6 +339,7 @@ pub async fn run(args: &[String]) -> Result<u8> {
                 println!("These use it and cannot reach it until it is started again: {}", users.iter().map(t).collect::<Vec<_>>().join(", "));
             }
         }
+        ["product", "hunt", _] if a.flag("stop").is_some() => println!("The performance hunt starts no new round. Tickets under way finish."),
         ["product", "hunt", _] => println!("A performance hunt has started. What it finds arrives as tickets labelled 10WH."),
         ["product", "adopt", _] => println!("{} was taken in with the key {}.", t(&v["name"]), t(&v["key"])),
         ["product", "new", _] => println!("{} was added. Its questions are in the browser: mandalia open", t(&v["key"])),

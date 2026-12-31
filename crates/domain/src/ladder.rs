@@ -98,6 +98,12 @@ pub fn next(past: &[Past], start: usize) -> Next {
     decide(past, start, true)
 }
 
+/// The same for a ticket from a performance hunt. No troubleshooter looks at it: the parts of a split
+/// ticket would be merged unmeasured, and what it might ask is no matter for the person.
+pub fn next_measured(past: &[Past], start: usize) -> Next {
+    decide(past, start, false)
+}
+
 /// The same for a ticket that takes in a newer library. It begins with the checks, and only when
 /// they fail does Claude write (`written`); until then there is nothing to review either. No
 /// troubleshooter rewrites it: what it asks for is fixed.
