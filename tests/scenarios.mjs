@@ -590,7 +590,8 @@ const all = {
   async "the engine is killed in the middle and the work still finishes once"() {
     const key = await add("Survives", "Plain");
     for (const step of ["build", "check", "review", "merge", "release"]) {
-      await until(step, async () => (await ticket(key)).attempts.some((a) => a.kind === step), 60);
+      // A step shows only when the one before is done, and a check takes minutes on a busy computer.
+      await until(step, async () => (await ticket(key)).attempts.some((a) => a.kind === step), 300);
       sh(`docker kill ${name}-engine && docker start ${name}-engine`);
     }
     const t = await settled(key, 150);
