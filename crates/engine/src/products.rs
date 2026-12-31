@@ -1066,6 +1066,42 @@ esac
 
     #[tokio::test]
     #[ignore = "needs a database"]
+    async fn a_check_on_the_tree_the_product_runs_from_leaves_its_files() {
+        let w = World::new("kept_tree").await;
+        let p = w.product("shop", "SH", &format!(r#"{{"schema":1,{RUN}"#), false).await;
+        let released = p.released_commit.clone().unwrap();
+        let tree_of = async |commit: &str| w.e.tree_dir(&must(&w.e.repo("shop"), &["rev-parse", &format!("{commit}^{{tree}}")]).await.unwrap());
+        let running = tree_of(&released).await;
+        // Made when it was built, and in no commit. No result is kept for this tree.
+        fs::write(running.join("built"), "pages").await.unwrap();
+        // Looks at the running product's files while the checks run.
+        let script = w.base.join("docker.sh");
+        let look = format!("[ \"$1\" != run ] || cat {}/built >> {}/seen\n", running.display(), w.base.display());
+        fs::write(&script, look + &fs::read_to_string(&script).await.unwrap()).await.unwrap();
+
+        let check = async |commit: &str| {
+            let start = store::work::Start { product: p.id, plan: None, ticket: None, kind: StepKind::Check, model: None, fresh: false };
+            let a = w.e.store.start(&start).await.unwrap().unwrap();
+            let asked = serde_json::from_value(serde_json::json!({ "text": "It works", "kind": "command", "run": "true" })).unwrap();
+            let (done, _) = w.e.check_commit(&a, &p, commit, &[asked]).await.unwrap();
+            assert_eq!(done.outcome, Outcome::Ok, "{:?}", done.end.detail);
+            w.e.store.finish(a.id, done.outcome, &done.end).await.unwrap();
+        };
+        check(&released).await;
+        // Seen at both phases, and there afterwards.
+        assert_eq!(fs::read_to_string(w.base.join("seen")).await.unwrap(), "pagespages");
+        assert_eq!(fs::read_to_string(running.join("built")).await.unwrap(), "pages");
+
+        // A tree nothing runs from gets what its check built.
+        let next = w.commit("shop", "app.js", "new", "A change").await;
+        check(&next).await;
+        assert!(tree_of(&next).await.join("app.js").exists());
+        assert_eq!(fs::read_to_string(running.join("built")).await.unwrap(), "pages");
+        fs::remove_dir_all(&w.base).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
     async fn generated_titles_name_the_change() {
         let w = World::new("titles").await;
         let manifest = |more: &str| format!(r#"{{"schema":1,{more}{RUN}"#);

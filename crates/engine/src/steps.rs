@@ -831,7 +831,8 @@ impl Engine {
         // A container that is there already was started before a restart. It is followed if it checks
         // just this; one stopped by an outage then ends as interrupted.
         let name = self.step_name(a.id);
-        let mark = |phase: &str| format!("{phase} {tree} {config}");
+        // "apart": one from before an update, which works in `trees/`, is not followed.
+        let mark = |phase: &str| format!("{phase} apart {tree} {config}");
         let left = self.docker.check_of(&name).await?;
         let found = ["install", "check"].into_iter().find(|p| left == Some(mark(p)));
         if left.is_some() && found.is_none() {
@@ -852,15 +853,16 @@ impl Engine {
             // The computer's lack, not a fault of the work.
             return Ok((Done::trouble(m.tools.missing()), None));
         }
+        // Never in `trees/`: a running product has its folder there mounted.
+        let rel = format!("runs/{}/tree", a.id);
+        let built = self.config.data.join(&rel);
         if found.is_none() {
-            let _ = fs::remove_dir_all(&dir).await;
-            must(&self.config.data, &["clone", "-q", "--no-hardlinks", "--no-checkout", path(&repo)?, path(&dir)?]).await?;
-            must(&dir, &["checkout", "-q", "--detach", commit]).await?;
-            own(&dir).await?;
             self.folders(a).await?;
+            must(&self.config.data, &["clone", "-q", "--no-hardlinks", "--no-checkout", path(&repo)?, path(&built)?]).await?;
+            must(&built, &["checkout", "-q", "--detach", commit]).await?;
+            own(&built).await?;
             self.put(a, "checks.json", &plan).await?;
         }
-        let rel = format!("trees/{tree}");
         // Packages are fetched first. Everything after that runs with no network at all.
         self.let_fetch(a.id, p, commit).await?;
         for phase in ["install", "check"].into_iter().skip(usize::from(found == Some("check"))) {
@@ -896,8 +898,29 @@ impl Engine {
                 Ran::Exit(code) => return Ok((Done::trouble(format!("The checks stopped with code {code}.")), None)),
             }
         }
+        // Not there when mandalia stopped right after moving it.
+        if built.exists() && !(dir.exists() && self.stays(&tree).await?) {
+            let _ = fs::remove_dir_all(&dir).await;
+            fs::rename(&built, &dir).await?;
+        }
         self.store.save_check(&tree, &config, true, "").await?;
         Ok((Done::ok(), None))
+    }
+
+    /// Whether the folder of this tree is left as it is: it passed before, or it is a released
+    /// version, which running containers have mounted.
+    async fn stays(&self, tree: &str) -> Result<bool> {
+        if self.store.passed_before(tree).await? {
+            return Ok(true);
+        }
+        for c in self.store.products().await? {
+            if let Some(commit) = &c.product.released_commit
+                && git::rev(&self.repo(c.product.home()), &format!("{commit}^{{tree}}")).await?.as_deref() == Some(tree)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     async fn review(&self, a: &Attempt, adopted: bool, t: &Ticket, p: &Product) -> Result<Done> {
