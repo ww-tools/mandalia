@@ -397,7 +397,7 @@ mod tests {
         let start = commit(&work, "package.json", "{\n  \"version\": \"0.0.0\"\n}\n", "Start").await;
         let repo = e.repo(p.home());
         must(&work, &["clone", "-q", "--bare", path(&work).unwrap(), path(&repo).unwrap()]).await.unwrap();
-        e.store.released(p.id, &start).await.unwrap();
+        e.store.released(p.id, &start, false).await.unwrap();
         let release = e.store.add_release(p.id, "0.1.0", "").await.unwrap();
         let ticket = crate::hunt::tests::ticket(&e, &p, "Nothing to change").await;
         e.store.plan_into(ticket, None, release).await.unwrap();
@@ -416,5 +416,30 @@ mod tests {
         assert_eq!(e.store.attempt(a.id).await.unwrap().input_commit, Some(start));
         assert_eq!(tagged(&repo).await, Some(write.clone()));
         assert_eq!(e.store.release(release).await.unwrap().commit_hash, Some(write));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_hand_named_version_commit_is_noted_as_tried() {
+        let e = crate::hunt::tests::engine("version_hand_named").await;
+        let p = crate::hunt::tests::product(&e, "ONE").await;
+        let (_, _, work) = product("hand").await;
+        std::fs::write(work.join("mandalia.json"), include_str!("../../../template/mandalia.json")).unwrap();
+        let merged = commit(&work, "package.json", "{\n  \"version\": \"0.0.0\"\n}\n", "A ticket").await;
+        // The person's own, with the name of the number that is due: the files do not say it yet.
+        let by_hand = commit(&work, "page.txt", "new\n", &message(NUMBER)).await;
+        let repo = e.repo(p.home());
+        must(&work, &["clone", "-q", "--bare", path(&work).unwrap(), path(&repo).unwrap()]).await.unwrap();
+        e.store.released(p.id, &by_hand, false).await.unwrap();
+        let release = e.store.add_release(p.id, "0.1.0", "").await.unwrap();
+        let ticket = crate::hunt::tests::ticket(&e, &p, "A change").await;
+        e.store.merged(ticket, p.id, &merged).await.unwrap();
+        e.store.plan_into(ticket, None, release).await.unwrap();
+        e.store.set_status(ticket, Status::Done, Some(Resolution::Done), "mandalia").await.unwrap();
+        let a = e.store.start(&Start { product: p.id, plan: None, ticket: None, kind: StepKind::Version, model: None, fresh: false }).await.unwrap().unwrap();
+
+        // Stopped in its check: there is no Docker here.
+        let _ = e.version_step(&a).await;
+        assert_eq!(e.store.attempt(a.id).await.unwrap().input_commit, Some(by_hand));
     }
 }
