@@ -2,7 +2,7 @@
 
 **What is there.** Parts, colors, fonts and look are Petal's (the package `petal`, in `web/node_modules/petal`; newer ones by raising its address in `package.json`). `web/src/parts/` holds only what knows mandalia's data. `web/src/app/Top.tsx` is Petal's TopBar with mandalia's pages and peony. `web/src/look.ts` puts the look kept in mandalia's settings on the page through Petal's `setLook`, and keeps day or lamplight, which Petal's look has no choice for. The page a product's address shows while it starts or is stopped is in `crates/app/src/proxy.rs`, with Petal's colors built into the program.
 
-The themes (colors, typefaces, text sizes), their names and their order are `lookChoices` of `petal`; no list of them is in `web/src`. `pages/settings/LookForm.tsx` draws them, in Settings and on the welcome page. A color sample is coloured by Petal's own `[data-colors]` rules, inside the usual colors, which `pages/settings/petalSamples.ts` reads from the text of `vendor/petal/tokens.css`, as it does each typeface's `--serif`: Petal gives those to `:root` only.
+The themes (colors, typefaces, text sizes), their names and their order are `lookChoices` of `petal`; no list of them is in `web/src`. `pages/settings/LookForm.tsx` draws them, in Settings and on the welcome page. A color sample is coloured by Petal's own `[data-colors]` rules, inside the usual colors, which `pages/settings/petalSamples.ts` reads from the text of `node_modules/petal/tokens.css`, as it does each typeface's `--serif`: Petal gives those to `:root` only.
 
 **How to get there.** Settings, the first page, for the look; the welcome page (`/setup`), under "How it looks".
 
@@ -10,6 +10,7 @@ The themes (colors, typefaces, text sizes), their names and their order are `loo
 
 **What easily goes wrong.**
 - Petal's rules are measured, with no exceptions: a link on its own is 36 px high and a control 44 px, under a finger both 44 px high and wide (`app.css` gives links room without moving anything), so a day of the Reports chart is no link there, and no words are cut off, also at the largest size in every typeface. A new class of link has to be added to that rule.
+- Only a finger's screen (Playwright: `isMobile` and `hasTouch`, not a narrow window) has Petal's touch rules, and the design tests do not look there: `tests/browser/touch.spec.ts`. A touch rule that adjusts a rule of a page belongs in that page's file, after it, or it loses.
 - A theme without a name in `lookChoices` is not offered. A sample's usual values come from plain `:root` rules; the rules in `@media` are passed over.
 - A slow answer: a choice shows at once (`put` in `data/cache.ts`) and the engine confirms it. The answer to a fetch that began before the choice is dropped and asked again, or the last choice would come back for a moment. Test: "a color chosen while an older answer is on its way stays chosen" in `look.spec.ts`.
 - Board: six columns come from a rule of our own on Petal's ScrollColumns; keep it to wide windows, or a phone's one column is a sixth wide.

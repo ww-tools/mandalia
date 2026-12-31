@@ -55,6 +55,12 @@
 .area-ticket > a {
   flex: 1 1 240px;
 }
+/* The room a finger needs (app/app.css) is taken back from its place too, or the words wrap. */
+@media (pointer: coarse) {
+  .area-ticket > a {
+    flex-basis: calc(240px + 2 * 9px); /* design: the room a finger needs, 44 px, without moving anything */
+  }
+}
 
 @media (max-width: 860px) {
   .area-facts,

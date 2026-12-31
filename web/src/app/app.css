@@ -252,6 +252,11 @@ a:where(:not([class]), .time-name, .ticket-card-title, .needs, .soft, .small, .r
     margin-block: -4px; /* design: the room a finger needs, 44 px, without moving anything */
     padding-block: 4px; /* design: the room a finger needs, 44 px, without moving anything */
   }
+  /* Petal's least width under a finger takes the place of the one a button's words give it: beside words in a row
+     the button was squeezed into its padding. A button with a picture keeps Petal's. */
+  .button:not(.pictured) /* petal: its least width under a finger lets a button shrink below its words */ {
+    min-width: auto; /* petal: the same */
+  }
   .tickets label {
     min-width: var(--control);
     margin-inline: -4px; /* design: the room a finger needs, 44 px, without moving anything */
