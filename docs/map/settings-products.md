@@ -17,6 +17,12 @@ To try: the mock server, `/products/PDF/how-it-runs` unless said otherwise. `npx
 - Try: fill "Name of the site" and "What it is for", press "Add site": it is listed, and with the internet off a line says the finished product cannot reach it. "Remove" takes it away.
 - Goes wrong: a refused name (such as one with `https://`) stays typed, and a message says why. No site: "None yet." The mock server takes the choice about the internet (`GET /test/seen`) but does not keep it: the mark goes back to what it was.
 
+## Keys
+- There: only when an outside site asks for a key (BOOK has the part, PDF does not). Each key shows "Saved" or "Missing" and where to get it; what is saved is never shown. Behind it: Keys in [product-page.md](product-page.md).
+- Get there: the tab "Products", the product, "How it runs", the part "Keys" below Outside sites.
+- Try: on `/products/BOOK/how-it-runs`, `HARDCOVER_API_KEY` is Saved and `ISBNDB_API_KEY` is Missing. Fill "Key for ISBNDB_API_KEY" and press "Save key" (its name for Playwright is "Save ISBNDB_API_KEY"): it turns to Saved, the box is empty, and "Replace key" and "Remove ISBNDB_API_KEY" show. Remove is held for a second, as in "Remove it" (`click({ delay: 1300 })`); then it is Missing again.
+- Goes wrong: saving an empty box says "Paste the key first." and saves nothing. A short click on Remove removes nothing, and the button's name is "Hold to delete" for 3 seconds.
+
 ## Publish it
 - There: "Ask me before publishing it" or "Publish it by itself"; "Publish it" or "Publish it again", and "Publish as a new page" for a published Claude artifact (`POST /test/artifact {"key":"PDF"}`).
 - Try: on BOOK press "Publish it": the question whether to publish shows below.
@@ -45,4 +51,4 @@ To try: the mock server, `/products/PDF/how-it-runs` unless said otherwise. `npx
 ## Remove it
 - There: last on the page, "Remove this product", held for one second, with the mouse, a finger, Enter or Space. Only a click that cannot be held, such as a screen reader's, is given twice instead. The text beside it says what stays (the folder, and the copy on GitHub) and who uses it.
 - Try: on `/products/KTM/how-it-runs` hold "Remove this product" (Playwright: `click({ delay: 1300 })`, or `keyboard.down("Enter")`, wait 1300 ms, `keyboard.up("Enter")`): the page goes to `/products/PDF`, a product that is left.
-- Goes wrong: letting go early removes nothing, and the button says "Hold to delete" for a moment after a mouse or finger. Pressing Enter or Space twice removes nothing either, and that is right.
+- Goes wrong: letting go early removes nothing, and the button says "Hold to delete" after a mouse or finger. For Playwright: after a short click the button's name is "Hold to delete" for 3 seconds, so finding it by "Remove this product" waits until that is over. Pressing Enter or Space twice removes nothing either, and that is right.
