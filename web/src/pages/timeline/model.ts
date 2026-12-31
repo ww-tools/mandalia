@@ -194,7 +194,14 @@ export function rowsOf(groups: readonly Group[], folds: ReadonlyMap<string, bool
     const shown = fits ? g.open : g.open.filter((b) => first.has(b) || keep.has(b.ticket.key));
     rows.push(...shown.map(ticket));
     if (g.open.length > limit + 1 && (all || shown.length < g.open.length))
-      rows.push({ kind: "more", key: fold, fold, count: g.open.length - shown.length, open: all, begun: g.open.some((b) => urgency(b) < 3 && !shown.includes(b)) });
+      rows.push({
+        kind: "more",
+        key: fold,
+        fold,
+        count: g.open.length - shown.length,
+        open: all,
+        begun: g.open.some((b) => urgency(b) < 3 && !shown.includes(b)),
+      });
     return rows;
   });
 }

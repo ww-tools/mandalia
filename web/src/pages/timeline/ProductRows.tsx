@@ -5,8 +5,8 @@ import { fetched, useQuery } from "../../data/cache.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
 import { count } from "../../words/words.ts";
 import { FinishedTrack, MilestoneBar, MilestoneEnd, ProgressWords, progressWords, TicketTrack, told, Versions } from "./Chart.tsx";
-import { type Bar, groupsOf, type Row, roomFor, rowsOf } from "./model.ts";
 import type { Ends } from "./ends.ts";
+import { type Bar, groupsOf, type Row, roomFor, rowsOf } from "./model.ts";
 import type { View } from "./view.ts";
 
 interface Props {
