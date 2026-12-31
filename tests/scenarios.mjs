@@ -31,6 +31,32 @@ const same = (a, b, what) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} is not ${JSON.stringify(b)}`);
 };
 
+// An answer at one of mandalia's addresses on this computer: a product's, or without one its own.
+// fetch does not let the host be chosen.
+const visit = (slug, path, headers = {}) => new Promise((yes, no) => {
+  const host = `${slug ? `${slug}.` : ""}localhost:${port}`;
+  http.get({ host: "127.0.0.1", port, path, headers: { host, ...headers }, timeout: 10000 }, (r) => {
+    let text = "";
+    r.on("data", (b) => (text += b)).on("end", () => yes({ status: r.statusCode, headers: r.headers, text }));
+  }).on("timeout", function () { this.destroy(new Error("no answer")); }).on("error", no);
+});
+const cookieOf = (answer) => answer.headers["set-cookie"][0].split(";")[0];
+const sentTo = (answer) => {
+  const to = new URL(answer.headers.location);
+  return to.pathname + to.search;
+};
+let session;
+// A product's address answers only a browser the person let in: the cookie that one has for it.
+async function passFor(slug) {
+  if (!session) {
+    const link = new URL((await post("/links")).link);
+    session = cookieOf(await visit(null, link.pathname + link.search, { "sec-fetch-site": "none" }));
+  }
+  const code = await visit(null, `/pass?to=${slug}&at=%2F`, { cookie: session });
+  return cookieOf(await visit(slug, sentTo(code)));
+}
+const asPerson = async (slug, path = "/") => visit(slug, path, { cookie: await passFor(slug) });
+
 // A finished small product, made once and shared by the scenarios that only need tickets.
 let shared;
 async function product(wish = "Show words on a page") {
@@ -101,7 +127,7 @@ const all = {
     same(kinds(first), ["build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "steps");
     const state = (await get("/state")).products.find((x) => x.key === p.key);
     same(state.run_state, "running", "state");
-    const page = await fetch(`http://127.0.0.1:${port}/`, { headers: { host: `${p.slug}.localhost` } }).catch(() => null);
+    const page = await asPerson(p.slug).catch(() => null);
     const html = sh(`docker exec ${name}-engine bash -c "exec 3<>/dev/tcp/${name}-app-${p.slug}/3000; printf 'GET / HTTP/1.0\\r\\n\\r\\n' >&3; cat <&3"`);
     if (!html.includes("<title>Test product</title>")) throw new Error(`the product does not show its page (${page?.status})`);
     const files = sh(`docker exec ${name}-engine git -C /products/${p.slug} log --oneline`);
@@ -393,30 +419,19 @@ const all = {
   async "a product's address answers with its picture for the tab"() {
     const p = await ready();
     await until("it to run", async () => (await get("/state")).products.find((x) => x.key === p.key).run_state === "running", 300);
-    const type = (path, headers) => new Promise((yes, no) => {
-      http.get({ host: "127.0.0.1", port, path, headers, timeout: 10000 }, (r) => {
-        r.resume();
-        yes([r.statusCode, r.headers["content-type"]]);
-      }).on("error", no);
-    });
+    const type = async (answer) => { const r = await answer; return [r.status, r.headers["content-type"]]; };
     const drawing = [200, "image/svg+xml"];
-    same(await type("/favicon.ico", { host: `${p.slug}.localhost` }), drawing, "at its address");
-    same(await type(`/api/v1/products/${p.key}/icon`, { authorization: `Bearer ${token}` }), drawing, "for mandalia's own screens");
+    same(await type(asPerson(p.slug, "/favicon.ico")), drawing, "at its address");
+    same(await type(visit(null, `/api/v1/products/${p.key}/icon`, { authorization: `Bearer ${token}` })), drawing, "for mandalia's own screens");
   },
   async "a renamed product opens at its new address, and its old one leads there"() {
     // One of its own: the others go on using the shared one by its name.
     const p = await product("Show a list of names");
     await until("it to run", async () => (await get("/state")).products.find((x) => x.key === p.key).run_state === "running", 300);
-    const open = (slug, path) => new Promise((yes, no) => {
-      http.get({ host: "127.0.0.1", port, path, headers: { host: `${slug}.localhost` }, timeout: 10000 }, (r) => {
-        r.resume();
-        yes([r.statusCode, r.headers.location]);
-      }).on("error", no);
-    });
     await call("PATCH", `/products/${p.key}`, { name: "Name Keeper", address: "name-keeper" });
-    const [status, to] = await open(p.slug, "/api/health?from=old");
-    same([status, to?.replace(/:\d+\//, "/")], [307, "http://name-keeper.localhost/api/health?from=old"], "the old address");
-    same((await open("name-keeper", "/api/health"))[0], 200, "the new one, with the app left running");
+    const old = await visit(p.slug, "/api/health?from=old");
+    same([old.status, old.headers.location?.replace(/:\d+\//, "/")], [307, "http://name-keeper.localhost/api/health?from=old"], "the old address");
+    same((await asPerson("name-keeper", "/api/health")).status, 200, "the new one, with the app left running");
     await until("the folder under the new name", async () => sh(`docker exec ${name}-engine ls /products`).split("\n").includes("name-keeper"));
   },
   async "stopping one ticket stops only its own work"() {
@@ -595,12 +610,7 @@ const all = {
       const s = (await get("/state")).products.find((x) => x.key === p.key);
       return s.open === 0 && s.run_state === "running";
     }, 300);
-    // fetch does not let the host be chosen.
-    const open = () => new Promise((yes, no) => {
-      const headers = { host: `${p.slug}.localhost` };
-      http.get({ host: "127.0.0.1", port, headers, timeout: 5000 }, (r) => { r.resume(); yes(r.statusCode); })
-        .on("timeout", function () { this.destroy(new Error("no answer")); }).on("error", no);
-    });
+    const open = async () => (await asPerson(p.slug)).status;
     const app = `${name}-app-${p.slug}`;
     const started = () => sh(`docker inspect ${app} --format "{{.Id}} {{.State.StartedAt}}"`);
     same(await open(), 200, "before");
@@ -1023,12 +1033,7 @@ const all = {
     await post(`/tickets/${waits.key}/links`, { kind: "depends_on", to: open });
     same((await ticket(waits.key)).ticket.waits_for, [open], "the key of the other product");
 
-    const at = (slug, path) => new Promise((yes, no) => {
-      http.get({ host: "127.0.0.1", port, path, headers: { host: `${slug}.localhost` }, timeout: 10000 }, (r) => {
-        let text = "";
-        r.on("data", (b) => (text += b)).on("end", () => yes(text));
-      }).on("error", no);
-    });
+    const at = async (slug, path) => (await asPerson(slug, path)).text;
     const running = async (key) => (await get("/state")).products.find((x) => x.key === key).run_state === "running";
     await until("both to run", async () => (await running("SNS")) && running("SRF"));
     same(await at(using, "/api/ask"), "200 ok", "asked through the variable");
@@ -1039,6 +1044,11 @@ const all = {
     const get_in = (url, host) => `require("node:http").get(${JSON.stringify(url)}, { headers: { host: ${JSON.stringify(host)} }, timeout: 5000 }, (r) => { console.log(r.statusCode); process.exit(0); }).on("error", () => { console.log("none"); process.exit(0); });`;
     same(inside(used, get_in("http://engine:7700/", `${using}.localhost`)), "403", "the used one by the person's way");
     same(inside(used, get_in(`http://${name}-app-${using}:3000/`, "localhost")), "none", "the used one directly");
+    // Through the published port a product comes from the same address as the person's browser.
+    same((await visit(using, "/api/health")).status, 401, "another product's host without a pass");
+    same((await visit(using, "/api/health", { cookie: await passFor(used) })).status, 401, "with the pass of the asking one");
+    const around = inside(used, get_in(`http://host.docker.internal:${port}/api/health`, `${using}.localhost:${port}`));
+    if (!["401", "none"].includes(around)) throw new Error(`through the computer: ${around}`);
 
     sh(`docker network disconnect ${name}-app-${using} ${name}-engine && docker restart -t 1 ${name}-engine`);
     await until("the engine to answer", () => get("/state"), 30);

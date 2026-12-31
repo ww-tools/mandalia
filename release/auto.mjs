@@ -359,18 +359,55 @@ function failed(what, base, output, after = '', keepBuild = false) {
   throw new Stop(`${what}. Nothing was published.${stopped}`);
 }
 
-/** The products that are running and whose page opens. */
-async function opening(slugs) {
-  const open = await Promise.all(slugs.map((slug) => new Promise((done) => {
-    const r = request({ host: '127.0.0.1', port, path: '/', headers: { host: `${slug}.localhost:${port}` }, timeout: 5000 }, (answer) => {
+/** mandalia's answer to a page visit at one of its addresses, or null when there is none. */
+function visit(host, path, cookie) {
+  return new Promise((done) => {
+    const headers = { host: `${host}:${port}`, accept: 'text/html', 'sec-fetch-mode': 'navigate', ...(cookie && { cookie }) };
+    const r = request({ host: '127.0.0.1', port, path, headers, timeout: 5000 }, (answer) => {
       answer.resume();
-      done(answer.statusCode < 500);
+      done({ status: answer.statusCode, to: answer.headers.location ?? '', cookie: answer.headers['set-cookie']?.[0].split(';')[0] });
     });
     r.on('timeout', () => r.destroy());
-    r.on('error', () => done(false));
-    r.on('close', () => done(false));
+    r.on('error', () => done(null));
+    r.on('close', () => done(null));
     r.end();
-  })));
+  });
+}
+
+/** Gets in as the person does, with a link that works once. The cookie it gives, kept here only. */
+async function letIn() {
+  try {
+    const link = new URL(mandalia('open').trim());
+    return (await visit('localhost', link.pathname + link.search))?.cookie;
+  } catch (error) {
+    if (!(error instanceof Stop) && !(error instanceof TypeError)) throw error;
+    return undefined;
+  }
+}
+
+/** Whether a product's page opens. A version that asks for a pass answers for the product until it
+ *  has one, so what counts then is the answer with it. */
+async function opens(slug, session) {
+  const host = `${slug}.localhost`;
+  const asks = `http://localhost:${port}/pass?`;
+  let answer = await visit(host, '/');
+  if (answer?.to.startsWith(asks)) {
+    const code = await visit('localhost', answer.to.slice(asks.length - '/pass?'.length), await session());
+    const door = `http://${host}:${port}/`;
+    if (!code?.to.startsWith(door)) return false;
+    const pass = (await visit(host, code.to.slice(door.length - 1)))?.cookie;
+    if (!pass) return false;
+    answer = await visit(host, '/', pass);
+    if (answer?.to.startsWith(asks)) return false;
+  }
+  return Boolean(answer) && answer.status < 500;
+}
+
+/** The products that are running and whose page opens. */
+async function opening(slugs) {
+  let asked;
+  const session = () => (asked ??= letIn());
+  const open = await Promise.all(slugs.map((slug) => opens(slug, session)));
   return slugs.filter((_, i) => open[i]);
 }
 

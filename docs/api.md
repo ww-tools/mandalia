@@ -86,7 +86,13 @@ Each product in `GET /state` has `version` (its newest finished one, or null) an
 | `POST /update` | | `{}`. Installs the newest version and goes on by itself; see `updating` in `State`. Refused with `off`, `busy`, `no_release`, `nothing_newer`, `not_installed` or `no_space` |
 | `DELETE /update` | | `{}`. Puts away the line about a finished or failed update |
 
-A running product is at `http://<slug>.localhost:7700` (`address` above, when asked from this computer). An address with a short name it had before redirects there with the same path, and no other product is ever given that name. `uses` and `libraries` in `mandalia.json` take any of them, and a using product is told the address under the variable of each.
+A running product is at `http://<slug>.localhost:7700` (`address` above, when asked from this computer). It opens only for a browser the person let in to mandalia; other programs cannot open it. Each product's address has its own pass, the cookie `mandalia_entry_<port>` (`HttpOnly`, `SameSite=Lax`, that host only), which mandalia takes out of the `Cookie` header before passing a request on. The product's own cookies, its `Authorization` header and two-way connections go through unchanged.
+
+- A page visit (a `GET` navigation) without the pass is sent (`303`) to `http://localhost:7700/pass?to=<slug>&at=<path and query>`. With a session that sends it back to `/_mandalia/pass` on the product's address with a code that works once, for 60 seconds and for that product, and so to the page asked for. Without a session it says to open mandalia from its shortcut; coming from another site, where the browser holds the session cookie back, it first shows one button.
+- Any other request without the pass is `401` and never reaches the product.
+- mandalia answers `/_mandalia/pass` itself and never passes it on.
+
+The address at the phone needs no pass. An address with a short name it had before redirects there with the same path, and no other product is ever given that name. `uses` and `libraries` in `mandalia.json` take any of them, and a using product is told the address under the variable of each.
 
 A page of one product links to another with `/_mandalia/open/<short name>`. mandalia answers that on every product's address and never passes it on: `303` to the other product's address of the same kind (localhost or phone), also from a short name it had before; `404` for no product's.
 
@@ -119,4 +125,4 @@ When the request cannot be passed on, the answer is `{ code, message, fix }`: `5
 
 While the using product is built, reviewed and checked, the released version of each used one runs beside that step with an empty data folder, under the same variable.
 
-A product cannot open another at `http://<slug>.localhost`: that is for the person's browser.
+A product cannot open another at `http://<slug>.localhost`: that is for the person's browser, and asks for its pass.

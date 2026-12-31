@@ -853,7 +853,9 @@ esac"#;
         }
         if (a.slice(0, 3).join(" ") !== "exec mandalia-engine mandalia" || read("dead-" + running()) !== undefined) process.exit(1);
         const [what, verb, key] = a.slice(3);
-        if (what === "status") {
+        if (what === "open") {
+          console.log("http://localhost:7700/enter?k=once");
+        } else if (what === "status") {
           // What a test says of the product "pdf" for this version: its state, or "gone".
           const state = read("state-" + running(), "running");
           const pdf = state === "gone" ? [] : [{ slug: "pdf", run_state: state }];
@@ -953,7 +955,8 @@ fi
     }
 
     /// Answers as mandalia's door does: the running product's page opens, unless a test has closed
-    /// it for the version that runs.
+    /// it for the version that runs. A version named in a file `pass-…` asks for a pass first, as
+    /// `crates/app/src/entry.rs` does, so that nothing is heard of the product without one.
     fn door(t: PathBuf) -> u16 {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
@@ -961,11 +964,28 @@ fi
             for mut s in l.incoming().map_while(Result::ok) {
                 let mut asked = [0; 2048];
                 let n = std::io::Read::read(&mut s, &mut asked).unwrap_or(0);
+                let asked = String::from_utf8_lossy(&asked[..n]).to_lowercase();
+                let path = asked.split(' ').nth(1).unwrap_or("");
                 let version = fs::read_to_string(t.join("installed")).unwrap_or_else(|_| "0.1.0".into());
-                let closed = t.join(format!("closed-{}", version.trim())).exists();
-                let found = !closed && String::from_utf8_lossy(&asked[..n]).to_lowercase().contains("host: pdf.localhost:");
-                let status = if found { "200 OK" } else { "503 Service Unavailable" };
-                let _ = s.write_all(format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes());
+                let version = version.trim();
+                let product = asked.contains("host: pdf.localhost:");
+                let found = !t.join(format!("closed-{version}")).exists() && product;
+                let asks = t.join(format!("pass-{version}")).exists();
+                let at = |status: &str, to: String| format!("{status}\r\nlocation: {to}");
+                let answer = if asks && path.starts_with("/enter?k=once") {
+                    "303 See Other\r\nset-cookie: mandalia=in; HttpOnly".into()
+                } else if asks && path.starts_with("/pass?to=pdf") && asked.contains("cookie: mandalia=in") {
+                    at("303 See Other", format!("http://pdf.localhost:{port}/_mandalia/pass?k=code"))
+                } else if asks && product && path.starts_with("/_mandalia/pass?k=code") {
+                    "303 See Other\r\nset-cookie: mandalia_entry=held; HttpOnly".into()
+                } else if asks && product && !asked.contains("cookie: mandalia_entry=held") {
+                    at("303 See Other", format!("http://localhost:{port}/pass?to=pdf&at=%2F"))
+                } else if found {
+                    "200 OK".into()
+                } else {
+                    "503 Service Unavailable".into()
+                };
+                let _ = s.write_all(format!("HTTP/1.1 {answer}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes());
             }
         });
         port
@@ -1579,6 +1599,31 @@ fi
             fs::remove_file(o.t.join("closed-0.2.0")).unwrap();
             o
         }
+    }
+
+    #[test]
+    fn a_release_notices_a_closed_product_behind_the_pass() {
+        // Which versions ask for a pass: none, only the new one, both.
+        for (name, asking) in [("pass-none", &[][..]), ("pass-new", &["0.2.0"]), ("pass-both", &["0.1.0", "0.2.0"])] {
+            let o = Owner::new(name);
+            for version in asking {
+                put(&o.t.join(format!("pass-{version}")), "");
+            }
+            put(&o.t.join("home/someone/.mandalia/.env"), "NAME=mandalia\nENGINE_IMAGE=mandalia/engine:0.1.0\n");
+            put(&o.t.join("home/someone/.mandalia/compose.yaml"), "services: {}\n");
+            put(&o.t.join("closed-0.2.0"), "");
+            o.done(1, "roles/a.md", serde_json::json!({}));
+            let (code, out) = o.auto();
+            assert!(code == 1 && out.contains("These products do not open again: pdf."), "{name}: {out}");
+            assert!(out.contains("The version before, 0.1.0, was put back. All products open again."), "{name}: {out}");
+            assert_eq!(o.releases().len(), 1, "{name}");
+        }
+        // One that is open behind the pass is not taken for closed.
+        let o = Owner::new("pass-open");
+        put(&o.t.join("pass-0.2.0"), "");
+        o.done(1, "roles/a.md", serde_json::json!({}));
+        let (code, out) = o.auto();
+        assert!(code == 0 && out.contains("Version 0.2.0 is released."), "{out}");
     }
 
     #[test]
