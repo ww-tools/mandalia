@@ -7,9 +7,11 @@ cd "$(dirname "$0")/.."
 v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 out=dist/mandalia-$v; rm -rf "$out"; mkdir -p "$out"
 docker build -q -t mandalia-toolchain -f images/toolchain.Dockerfile images >/dev/null
-docker build -q -t "mandalia/step:$v" -f images/step/Dockerfile . >/dev/null
+# No build record for the two step images, as in check: with it they get a new id on each build, and the
+# crates that check downloaded for step-rust would be downloaded again.
+BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build -q -t "mandalia/step:$v" -f images/step/Dockerfile . >/dev/null
 # For work on mandalia itself, on this computer only. It is not part of the release.
-docker build -q -t "mandalia/step-rust:$v" --build-arg "STEP=mandalia/step:$v" -f images/step-rust.Dockerfile . >/dev/null
+BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build -q -t "mandalia/step-rust:$v" --build-arg "STEP=mandalia/step:$v" -f images/step-rust.Dockerfile . >/dev/null
 # For products that ask for "rust-ml", on this computer only too. It is several gigabytes from outside, and
 # a release does not wait for it: without it those products say that their tools are not here.
 docker build -q -t "mandalia/step-rust-ml:$v" --build-arg "RUST=mandalia/step-rust:$v" -f images/step-rust-ml.Dockerfile images >/dev/null ||

@@ -14,16 +14,17 @@ RUN mkdir -p /opt/target /workspace && chown -R 1000:1000 /opt/target /opt/cargo
 USER 1000
 WORKDIR /workspace
 # The crates are fetched before the code is copied, so that a change of the code does not download them again.
-# cargo wants each package to have a source file: empty ones stand in. A fetch that fails is started again,
-# without HTTP/2 multiplexing: with it downloads can hang behind Docker's network.
-ENV CARGO_HTTP_MULTIPLEXING=false CARGO_NET_RETRY=10
+# cargo wants each package to have a source file: empty ones stand in. Without HTTP/2
+# multiplexing: with it downloads can hang behind Docker's network.
+ENV CARGO_HTTP_MULTIPLEXING=false
+COPY images/fetch-crates.sh /opt/
 COPY --chown=1000:1000 Cargo.toml Cargo.lock ./
 COPY --chown=1000:1000 crates/app/Cargo.toml crates/app/
 COPY --chown=1000:1000 crates/domain/Cargo.toml crates/domain/
 COPY --chown=1000:1000 crates/engine/Cargo.toml crates/engine/
 COPY --chown=1000:1000 crates/store/Cargo.toml crates/store/
 RUN for c in crates/*; do mkdir $c/src && touch $c/src/lib.rs; done \
- && { n=0; until cargo fetch --locked --target "$(rustc --print host-tuple)"; do n=$((n+1)); [ $n -lt 5 ] || exit 1; sleep 10; done; } && rm -rf crates
+ && sh /opt/fetch-crates.sh --locked && rm -rf crates
 # From here on, and in the finished image, cargo stays off the network.
 ENV CARGO_NET_OFFLINE=true
 COPY --chown=1000:1000 clippy.toml ./

@@ -70,6 +70,8 @@ drift() {
 scenarios() { tests/down.sh "$1"; tests/up.sh "$1" "$2" scripted; who=$1 at=$2; shift 2; tests/run.sh "$who" "$at" "$@"; c=$?; [ $c = 0 ] && tests/down.sh "$who"; return $c; }
 
 [ -n "$sealed" ] || docker build -q -t mandalia-toolchain -f images/toolchain.Dockerfile images >/dev/null || exit 1
+# What cargo.sh needs is downloaded first, with a time limit for each try.
+[ -n "$sealed" ] || stage crates docker run --rm -v "$root:/src" -v mandalia-build-cargo:/usr/local/cargo/registry mandalia-toolchain sh /usr/local/bin/fetch-crates.sh || exit 1
 rust &
 # Both web stages run at once on the same packages, so those are fetched first, and without them neither starts.
 if packages; then
@@ -98,7 +100,9 @@ if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   # A failed run leaves its instances running, with folders of the last copy mounted.
   for n in 1 2 3 4; do tests/down.sh mcheck$n; done
   stage pages web node:26-trixie-slim npm run build
-  step() { docker build -q -t mandalia/step -f images/step/Dockerfile . && docker build -q -t mandalia/step-rust -f images/step-rust.Dockerfile .; }
+  # Without a build record, which holds the time, an image of the same layers keeps its id. So release/build.sh
+  # builds step-rust on the same step image again from these layers, and downloads nothing a second time.
+  step() { export BUILDX_NO_DEFAULT_ATTESTATIONS=1; docker build -q -t mandalia/step -f images/step/Dockerfile . && docker build -q -t mandalia/step-rust -f images/step-rust.Dockerfile .; }
   stage step-image step &
   stage engine-base docker build -q -t mandalia/engine-base --target base -f images/engine.Dockerfile . &
   stage program ./cargo.sh build -q -p app &
