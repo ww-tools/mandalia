@@ -1,4 +1,4 @@
-import { Link, When } from "../../../../vendor/petal/ui";
+import { Button, Link, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import { fetched, useQuery } from "../../data/cache.ts";
@@ -68,9 +68,9 @@ export function ProductRows({ product, bars, view, address, folds, fold, many, l
       return (
         <li key={row.key} className="tl-row more-row">
           <span className="tl-name">
-            <button type="button" className="button bare tl-fold" aria-expanded={row.open} onClick={() => fold(row.fold, !row.open)}>
+            <Button kind="bare" className="tl-fold" expanded={row.open} onPress={() => fold(row.fold, !row.open)}>
               {row.open ? "Show fewer" : `${row.count} more to come`}
-            </button>
+            </Button>
           </span>
           <div className="tl-track" />
         </li>
@@ -80,9 +80,9 @@ export function ProductRows({ product, bars, view, address, folds, fold, many, l
       return (
         <li key={row.key} className="tl-row done-row">
           <span className="tl-name">
-            <button type="button" className="button bare tl-fold" aria-expanded={row.open} onClick={() => fold(row.key, !row.open)}>
+            <Button kind="bare" className="tl-fold" expanded={row.open} onPress={() => fold(row.key, !row.open)}>
               {count(group.done.length, "finished ticket")}
-            </button>
+            </Button>
           </span>
           <FinishedTrack bars={group.done} view={view} open={(key) => go(to(key))} />
         </li>
@@ -93,9 +93,9 @@ export function ProductRows({ product, bars, view, address, folds, fold, many, l
       <li key={row.key} className={`tl-row group${chain.size > 1 ? " back" : ""}`}>
         <div className="tl-name">
           <h3>
-            <button type="button" className="button bare tl-fold" aria-expanded={row.open} onClick={() => fold(row.key, !row.open)}>
+            <Button kind="bare" className="tl-fold" expanded={row.open} onPress={() => fold(row.key, !row.open)}>
               {name}
-            </button>
+            </Button>
           </h3>
         </div>
         <div className="tl-track">
@@ -132,10 +132,10 @@ export function ProductRows({ product, bars, view, address, folds, fold, many, l
                     </Link>
                   </h2>
                   {many ? (
-                    <button type="button" className="button bare tl-fold small" aria-expanded={open} onClick={() => fold(product.key, !open)}>
+                    <Button kind="bare" className="tl-fold small" expanded={open} onPress={() => fold(product.key, !open)}>
                       {open ? "Close" : "Open"}
                       <span className="unseen"> {product.name}</span>
-                    </button>
+                    </Button>
                   ) : (
                     <Link go={go} href={`/products/${product.key}/milestones`} className="small">
                       Change the milestones

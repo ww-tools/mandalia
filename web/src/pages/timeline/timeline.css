@@ -100,7 +100,12 @@
 }
 /* The line of today, in each drawing behind its bars and never through a name. */
 .tl-row .tl-track {
-  background: linear-gradient(to right, transparent calc(var(--now) - 1px), var(--line) 0 calc(var(--now) + 1px), transparent 0);
+  background: /* design: the line of today in a drawing */ linear-gradient(
+    to right,
+    transparent calc(var(--now) - 1px),
+    var(--line) 0 calc(var(--now) + 1px),
+    transparent 0
+  );
 }
 
 .tl-row {
@@ -145,7 +150,11 @@
 .tl-row.group .tl-track {
   min-height: var(--control);
 }
+/* Over the line of today, not struck through by it. */
 .tl-progress {
+  position: relative;
+  width: fit-content;
+  background: var(--ground);
   white-space: nowrap;
   pointer-events: none;
 }
@@ -182,7 +191,11 @@
 .tl-bar.building,
 .tl-key.building,
 .tl-milestone .building {
-  background: repeating-linear-gradient(-45deg, var(--line) 0 6px, color-mix(in srgb, var(--line) 65%, var(--ground)) 6px 12px);
+  background: /* design: stripes that move, on what is being built */ repeating-linear-gradient(
+    -45deg,
+    var(--line) 0 6px,
+    color-mix(in srgb, var(--line) 65%, var(--ground)) 6px 12px
+  );
   background-size: 17px 100%;
 }
 .tl-bar.building {
@@ -250,7 +263,6 @@
   content: "";
   position: absolute;
   inset: 13px 9px;
-  border-radius: 2px;
   background: var(--ink);
   outline: 2px solid var(--ground); /* design: keeps the handle apart from the bar */
 }
@@ -274,7 +286,7 @@
   white-space: nowrap;
 }
 .tl-version a {
-  padding: 10px var(--s1);
+  padding: var(--s2) var(--s1);
 }
 .tl-version.expected {
   border-left: 2px dashed var(--rule-2); /* design: a version still to come */
