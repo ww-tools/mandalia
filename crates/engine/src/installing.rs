@@ -740,7 +740,6 @@ esac"#;
 
     #[test]
     fn a_newer_package_of_a_library_is_sent_without_a_review() {
-        let w = World::new("raise");
         let package = |number: &str, react: &str| format!(r#"{{"dependencies":{{"petal":"https://github.com/o/petal/releases/download/v{number}/petal-{number}.tgz","react":"{react}"}}}}"#);
         let w = World::new("raise");
         w.commit("MDL-1: Add the pages", "web/package.json", &package("0.1.0", "1"));
