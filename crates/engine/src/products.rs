@@ -514,8 +514,9 @@ impl Engine {
 
     /// Starts what should run and does not. Too many crashes in an hour stop that and file a bug.
     pub(crate) async fn watch_products(self: &Arc<Self>) -> Result<()> {
-        let seen = self.docker.list("app").await?;
+        // First: it also notes a Docker that does not answer.
         self.recount().await?;
+        let seen = self.docker.list("app").await?;
         self.find_itself().await?;
         let busy: std::collections::HashSet<i64> = self.store.running().await?.iter().filter(|a| matches!(a.kind, StepKind::Release | StepKind::Version)).map(|a| a.product_id).collect();
         for c in self.store.products().await? {

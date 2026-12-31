@@ -46,7 +46,9 @@ export function ClaudeSettings({ state }: { state: State }) {
             onChoose={(v) => void saveSettings({ tickets_at_once: Number(v) })}
           />
         </div>
-        <p className="soft">Every product always gets one, if this computer can carry that many.</p>
+        <p className="soft">
+          This is the most at once. Fewer are built while memory is short. Every product always gets one, if this computer can carry that many.
+        </p>
       </Section>
     </>
   );
