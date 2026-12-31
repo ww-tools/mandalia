@@ -6,6 +6,7 @@ pub mod hunts;
 pub mod keys;
 pub mod looks;
 pub mod milestones;
+mod moves;
 pub mod planning;
 pub mod repeats;
 pub mod rows;

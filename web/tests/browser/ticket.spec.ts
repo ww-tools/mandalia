@@ -2,7 +2,20 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 
 const LONG = Array.from({ length: 40 }, (_, n) => `Paragraph ${n + 1} says more about what the finished file should look like.`).join("\n\n");
 /** The control of each detail that can be changed, by its name, in the order they stand. */
-const CONTROLS = ["Status", "Priority", "Who does it", "Kind", "Size", "Due", "Milestone", "Area", "Version", "Group", "Labels, with commas between"];
+const CONTROLS = [
+  "Product",
+  "Status",
+  "Priority",
+  "Who does it",
+  "Kind",
+  "Size",
+  "Due",
+  "Milestone",
+  "Area",
+  "Version",
+  "Group",
+  "Labels, with commas between",
+];
 
 test.beforeEach(async ({ request }) => {
   await request.post("/test/reset", { data: {} });
@@ -30,7 +43,7 @@ async function tabbed(page: Page): Promise<string[]> {
   return passed;
 }
 
-const inOrder = [...CONTROLS.slice(0, 9), "About 0.3.0", ...CONTROLS.slice(9), "Description"];
+const inOrder = [...CONTROLS.slice(0, 10), "About 0.3.0", ...CONTROLS.slice(10), "Description"];
 
 test("A browser test opens a ticket with a long description beside the board and finds every detail above the description, in sight without scrolling, and changes one there.", async ({
   page,
@@ -131,4 +144,98 @@ test("labels that were refused stay when the full page narrows, also after the f
   await page.setViewportSize({ width: 768, height: 1024 });
   await page.getByRole("textbox", { name: "Description" }).click();
   await expect(labels).toHaveValue("invoices, printing");
+});
+
+test("a ticket moved to another product keeps its old number working", async ({ page }) => {
+  await page.goto("/ticket/PDF-4");
+  await page.getByLabel("Product", { exact: true }).selectOption("BOOK");
+  await page.getByRole("button", { name: "Move ticket" }).click();
+  await expect(page).toHaveURL(/\/ticket\/BOOK-\d+$/);
+  await expect(page.getByLabel("Details")).toContainText("PDF-4");
+  await page.goto("/ticket/PDF-4");
+  await expect(page).toHaveURL(/\/ticket\/BOOK-\d+$/);
+  // By the old number it takes the places of the product it is in, and none of the one it left.
+  expect((await page.request.patch("/api/v1/tickets/PDF-4", { data: { component_id: 2 } })).status()).toBe(404);
+  expect((await page.request.patch("/api/v1/tickets/PDF-4", { data: { component_id: 3 } })).ok()).toBe(true);
+  await expect(page.getByLabel("Area")).toHaveValue("3");
+  // And back, to the number it had, without the two answers from before sending each other around.
+  await page.getByLabel("Product", { exact: true }).selectOption("PDF");
+  await page.getByRole("button", { name: "Move ticket" }).click();
+  await expect(page).toHaveURL(/\/ticket\/PDF-4$/);
+});
+
+test("what is typed but not sent stays with a ticket that moves to another product", async ({ page, request }) => {
+  const move = async (to: string): Promise<void> => {
+    await page.getByLabel("Product", { exact: true }).selectOption(to);
+    await page.getByRole("button", { name: "Move ticket" }).click();
+    await expect(page).toHaveURL(new RegExp(`/ticket/${to}-\\d+$`));
+  };
+  const comment = page.getByLabel("A comment for Claude");
+  const condition = page.getByLabel("Another thing that must be true");
+  const file = page.getByRole("button", { name: "Remove note.txt" });
+  await page.goto("/ticket/PDF-4");
+  await comment.fill("Please keep the old counting rule");
+  await page
+    .getByLabel("Add files", { exact: true })
+    .and(page.locator("input"))
+    .setInputFiles({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("note") });
+  await page.getByRole("button", { name: "Add a condition" }).click();
+  await condition.fill("Blank pages are counted");
+  await move("BOOK");
+  await expect(comment).toHaveValue("Please keep the old counting rule");
+  await expect(file).toBeVisible();
+  await expect(condition).toHaveValue("Blank pages are counted");
+  await page.reload();
+  await expect(comment).toHaveValue("Please keep the old counting rule");
+  await expect(file).toBeVisible();
+
+  // Moved somewhere else, such as in another tab: the old address still finds them.
+  await request.post("/api/v1/tickets/PDF-4/product", { data: { product: "PDF" } });
+  await page.goto("/ticket/PDF-4");
+  await expect(comment).toHaveValue("Please keep the old counting rule");
+  await expect(file).toBeVisible();
+
+  // A draft saved under the number, as before, is taken over.
+  await page.evaluate(() => localStorage.setItem("draft/comment-PDF-12", "From before"));
+  await page.goto("/ticket/PDF-12");
+  await expect(comment).toHaveValue("From before");
+  await move("BOOK");
+  await expect(comment).toHaveValue("From before");
+});
+
+test("an answer not sent yet stays with a waiting ticket that moves to another product", async ({ page, request }) => {
+  await request.post("/test/ticket", { data: { key: "PDF-12", part: { status: "needs_you", assignee: "person" } } });
+  await page.goto("/ticket/PDF-12");
+  const answer = page.getByLabel("Answer in your own words");
+  await answer.fill("The receipt is in the folder");
+  await page.getByLabel("Product", { exact: true }).selectOption("BOOK");
+  await page.getByRole("button", { name: "Move ticket" }).click();
+  await expect(page).toHaveURL(/\/ticket\/BOOK-\d+$/);
+  await expect(answer).toHaveValue("The receipt is in the folder");
+  await page.reload();
+  await expect(answer).toHaveValue("The receipt is in the folder");
+});
+
+test("what is typed stays with a ticket moved beside the board, and another ticket opens there at its top", async ({ page, request }) => {
+  await request.post("/test/ticket", { data: { key: "PDF-8", part: { body: LONG } } });
+  await page.goto("/board?ticket=PDF-4");
+  const panel = page.locator(".panel");
+  const condition = panel.getByLabel("Another thing that must be true");
+  await page.getByRole("button", { name: "Add a condition" }).click();
+  await condition.fill("Blank pages are counted");
+  await panel.getByLabel("Product", { exact: true }).selectOption("BOOK");
+  await page.getByRole("button", { name: "Move ticket" }).click();
+  await expect(page).toHaveURL(/ticket=BOOK-\d+$/);
+  await expect(condition).toHaveValue("Blank pages are counted");
+
+  await page.goto("/board?ticket=PDF-8");
+  await expect(panel).toContainText("Paragraph 40");
+  await panel.evaluate((e) => e.scrollTo({ top: e.scrollHeight, behavior: "instant" }));
+  await expect.poll(() => panel.evaluate((e) => e.scrollTop)).toBeGreaterThan(100);
+  await page.evaluate(() => {
+    history.pushState(null, "", "/board?ticket=PDF-4");
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(panel).toContainText("Put the files together into one");
+  await expect.poll(() => panel.evaluate((e) => e.scrollTop)).toBe(0);
 });

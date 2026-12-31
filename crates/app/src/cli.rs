@@ -120,9 +120,19 @@ fn named(a: &Args, product: &Value) -> Result<serde_json::Map<String, Value>> {
     Ok(b)
 }
 
+/// Whether a flag names something in one of the product's lists.
+fn names(a: &Args) -> bool {
+    ["milestone", "release", "area"].iter().any(|f| a.flag(f).is_some())
+}
+
+/// The letters of the product a ticket is in now, from the answer about the ticket.
+fn product_of(answer: &Value) -> Option<String> {
+    t(&answer["ticket"]["key"]).rsplit_once('-').map(|k| k.0.to_owned())
+}
+
 /// The product's lists, when a flag names something in one.
 async fn lists(a: &Args, key: &str) -> Result<Result<Value, Down>> {
-    if ["milestone", "release", "area"].iter().all(|f| a.flag(f).is_none()) {
+    if !names(a) {
         return Ok(Ok(Value::Null));
     }
     call("GET", &format!("/products/{}", enc(&key.to_uppercase())), None).await
@@ -180,7 +190,11 @@ pub async fn run(args: &[String]) -> Result<u8> {
     // For `ticket add` and `edit`, the product whose names may be given.
     let of = match w[..] {
         ["ticket", "add"] => a.flag("product").map(str::to_owned),
-        ["ticket", "edit", key] => key.rsplit_once('-').map(|k| k.0.to_owned()),
+        // Of the ticket found, not of the letters asked for: an old number leads into another product.
+        ["ticket", "edit", key] if names(&a) => match call("GET", &format!("/tickets/{}", enc(key)), None).await? {
+            Ok(v) => product_of(&v),
+            Err(Down) => return not_running(),
+        },
         _ => None,
     };
     let product = match of {
@@ -416,6 +430,9 @@ mod tests {
         assert_eq!(Value::Object(got), json!({ "estimate": 3, "milestone_id": 3, "release_id": 5, "component_id": 7, "due_on": "2027-01-31" }));
         let why = named(&words("--area Settings"), &product).unwrap_err().to_string();
         assert_eq!(why, "There is no area Settings. There is: Board.");
+        // A moved ticket asked for by its old number: the names are those of the product it is in.
+        assert!(names(&words("--area Books")) && !names(&words("--priority high")));
+        assert_eq!(product_of(&json!({ "ticket": { "key": "BOOK-11", "old_keys": ["PDF-12"] } })).as_deref(), Some("BOOK"));
         assert!(words("--missing").flag("missing").is_some() && named(&words("--size big"), &product).is_err());
     }
 }
