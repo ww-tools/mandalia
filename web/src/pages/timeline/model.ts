@@ -123,14 +123,17 @@ export interface Group {
 
 const urgency = (b: Bar): number => (b.tone === "needs" ? 0 : b.late ? 1 : b.tone === "building" ? 2 : 3);
 
-export function groupsOf(milestones: readonly MilestoneRow[], bars: ReadonlyMap<string, Bar>): Group[] {
+/** `bars` are shown; `whole` also holds what a filter leaves out, which still says how long a milestone is. */
+export function groupsOf(milestones: readonly MilestoneRow[], bars: ReadonlyMap<string, Bar>, whole = bars): Group[] {
   const all = [...bars.values()];
+  const every = [...whole.values()];
   const group = (m: MilestoneRow | null): Group => {
     const own = all.filter((b) => b.ticket.milestone_id === (m?.id ?? null));
     const done = own.filter((b) => b.tone === "done").sort((a, b) => a.to - b.to);
     const open = own.filter((b) => b.tone !== "done").sort((a, b) => urgency(a) - urgency(b) || a.from - b.from || a.ticket.rank - b.ticket.rank);
-    const froms = own.map((b) => b.from);
-    const tos = own.map((b) => b.to);
+    const long = every.filter((b) => b.ticket.milestone_id === (m?.id ?? null));
+    const froms = long.map((b) => b.from);
+    const tos = long.map((b) => b.to);
     if (m?.starts_on != null) froms.push(dayOf(m.starts_on).getTime());
     let span: Span | null = null;
     // A milestone ends on its last day, or when it was finished, or else with its last expected ticket.
@@ -146,7 +149,16 @@ export type Row =
   | { kind: "group"; key: string; group: Group; open: boolean }
   | { kind: "finished"; key: string; group: Group; open: boolean }
   | { kind: "ticket"; key: string; bar: Bar }
-  | { kind: "more"; key: string; fold: string; count: number; open: boolean };
+  /** `begun`: among the ones left out is one that is not merely to come. */
+  | { kind: "more"; key: string; fold: string; count: number; open: boolean; begun: boolean };
+
+/**
+ * As many open tickets of a milestone as leave the rest of it in sight without scrolling, in a window so high with so
+ * many milestone rows. The numbers are the heights the style sheet gives the rows, and what stands above them.
+ */
+export function roomFor(height: number, narrow: boolean, milestones: number): number {
+  return narrow ? Math.max(3, Math.floor((height - 430 - 55 * milestones) / 44)) : Math.max(4, Math.floor((height - 430 - 45 * milestones) / 37));
+}
 
 /** Finished ones start folded, the one going on open. */
 function startsOpen(g: Group): boolean {
@@ -175,14 +187,14 @@ export function rowsOf(groups: readonly Group[], folds: ReadonlyMap<string, bool
     const all = folds.get(fold) ?? false;
     // One more row is as long as the row that would say there is one more.
     const fits = all || g.open.length <= limit + 1;
-    // What needs the person, is late or is being built comes first, but two of those to come are always among them.
+    // What needs the person, is late or is being built comes first, but up to two places are kept for those to come.
     const later = g.open.filter((b) => urgency(b) === 3);
-    const places = Math.max(Math.min(2, later.length), limit - (g.open.length - later.length));
-    const first = new Set([...g.open.slice(0, Math.min(limit, g.open.length - later.length)), ...later.slice(0, places)]);
+    const urgent = Math.min(g.open.length - later.length, limit - Math.min(2, later.length));
+    const first = new Set([...g.open.slice(0, urgent), ...later.slice(0, limit - urgent)]);
     const shown = fits ? g.open : g.open.filter((b) => first.has(b) || keep.has(b.ticket.key));
     rows.push(...shown.map(ticket));
     if (g.open.length > limit + 1 && (all || shown.length < g.open.length))
-      rows.push({ kind: "more", key: fold, fold, count: g.open.length - shown.length, open: all });
+      rows.push({ kind: "more", key: fold, fold, count: g.open.length - shown.length, open: all, begun: g.open.some((b) => urgency(b) < 3 && !shown.includes(b)) });
     return rows;
   });
 }

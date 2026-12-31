@@ -1,54 +1,55 @@
 import { type CSSProperties, useMemo, useRef, useState } from "react";
 import { Button, Radios, When } from "../../../../vendor/petal/ui";
-import type { ProductDetail, State } from "../../api/shapes.ts";
-import type { MilestoneEdit } from "../../api/types/MilestoneEdit.ts";
+import type { State } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { Under } from "../../app/under.tsx";
-import { attempt, fetched, put, send, useSteadyQuery } from "../../data/cache.ts";
-import { ticketsPath } from "../../data/tickets.ts";
+import { fetched, useSteadyQuery } from "../../data/cache.ts";
+import { FILTERS, ticketsPath } from "../../data/tickets.ts";
 import type { Address } from "../../data/url.ts";
 import { day, useMinute } from "../../words/time.ts";
 import { Filters } from "../board/Filters.tsx";
 import { TicketPanel } from "../ticket/TicketPanel.tsx";
 import { Axis, LEGEND } from "./Chart.tsx";
+import { useEnds } from "./ends.ts";
 import { barsOf, chainOf, ZOOMS, zoomFor } from "./model.ts";
-import { type Ends, ProductRows } from "./ProductRows.tsx";
+import { ProductRows } from "./ProductRows.tsx";
 import { useView, xOf } from "./view.ts";
 import { Waits } from "./Waits.tsx";
 import "./timeline.css";
 
-/** As many open tickets of a milestone as leave the rest of it in sight without scrolling. */
-function roomFor(): number {
-  return innerWidth <= 700 ? Math.max(4, Math.floor((innerHeight - 570) / 54)) : Math.max(4, Math.floor((innerHeight - 610) / 37));
+interface ChartProps {
+  state: State;
+  /** The tickets the filters leave, which are drawn. */
+  tickets: readonly Ticket[];
+  /** All of the same products: when a ticket is expected does not depend on what is looked for. */
+  all: readonly Ticket[];
+  address: Address;
 }
 
-/** Saves a milestone's last day, shown at once. */
-async function save({ product, id, day }: Ends): Promise<boolean> {
-  put<ProductDetail>(`/products/${product}`, (d) => ({ ...d, milestones: d.milestones.map((m) => (m.id === id ? { ...m, due_on: day } : m)) }));
-  const body: MilestoneEdit = { due_on: day };
-  return (await attempt(send("PATCH", `/milestones/${id}`, body, ["tickets", "state"]))) !== null;
-}
-
-function Chart({ state, tickets, address }: { state: State; tickets: readonly Ticket[]; address: Address }) {
+function Chart({ state, tickets, all, address }: ChartProps) {
   const now = useMinute();
   const chart = useRef<HTMLDivElement>(null);
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [pointed, setPointed] = useState<string | null>(null);
-  const [changed, setChanged] = useState<Ends | null>(null);
+  const { changed, moving, move } = useEnds();
   const shown = state.products.filter((p) => tickets.some((t) => t.product_id === p.id));
-  const bars = useMemo(
+  const reckoned = useMemo(
     () =>
       new Map(
-        [...new Set(tickets.map((t) => t.product_id))].map((id) => [
+        [...new Set(all.map((t) => t.product_id))].map((id) => [
           id,
           barsOf(
-            tickets.filter((t) => t.product_id === id),
+            all.filter((t) => t.product_id === id),
             now,
           ),
         ]),
       ),
-    [tickets, now],
+    [all, now],
   );
+  const bars = useMemo(() => {
+    const found = new Set(tickets.map((t) => t.key));
+    return new Map([...reckoned].map(([id, own]) => [id, new Map([...own].filter(([key]) => found.has(key)))]));
+  }, [reckoned, tickets]);
   const fitting = useMemo(
     () =>
       zoomFor(
@@ -59,16 +60,10 @@ function Chart({ state, tickets, address }: { state: State; tickets: readonly Ti
   );
   const { view, handlers, dragged, today, choose } = useView(chart, fitting, now);
   const chosen = address.query.get("ticket");
-  const keep = useMemo(() => (chosen === null ? new Set<string>() : chainOf(chosen, tickets)), [chosen, tickets]);
+  const keep = useMemo(() => (chosen === null ? new Set<string>() : chainOf(chosen, all)), [chosen, all]);
   const active = pointed ?? chosen;
-  const chain = useMemo(() => (active === null ? new Set<string>() : chainOf(active, tickets)), [active, tickets]);
+  const chain = useMemo(() => (active === null ? new Set<string>() : chainOf(active, all)), [active, all]);
   const point = (target: EventTarget): void => setPointed(target instanceof Element ? (target.closest("[data-key]")?.getAttribute("data-key") ?? null) : null);
-  const onEnd = async (next: Ends): Promise<void> => {
-    // Moved again before it was taken back: the day to go back to stays the first one.
-    const before = changed?.id === next.id ? changed.before : next.before;
-    if (await save(next)) setChanged({ ...next, before });
-  };
-
   return (
     <>
       <div className="tl-tools">
@@ -81,12 +76,7 @@ function Chart({ state, tickets, address }: { state: State; tickets: readonly Ti
             <span>
               {changed.name} now ends {changed.day === null ? "on no set day" : day(changed.day)}.
             </span>
-            <Button
-              onPress={async () => {
-                if (await save({ ...changed, day: changed.before })) setChanged(null);
-              }}>
-              Undo
-            </Button>
+            <Button onPress={() => move({ ...changed, day: changed.before, before: changed.day })}>Undo</Button>
           </>
         )}
       </p>
@@ -119,14 +109,15 @@ function Chart({ state, tickets, address }: { state: State; tickets: readonly Ti
               folds={folds}
               fold={(key, open) => setFolds((old) => new Map(old).set(key, open))}
               many={shown.length > 1}
-              limit={roomFor()}
               chain={chain}
               keep={keep}
-              onEnd={(next) => void onEnd(next)}
+              onEnd={move}
+              reckoned={reckoned.get(p.id) ?? new Map()}
+              moving={moving}
             />
           ))}
         </div>
-        <Waits chart={chart} chain={chain} tickets={tickets} />
+        <Waits chart={chart} chain={chain} tickets={all} />
       </div>
       {LEGEND}
     </>
@@ -135,6 +126,12 @@ function Chart({ state, tickets, address }: { state: State; tickets: readonly Ti
 
 export function TimelinePage({ state, address }: { state: State; address: Address }) {
   const loaded = useSteadyQuery<Ticket[]>(ticketsPath(address.query));
+  const whole = useSteadyQuery<Ticket[]>(
+    ticketsPath(
+      address.query,
+      FILTERS.filter((name) => name !== "product"),
+    ),
+  );
   return (
     <main className="with-panel">
       <div className="page">
@@ -143,7 +140,15 @@ export function TimelinePage({ state, address }: { state: State; address: Addres
           <Filters state={state} address={address} about={false} few />
         </Under>
         <When {...fetched(loaded)} rows={14} height={36}>
-          {(tickets) => (tickets.length === 0 ? <p className="gone">No tickets to show.</p> : <Chart state={state} tickets={tickets} address={address} />)}
+          {(tickets) =>
+            tickets.length === 0 ? (
+              <p className="gone">No tickets to show.</p>
+            ) : (
+              <When {...fetched(whole)} rows={14} height={36}>
+                {(all) => <Chart state={state} tickets={tickets} all={all} address={address} />}
+              </When>
+            )
+          }
         </When>
       </div>
       <TicketPanel state={state} address={address} />

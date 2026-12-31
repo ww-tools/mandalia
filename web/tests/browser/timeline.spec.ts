@@ -1,4 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
+import type { ProductDetail } from "../../src/api/shapes.ts";
+import type { Ticket } from "../../src/api/types/Ticket.ts";
 
 test.beforeEach(async ({ page, request }) => {
   await request.post("/test/reset", { data: {} });
@@ -74,4 +76,74 @@ test("finished milestones start folded, and all products are one row each until 
   await page.getByRole("button", { name: "Open PDF Binder" }).click();
   await expect(page.getByRole("button", { name: "Finishing touches" })).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByRole("button", { name: "The first vote" })).toHaveCount(0);
+});
+
+test("a ticket is expected at the same time whatever filter or search is on", async ({ page }) => {
+  const expected = async (query: string): Promise<string | null> => {
+    await page.goto(`/timeline?product=PDF${query}`);
+    const link = page.getByRole("link", { name: "Protect the finished file with a password" });
+    await expect(link).toBeVisible();
+    return ((await link.getAttribute("aria-description")) ?? "").replace(/^.*Expected /, "");
+  };
+  const unfiltered = await expected("");
+  expect(await expected("&q=password")).toBe(unfiltered);
+  expect(await expected("&milestone=12")).toBe(unfiltered);
+});
+
+test("Undo goes back to the first day when the end is moved faster than it is saved", async ({ page }) => {
+  await page.route("**/api/v1/milestones/*", async (route) => {
+    await new Promise((done) => setTimeout(done, 250));
+    await route.continue();
+  });
+  await page.getByRole("radio", { name: "Weeks" }).check();
+  const before = (await end(page).getAttribute("aria-label")) ?? "";
+  for (let press = 0; press < 5; press++) await end(page).press("ArrowRight", { delay: 30 });
+  const moved = (await end(page).getAttribute("aria-label")) ?? "";
+  expect(moved).not.toBe(before);
+  // Every press counts, also after the answers have come.
+  await page.waitForTimeout(1200);
+  await expect(end(page)).toHaveAttribute("aria-label", moved);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await expect(end(page)).toHaveAttribute("aria-label", before);
+  await page.reload();
+  await expect(end(page)).toHaveAttribute("aria-label", before);
+});
+
+test("on a phone the finished tickets are drawn, and what comes next is in sight", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Four milestones, 70 tickets done within three days and 13 open, 4 of them being built.
+  const all: Ticket[] = await (await page.request.get("/api/v1/tickets?product=PDF")).json();
+  const detail: ProductDetail = await (await page.request.get("/api/v1/products/PDF")).json();
+  const [like, milestone] = [all.find((t) => t.status === "todo" && t.type !== "epic"), detail.milestones[0]];
+  if (like === undefined || milestone === undefined) throw new Error("The stand-in has no ticket or milestone to go by.");
+  const ago = (hours: number): string => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const tickets = Array.from({ length: 83 }, (_, i) => {
+    const done = i < 70;
+    const building = !done && i < 74;
+    const milestone_id = done ? 1 + Math.floor(i / 24) : i < 79 ? 3 : 4;
+    const started_at = done ? ago(73 - i) : building ? ago(1) : null;
+    const status = done ? "done" : building ? "in_progress" : "todo";
+    const part = { id: 900 + i, key: `PDF-${900 + i}`, rank: i, milestone_id, started_at, closed_at: done ? ago(72 - i) : null };
+    return { ...like, ...part, status, resolution: done ? "done" : null, waits_for: [], due_on: null };
+  });
+  const milestones = (["finished", "finished", "going_on", "not_started"] as const).map((state, i) => ({
+    ...milestone,
+    id: i + 1,
+    name: `Step ${i + 1}`,
+    state,
+    starts_on: null,
+    due_on: null,
+    finished_at: state === "finished" ? ago(40 - i) : null,
+  }));
+  await page.route("**/api/v1/tickets?*", (route) => route.fulfill({ json: tickets }));
+  await page.route("**/api/v1/products/PDF", (route) => route.fulfill({ json: { ...detail, milestones } }));
+  await page.goto("/timeline?product=PDF");
+
+  const finished = page.locator(".done-row [data-bar]").last();
+  await expect(finished).toBeInViewport({ ratio: 1 });
+  expect((await finished.boundingBox())?.height).toBeGreaterThan(0);
+  await expect(page.locator(".tl-bar.next").first()).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: /Step 4$/ })).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".tl-row.group .tl-milestone").last()).toBeInViewport({ ratio: 1 });
 });

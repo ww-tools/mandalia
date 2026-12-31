@@ -90,7 +90,7 @@ export function ProgressWords({ group, view }: { group: Group; view: View }) {
   );
 }
 
-function progressWords(g: Group): string {
+export function progressWords(g: Group): string {
   const m = g.milestone;
   if (m === null) return `${count(g.open.length, "ticket")} open, ${g.done.length} done`;
   if (m.finished_at !== null) return `Finished ${day(m.finished_at)}, ${count(m.done, "ticket")}`;

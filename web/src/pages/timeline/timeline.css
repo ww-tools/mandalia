@@ -326,11 +326,27 @@
   .tl-row > .tl-name {
     padding-right: 0;
   }
-  .tl-row.one .tl-track {
+  /* A drawing under its name has nothing to give it a height. The rows are low, so that what comes next is in sight:
+     roomFor() in model.ts counts with these heights. */
+  .tl-row.one .tl-track,
+  .tl-row.done-row .tl-track {
     min-height: 20px;
   }
   .tl-row.one .time-name {
-    padding-block: var(--s2);
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    /* Petal's link reaches past its words; here the whole row is pressed, and the words stay inside it. */
+    margin-block: 0 /* petal: a link cannot be set without its reach */;
+    padding-block: 0;
+  }
+  .tl-row.product .tl-name {
+    margin-block: calc(-1 * var(--s1));
+  }
+  .tl-row .button.tl-fold {
+    min-height: 30px;
   }
   .tl-tools {
     flex-wrap: nowrap;
@@ -350,13 +366,23 @@
   .tl-row.more-row .tl-track {
     display: none;
   }
-  .tl-row.product .tl-track {
-    min-height: 32px;
+  .tl-row.product .tl-marks {
+    height: 26px;
+  }
+  .tl-row.group .tl-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 var(--s2);
   }
   .tl-row.group .tl-track {
-    min-height: 36px;
+    min-height: 24px;
+  }
+  .tl-row.group .tl-milestone {
+    bottom: 6px;
   }
   .tl-row.group .tl-end {
-    bottom: 13px;
+    bottom: 12px;
   }
 }

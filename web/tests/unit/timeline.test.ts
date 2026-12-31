@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { MilestoneRow } from "../../src/api/types/MilestoneRow.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
-import { barsOf, chainOf, groupsOf, rowsOf, zoomFor } from "../../src/pages/timeline/model.ts";
+import { barsOf, chainOf, groupsOf, roomFor, rowsOf, zoomFor } from "../../src/pages/timeline/model.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -71,6 +71,20 @@ describe("Tests cover the expected bars, the choice of zoom, and folding.", () =
     expect(keys([], ["A-17"])).toContain("A-17");
     expect(keys([], ["A-1"])).toContain("A-1");
     expect(keys([], ["A-3"])).toContain("A-3");
+  });
+
+  test("a filter leaves a milestone as long as it is, and few places still show what comes", () => {
+    const tickets = [ticket(1, { due_on: date(9) }), ticket(2, { status: "in_progress", started_at: at(-HOUR) })];
+    for (let n = 3; n < 9; n++) tickets.push(ticket(n, { status: n < 6 ? "in_progress" : "todo", started_at: n < 6 ? at(-HOUR) : null }));
+    const whole = barsOf(tickets, NOW);
+    const shown = new Map([...whole].filter(([key]) => key === "A-2"));
+    expect(groupsOf([milestone(1, "going_on")], shown, whole)[0]?.span).toEqual(groupsOf([milestone(1, "going_on")], whole)[0]?.span);
+
+    const rows = rowsOf(groupsOf([milestone(1, "going_on")], whole), new Map(), 3, new Set());
+    expect(rows.map((r) => (r.kind === "ticket" ? r.bar.tone : r.kind))).toEqual(["group", "building", "next", "next", "more"]);
+    expect(rows.at(-1)).toMatchObject({ count: 5, begun: true });
+    // On a phone each milestone row takes a place from the tickets.
+    expect([roomFor(844, true, 1), roomFor(844, true, 4), roomFor(900, false, 4)]).toEqual([8, 4, 7]);
   });
 
   test("the chain of a ticket is all it waits for and all that waits for it", () => {

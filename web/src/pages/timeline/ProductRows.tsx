@@ -4,29 +4,24 @@ import type { ProductCard } from "../../api/types/ProductCard.ts";
 import { fetched, useQuery } from "../../data/cache.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
 import { count } from "../../words/words.ts";
-import { FinishedTrack, MilestoneBar, MilestoneEnd, ProgressWords, TicketTrack, told, Versions } from "./Chart.tsx";
-import { type Bar, groupsOf, type Row, rowsOf } from "./model.ts";
+import { FinishedTrack, MilestoneBar, MilestoneEnd, ProgressWords, progressWords, TicketTrack, told, Versions } from "./Chart.tsx";
+import { type Bar, groupsOf, type Row, roomFor, rowsOf } from "./model.ts";
+import type { Ends } from "./ends.ts";
 import type { View } from "./view.ts";
-
-export interface Ends {
-  product: string;
-  id: number;
-  name: string;
-  /** The day it had before. */
-  before: string | null;
-  day: string | null;
-}
 
 interface Props {
   product: ProductCard;
+  /** What is drawn, and all there is, which says how long a milestone is. */
   bars: ReadonlyMap<string, Bar>;
+  reckoned: ReadonlyMap<string, Bar>;
+  /** The days of the milestones that are being saved. */
+  moving: ReadonlyMap<number, string | null>;
   view: View;
   address: Address;
   folds: ReadonlyMap<string, boolean>;
   fold: (key: string, open: boolean) => void;
   /** More than one product is shown, so each is one row until it is opened. */
   many: boolean;
-  limit: number;
   chain: ReadonlySet<string>;
   keep: ReadonlySet<string>;
   onEnd: (change: Ends) => void;
@@ -38,7 +33,7 @@ function summary(bars: readonly Bar[]): string {
   return `${bars.length - building - next} finished, ${building} being built, ${next} to come`;
 }
 
-export function ProductRows({ product, bars, view, address, folds, fold, many, limit, chain, keep, onEnd }: Props) {
+export function ProductRows({ product, bars, reckoned, moving, view, address, folds, fold, many, chain, keep, onEnd }: Props) {
   const loaded = useQuery<ProductDetail>(`/products/${product.key}`);
   const wanted = Number(address.query.get("milestone"));
   const open = !many || (folds.get(product.key) ?? [...bars.keys()].some((key) => keep.has(key)));
@@ -69,7 +64,7 @@ export function ProductRows({ product, bars, view, address, folds, fold, many, l
         <li key={row.key} className="tl-row more-row">
           <span className="tl-name">
             <Button kind="bare" className="tl-fold" expanded={row.open} onPress={() => fold(row.fold, !row.open)}>
-              {row.open ? "Show fewer" : `${row.count} more to come`}
+              {row.open ? "Show fewer" : `${row.count} more ${row.begun ? "open" : "to come"}`}
             </Button>
           </span>
           <div className="tl-track" />
@@ -97,9 +92,11 @@ export function ProductRows({ product, bars, view, address, folds, fold, many, l
               {name}
             </Button>
           </h3>
+          {/* On a phone the words stand beside the name, so that the drawing under it can be low. */}
+          {view.narrow && <p className="small soft figures">{progressWords(group)}</p>}
         </div>
         <div className="tl-track">
-          <ProgressWords group={group} view={view} />
+          {!view.narrow && <ProgressWords group={group} view={view} />}
           <MilestoneBar group={group} view={view} />
           {m !== null && m.finished_at === null && group.span !== null && (
             <MilestoneEnd
@@ -118,10 +115,10 @@ export function ProductRows({ product, bars, view, address, folds, fold, many, l
     <section className="tl-product" aria-label={product.name}>
       <When {...fetched(loaded)} rows={6} height={44}>
         {(detail) => {
-          const groups = groupsOf(
-            detail.milestones.filter((m) => wanted === 0 || m.id === wanted),
-            wanted === 0 ? bars : new Map([...bars].filter(([, b]) => b.ticket.milestone_id === wanted)),
-          );
+          const milestones = detail.milestones
+            .filter((m) => wanted === 0 || m.id === wanted)
+            .map((m) => (moving.has(m.id) ? { ...m, due_on: moving.get(m.id) ?? null } : m));
+          const groups = groupsOf(milestones, wanted === 0 ? bars : new Map([...bars].filter(([, b]) => b.ticket.milestone_id === wanted)), reckoned);
           return (
             <>
               <div className="tl-row product">
@@ -157,7 +154,7 @@ export function ProductRows({ product, bars, view, address, folds, fold, many, l
                     ))}
                 </div>
               </div>
-              {open && <ul>{rowsOf(groups, folds, limit, keep).map(draw)}</ul>}
+              {open && <ul>{rowsOf(groups, folds, roomFor(innerHeight, view.narrow, groups.length), keep).map(draw)}</ul>}
             </>
           );
         }}
