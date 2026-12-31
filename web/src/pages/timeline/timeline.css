@@ -326,29 +326,25 @@
   .tl-row > .tl-name {
     padding-right: 0;
   }
-  /* A drawing under its name has nothing to give it a height. The rows are low, so that what comes next is in sight:
-     roomFor() in model.ts counts with these heights. */
+  /* A drawing under its name has nothing to give it a height. The rows are low, so that more of them are in sight. */
   .tl-row.one .tl-track,
   .tl-row.done-row .tl-track {
     min-height: 20px;
   }
   .tl-row.one .time-name {
     display: block;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    /* Petal's link reaches past its words; here the whole row is pressed, and the words stay inside it. */
+    /* Petal's link reaches above its words too, out of its row: here it reaches down, to where the drawing begins. */
     margin-block: 0 /* petal: a link cannot be set without its reach */;
-    padding-block: 0;
+    padding-block: 1px 12px;
+  }
+  .tl-row.one .tl-track {
+    margin-top: -12px;
   }
   .tl-row.product .tl-name {
     margin-block: calc(-1 * var(--s1));
   }
-  .tl-row .button.tl-fold {
-    min-height: 30px;
-  }
   .tl-tools {
+    margin-top: calc(-1 * var(--s3));
     flex-wrap: nowrap;
     gap: var(--s2);
   }
@@ -378,6 +374,11 @@
   }
   .tl-row.group .tl-track {
     min-height: 24px;
+  }
+  /* The drawing begins in the empty lower part of the button above it, which stays as high as a finger needs. */
+  .tl-row.group .tl-track,
+  .tl-row.done-row .tl-track {
+    margin-top: -10px;
   }
   .tl-row.group .tl-milestone {
     bottom: 6px;

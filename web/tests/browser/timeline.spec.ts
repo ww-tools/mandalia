@@ -124,7 +124,9 @@ test("on a phone the finished tickets are drawn, and what comes next is in sight
     const milestone_id = done ? 1 + Math.floor(i / 24) : i < 79 ? 3 : 4;
     const started_at = done ? ago(73 - i) : building ? ago(1) : null;
     const status = done ? "done" : building ? "in_progress" : "todo";
-    const part = { id: 900 + i, key: `PDF-${900 + i}`, rank: i, milestone_id, started_at, closed_at: done ? ago(72 - i) : null };
+    // Names as long as real ones, which wrap on a phone.
+    const title = `Ticket ${i} changes how the finished file is put together, and says so on the page`;
+    const part = { title, id: 900 + i, key: `PDF-${900 + i}`, rank: i, milestone_id, started_at, closed_at: done ? ago(72 - i) : null };
     return { ...like, ...part, status, resolution: done ? "done" : null, waits_for: [], due_on: null };
   });
   const milestones = (["finished", "finished", "going_on", "not_started"] as const).map((state, i) => ({

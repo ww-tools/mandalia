@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { MilestoneRow } from "../../src/api/types/MilestoneRow.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
-import { barsOf, chainOf, groupsOf, roomFor, rowsOf, zoomFor } from "../../src/pages/timeline/model.ts";
+import { barsOf, chainOf, groupsOf, rowsOf, zoomFor } from "../../src/pages/timeline/model.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -81,10 +81,19 @@ describe("Tests cover the expected bars, the choice of zoom, and folding.", () =
     expect(groupsOf([milestone(1, "going_on")], shown, whole)[0]?.span).toEqual(groupsOf([milestone(1, "going_on")], whole)[0]?.span);
 
     const rows = rowsOf(groupsOf([milestone(1, "going_on")], whole), new Map(), 3, new Set());
-    expect(rows.map((r) => (r.kind === "ticket" ? r.bar.tone : r.kind))).toEqual(["group", "building", "next", "next", "more"]);
+    expect(rows.map((r) => (r.kind === "ticket" ? r.bar.tone : r.kind))).toEqual(["group", "building", "building", "next", "more"]);
     expect(rows.at(-1)).toMatchObject({ count: 5, begun: true });
-    // On a phone each milestone row takes a place from the tickets.
-    expect([roomFor(844, true, 1), roomFor(844, true, 4), roomFor(900, false, 4)]).toEqual([8, 4, 7]);
+    // A late one does not crowd out what is being built.
+    const late = barsOf([...tickets, ticket(20, { due_on: date(-2) }), ticket(21, { due_on: date(-2) })], NOW);
+    const shown3 = rowsOf(groupsOf([milestone(1, "going_on")], late), new Map(), 3, new Set());
+    expect(shown3.flatMap((r) => (r.kind === "ticket" ? [r.bar.late ? "late" : r.bar.tone] : []))).toEqual(["late", "building", "next"]);
+    // With hardly any room: the most urgent one, and the next to come.
+    expect(rowsOf(groupsOf([milestone(1, "going_on")], whole), new Map(), 2, new Set()).map((r) => (r.kind === "ticket" ? r.bar.tone : r.kind))).toEqual([
+      "group",
+      "building",
+      "next",
+      "more",
+    ]);
   });
 
   test("the chain of a ticket is all it waits for and all that waits for it", () => {

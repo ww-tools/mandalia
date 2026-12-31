@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Button, Link, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
@@ -6,7 +7,8 @@ import { type Address, go, withQuery } from "../../data/url.ts";
 import { count } from "../../words/words.ts";
 import { FinishedTrack, MilestoneBar, MilestoneEnd, ProgressWords, progressWords, TicketTrack, told, Versions } from "./Chart.tsx";
 import type { Ends } from "./ends.ts";
-import { type Bar, groupsOf, type Row, roomFor, rowsOf } from "./model.ts";
+import { type Bar, groupsOf, type Row, rowsOf } from "./model.ts";
+import { useRoom } from "./room.ts";
 import type { View } from "./view.ts";
 
 interface Props {
@@ -37,6 +39,9 @@ export function ProductRows({ product, bars, reckoned, moving, view, address, fo
   const loaded = useQuery<ProductDetail>(`/products/${product.key}`);
   const wanted = Number(address.query.get("milestone"));
   const open = !many || (folds.get(product.key) ?? [...bars.keys()].some((key) => keep.has(key)));
+  const list = useRef<HTMLUListElement>(null);
+  const drawn = `${wanted} ${loaded.kind} ${[...bars].map(([key, b]) => key + b.tone).join()}`;
+  const room = useRoom(list, drawn, folds.size > 0);
   const to = (key: string): string => withQuery(address, { ticket: key });
   const stepsBack = (key: string): string => (chain.size > 1 && !chain.has(key) ? " back" : "");
 
@@ -154,7 +159,7 @@ export function ProductRows({ product, bars, reckoned, moving, view, address, fo
                     ))}
                 </div>
               </div>
-              {open && <ul>{rowsOf(groups, folds, roomFor(innerHeight, view.narrow, groups.length), keep).map(draw)}</ul>}
+              {open && <ul ref={list}>{rowsOf(groups, folds, room, keep).map(draw)}</ul>}
             </>
           );
         }}

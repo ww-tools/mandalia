@@ -152,14 +152,6 @@ export type Row =
   /** `begun`: among the ones left out is one that is not merely to come. */
   | { kind: "more"; key: string; fold: string; count: number; open: boolean; begun: boolean };
 
-/**
- * As many open tickets of a milestone as leave the rest of it in sight without scrolling, in a window so high with so
- * many milestone rows. The numbers are the heights the style sheet gives the rows, and what stands above them.
- */
-export function roomFor(height: number, narrow: boolean, milestones: number): number {
-  return narrow ? Math.max(3, Math.floor((height - 430 - 55 * milestones) / 44)) : Math.max(4, Math.floor((height - 430 - 45 * milestones) / 37));
-}
-
 /** Finished ones start folded, the one going on open. */
 function startsOpen(g: Group): boolean {
   return g.milestone === null ? g.open.length > 0 : g.milestone.state === "going_on";
@@ -187,10 +179,14 @@ export function rowsOf(groups: readonly Group[], folds: ReadonlyMap<string, bool
     const all = folds.get(fold) ?? false;
     // One more row is as long as the row that would say there is one more.
     const fits = all || g.open.length <= limit + 1;
-    // What needs the person, is late or is being built comes first, but up to two places are kept for those to come.
+    // What needs the person, is late or is being built comes first, but a place or two are kept for those to come, and
+    // one being built is not crowded out by the others.
     const later = g.open.filter((b) => urgency(b) === 3);
-    const urgent = Math.min(g.open.length - later.length, limit - Math.min(2, later.length));
-    const first = new Set([...g.open.slice(0, urgent), ...later.slice(0, limit - urgent)]);
+    const sooner = g.open.filter((b) => urgency(b) < 3);
+    const urgent = sooner.slice(0, limit - Math.min(limit < 4 ? 1 : 2, later.length));
+    const built = sooner.find((b) => urgency(b) === 2);
+    if (built !== undefined && urgent.length > 1 && !urgent.includes(built)) urgent[urgent.length - 1] = built;
+    const first = new Set([...urgent, ...later.slice(0, limit - urgent.length)]);
     const shown = fits ? g.open : g.open.filter((b) => first.has(b) || keep.has(b.ticket.key));
     rows.push(...shown.map(ticket));
     if (g.open.length > limit + 1 && (all || shown.length < g.open.length))
