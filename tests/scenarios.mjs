@@ -57,6 +57,24 @@ const settled = (key, seconds = 300) => until(`${key} done`, async () => {
   // Where it got stuck, for the report of a failed release.
   throw new Error(`${t.ticket.status}: ${kinds(t).join(" ")} ${t.attempts.at(-1)?.detail ?? ""}`.replace(/\s+/g, " ").slice(0, 300));
 }, seconds);
+// At rest: what runs is main, and every finished change is in a finished version, so no version is being
+// written or due. A version step has no ticket. It holds for longer than the ten seconds between two looks
+// for versions, so what moves main or starts the app anew cannot come just after.
+async function atRest(key, also = async () => true) {
+  let seen;
+  let since;
+  await until(`${key} at rest`, async () => {
+    const card = (await get("/state")).products.find((x) => x.key === key);
+    const { product: p, releases } = await get(`/products/${key}`);
+    if (!card.version || card.later !== 0 || p.main_commit !== p.released_commit || !(await also())) {
+      seen = undefined;
+      return false;
+    }
+    const now = JSON.stringify([p.main_commit, releases.map((r) => r.released_at)]);
+    if (now !== seen) [seen, since] = [now, Date.now()];
+    return Date.now() - since > 15_000;
+  });
+}
 // Runs a command where the stand-in for Cloudflare keeps its sign-in, also before anything was published.
 const publisher = (c) => {
   sh(`docker volume create --label mandalia.name=${name} ${name}-publisher`);
@@ -596,10 +614,11 @@ const all = {
   },
   async "a product stays open when mandalia is made anew"() {
     const p = await ready();
-    await until("a running product", async () => {
+    // A version written between the two looks at the app would start it anew.
+    await atRest(p.key, async () => {
       const s = (await get("/state")).products.find((x) => x.key === p.key);
       return s.open === 0 && s.run_state === "running";
-    }, 300);
+    });
     // fetch does not let the host be chosen.
     const open = () => new Promise((yes, no) => {
       const headers = { host: `${p.slug}.localhost` };
@@ -840,6 +859,8 @@ const all = {
     const p = await ready();
     const product = async () => (await get(`/products/${p.key}`)).product;
     const git = (repo, args) => sh(`docker run --rm --user 1000 --label mandalia.name=${name} -v ${name}-github:/gh mandalia/step git -C ${repo} ${args}`);
+    // The first sending is compared with main, so no version may move that meanwhile.
+    await atRest(p.key);
     await call("DELETE", "/github");
     await post("/github/connect");
     await until("connected", async () => (await get("/github")).state === "connected");
@@ -853,6 +874,7 @@ const all = {
     // A key that a change brings: built from two parts, so that no search finds it in this file.
     const key = "ghp_" + "Ab1".repeat(12);
     const folder = `/products/${p.slug}`;
+    await atRest(p.key, async () => git(there, "rev-parse main") === ours());
     sh(`docker exec ${name}-engine sh -c "echo ${key} > ${folder}/key.txt && git -C ${folder} add -A && git -C ${folder} -c user.name=me -c user.email=me@example.com commit -qm key"`);
     await settled(await add("Takes the folder in"));
     const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.kind === "github"), 300);
@@ -881,7 +903,9 @@ const all = {
     const there = `/gh/github/${full}.git`;
     const theirs = () => inGh(`git -C ${there} rev-parse main`);
     await until("GitHub to follow", async () => theirs() === ours(), 300);
-    // Someone else changes a file there, and then a ticket finishes here.
+    // Someone else changes a file there, and then a ticket finishes here. A version sent in between would
+    // have their push refused.
+    await atRest(p.key, async () => theirs() === ours());
     inGh(`git clone -q ${there} /tmp/w && cd /tmp/w && echo theirs > theirs.txt && git add -A && git -c user.name=Ann -c user.email=a@example.com commit -qm theirs && git push -q origin main`);
     const changed = theirs();
     await settled(await add("Beside a change on GitHub"));
@@ -892,6 +916,8 @@ const all = {
     const check = await until("its ticket", async () => (await get(`/tickets?product=${p.key}&label=from-github`))[0]);
     const done = await settled(check.key, 300);
     same(kinds(done), ["check:ok", "merge:ok", "release:ok"], "steps");
+    // The version with the change is written after its ticket, and moves main before it runs.
+    await atRest(p.key);
     same((await product()).released_commit, ours(), "what runs");
     await until("sending to go on", async () => theirs() === ours(), 300);
     sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git show main:theirs.txt`);

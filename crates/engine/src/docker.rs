@@ -270,8 +270,7 @@ impl Docker {
     async fn card_works(&self, image: &str) -> bool {
         let name = format!("mandalia.name={}", self.name);
         let mut a = vec!["run", "--rm", "--label", &name, "--label", "mandalia.kind=helper", "--network", "none", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"];
-        a.extend(GPU);
-        a.extend([image, "nvidia-smi", "-L"]);
+        a.extend(GPU.into_iter().chain([image, "nvidia-smi", "-L"]));
         self.call(&a, SHORT).await.is_ok_and(|o| o.ok)
     }
 
@@ -388,14 +387,24 @@ impl Docker {
         for m in members {
             let _ = self.call(&["network", "disconnect", "-f", net, m], SHORT).await;
         }
-        let _ = self.call(&["network", "rm", net], SHORT).await;
+        if let Some(why) = self.must(&["network", "rm", net]).await.err().filter(|why| !why.to_string().contains(&format!("network {net} not found"))) {
+            eprintln!("{net}: {why:#}");
+        }
     }
 
     /// Removes a container and the network of its name. A network holds its range until it is
     /// removed, and counts as in use while the engine is on it, so neither is left behind.
     pub async fn close(&self, name: &str, engine: &str) {
         self.remove(name).await;
-        self.drop_network(name, &[engine]).await;
+        // A timed job may still be on it, and a network with a container on it is not removed.
+        let on = self.must(&["network", "inspect", name, "--format", "{{range .Containers}}{{println .Name}}{{end}}"]).await.unwrap_or_default();
+        let mut members = vec![engine];
+        for m in on.lines().filter(|m| *m != engine) {
+            if self.must(&["container", "inspect", m, "--format", "{{index .Config.Labels \"mandalia.name\"}}"]).await.is_ok_and(|label| label == self.name) {
+                members.push(m);
+            }
+        }
+        self.drop_network(name, &members).await;
     }
 
     /// A short job of our own as root, such as handing a folder over. Labelled, so that one left by
@@ -594,8 +603,38 @@ mod tests {
         let (d, log) = stand_in("close", "nothing").await;
         d.close("m-app-x", "m-engine").await;
         let calls = tokio::fs::read_to_string(&log).await.unwrap();
-        assert_eq!(calls, "rm -f m-app-x\nnetwork disconnect -f m-app-x m-engine\nnetwork rm m-app-x\n");
+        assert_eq!(calls, "rm -f m-app-x\nnetwork inspect m-app-x --format {{range .Containers}}{{println .Name}}{{end}}\nnetwork disconnect -f m-app-x m-engine\nnetwork rm m-app-x\n");
         tokio::fs::remove_dir_all(log.parent().unwrap()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn closing_an_app_gives_up_its_network_while_a_job_is_on_it() {
+        let (d, log) = stand_in("job", "nothing").await;
+        let dir = log.parent().unwrap().to_owned();
+        let on = dir.join("on");
+        // As Docker does: a network with a container on it is not removed. `theirs` is not ours.
+        let script = format!(
+            r#"echo "$*" >> '{log}'
+case "$*" in
+"network inspect "*) cat '{on}' ;;
+"container inspect theirs "*) echo another ;;
+"container inspect "*) echo m ;;
+"network disconnect "*) grep -vx "$5" '{on}' > '{on}.left'; mv '{on}.left' '{on}' ;;
+"network rm "*) if [ -s '{on}' ]; then echo 'network has active endpoints' >&2; exit 1; fi; rm '{on}' ;;
+esac
+"#,
+            log = log.display(),
+            on = on.display()
+        );
+        tokio::fs::write(dir.join("docker.sh"), script).await.unwrap();
+        tokio::fs::write(&on, "m-engine\nm-job-7\n").await.unwrap();
+        d.close("m-app-x", "m-engine").await;
+        assert!(!on.exists(), "the network is still there");
+        // Someone else's container stays on it, and so does the network.
+        tokio::fs::write(&on, "m-engine\ntheirs\n").await.unwrap();
+        d.close("m-app-x", "m-engine").await;
+        assert_eq!(tokio::fs::read_to_string(&on).await.unwrap(), "theirs\n");
+        tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
     #[test]
