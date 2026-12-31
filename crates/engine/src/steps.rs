@@ -77,6 +77,7 @@ impl Engine {
         let Some(a) = self.store.start(&s).await? else { return Ok(false) };
         self.tell("tickets", Some(a.product_id), a.ticket_id);
         self.tell_sorting(&a);
+        self.one_more();
         self.look_after(a, false);
         Ok(true)
     }

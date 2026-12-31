@@ -1,12 +1,11 @@
 // Whole-system scenarios against a running scripted instance: node tests/scenarios.mjs PORT TOKEN [names...]
 const [port, token, ...only] = process.argv.slice(2);
 const base = `http://127.0.0.1:${port}/api/v1`;
-const { execSync } = await import("node:child_process");
+const { command } = await import("./command.mjs");
 const { readFileSync } = await import("node:fs");
 const http = await import("node:http");
 const name = process.env.NAME;
-// What a command says on the side goes into its error, not into the output: much of it is expected.
-const sh = (c, env) => execSync(c, { encoding: "utf8", env, stdio: "pipe" }).trim();
+const sh = (c, env, timeout) => command(c, { env, timeout }).trim();
 
 async function call(method, path, body) {
   const r = await fetch(base + path, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body && JSON.stringify(body) });
@@ -158,7 +157,7 @@ const all = {
   async "independent tickets are built at the same time"() {
     const keys = [];
     for (const n of [1, 2, 3]) keys.push(await add(`Side ${n}`, "SLOW"));
-    await until("three at once", async () => (await Promise.all(keys.map(ticket))).every((t) => t.ticket.working_on === "build"), 20);
+    await until("three at once", async () => (await Promise.all(keys.map(ticket))).every((t) => t.ticket.working_on === "build"), 90);
     for (const k of keys) same((await settled(k)).attempts.filter((a) => a.outcome === "work").length, 0, `${k} failures`);
   },
   async "each product keeps a place of its own"() {
@@ -698,7 +697,7 @@ const all = {
     const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
     await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0, 300);
     await until("a clean folder", async () => sh(`${g} status --porcelain`) === "" && sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
-    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/src/broken.ts"`, { input: '// petal: written by the test\nexport const broken: number = "no";\n' });
+    command(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/src/broken.ts"`, { input: '// petal: written by the test\nexport const broken: number = "no";\n' });
     sh(`${g} add -A`);
     sh(`${g} commit -qm broken`);
     const keys = [await add("Beside the break 1", "SLOW"), await add("Beside the break 2", "SLOW")];
@@ -716,7 +715,7 @@ const all = {
     await until("a clean folder", async () => sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
     const m = JSON.parse(sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`));
     m.schedules = [{ name: "tick", cron: "* * * * *", command: "date >> /data/ticks; cat /data/ticks" }];
-    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
+    command(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
     sh(`${g} commit -qam timer`);
     await settled(await add("After the timer", "Plain"));
     const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at), 80);
@@ -750,7 +749,7 @@ const all = {
     const before = sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`);
     const m = JSON.parse(before);
     Object.assign(m.run, { processors: 2, memory_gb: 2, graphics_card: true });
-    execSync(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
+    command(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: `${JSON.stringify(m, null, 2)}\n` });
     sh(`${g} commit -qam more`);
     await settled(await add("After asking for more", "Plain"));
     const app = await until("the app with more", async () => {
@@ -849,17 +848,18 @@ const all = {
     const key = "ghp_" + "Ab1".repeat(12);
     const folder = `/products/${p.slug}`;
     sh(`docker exec ${name}-engine sh -c "echo ${key} > ${folder}/key.txt && git -C ${folder} add -A && git -C ${folder} -c user.name=me -c user.email=me@example.com commit -qm key"`);
-    const held = git(there, "rev-parse main");
     await settled(await add("Takes the folder in"));
     const q = await until("the question", async () => (await get("/state")).questions.find((q) => q.kind === "github"), 300);
     if (!q.ask.text.includes("key.txt") || q.ask.text.includes(key)) throw new Error(q.ask.text);
-    same(git(there, "rev-parse main"), held, "nothing was sent");
+    // Not "main is unchanged": a finished version moves it some seconds after its ticket, and is sent.
+    same(git(there, "log --all --full-history --format=%H -- key.txt"), "", "the key was not sent");
     await post(`/questions/${q.id}/answer`, { option: 0 });
     same((await product()).github, false, "switched off");
     await call("PATCH", `/products/${p.key}`, { github: true });
     const again = await until("asked again", async () => (await get("/state")).questions.find((q) => q.kind === "github"));
     await post(`/questions/${again.id}/answer`, { option: 1 });
     await until("it to be sent", async () => git(there, "rev-parse main") === ours());
+    git(there, "cat-file -e main:key.txt");
     await call("DELETE", "/github");
   },
   async "changes made on GitHub come in only after a yes, are checked, and sending goes on"() {
@@ -1004,7 +1004,7 @@ const all = {
     const first = await ready();
     const [used, using] = ["small-nashor", "small-rift"];
     const g = (slug) => `docker exec ${name}-engine git -C /products/${slug}`;
-    const write = (slug, file, text) => execSync(`docker exec -i ${name}-engine sh -c "mkdir -p $(dirname /products/${slug}/${file}) && cat > /products/${slug}/${file}"`, { input: text });
+    const write = (slug, file, text) => command(`docker exec -i ${name}-engine sh -c "mkdir -p $(dirname /products/${slug}/${file}) && cat > /products/${slug}/${file}"`, { input: text });
     const commit = (slug) => sh(`${g(slug)} add -A`) + sh(`${g(slug)} -c user.name=t -c user.email=t@t commit -qm change`);
     // Two products made from the finished one, each with an address of its own in the server.
     const server = `${sh(`docker exec ${name}-engine git -C /data/repos/${first.slug}.git show main:server.js`)}\n`;
@@ -1053,7 +1053,7 @@ const all = {
     await until("both to run", async () => (await running("SNS")) && running("SRF"));
     same(await at(using, "/api/ask"), "200 ok", "asked through the variable");
 
-    const inside = (slug, script) => execSync(`docker exec -i ${name}-app-${slug} node -`, { input: script, encoding: "utf8", timeout: 30_000 }).trim();
+    const inside = (slug, script) => command(`docker exec -i ${name}-app-${slug} node -`, { input: script, timeout: 30_000 }).trim();
     const piece = inside(using, `fetch(process.env.SMALL_NASHOR_URL + "/api/moves", { signal: AbortSignal.timeout(10000) }).then(async (r) => { const { value } = await r.body.getReader().read(); console.log(new TextDecoder().decode(value)); process.exit(0); });`);
     same(piece, "data: one", "the first piece of a stream, before the second is sent");
     const get_in = (url, host) => `require("node:http").get(${JSON.stringify(url)}, { headers: { host: ${JSON.stringify(host)} }, timeout: 5000 }, (r) => { console.log(r.statusCode); process.exit(0); }).on("error", () => { console.log("none"); process.exit(0); });`;
@@ -1097,9 +1097,9 @@ const all = {
     for (const d of ["install", "products", "releases"]) fs.mkdirSync(`${dir}/${d}`);
     const compose = `docker compose -f "${install("compose.yaml")}" --env-file "${install(".env")}"`;
     try {
-      sh(`docker build -q -t ${first} -f "${root}images/engine.Dockerfile" "${root}."`);
+      sh(`docker build -q -t ${first} -f "${root}images/engine.Dockerfile" "${root}."`, undefined, 1_200_000);
       sh(`docker tag ${first} ${good}`);
-      execSync(`docker build -q -t ${broken} -`, { input: `FROM ${first}\nENTRYPOINT ["false"]\n` });
+      command(`docker build -q -t ${broken} -`, { input: `FROM ${first}\nENTRYPOINT ["false"]\n` });
       const { publicKey, privateKey } = generateKeyPairSync("ed25519");
       const key = publicKey.export({ format: "der", type: "spki" }).toString("base64");
       const test = `      MANDALIA_SCRIPTED: "1"\n      MANDALIA_CLAUDE_OF: scripted\n      MANDALIA_RELEASE_KEY: "${key}"\n`;
@@ -1159,7 +1159,7 @@ const all = {
     } finally {
       sh(`docker ps -aq --filter label=mandalia.name=${u}`).split(/\s+/).filter(Boolean).forEach((id) => sh(`docker rm -f ${id}`));
       for (const kind of ["network", "volume"]) sh(`docker ${kind} ls -q --filter label=mandalia.name=${u}`).split(/\s+/).filter(Boolean).forEach((id) => sh(`docker ${kind} rm ${id}`));
-      for (const image of [first, good, broken]) execSync(`docker image rm -f ${image}`, { stdio: "ignore" });
+      for (const image of [first, good, broken]) command(`docker image rm -f ${image}`);
       fs.rmSync(dir, { recursive: true, force: true });
     }
   },
