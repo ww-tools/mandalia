@@ -1,6 +1,6 @@
 //! What each role must return. The limits here are the only copy: `check` enforces them and
 //! `rules` writes them into the brief, so Claude is always told what its answer is held to.
-use crate::fields::{Choose, Known, Pick};
+use crate::fields::{Choose, Known, LINE, Pick};
 use crate::matching::{Fit, Said};
 use crate::sources::{Source, check_host, check_key};
 use crate::{CriterionKind, HOSTS, Priority, ProductKind, TicketType};
@@ -346,8 +346,18 @@ pub struct Filling {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AreaLine {
+    pub id: i64,
+    pub line: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FillAnswer {
     pub items: Vec<Filling>,
+    /// The line for each area that had none.
+    #[serde(default)]
+    pub areas: Vec<AreaLine>,
 }
 
 /// How much a speed-up wins or risks. Declared from the most to the least, which is how it is ranked.
@@ -979,13 +989,19 @@ impl Answer for FillAnswer {
                 p.criteria(&i.ticket, &i.criteria);
             }
         }
+        for a in &self.areas {
+            p.text(&format!("area {} line", a.id), &a.line, LINE);
+        }
         p.done()
     }
     fn places(&self, known: &Known) -> Vec<String> {
         self.items.iter().flat_map(|i| refusals(known, &i.ticket, Some(i.milestone.as_ref()), i.release.as_ref(), i.area.as_ref())).collect()
     }
     fn rules(_: &[&str]) -> String {
-        let mut o = String::from("{ \"items\": [ { \"ticket\", \"body\", \"criteria\", \"size\", \"milestone\", \"release\", \"area\" } ] } with exactly one item for each ticket.\n");
+        let mut o = String::from(
+            "{ \"items\": [ { \"ticket\", \"body\", \"criteria\", \"size\", \"milestone\", \"release\", \"area\" } ], \"areas\": [ { \"id\", \"line\" } ] } with exactly one item for each ticket.\n",
+        );
+        let _ = writeln!(o, "- `areas`: for each area in /in/areas.json, one plain line (at most {LINE} characters) on what belongs to it, from its tickets. Left out without that file.");
         let _ = writeln!(o, "- `body` (at most {BODY} characters) and `criteria` where the ticket's `lacks` names them, otherwise leave them out.");
         let _ = writeln!(
             o,
