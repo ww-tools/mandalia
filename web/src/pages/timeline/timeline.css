@@ -1,136 +1,394 @@
-.timeline {
-  margin-bottom: var(--s5);
+/* One meaning for color: the state. Ink is finished, as in a milestone's bar; the line color is being built, as on the
+   board's cards; pink with the accent edge needs the person; dashed and pale is to come; cold is late. */
+.tl-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--s1) var(--s3);
 }
-.chart {
-  --name-width: clamp(150px, 27vw, 420px);
+/* The buttons say what they are: the name of the set is for a screen reader. */
+.tl-tools legend /* petal: Radios cannot keep its name out of sight */ {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Petal lets a choice break inside its word, so a full line squeezed it to "Hour/s": here the line wraps instead. */
+.tl-tools .radio /* petal: Radios cannot be told to keep their words whole */ {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+.tl-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s3);
+  padding-block: var(--s2);
+}
+.tl-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.tl-key {
+  width: 18px;
+  height: 10px;
+}
+.tl-changed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.tl-chart {
+  --name-width: clamp(190px, 32vw, 440px);
   position: relative;
 }
+.tl-row,
 .time-head {
+  display: grid;
+  grid-template-columns: var(--name-width) minmax(0, 1fr);
+}
+.tl-name {
+  min-width: 0;
+  padding-right: var(--s3);
+  overflow-wrap: anywhere;
+}
+/* Clipped, not hidden: nothing may scroll it, or the dates would no longer be where their bars are. */
+.tl-track {
   position: relative;
-  height: 30px;
-  margin-left: var(--name-width); /* design: the drawing starts after the column of names */
+  overflow: clip;
+  min-width: 0;
+  touch-action: pan-y;
+  cursor: grab;
+  user-select: none;
+}
+.tl-track:active {
+  cursor: grabbing;
+}
+
+.time-head {
+  height: 28px;
   border-bottom: 1px solid var(--rule-2);
 }
-/* The dates stay under the top bar as far as their product reaches. */
+/* The dates stay under the top bar. */
 @media (min-width: 701px) and (min-height: 501px) {
   .time-head {
     position: sticky;
     /* One pixel under the bar: Petal rounds the bar's height up, and the rows showed through the gap. */
     top: calc(var(--top-bar-height) - 1px);
-    z-index: 2;
+    z-index: 3;
     background: var(--ground);
   }
-  .time-rows * {
+  .tl-body * {
     scroll-margin-top: 3rem;
   }
 }
-.time-head span {
+.tl-tick,
+.tl-today-word {
   position: absolute;
-  bottom: 4px;
+  bottom: 3px;
   padding-left: var(--s1);
   white-space: nowrap;
 }
-.time-head strong {
-  position: absolute;
-  bottom: 4px;
+.tl-today-word {
   padding-inline: var(--s1);
   background: var(--ground);
   color: var(--accent-text);
+  transform: translateX(-50%);
 }
-.time-lines {
-  position: absolute;
-  inset: 30px 0 0 var(--name-width);
+
+.tl-body {
+  position: relative;
+}
+/* The line of today, in each drawing behind its bars and never through a name. */
+.tl-row .tl-track {
+  background: /* design: the line of today in a drawing */ linear-gradient(
+    to right,
+    transparent calc(var(--now) - 1px),
+    var(--line) 0 calc(var(--now) + 1px),
+    transparent 0
+  );
+}
+
+.tl-row {
+  min-height: 37px;
+  border-bottom: var(--light-rule);
+}
+.tl-row > .tl-name {
+  align-self: center;
+}
+.tl-row.one .tl-name,
+.tl-row.done-row .tl-name,
+.tl-row.more-row .tl-name {
+  padding-left: var(--s3);
+}
+.tl-row.pressable {
+  cursor: pointer;
+}
+.tl-row.pressable:hover {
+  background: var(--tab-hover);
+}
+.tl-row.chosen {
+  background: var(--tab);
+}
+.tl-row.product {
+  border-bottom: var(--heavy-rule);
+}
+.tl-row.product .tl-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s3);
+}
+.tl-row.product h2 {
+  font-size: var(--head);
+}
+.tl-product {
+  margin-bottom: var(--s4);
+}
+.tl-row.group h3 {
+  font-size: 1rem;
+}
+.tl-row.group .tl-track {
+  min-height: var(--control);
+}
+/* Over the line of today, not struck through by it. */
+.tl-progress {
+  position: relative;
+  width: fit-content;
+  background: var(--ground);
+  white-space: nowrap;
   pointer-events: none;
 }
-.time-lines i {
+/* A name that folds and unfolds: the words alone, as high as a button. */
+.button.tl-fold {
+  justify-content: start;
+  padding-inline: 0;
+  text-align: left;
+  font: inherit;
+}
+.tl-fold::before {
+  content: "▸";
+  width: 1.1em;
+  flex: none;
+}
+.tl-fold[aria-expanded="true"]::before {
+  content: "▾";
+}
+.tl-row .time-name {
+  display: inline-block;
+}
+
+.tl-bar {
   position: absolute;
-  inset-block: 0;
-  border-left: var(--light-rule);
+  top: calc(50% - 7px);
+  height: 14px;
+  border-radius: 3px;
 }
-.time-lines .today {
-  border-left: 2px solid var(--line); /* design: the line of today in a drawing, not the edge of a box */
+.tl-bar.done,
+.tl-key.done,
+.tl-milestone .done {
+  background: var(--ink);
 }
-.waits {
+.tl-bar.building,
+.tl-key.building,
+.tl-milestone .building {
+  background: /* design: stripes that move, on what is being built */ repeating-linear-gradient(
+    -45deg,
+    var(--line) 0 6px,
+    color-mix(in srgb, var(--line) 65%, var(--ground)) 6px 12px
+  );
+  background-size: 17px 100%;
+}
+.tl-bar.building {
+  animation: tl-building 1.4s linear infinite;
+}
+@keyframes tl-building {
+  to {
+    background-position-x: 17px;
+  }
+}
+.tl-bar.needs,
+.tl-key.needs {
+  background: var(--need);
+  border: 2px solid var(--accent-text); /* design: a mark in a drawing, not the edge of a box */
+}
+.tl-bar.next,
+.tl-key.next {
+  background: var(--rule);
+  border: 1.5px dashed var(--rule-2); /* design: an estimate is drawn lighter */
+}
+.tl-bar.late,
+.tl-key.late {
+  border: 2px solid var(--cold); /* design: late, plain to see */
+  background: color-mix(in srgb, var(--cold) 45%, var(--ground));
+}
+.tl-key.next,
+.tl-key.needs,
+.tl-key.late {
+  height: 12px;
+}
+
+.tl-words {
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tl-milestone {
+  position: absolute;
+  bottom: 7px;
+  height: 12px;
+  display: flex;
+  overflow: hidden;
+  border-radius: var(--round);
+  background: var(--rule);
+}
+.tl-milestone span {
+  flex: none;
+}
+.tl-end {
+  position: absolute;
+  bottom: 13px;
+  width: 24px;
+  height: var(--control);
+  translate: -50% 50%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.tl-end::after {
+  content: "";
+  position: absolute;
+  inset: 13px 9px;
+  background: var(--ink);
+  outline: 2px solid var(--ground); /* design: keeps the handle apart from the bar */
+}
+
+.tl-marks {
+  position: relative;
+  height: var(--control);
+}
+.tl-lane {
+  position: relative;
+  height: 20px;
+}
+/* A version: a mark from the top of the product's row, with its number. */
+.tl-version {
+  position: absolute;
+  inset-block: 4px;
+  display: flex;
+  align-items: center;
+  min-width: 6px;
+  border-left: 2px solid var(--ink); /* design: a mark on the axis, not the edge of a box */
+  white-space: nowrap;
+}
+.tl-version a {
+  padding: var(--s2) var(--s1);
+}
+.tl-version.expected {
+  border-left: 2px dashed var(--rule-2); /* design: a version still to come */
+}
+
+.tl-waits {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-}
-.waits path {
-  fill: none;
-  stroke: var(--cold);
-  stroke-width: 1.25;
-}
-/* Names are read whole. All rows are as high as the highest, as the lines between them are drawn by rows. */
-.time-rows {
-  display: grid;
-  grid-auto-rows: 1fr;
-}
-.time-rows li {
-  display: grid;
-  grid-template-columns: var(--name-width) minmax(0, 1fr);
-  align-items: center;
-  min-height: var(--control);
-  border-bottom: var(--light-rule);
-}
-.time-rows .pressable {
-  cursor: pointer;
-}
-.time-rows .pressable:hover {
-  background: var(--tab-hover);
-}
-.time-rows .chosen {
-  background: var(--tab);
-}
-.time-name {
-  min-width: 0;
-  padding-right: var(--s3);
-  overflow-wrap: anywhere;
-}
-.time-version {
-  margin-left: var(--s2);
-}
-.pressable .time-name {
-  padding-left: var(--s3);
-}
-.time {
   overflow: hidden;
-  position: relative;
-  height: 100%;
+  pointer-events: none;
 }
-.bar {
-  position: absolute;
-  top: calc(50% - 6px);
-  height: 12px;
+.tl-waits path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
 }
-.bar.milestone {
-  top: calc(50% - 3px);
-  height: 6px;
-  background: var(--ink);
+/* What has nothing to do with the ticket pointed at steps back. */
+.tl-row.back .tl-bar,
+.tl-row.back .tl-milestone {
+  opacity: 0.3;
 }
-.bar.finished {
-  background: var(--rule-2);
-}
-.bar.current {
-  background: var(--btn);
-}
-.beside {
-  position: absolute;
-  top: 50%;
-  padding-left: 12px;
-  white-space: nowrap;
-  transform: translateY(-50%);
-}
-.due {
-  position: absolute;
-  top: calc(50% - 5px);
-  width: 9px;
-  height: 9px;
-  margin-left: -9px; /* design: as wide as the diamond, so that it ends on its day */
-  border: 1.5px solid var(--ink);
-  background: var(--ground);
-  transform: rotate(45deg);
-}
-.due.late {
-  background: var(--cold);
+
+/* On a phone the name stands over its drawing, which gets the whole width. */
+@media (max-width: 700px) {
+  .tl-chart {
+    --name-width: 0px;
+  }
+  .tl-row,
+  .time-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .time-head .tl-name {
+    display: none;
+  }
+  .tl-row > .tl-name {
+    padding-right: 0;
+  }
+  /* A drawing under its name has nothing to give it a height. The rows are low, so that more of them are in sight. */
+  .tl-row.one .tl-track,
+  .tl-row.done-row .tl-track {
+    min-height: 20px;
+  }
+  .tl-row.one .time-name {
+    display: block;
+    /* Petal's link reaches above its words too, out of its row: here it reaches down, to where the drawing begins. */
+    margin-block: 0 /* petal: a link cannot be set without its reach */;
+    padding-block: 0 var(--s3);
+  }
+  .tl-row.one .tl-track {
+    margin-top: calc(-1 * var(--s3));
+  }
+  .tl-row.product .tl-name {
+    margin-block: calc(-1 * var(--s1));
+  }
+  .tl-tools {
+    margin-top: calc(-1 * var(--s3));
+    gap: var(--s2);
+  }
+  /* Close together, so that one line holds them in most looks. Where the letters are too wide, "Today" goes below. */
+  .tl-tools .across /* petal: Radios cannot be set closer */ {
+    gap: var(--s1);
+  }
+  .tl-tools .radio /* petal: the same */ {
+    gap: var(--s1);
+    padding-inline: var(--s2);
+  }
+  .tl-row.done-row .tl-name,
+  .tl-row.more-row .tl-name {
+    padding-left: 0;
+  }
+  .tl-row.more-row .tl-track {
+    display: none;
+  }
+  .tl-row.product .tl-marks {
+    height: 26px;
+  }
+  .tl-row.group .tl-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 var(--s2);
+  }
+  .tl-row.group .tl-track {
+    min-height: 24px;
+  }
+  /* The drawing begins in the empty lower part of the button above it, which stays as high as a finger needs. */
+  .tl-row.group .tl-track,
+  .tl-row.done-row .tl-track {
+    margin-top: calc(-1 * var(--s2));
+  }
+  .tl-row.group .tl-milestone {
+    bottom: 6px;
+  }
+  .tl-row.group .tl-end {
+    bottom: 12px;
+  }
 }

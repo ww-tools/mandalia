@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
+import { box, onTop, openFolds, rest, steps, there, under } from "./to-top.ts";
 
 // Each test sets up what it needs, on the server of its worker. The long ones scroll many pages at
 // many sizes: on a busy computer one took 18 of the usual 20 seconds.
@@ -15,14 +16,6 @@ async function fill(request: APIRequestContext): Promise<void> {
 
 const toEnd = (page: Page) => page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));
 const scrolled = (page: Page) => page.evaluate(() => scrollY);
-const box = async (at: Locator) => (await at.boundingBox()) ?? { x: 0, y: -1, width: 0, height: 0 };
-/** Whether nothing lies over the middle of it. */
-const onTop = (at: Locator) =>
-  at.evaluate((e) => {
-    const r = e.getBoundingClientRect();
-    const found = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-    return found !== null && (e.contains(found) || found.contains(e));
-  });
 /** The end of what stays at the top: the bar and the line under it. */
 const covered = (page: Page) =>
   page.evaluate(() =>
@@ -210,42 +203,6 @@ async function fillColumn(request: APIRequestContext, status = "todo"): Promise<
   }
 }
 
-/** About `count` places between `from` and `to`, both among them. */
-const steps = (from: number, to: number, count: number): number[] =>
-  Array.from({ length: count }, (_, i) => Math.round(from + ((to - from) * i) / (count - 1)));
-
-/**
- * What can be pressed or dragged and is shown where the button is, by its words. What a box cuts off is not there. A row
- * that is a link as a whole (`.row-link`) counts only where its words are: such rows fill the width and leave no place.
- */
-const under = (button: Locator) =>
-  button.evaluate((self) => {
-    const r = self.getBoundingClientRect();
-    const pressed =
-      'a[href], button, input, select, textarea, summary, label, [role="button"], [role="tab"], [draggable="true"], [data-key], .status-line, .toast';
-    const found = new Set<Element>();
-    for (const x of [r.left + 1, r.left + r.width / 2, r.right - 1])
-      for (const y of [r.top + 1, r.top + r.height / 2, r.bottom - 1])
-        for (const e of document.elementsFromPoint(x, y)) if (e !== self && !e.contains(self) && !self.contains(e) && e.matches(pressed)) found.add(e);
-    for (const e of [...found].filter((link) => link.matches(".row-link a"))) {
-      const words = e.getBoundingClientRect();
-      if (words.right <= r.left || words.left >= r.right || words.bottom <= r.top || words.top >= r.bottom) found.delete(e);
-    }
-    return [...found].map((e) => `${e.tagName} ${(e.textContent ?? "").trim().slice(0, 40)}`);
-  });
-
-/** The page's button at one place of the way down: in sight and on top, and over nothing that can be pressed. */
-async function there(page: Page, button: Locator, y: number, where: string): Promise<{ x: number; y: number }> {
-  await page.evaluate((top) => scrollTo({ top, behavior: "instant" }), y);
-  await expect(button, where).toBeVisible();
-  await expect(button, where).toBeInViewport({ ratio: 1 });
-  await expect.poll(() => under(button), { message: where }).toEqual([]);
-  expect(await onTop(button), where).toBe(true);
-  return box(button);
-}
-
-const rest = (page: Page) => page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
-
 test("On a narrow board the way back to the top is there the whole way down.", async ({ page, request }) => {
   await fillColumn(request);
   const button = page.getByRole("button", { name: "Back to top", exact: true });
@@ -369,11 +326,24 @@ test("On a phone every long page has the way back to the top on the way down.", 
   for (let n = 1; n <= 30; n++) await request.post("/api/v1/tickets/PDF-8/comments", { data: { body: `Comment number ${n}` } });
   await page.setViewportSize({ width: 390, height: 600 });
   const button = page.getByRole("button", { name: "Back to top", exact: true });
-  for (const address of ["/", "/plan/2", "/list", "/timeline", "/ticket/PDF-8", "/reports?product=PDF", "/products/PDF/how-it-runs", "/settings/look"]) {
+  for (const address of [
+    "/",
+    "/plan/2",
+    "/list",
+    "/timeline",
+    "/timeline?product=PDF",
+    "/ticket/PDF-8",
+    "/reports?product=PDF",
+    "/products/PDF/how-it-runs",
+    "/settings/look",
+  ]) {
     await page.goto(address);
     await expect(page.locator("main")).toBeVisible();
     await expect(page.locator(".skeleton")).toHaveCount(0);
     await expect(button, address).toBeHidden();
+    // The timeline is short while folded: its length, and its rows that are links as a whole, come with opening.
+    if (address === "/timeline") await page.getByRole("button", { name: "Open PDF Binder" }).click();
+    if (address.startsWith("/timeline")) await openFolds(page);
     await expect.poll(() => rest(page), { message: address }).toBeGreaterThan(600);
     const end = await rest(page);
     // Over nothing that can be pressed at any of them, nor over the status line at the end.

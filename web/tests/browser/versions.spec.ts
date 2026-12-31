@@ -119,6 +119,8 @@ test("a ticket, the board's filter and the timeline name the version and lead to
   await expect(page.getByRole("region", { name: "New in 0.2.0" })).toBeVisible();
 
   await page.goto("/timeline?product=PDF");
+  // A version still to come is marked at its day, days ahead.
+  await page.getByRole("radio", { name: "Weeks" }).check();
   await page.getByRole("link", { name: "Version 0.3.0" }).first().click();
   await expect(page.getByRole("textbox", { name: "Number of version 0.3.0" })).toBeVisible();
 });
