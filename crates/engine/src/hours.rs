@@ -9,6 +9,8 @@ use store::Settings;
 pub(crate) struct Gate {
     tickets: Open,
     pub hunts: Open,
+    /// Whether a round of a hunt mandalia started may begin.
+    pub rounds: bool,
     /// The tickets hunts filed: whether a hunt started by hand still goes on for it.
     found: HashMap<i64, bool>,
     /// With hunts "Never", their tickets follow the hours for tickets, so that none is left lying.
@@ -61,6 +63,7 @@ impl Engine {
         Ok(Gate {
             tickets: hours::open(&h.tickets, &h.zone, now),
             hunts: hours::open(&h.hunts, &h.zone, now),
+            rounds: hours::round_may_begin(&h.hunts, &h.zone, now),
             found: self.store.hunt_tickets().await?.into_iter().collect(),
             never: h.hunts.when == When::Never,
         })
@@ -130,6 +133,8 @@ mod tests {
         e.look_at_sign_in().await.unwrap();
         e.room.store(1, Ordering::Relaxed);
         let p = finished(&e, "APP").await;
+        // These are about tickets: no hunt of mandalia's own takes the place.
+        e.store.set_hunts_itself(p.id, false).await.unwrap();
         (e, p)
     }
 
@@ -230,6 +235,148 @@ mod tests {
         e.store.set_status(own, Status::InProgress, None, "mandalia").await.unwrap();
         advance(&e).await;
         assert_eq!((steps(&e, fast).await.len(), steps(&e, own).await.len()), (2, 0));
+    }
+
+    /// As `ready`, and no step that is started does anything: each runs until the test ends it,
+    /// where one would otherwise end in trouble by itself at any moment.
+    async fn held(name: &str) -> (Arc<Engine>, Product) {
+        let (e, p) = ready(name).await;
+        crate::locked(&e.live).extend(1..100);
+        e.store.set_hunts_itself(p.id, true).await.unwrap();
+        (e, p)
+    }
+
+    /// The products with a hunt going on that mandalia started, oldest round first.
+    async fn own(e: &Engine) -> Vec<i64> {
+        e.store.own_hunts().await.unwrap().iter().map(|h| h.product_id).collect()
+    }
+
+    /// Ends the running steps and the hunts, the hunt of each product that many days ago.
+    async fn hunted(e: &Engine, p: &Product, days: i32) {
+        for a in e.store.running().await.unwrap() {
+            e.store.finish(a.id, domain::Outcome::Ok, &End::default()).await.unwrap();
+        }
+        let sql = "update hunts set finished_at = now(), closed_at = now() - make_interval(days => $2), running = (select released_commit from products where id = $1) where product_id = $1";
+        if sqlx::query(sql).bind(p.id).bind(days).execute(&e.store.pool).await.unwrap().rows_affected() == 0 {
+            e.store.start_hunt(p.id, false).await.unwrap();
+            sqlx::query(sql).bind(p.id).bind(days).execute(&e.store.pool).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_hunt_starts_by_itself_in_its_hours() {
+        let (e, p) = held("hunt_itself").await;
+        // "Never", which everyone has, and hours that are not now.
+        advance(&e).await;
+        set(&e, any(), Hours { when: When::Never, ..Hours::default() }).await;
+        advance(&e).await;
+        set(&e, any(), closed()).await;
+        advance(&e).await;
+        assert!(own(&e).await.is_empty() && e.store.running().await.unwrap().is_empty());
+        // Nor during a pause.
+        set(&e, any(), any()).await;
+        let mut s = e.store.settings().await.unwrap();
+        s.paused = true;
+        e.store.save_settings(&s).await.unwrap();
+        advance(&e).await;
+        assert!(own(&e).await.is_empty());
+        s.paused = false;
+        e.store.save_settings(&s).await.unwrap();
+        advance(&e).await;
+        assert_eq!(own(&e).await, [p.id]);
+        let running = e.store.running().await.unwrap();
+        assert_eq!(running.iter().map(|a| (a.kind, a.product_id)).collect::<Vec<_>>(), [(StepKind::Hunt, p.id)]);
+        assert!(e.store.products().await.unwrap()[0].hunting);
+        // Taken out, its hunt stops and no new one follows.
+        e.hunts_itself(&p, false).await.unwrap();
+        hunted(&e, &p, 30).await;
+        e.store.released(p.id, "c1").await.unwrap();
+        advance(&e).await;
+        assert!(own(&e).await.is_empty());
+        e.hunts_itself(&p, true).await.unwrap();
+        advance(&e).await;
+        assert_eq!(own(&e).await, [p.id]);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn the_product_hunted_longest_ago_is_next() {
+        let (e, old) = held("hunt_next").await;
+        let (older, never) = (finished(&e, "TWO").await, finished(&e, "NEW").await);
+        crate::hunt::tests::product(&e, "RAW").await;
+        for p in [&old, &older] {
+            e.store.released(p.id, "c1").await.unwrap();
+        }
+        hunted(&e, &old, 10).await;
+        hunted(&e, &older, 20).await;
+        let next = async || e.store.next_to_hunt(0).await.unwrap();
+        // One never hunted comes first, one without a finished version not at all.
+        assert_eq!(next().await, Some(never.id));
+        hunted(&e, &never, 6).await;
+        // Nothing changed in either since its hunt.
+        assert_eq!(next().await, None);
+        for p in [&old, &older, &never] {
+            e.store.released(p.id, "c2").await.unwrap();
+        }
+        // The oldest, and not the one hunted less than 7 days ago.
+        assert_eq!(next().await, Some(older.id));
+        e.store.released(older.id, "c1").await.unwrap();
+        assert_eq!(next().await, Some(old.id));
+        // mandalia itself changes with its finished versions, those from before its hunt aside.
+        sqlx::query("update releases set released_at = now() - interval '30 days'").execute(&e.store.pool).await.unwrap();
+        assert_eq!(e.store.next_to_hunt(older.id).await.unwrap(), Some(old.id));
+        e.store.finished_through(older.id, "0.2.0", &[]).await.unwrap();
+        sqlx::query("update releases set released_at = now() - interval '1 day' where product_id = $1 and name = '0.2.0'").bind(older.id).execute(&e.store.pool).await.unwrap();
+        assert_eq!(e.store.next_to_hunt(older.id).await.unwrap(), Some(older.id));
+        set(&e, any(), any()).await;
+        advance(&e).await;
+        assert_eq!(own(&e).await, [old.id]);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn an_unfinished_hunt_goes_on_in_the_next_hours() {
+        let (e, p) = held("hunt_goes_on").await;
+        let other = finished(&e, "TWO").await;
+        set(&e, closed(), any()).await;
+        advance(&e).await;
+        assert_eq!(own(&e).await, [p.id]);
+        // Its first round finds something, whose ticket is built. The hours end before the next round.
+        let a = e.store.running().await.unwrap().remove(0);
+        let filed = e.store.file_hunt(&a, &[(finding("Index the words", "high", "low"), p.id)], &[], &[]).await.unwrap();
+        set(&e, closed(), closed()).await;
+        e.store.set_status(filed[0].0, Status::Done, Some(domain::Resolution::Done), "mandalia").await.unwrap();
+        advance(&e).await;
+        let rounds = async || e.store.own_hunts().await.unwrap().iter().map(|h| (h.product_id, h.round)).collect::<Vec<_>>();
+        assert_eq!(rounds().await, [(p.id, 2)]);
+        assert!(e.store.running().await.unwrap().is_empty());
+        set(&e, closed(), any()).await;
+        advance(&e).await;
+        assert_eq!(rounds().await, [(p.id, 2)]);
+        assert_eq!(e.store.running().await.unwrap().iter().map(|a| a.product_id).collect::<Vec<_>>(), [p.id]);
+        // A round that failed rests, and holds up no other product meanwhile.
+        let a = e.store.running().await.unwrap().remove(0);
+        e.store.finish(a.id, domain::Outcome::Environment, &End::default()).await.unwrap();
+        advance(&e).await;
+        assert_eq!(own(&e).await, [p.id, other.id]);
+        assert_eq!(e.store.running().await.unwrap().iter().map(|a| a.product_id).collect::<Vec<_>>(), [other.id]);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn ready_tickets_do_not_hold_up_a_hunt_in_its_own_hours() {
+        let (e, p) = held("hunt_beside_ready").await;
+        set(&e, closed(), any()).await;
+        let waiting = ticket(&e, &p, "Show words").await;
+        advance(&e).await;
+        let a = e.store.running().await.unwrap().remove(0);
+        assert_eq!((a.kind, status(&e, waiting).await), (StepKind::Hunt, Status::Todo));
+        e.store.file_hunt(&a, &[], &[], &[]).await.unwrap();
+        // Nor its next round, which would let the ticket go first were tickets open.
+        advance(&e).await;
+        assert_eq!(e.store.running().await.unwrap().iter().map(|a| a.kind).collect::<Vec<_>>(), [StepKind::Hunt]);
+        assert_eq!((e.store.own_hunts().await.unwrap()[0].round, status(&e, waiting).await), (2, Status::Todo));
     }
 
     #[tokio::test]

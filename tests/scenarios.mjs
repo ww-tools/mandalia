@@ -247,6 +247,30 @@ const all = {
     if (!over.payload.said.includes("1 speed-up is in.") || !over.payload.said.includes(t.key)) throw new Error(over.payload.said);
     same((await found()).length, 1, "nothing filed again");
   },
+  async "a performance hunt starts by itself in its work hours"() {
+    const p = await product("Show a list of names");
+    await settled((await post("/tickets", { product: p.key, title: "A first change", status: "todo", priority: "highest" })).key);
+    await until("a finished version", async () => (await get(`/products/${p.key}`)).releases.some((r) => r.released_at), 200);
+    const { settings, products } = await get("/state");
+    // Only this one: any other with a finished version would be hunted too.
+    const others = products.filter((x) => x.key !== p.key);
+    const take = async (on) => {
+      for (const x of others) await call("PATCH", `/products/${x.key}`, { hunts_itself: on });
+    };
+    await take(false);
+    try {
+      await call("PATCH", "/settings", { hours: { ...settings.hours, hunts: { when: "any" } } });
+      // The stand-in finds nothing here, so two rounds end it.
+      const events = await until("the end of the hunt", async () => {
+        const all = (await get(`/products/${p.key}`)).events;
+        return all.some((e) => e.kind === "product.hunt_over") && all;
+      }, 200);
+      same(events.find((e) => e.kind === "product.hunt_asked").actor, "mandalia", "nobody asked for it");
+    } finally {
+      await call("PATCH", "/settings", { hours: settings.hours });
+      await take(true);
+    }
+  },
   async "a ticket waits for its work hours and is built on Work now"() {
     await ready();
     const { hours } = (await get("/state")).settings;

@@ -4,10 +4,13 @@ import { useMatches } from "../../../../vendor/petal/ui/scroller.ts";
 import type { State } from "../../api/shapes.ts";
 import type { Hours } from "../../api/types/Hours.ts";
 import type { WorkHours } from "../../api/types/WorkHours.ts";
+import { send } from "../../data/cache.ts";
 import { saveSettings } from "../../data/settings.ts";
 import { HoursWait } from "../../parts/HoursWait.tsx";
 import { Section } from "../../parts/Section.tsx";
+import { Switch } from "../../parts/Switch.tsx";
 import { DAYS, HOURS, hourName, sentence } from "../../words/hours.ts";
+import { day } from "../../words/time.ts";
 import "./hours.css";
 
 const WEEK = DAYS.map((_, day) => day);
@@ -124,6 +127,33 @@ function Row({ name, hours, onChange }: { name: string; hours: Hours; onChange: 
   );
 }
 
+/** Which products mandalia may hunt by itself, each with the day of its last hunt. */
+function Hunted({ products }: { products: State["products"] }) {
+  return (
+    <Section name="Products to hunt">
+      <p className="soft small">
+        In the hours for performance hunts, mandalia starts them itself, one at a time. It passes over a product with no finished version, with nothing new
+        since its last hunt, or hunted less than 7 days ago.
+      </p>
+      <ul className="hunted">
+        {products.map((p) => (
+          <li key={p.id}>
+            <span>
+              <span>{p.name}</span>
+              <span className="soft small">{p.hunting ? "Being hunted now" : p.hunted_at === null ? "Never hunted" : `Last hunt ${day(p.hunted_at)}`}</span>
+            </span>
+            <Switch
+              label={`Performance hunts of ${p.name}`}
+              on={p.hunts_itself}
+              onChange={(on) => void send("PATCH", `/products/${p.key}`, { hunts_itself: on }, ["state"])}
+            />
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 /** The browser's zones, with the one kept when it is not among them. */
 function zones(kept: string): { id: string; name: string }[] {
   const all = new Set(["UTC", kept, ...Intl.supportedValuesOf("timeZone")]);
@@ -146,6 +176,7 @@ export function HoursSettings({ state }: { state: State }) {
       <p className="soft small">
         A performance hunt you start yourself begins at once. “Never” leaves the tickets of a finished hunt to the hours for tickets.
       </p>
+      {state.products.length > 0 && <Hunted products={state.products} />}
       <Section name="Time zone">
         <div className="narrow">
           <Select label="The hours are by the clock in" items={zones(zone)} value={zone} onChoose={(id) => save({ zone: id })} />

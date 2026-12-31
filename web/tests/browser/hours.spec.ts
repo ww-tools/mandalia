@@ -53,3 +53,22 @@ test("Home says when tickets go on, works now and takes that back", async ({ pag
   await page.goto("/board");
   await expect(page.getByRole("main").getByText(/^Tickets go on at /)).toBeVisible();
 });
+
+test("Work hours lists the products with a switch for performance hunts and the day of the last one", async ({ page }) => {
+  const { products } = await (await page.request.get("/api/v1/state")).json();
+  const [first, second] = products;
+  const hunted = [{ ...first, hunted_at: new Date().toISOString() }, { ...second, hunting: true }, ...products.slice(2)];
+  await page.request.post("/test/state", { data: { products: hunted } });
+  await page.goto("/settings/hours");
+  const rows = page.getByRole("main").getByRole("listitem");
+  await expect(rows.filter({ hasText: first.name })).toContainText(/Last hunt \w+/);
+  await expect(rows.filter({ hasText: second.name })).toContainText("Being hunted now");
+  await expect(rows.nth(2)).toContainText("Never hunted");
+  await expect(page.getByRole("contentinfo")).toContainText(`Looking for speed-ups in ${second.name}.`);
+  const one = page.getByRole("switch", { name: `Performance hunts of ${first.name}` });
+  await expect(one).toBeChecked();
+  await one.click();
+  await expect(one).not.toBeChecked();
+  await page.reload();
+  await expect(one).not.toBeChecked();
+});

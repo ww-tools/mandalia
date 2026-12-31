@@ -818,7 +818,7 @@ async fn settings_with_a_theme_that_is_gone_can_still_be_saved() {
 async fn the_commands_of_system() {
     let s = store("system").await;
     let hunted = s.adopt_product("HUN", "hunted", "Hunted", "c0").await.unwrap();
-    s.start_hunt(hunted.id).await.unwrap();
+    s.start_hunt(hunted.id, true).await.unwrap();
     assert!(s.open_hunts().await.unwrap()[0].by_hand);
     assert!(s.hunt_tickets().await.unwrap().is_empty());
     s.give_up_hunt(hunted.id, "").await.unwrap();

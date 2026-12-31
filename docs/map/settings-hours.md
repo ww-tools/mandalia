@@ -2,6 +2,8 @@
 
 **What is there.** When mandalia builds tickets and when it works on performance hunts. "Is this open, and when next" is `hours::open` in `crates/domain/src/hours.rs`; the engine asks it in one place (`Gate` in `engine/src/hours.rs`), used by `tick.rs` for starts and next steps. The page is `web/src/pages/settings/HoursSettings.tsx`, the sentence `words/hours.ts`, and `parts/HoursWait.tsx` the line with "Work now" on Home, Board, this page and the status line. Command line: `mandalia hours`.
 
+Under it, "Products to hunt": each product with its last hunt and a switch (`parts/Switch.tsx`).
+
 **How to get there.** Settings, Work hours (`/settings/hours`).
 
 **Try it.** `npx playwright test hours` in `web/`, after `npm run build`. The stand-in works out no hours: set what waits with `POST /test/state` (`{ hours: { tickets: { open: false, next, waiting, lifted_until: null }, hunts } }`). The engine's side: `sh tools/database-tests.sh --sealed hours`.

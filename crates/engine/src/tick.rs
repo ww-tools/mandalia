@@ -185,9 +185,14 @@ impl Engine {
         let mut tickets = ready(&all, &edges);
         tickets.retain(|t| gate.open(t.id));
         // No other is under way for the product, and the hours let it: one the person started runs at
-        // any. A round after the first also lets every such ticket of its product go ahead of it.
+        // any. A round after the first also lets every such ticket of its product go ahead of it;
+        // those that wait for their hours are not among them.
+        if gate.rounds && may(claude) {
+            self.hunt_by_itself().await?;
+        }
         let hunts = self.store.open_hunts().await?;
-        let due = hunts.iter().filter(|h| (h.by_hand || gate.hunts.now) && (h.round == 1 || !tickets.iter().any(|t| t.product == h.product_id)));
+        let own = if gate.rounds { self.own_round_due(&hunts, &running).await? } else { None };
+        let due = hunts.iter().filter(|h| (h.by_hand || own == Some(h.product_id)) && (h.round == 1 || !tickets.iter().any(|t| t.product == h.product_id)));
         wants.extend(due.filter(|h| !running.iter().any(|a| a.kind == StepKind::Hunt && a.product_id == h.product_id)).map(|h| Want { product: h.product_id, work: Work::Hunt }));
         wants.extend(tickets.iter().map(|t| Want { product: t.product, work: Work::Ticket(t.id) }));
         wants.extend(products.iter().map(|c| Want { product: c.product.id, work: Work::Sort }));

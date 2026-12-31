@@ -11,6 +11,7 @@ use domain::*;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use store::Ticket;
 use store::fields::Judged;
 use store::hunts::{Found, Hunt};
@@ -28,9 +29,23 @@ impl Engine {
         if p.main_commit.is_none() || !self.store.releases(p.id).await?.iter().any(|r| r.released_at.is_some()) {
             return refuse("no_version", format!("{} has no finished version yet. A performance hunt measures one, so start it when a version is finished.", p.name));
         }
-        self.store.start_hunt(p.id).await?;
+        self.begin_hunt(p, true).await
+    }
+
+    async fn begin_hunt(&self, p: &Product, by_hand: bool) -> Result<()> {
+        self.store.start_hunt(p.id, by_hand).await?;
         self.store.solved(&problem(p.id)).await?;
         self.tell("state", Some(p.id), None);
+        self.nudge();
+        Ok(())
+    }
+
+    /// Taking a product out also stops the hunt of it that mandalia started.
+    pub async fn hunts_itself(&self, p: &Product, on: bool) -> Result<()> {
+        self.store.set_hunts_itself(p.id, on).await?;
+        if !on && self.store.own_hunts().await?.iter().any(|h| h.product_id == p.id) {
+            self.stop_hunt(p).await?;
+        }
         self.nudge();
         Ok(())
     }
@@ -41,6 +56,45 @@ impl Engine {
         self.tell("state", Some(p.id), None);
         self.nudge();
         Ok(())
+    }
+
+    /// Starts a hunt by itself, unless one of those it started is waiting to go on. One whose round
+    /// rests after failing holds up no other product, though never more than one is passed by.
+    pub(crate) async fn hunt_by_itself(&self) -> Result<()> {
+        let own = self.store.own_hunts().await?;
+        if own.len() > 1 {
+            return Ok(());
+        }
+        for h in &own {
+            if !self.round_rests(h).await? {
+                return Ok(());
+            }
+        }
+        if let Some(next) = self.store.next_to_hunt(self.itself.load(Ordering::Relaxed)).await? {
+            self.begin_hunt(&self.store.product_by_id(next).await?, false).await?;
+        }
+        Ok(())
+    }
+
+    /// The product of the one hunt mandalia started whose round may be measured now: the oldest
+    /// that does not rest, and none while such a round is being measured.
+    pub(crate) async fn own_round_due(&self, open: &[Hunt], running: &[Attempt]) -> Result<Option<i64>> {
+        let own = || open.iter().filter(|h| !h.by_hand);
+        if running.iter().any(|a| a.kind == StepKind::Hunt && own().any(|h| h.product_id == a.product_id)) {
+            return Ok(None);
+        }
+        for h in own() {
+            if !self.round_rests(h).await? {
+                return Ok(Some(h.product_id));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether this round failed and waits before its next try.
+    async fn round_rests(&self, h: &Hunt) -> Result<bool> {
+        let tries: Vec<Attempt> = self.store.steps_of(h.product_id, StepKind::Hunt).await?.into_iter().filter(|a| a.started_at >= h.started_at).collect();
+        Ok(rests(&tries))
     }
 
     /// Goes on from each round whose tickets are all closed, or wait for the person: with the next
@@ -71,8 +125,7 @@ impl Engine {
 
     /// Starts the step of a round that waits for a place. True when it was started.
     pub(crate) async fn hunt_next(self: &Arc<Self>, h: &Hunt) -> Result<bool> {
-        let tries: Vec<Attempt> = self.store.steps_of(h.product_id, StepKind::Hunt).await?.into_iter().filter(|a| a.started_at >= h.started_at).collect();
-        if rests(&tries) {
+        if self.round_rests(h).await? {
             return Ok(false);
         }
         let model = self.usable(Model::Opus).await?;
@@ -251,7 +304,6 @@ pub(crate) mod tests {
     use domain::ladder::{self, Next};
     use domain::results::HuntFinding;
     use domain::{Resolution, Status};
-    use std::sync::atomic::Ordering;
     use store::Store;
     use store::tickets::{Filter, NewTicket};
 
