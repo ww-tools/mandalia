@@ -220,10 +220,13 @@ mod tests {
         // Hours untouched: the ticket of a finished hunt ranks higher and starts first, as before there were hours.
         advance(&e).await;
         assert_eq!((status(&e, fast).await, status(&e, own).await), (Status::InProgress, Status::Todo));
-        // And of two under way, the older goes on first, hunt or not.
-        for a in e.store.running().await.unwrap() {
-            e.store.finish(a.id, domain::Outcome::Ok, &End::default()).await.unwrap();
-        }
+        // And of two under way, the older goes on first, hunt or not. On an engine that started no step yet:
+        // one it starts here ends in trouble by itself, and its ticket then rests.
+        let (e, p) = ready("hours_default_begun").await;
+        let fast = found(&e, &p).await;
+        let own = ticket(&e, &p, "Show words").await;
+        let a = building(&e, &p, fast).await;
+        e.store.finish(a.id, domain::Outcome::Ok, &End::default()).await.unwrap();
         e.store.set_status(own, Status::InProgress, None, "mandalia").await.unwrap();
         advance(&e).await;
         assert_eq!((steps(&e, fast).await.len(), steps(&e, own).await.len()), (2, 0));
