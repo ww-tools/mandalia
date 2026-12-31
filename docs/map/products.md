@@ -6,6 +6,15 @@
 - Try with Playwright: on a scripted instance (`tests/up.sh NAME PORT scripted`), make a product, wait until it runs, stop it and start it.
 - Goes wrong: a product that could not be started is put back to stopped and the reason is shown. When Docker has no free address left for a network, the reason says to stop a product or remove unused Docker networks. A network that is there is reused as it is. A network holds its range until it is removed, so whatever gives up a product's app (stop, failed start, three crashes, removal) removes both with `close`. A timed job runs on the app's network (`schedule.rs`), so `close` first takes this installation's containers still on it off; a removal that fails is in the log.
 
+- Files: the app has `trees/<tree>` of its released commit mounted as `/app`, so nothing may remove or rewrite that folder while it runs. A check works in its own folder (`check_commit` in `steps.rs`), also when a ticket changes nothing and so has the same tree.
+
+## Who can open its address
+
+- What: on this computer only a browser the person let in (`crates/app/src/entry.rs`, called from `forward` in `proxy.rs`; the rules are in `docs/api.md`). The pass is worked out from the session secret and the product's `id` (`Access::pass`), so it survives restarts and needs no table.
+- Get there: "Open" on a card, or type the address; neither shows a step in between. Without a session: "Open mandalia first". From a link on another site: one button, "Open it".
+- Try: `sh tools/database-tests.sh --sealed pass` runs `app/src/pass_tests.rs`. With Playwright, on a scripted instance, open `/enter?k=…` from `mandalia open` first; for the button, click a link served from `127.0.0.1` on another port.
+- Goes wrong: cookies refused ends in a page that says so, never in a loop (`/_mandalia/pass` checks the cookie came back). Reload after "Open mandalia first" works once mandalia is open. A used code just asks for the page again. A product's page cannot `fetch` another product's address; it links with `/_mandalia/open/`.
+
 - Short names: the address follows a rename, what is stored does not (`Product::home()`). An old address redirects (`Engine::moved_to`, `proxy.rs`).
 
 ## On the phone

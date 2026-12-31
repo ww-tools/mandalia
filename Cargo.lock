@@ -29,6 +29,7 @@ version = "0.14.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64",
  "chrono",
  "domain",
  "engine",
@@ -38,6 +39,7 @@ dependencies = [
  "rand 0.10.5",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "store",
  "tokio",

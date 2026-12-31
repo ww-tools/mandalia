@@ -1,6 +1,7 @@
 mod access;
 mod api;
 mod cli;
+mod entry;
 mod pass;
 mod proxy;
 mod server;
@@ -95,5 +96,7 @@ async fn main() -> ExitCode {
 }
 
 // Last in the file: the check of the size stops counting a file at this line.
+#[cfg(test)]
+mod pass_tests;
 #[cfg(test)]
 mod phone_tests;

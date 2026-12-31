@@ -400,9 +400,7 @@ impl Docker {
         let on = self.must(&["network", "inspect", name, "--format", "{{range .Containers}}{{println .Name}}{{end}}"]).await.unwrap_or_default();
         let mut members = vec![engine];
         for m in on.lines().filter(|m| *m != engine) {
-            if self.must(&["container", "inspect", m, "--format", "{{index .Config.Labels \"mandalia.name\"}}"]).await.is_ok_and(|label| label == self.name) {
-                members.push(m);
-            }
+            members.extend(self.must(&["container", "inspect", m, "--format", "{{index .Config.Labels \"mandalia.name\"}}"]).await.is_ok_and(|label| label == self.name).then_some(m));
         }
         self.drop_network(name, &members).await;
     }
