@@ -17,6 +17,18 @@ The themes (colors, typefaces, text sizes), their names and their order are `loo
 - Reload: the look is taken from `localStorage` before mandalia answers, in Petal's names; `look.ts` rewrites what was kept before.
 - Escape closes the ticket panel unless a menu, help text or dialog is open.
 
+## Messages in the corner
+
+**What is there.** Petal's `toast()` and `Toasts`; `web/src/app/Messages.tsx` wraps the latter and keeps the pile from getting lower under a resting pointer after a Close pressed by mouse. It goes once Petal does this itself. A new product has Petal's messages without it.
+
+**How to get there.** Whatever answers with a message, for one "Back up now" in Settings.
+
+**Try it.** `npx playwright test dialog.spec.ts` in `web/`: a small page of its own with Petal's Dialog, served by Vite, so no build is needed for it.
+
+**What easily goes wrong.**
+- Folding can come without the pointer leaving (a dialog opens or closes), and the last message can go by keyboard: the held height must go then too, or an unseen area catches clicks.
+- A click in a test within the pile's 180 ms hides a fold-up: wait with the pointer at rest, then ask `data-open`.
+
 ## What stays in sight
 
 **What is there.** Petal's TopBar and BackToTop; the open ticket's panel has a button of its own (`web/src/pages/ticket/PanelToTop.tsx`), which moves aside only from what is in the panel and from messages. On the board the button has a place kept for it, beside the cards on a phone and under each long column on a wide window (board.md). A page puts its filters or tabs into the line under the bar with `<Under>` (`web/src/app/under.tsx`); they then stay with it and count in `--top-bar-height` and `scroll-padding-top`. Column names of the list and dates of the timeline are sticky in CSS at `top: var(--top-bar-height)`, the sections of Settings beside the page too. Below 701 px wide or 501 px high only the bar stays. The board's column tabs on a phone are the exception (board.md).
