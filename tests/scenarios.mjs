@@ -622,6 +622,10 @@ const all = {
     const net = `${name}-step-${a.id}`;
     const joined = () => sh(`docker network inspect ${net}`).includes(`${name}-relay`);
     await until("the relay beside it", async () => joined());
+    // Which of the two the kernel ends first when memory runs out.
+    const standing = (box) => until(`${box} to be there`, async () => sh(`docker inspect ${box} --format "{{.HostConfig.OomScoreAdj}}"`));
+    same(await standing(net), "1000", "the step's standing");
+    same(await standing(`${name}-app-${(await ready()).slug}`), "0", "the app's standing");
     sh(`docker network disconnect ${net} ${name}-relay && docker restart -t 1 ${name}-engine`);
     await until("the relay beside it again", async () => joined(), 30);
     await until("the engine to answer", () => get("/state"), 30);
