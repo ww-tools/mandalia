@@ -44,6 +44,7 @@ interface Props {
 export function Fields({ ticket: t, product, products, edits }: Props) {
   const groups = dataOf(useQuery<Ticket[]>(`/tickets?product=${encodeURIComponent(t.key.replace(/-\d+$/, ""))}&type=epic`)) ?? [];
   const version = product?.releases.find((r) => r.id === t.release_id);
+  const area = product?.components.find((a) => a.id === t.component_id);
   const { toCome } = lineUp(product?.releases ?? []);
   const save = (change: Parameters<Edits["save"]>[0]) => void edits.save(change);
   return (
@@ -117,6 +118,11 @@ export function Fields({ ticket: t, product, products, edits }: Props) {
           empty="None"
           onChoose={(id) => save({ component_id: chosen(id) })}
         />
+        {product !== null && area !== undefined && (
+          <Link go={go} href={`/products/${product.product.key}/areas?open=${area.id}`} className="small">
+            About<span className="unseen"> {area.name}</span>
+          </Link>
+        )}
       </Row>
       <Row name="Version">
         <Select

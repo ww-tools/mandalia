@@ -1,5 +1,7 @@
 // A busy day: three products, tickets in every state, questions, one plan being asked about and one to read.
+
 import type { GitHub, Phone, PlanDetail, ProductDetail, State, TicketDetail } from "../../src/api/shapes.ts";
+import type { AreaRow } from "../../src/api/types/AreaRow.ts";
 import type { Attachment } from "../../src/api/types/Attachment.ts";
 import type { Attempt } from "../../src/api/types/Attempt.ts";
 import type { Day } from "../../src/api/types/Day.ts";
@@ -457,7 +459,7 @@ export interface World {
   milestones: Milestone[];
   /** Keys of the tickets the person took out of their milestone. */
   leftOut: Set<string>;
-  areas: { id: number; product_id: number; name: string }[];
+  areas: { id: number; product_id: number; name: string; description: string }[];
   views: SavedView[];
   rules: RuleRow[];
   /** The libraries the person said yes to publishing, by key, and whether only the package. */
@@ -627,6 +629,23 @@ function librariesOf(world: World, p: ProductCard): ProductDetail["libraries"] {
   };
 }
 
+/** As the engine counts them: groups and dropped tickets are not counted. */
+function areasOf(world: World, product: number): AreaRow[] {
+  return world.areas
+    .filter((a) => a.product_id === product)
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(({ id, name, description }) => {
+      const own = world.tickets.filter((t) => t.component_id === id && t.type !== "epic" && (t.resolution ?? "done") === "done");
+      const open = own.filter((t) => t.status !== "done");
+      const changed_at =
+        own
+          .map((t) => t.updated_at)
+          .sort()
+          .at(-1) ?? null;
+      return { id, name, description, open: open.length, done: own.length - open.length, bugs: open.filter((t) => t.type === "bug").length, changed_at };
+    });
+}
+
 export function productDetail(world: World, key: string): ProductDetail | null {
   const p = world.state.products.find((x) => x.key === key);
   if (p === undefined) return null;
@@ -634,7 +653,7 @@ export function productDetail(world: World, key: string): ProductDetail | null {
     product: p,
     plans: [...world.plans.values()].map((d) => d.plan).filter((d) => d.product_id === p.id),
     milestones: milestonesOf(world, p.id),
-    components: world.areas.filter((a) => a.product_id === p.id).map(({ id, name }) => ({ id, name })),
+    components: areasOf(world, p.id),
     releases: world.releases.filter((r) => r.product_id === p.id),
     schedules:
       p.id === 2
@@ -915,12 +934,12 @@ export function newWorld(): World {
     ],
     leftOut: new Set(),
     areas: [
-      { id: 1, product_id: 1, name: "Reading files" },
-      { id: 2, product_id: 1, name: "Saving" },
-      { id: 6, product_id: 1, name: "Pages" },
-      { id: 3, product_id: 2, name: "Books" },
-      { id: 4, product_id: 2, name: "Voting" },
-      { id: 5, product_id: 2, name: "Results" },
+      { id: 1, product_id: 1, name: "Reading files", description: "Taking in PDF files and showing what is in them." },
+      { id: 2, product_id: 1, name: "Saving", description: "Writing the finished file and where it goes." },
+      { id: 6, product_id: 1, name: "Pages", description: "The order of the pages, turning them and leaving some out." },
+      { id: 3, product_id: 2, name: "Books", description: "" },
+      { id: 4, product_id: 2, name: "Voting", description: "" },
+      { id: 5, product_id: 2, name: "Results", description: "" },
     ],
     views: [{ id: 1, name: "Urgent for me", query: "priority=high" }],
     publishing: {},

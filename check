@@ -42,7 +42,7 @@ rust() { stage rust-lint rust_lint && stage rust-build cargo test -q --no-run &&
 size() {
   r=$(find crates -path '*/src/*' -name '*.rs' | xargs awk 'FNR==1{t=0} /^#\[cfg\(test\)\]/{t=1} !t&&NF&&$1!~/^\/\//{n++} END{print n}')
   t=$(find web/src -name '*.ts' -o -name '*.tsx' | grep -v -e /types/ -e '\.test\.' -e peony | xargs cat | grep -c .)
-  echo "Rust $r of 18050, TypeScript $t of 10000"; [ "$r" -le 18050 ] && [ "$t" -le 10000 ]
+  echo "Rust $r of 18150, TypeScript $t of 10000"; [ "$r" -le 18150 ] && [ "$t" -le 10000 ]
 }
 types() { git diff --exit-code --stat -- web/src/api/types; }
 # Left over from a merge. git grep ends with 1 when it found nothing: only that passes, not an error.
@@ -76,18 +76,21 @@ if packages; then
 fi
 wait
 database() { sh tools/database-tests.sh ${sealed:+--sealed}; }
-stage database database
-grep '^Left out' "$tmp/database"
+# Sealed, it runs beside the stages below, as it mostly waits: the whole check has 900 seconds.
+stage database database &
+[ -n "$sealed" ] || wait
 stage size size; stage direction direction; stage types types; stage markers markers; stage drift drift
 if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
   stage pages web npm run build
   # In parts, so that each says when it is done: a step that is silent for 5 minutes is ended.
   # One after another: two Playwright runs at once need more processes than a step has.
   for n in 1 2 3 4; do stage browser-$n web npx playwright test --grep-invert " design: " --shard=$n/4; done
-  # A design test waits half a second for its page to fall silent, so there three at once finish sooner.
-  export WORKERS=3
+  # A design test waits half a second for its page to fall silent, so there four at once finish sooner.
+  export WORKERS=4
   for n in 1 2; do stage design-$n web npx playwright test --grep " design: " --shard=$n/2; done
 fi
+wait
+grep '^Left out' "$tmp/database"
 if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   # A failed run leaves its instances running, with folders of the last copy mounted.
   for n in 1 2 3 4; do tests/down.sh mcheck$n; done

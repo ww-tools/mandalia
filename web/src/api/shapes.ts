@@ -1,4 +1,5 @@
 // Answers of the engine that are not generated from Rust. See docs/api.md.
+import type { AreaRow } from "./types/AreaRow.ts";
 import type { Attachment } from "./types/Attachment.ts";
 import type { Attempt } from "./types/Attempt.ts";
 import type { Comment } from "./types/Comment.ts";
@@ -10,7 +11,6 @@ import type { Libraries } from "./types/Libraries.ts";
 import type { Link } from "./types/Link.ts";
 import type { Measured } from "./types/Measured.ts";
 import type { MilestoneRow } from "./types/MilestoneRow.ts";
-import type { Named } from "./types/Named.ts";
 import type { NewTicket } from "./types/NewTicket.ts";
 import type { PlanRow } from "./types/PlanRow.ts";
 import type { Problem } from "./types/Problem.ts";
@@ -119,7 +119,7 @@ export interface ProductDetail {
   product: Product;
   plans: PlanRow[];
   milestones: MilestoneRow[];
-  components: Named[];
+  components: AreaRow[];
   releases: Release[];
   /** Where its versions are to be seen outside mandalia; `github` by version. */
   version_pages: { download: string | null; github: Record<number, string> };

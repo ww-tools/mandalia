@@ -16,8 +16,8 @@ import { count, listed, STATUS } from "../../words/words.ts";
 import { MILESTONE, outlook } from "./milestoneWords.ts";
 import "./milestones.css";
 
-/** The order in which an open milestone shows its tickets: what needs the person first. */
-const BY_STATE: readonly Status[] = ["needs_you", "in_review", "in_progress", "todo", "backlog", "done"];
+/** The order in which an open milestone or area shows its tickets: what needs the person first. */
+export const BY_STATE: readonly Status[] = ["needs_you", "in_review", "in_progress", "todo", "backlog", "done"];
 
 const change = (m: MilestoneRow, body: MilestoneEdit) => send("PATCH", `/milestones/${m.id}`, body, ["state", "tickets"]);
 
