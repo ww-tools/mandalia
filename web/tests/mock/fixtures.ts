@@ -878,6 +878,7 @@ export function newWorld(): World {
       paused_until: null,
       hours: { tickets: { open: true, next: null, waiting: 0, lifted_until: null }, hunts: { open: false, next: null, waiting: 0, lifted_until: null } },
       takes_turns: null,
+      waits_for_memory: false,
       apps_in_the_way: [],
       usual: { plan: 4, build: 11, check: 2, review: 5 },
     },
