@@ -319,6 +319,8 @@ impl Store {
         // Its key stays used.
         sqlx::query("insert into old_keys (key, product_id) select key, id from products where id = $1 on conflict do nothing").bind(id).execute(&mut *tx).await?;
         sqlx::query("update products set removed_at = now(), key = key || '~' || id, slug = slug || '~' || id where id = $1").bind(id).execute(&mut *tx).await?;
+        // Its hunt ends with it: nobody could stop it any more.
+        sqlx::query("update hunts set stopped = true, finished_at = coalesce(finished_at, now()), closed_at = now() where product_id = $1 and closed_at is null").bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }

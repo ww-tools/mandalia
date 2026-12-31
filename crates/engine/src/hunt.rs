@@ -299,7 +299,7 @@ fn found_line(f: &Found) -> String {
     o + "\n"
 }
 
-fn problem(product: i64) -> String {
+pub(crate) fn problem(product: i64) -> String {
     format!("hunt-{product}")
 }
 

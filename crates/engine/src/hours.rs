@@ -437,6 +437,31 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "needs a database"]
+    async fn a_removed_product_takes_its_hunt_along() {
+        let (e, p) = waiting_own_hunt("hunt_removed").await;
+        let other = finished(&e, "TWO").await;
+        let waiting = async || e.hours_now(&e.store.settings().await.unwrap()).await.unwrap().hunts.waiting;
+        assert_eq!(waiting().await, 1);
+        e.remove_product(&p).await.unwrap();
+        // Outside the hours nothing is said to wait, and in them the next product has its turn at once.
+        assert_eq!(waiting().await, 0);
+        set(&e, any(), any()).await;
+        advance(&e).await;
+        assert_eq!(e.store.running().await.unwrap().iter().map(|a| a.product_id).collect::<Vec<_>>(), [other.id]);
+        // Removed while its round is measured, by hand or not: no row stays open that a reader could meet.
+        e.start_hunt(&other).await.unwrap();
+        e.store.problem(&crate::hunt::problem(other.id), "It did not finish.", "").await.unwrap();
+        e.remove_product(&other).await.unwrap();
+        let open: i64 = sqlx::query_scalar("select count(*) from hunts where closed_at is null or finished_at is null").fetch_one(&e.store.pool).await.unwrap();
+        assert_eq!((open, e.store.running().await.unwrap().len()), (0, 0));
+        assert!(e.store.problems().await.unwrap().iter().all(|x| !x.fingerprint.starts_with("hunt-")));
+        // One that began in the very moment of the removal counts for nothing either.
+        e.store.start_hunt(p.id, false).await.unwrap();
+        assert!(e.store.open_hunts().await.unwrap().is_empty() && own(&e).await.is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
     async fn hunt_tickets_follow_the_hunt_hours() {
         let (e, p) = ready("hours_hunt").await;
         let fast = found(&e, &p).await;

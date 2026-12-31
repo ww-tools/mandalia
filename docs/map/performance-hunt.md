@@ -25,6 +25,7 @@ It needs a whole instance, so Playwright alone cannot: the scenario "a performan
 - A round of mandalia's own hunt that rests after trouble lets one other product begin, so two can be open. `own_round_due` picks which is measured.
 - An engine test whose finished product meets hunt hours "Any time" now gets a hunt by itself.
 - A round stays open until its step gave an answer, or failed for good (a second refused answer, too long, six troubles in a row). It waits through the usage limit, a pause and a restart. Stopping does not end a step that is measuring.
+- Removing a product ends its hunt in the same step (`Store::remove_product`), and rounds are read through `ROUNDS` (`store/src/hunts.rs`), which leaves removed products out. A round left open is said to wait on every page, and is tried again for ever (`a_removed_product_takes_its_hunt_along`).
 - Rows of `hunts` are rounds, not hunts: a hunt's rounds are those from the last with `round = 1` on.
 - A round that files nothing is over at once, so two empty ones end a hunt within minutes.
 - A library's ticket covers a finding too: the hunter is given those boards in `/in/tickets.md`. Without them each round files the same work there again.

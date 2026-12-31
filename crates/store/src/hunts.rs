@@ -30,7 +30,8 @@ pub struct Found {
 }
 
 const LABEL: &str = "10WH";
-const ROUNDS: &str = "select id, product_id, started_at, by_hand, round, stopped from hunts where closed_at is null";
+/// The rounds that are not over. Whatever reads them begins here, so that none meets a removed product's.
+const ROUNDS: &str = "select id, product_id, started_at, by_hand, round, stopped from hunts where closed_at is null and product_id in (select id from products where removed_at is null)";
 /// The rounds of the hunt of product $1 that began last.
 const LAST_HUNT: &str = "h.product_id = $1 and h.id >= (select max(id) from hunts where product_id = $1 and round = 1)";
 /// Of a ticket `t`: finished, and not taken back since.
@@ -59,7 +60,7 @@ impl Store {
 
     /// The rounds of the hunts mandalia started that are going on, oldest first.
     pub async fn own_hunts(&self) -> Result<Vec<Hunt>> {
-        let sql = format!("{ROUNDS} and not by_hand and not stopped and product_id in (select id from products where removed_at is null) order by id");
+        let sql = format!("{ROUNDS} and not by_hand and not stopped order by id");
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql)).fetch_all(&self.pool).await?)
     }
 
@@ -113,7 +114,7 @@ impl Store {
 
     /// The rounds that were measured and whose tickets decide what comes next.
     pub async fn measured_rounds(&self) -> Result<Vec<Hunt>> {
-        let sql = format!("{ROUNDS} and finished_at is not null and product_id in (select id from products where removed_at is null) order by id");
+        let sql = format!("{ROUNDS} and finished_at is not null order by id");
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql)).fetch_all(&self.pool).await?)
     }
 

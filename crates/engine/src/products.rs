@@ -485,6 +485,7 @@ impl Engine {
             self.docker.remove(&self.step_name(a.id)).await;
         }
         self.store.remove_product(p.id).await?;
+        self.store.solved(&crate::hunt::problem(p.id)).await?;
         self.close(p).await;
         // The repository and saved data are kept beside the backups, in case this was a mistake.
         let kept = self.config.data.join("backups").join("removed");
