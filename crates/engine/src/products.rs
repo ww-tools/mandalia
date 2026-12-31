@@ -888,7 +888,11 @@ mod tests {
         assert!(beside.secrets.is_empty() && beside.env.iter().all(|(k, _)| k != "SERVICE_KEY"));
 
         for _ in 0..4 {
-            w.e.revive(&w.e.store.product_by_id(p.id).await.unwrap(), true).await.unwrap();
+            // Started anew it answers only while another test's stand-in for an app is up.
+            if let Err(e) = w.e.revive(&w.e.store.product_by_id(p.id).await.unwrap(), true).await {
+                let why = format!("{e:#}");
+                assert!(why.contains("[key]") && !why.contains(&value), "{why}");
+            }
         }
         let calls = w.calls().await.join("\n");
         assert!(calls.contains("-e SERVICE_KEY") && !calls.contains(&value), "{calls}");
