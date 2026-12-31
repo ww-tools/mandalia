@@ -38,6 +38,23 @@ test("apps that take the room of ready tickets are named where the work is seen"
   await expect(page.getByText(words)).toBeVisible();
 });
 
+test("Home says that ready tickets wait for free memory when a number of tickets is set", async ({ page, request }) => {
+  const words = "Ready tickets wait until this computer has more free memory.";
+  await page.goto("/settings/claude");
+  await expect(page.getByText("This is the most at once.")).toBeVisible();
+  await page.getByRole("combobox", { name: "Tickets built at once" }).selectOption({ label: "12 tickets" });
+  await page.goto("/");
+  await expect(page.getByText("Your products")).toBeVisible();
+  await expect(page.getByText(words)).toHaveCount(0);
+  await request.post("/test/state", { data: { waits_for_memory: true, takes_turns: 2 } });
+  await expect(page.getByText(words)).toBeVisible();
+  await expect(page.getByText("so they take turns")).toHaveCount(0);
+  await request.post("/test/state", { data: { apps_in_the_way: ["PDF Binder"] } });
+  await expect(page.getByText(`${words} Room is also kept for PDF Binder.`)).toBeVisible();
+  await page.goto("/board");
+  await expect(page.getByText(words)).toBeVisible();
+});
+
 test.beforeEach(async ({ request }) => {
   await request.post("/test/reset", { data: {} });
 });

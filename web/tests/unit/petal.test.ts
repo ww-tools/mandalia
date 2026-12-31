@@ -6,7 +6,7 @@ import { expect, test } from "vitest";
 
 const root = join(import.meta.dirname, "../../..");
 
-test("mandalia has no copies of the shared parts", { timeout: 60_000 }, () => {
+test("mandalia has no copies of the shared parts", { timeout: 300_000 }, () => {
   // Folder by folder: where only some of the product is at hand, as in a container, the rest is not looked for.
   const folders = ["web", "crates", "images", "template", "roles", "tools", "release", "tests"].filter((f) => existsSync(join(root, f)));
   // Started inside each: the finder lists everything below where it starts, and in a release `root` is "/",

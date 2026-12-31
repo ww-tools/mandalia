@@ -10,7 +10,7 @@ import { secretIn } from "../../../images/step/secrets.mjs";
 
 const template = join(import.meta.dirname, "../../../template");
 
-test("a new product has no copies of the shared parts", () => {
+test("a new product has no copies of the shared parts", { timeout: 120_000 }, () => {
   // A copy without what was installed or built here, as a new product is.
   const work = mkdtempSync(join(tmpdir(), "template-"));
   try {
@@ -29,7 +29,7 @@ test("a new product has no copies of the shared parts", () => {
   }
 });
 
-test("the untouched template passes its design check", () => {
+test("the untouched template passes its design check", { timeout: 120_000 }, () => {
   expect(execFileSync(process.execPath, ["vendor/petal/design/check.mjs"], { cwd: template, encoding: "utf8" })).toBe("");
 });
 

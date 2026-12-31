@@ -168,7 +168,8 @@ impl Engine {
             if busy(id) {
                 continue;
             }
-            if self.step(id, gate.open(id), in_use + started < room, may(claude), &mut claude).await? {
+            let free = in_use + started < room && !self.holds_back(in_use + started > 0);
+            if self.step(id, gate.open(id), free, may(claude), &mut claude).await? {
                 started += 1;
             }
         }
@@ -199,9 +200,7 @@ impl Engine {
         // The product of every place in use.
         let mut taken: Vec<i64> = all.values().filter(|t| t.under_way() && (gate.open(t.id) || busy(t.id))).map(|t| t.product).collect();
         taken.extend(running.iter().filter(|a| holds_a_place(a)).map(|a| a.product_id));
-        // No new ticket while apps leave little memory free. What is being built goes on, above.
-        let tight = self.memory_tight(&s);
-        let some_ready = !tight && taken.is_empty() && !tickets.is_empty();
+        let some_ready = !self.holds_back(false) && taken.is_empty() && !tickets.is_empty();
         let last = self.store.last_worked().await?;
         while let Some(mut i) = next_place(&wants, room, &taken, &last) {
             // Ready tickets of the person come before those that follow the hours for hunts.
@@ -209,6 +208,10 @@ impl Engine {
                 i = wants.iter().position(|w| matches!(w.work, Work::Ticket(id) if !gate.for_hunts(id))).unwrap_or(i);
             }
             let Want { product, work } = wants.remove(i);
+            // Nothing new while memory is short. What runs is never stopped for it.
+            if self.holds_back(!taken.is_empty()) {
+                continue;
+            }
             match work {
                 Work::Plan(id) => {
                     if may(claude) && self.plan_next(&self.store.plan(id).await?).await? {
@@ -219,7 +222,7 @@ impl Engine {
                 }
                 Work::Ticket(id) => {
                     // Some tickets begin with the checks, which need no Claude.
-                    if tight || !may(claude) && !starts_at_checks(&self.store.ticket(id).await?) {
+                    if !may(claude) && !starts_at_checks(&self.store.ticket(id).await?) {
                         continue;
                     }
                     self.store.set_status(id, Status::InProgress, None, "mandalia").await?;

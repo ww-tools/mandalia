@@ -132,12 +132,14 @@ async fn state(State(a): S) -> Out {
     products.iter_mut().for_each(|c| e.as_it_runs(c));
     // Only when the computer cannot carry one ticket for each product.
     let takes_turns = Some(e.places(&settings, products.len())).filter(|n| *n < products.len());
+    let (waits_for_memory, apps) = e.in_the_way(&settings).await?;
     out(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "settings": settings,
         "products": products,
         "takes_turns": takes_turns,
-        "apps_in_the_way": e.apps_in_the_way(&settings).await?,
+        "waits_for_memory": waits_for_memory,
+        "apps_in_the_way": apps,
         "questions": s.questions().await?,
         "problems": s.problems().await?,
         "usage": s.usage().await?,
