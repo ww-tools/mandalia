@@ -125,17 +125,12 @@ impl Store {
         Ok(())
     }
 
-    pub async fn released(&self, product: i64, commit: &str) -> Result<()> {
-        sqlx::query("update products set released_commit = $2, run_state = 'running', crashes = 0, updated_at = now() where id = $1").bind(product).bind(commit).execute(&self.pool).await?;
-        Ok(())
-    }
-
-    /// Writes the released version, leaving a stopped product stopped and its crash count alone.
-    /// Any other runs it now. Says whether it is stopped.
-    pub async fn released_unless_stopped(&self, product: i64, commit: &str) -> Result<bool> {
+    /// Writes the released version, which runs now. With `keeps_stop`, a stopped product stays
+    /// stopped, with its crash count; says whether that is so.
+    pub async fn released(&self, product: i64, commit: &str, keeps_stop: bool) -> Result<bool> {
         // One statement, so that a stop cannot come between the look and the write.
-        let sql = "update products set released_commit = $2, run_state = case when run_state = 'stopped' then run_state else 'running' end, crashes = case when run_state = 'stopped' then crashes else 0 end, updated_at = now() where id = $1 returning run_state = 'stopped'";
-        Ok(sqlx::query_scalar(sql).bind(product).bind(commit).fetch_one(&self.pool).await?)
+        let sql = "update products set released_commit = $2, run_state = case when $3 and run_state = 'stopped' then run_state else 'running' end, crashes = case when $3 and run_state = 'stopped' then crashes else 0 end, updated_at = now() where id = $1 returning run_state = 'stopped'";
+        Ok(sqlx::query_scalar(sql).bind(product).bind(commit).bind(keeps_stop).fetch_one(&self.pool).await?)
     }
 
     pub async fn run_state(&self, product: i64, s: RunState) -> Result<()> {

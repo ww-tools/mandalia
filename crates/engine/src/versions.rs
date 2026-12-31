@@ -202,7 +202,7 @@ impl Engine {
         // Finished just before a restart, and not yet started.
         if !running && releases.iter().any(|r| r.commit_hash.as_deref() == Some(main.as_str())) && must(&repo, &["log", "-1", "--format=%s", &main]).await?.starts_with("Version ") {
             p.main_commit = Some(main);
-            return self.release_version(&p).await;
+            return self.release(&p, true).await;
         }
         let stopped = Done { outcome: Outcome::Stopped, ..Done::ok() };
         let Some(due) = due(&releases, &self.store.planned(p.id).await?) else { return Ok(stopped) };
@@ -259,7 +259,7 @@ impl Engine {
             return Ok(Done::ok());
         }
         p.main_commit = Some(main);
-        self.release_version(&p).await
+        self.release(&p, true).await
     }
 }
 

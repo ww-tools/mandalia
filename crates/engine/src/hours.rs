@@ -294,7 +294,7 @@ mod tests {
         // Taken out, its hunt stops and no new one follows.
         e.hunts_itself(&p, false).await.unwrap();
         hunted(&e, &p, 30).await;
-        e.store.released(p.id, "c1").await.unwrap();
+        e.store.released(p.id, "c1", false).await.unwrap();
         advance(&e).await;
         assert!(own(&e).await.is_empty());
         e.hunts_itself(&p, true).await.unwrap();
@@ -309,7 +309,7 @@ mod tests {
         let (older, never) = (finished(&e, "TWO").await, finished(&e, "NEW").await);
         crate::hunt::tests::product(&e, "RAW").await;
         for p in [&old, &older] {
-            e.store.released(p.id, "c1").await.unwrap();
+            e.store.released(p.id, "c1", false).await.unwrap();
         }
         hunted(&e, &old, 10).await;
         hunted(&e, &older, 20).await;
@@ -320,11 +320,11 @@ mod tests {
         // Nothing changed in either since its hunt.
         assert_eq!(next().await, None);
         for p in [&old, &older, &never] {
-            e.store.released(p.id, "c2").await.unwrap();
+            e.store.released(p.id, "c2", false).await.unwrap();
         }
         // The oldest, and not the one hunted less than 7 days ago.
         assert_eq!(next().await, Some(older.id));
-        e.store.released(older.id, "c1").await.unwrap();
+        e.store.released(older.id, "c1", false).await.unwrap();
         assert_eq!(next().await, Some(old.id));
         // mandalia itself changes with its finished versions, those from before its hunt aside.
         sqlx::query("update releases set released_at = now() - interval '30 days'").execute(&e.store.pool).await.unwrap();
