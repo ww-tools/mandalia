@@ -95,6 +95,42 @@ test("On GitHub says what GitHub says, whatever was published", async ({ page, r
   await expect(on.getByText("It is public")).toHaveCount(0);
 });
 
+test("the Libraries part says of the product's repository what GitHub says", async ({ page, request }) => {
+  const github = (isPublic: boolean) => request.post("/test/github-public", { data: { key: "BOOK", public: isPublic } });
+  const part = libraries(page);
+  const open = part.getByRole("button", { name: "Publish it for everyone" });
+  const dialog = page.getByRole("dialog", { name: "Publish it for everyone?" });
+  await page.goto("/products/BOOK/how-it-runs");
+
+  // Public although nothing was published: made so by hand, or every version was refused.
+  await github(true);
+  await expect(page.getByText("It is public: anyone can read and copy it.")).toBeVisible();
+  await open.click();
+  await expect(dialog.getByRole("radio", { name: "The whole product" })).toBeChecked();
+  await expect(dialog).toContainText("its repository on GitHub is public already, with all its code");
+  await dialog.getByRole("radio", { name: "Only the package" }).check();
+  await expect(dialog).toContainText("The product's repository is public already and stays so.");
+  await expect(dialog).not.toContainText("stays private");
+  await dialog.getByRole("button", { name: "Publish it", exact: true }).click();
+  await expect(part).toContainText("Only the package is put out. The product's repository is public from before.");
+  await expect(part).not.toContainText("stays private");
+
+  // Published whole, then made private on GitHub by hand.
+  await part.getByRole("button", { name: "Stop publishing" }).click();
+  await open.click();
+  await dialog.getByRole("radio", { name: "The whole product" }).check();
+  await dialog.getByRole("button", { name: "Publish it", exact: true }).click();
+  await expect(part).toContainText("The whole product is public, with its history.");
+  await github(false);
+  await expect(part).toContainText("The product's repository is not public on GitHub at the moment.");
+  await part.getByRole("button", { name: "Stop publishing" }).click();
+  await expect(part).toContainText("No new versions are sent.");
+  await expect(part).not.toContainText("What is there stays public.");
+  await open.click();
+  await expect(dialog.getByRole("radio", { name: "Only the package" })).toBeChecked();
+  await expect(dialog).toContainText("The product's repository stays private.");
+});
+
 test("publishing only the package keeps the product private, and switching asks again", async ({ page }) => {
   await page.goto("/products/BOOK/how-it-runs");
   const on = page.locator(".setting", { has: page.getByRole("heading", { name: "On GitHub" }) });
@@ -125,7 +161,7 @@ test("publishing only the package keeps the product private, and switching asks 
   await expect(dialog).toContainText("The product's repository is public already and stays so.");
 });
 
-test("after a change of way the page goes on naming where the published version is", async ({ page }) => {
+test("after a change of way the page goes on naming where the published version is", async ({ page, request }) => {
   // What the engine says between the yes and the sending, which waits while the copy on GitHub is held back.
   const say = (pack: object) =>
     page.route("**/api/v1/products/BOOK", async (route) => {
@@ -144,6 +180,7 @@ test("after a change of way the page goes on naming where the published version 
   );
 
   await page.unrouteAll();
+  await request.post("/test/github-public", { data: { key: "BOOK", public: true } });
   await say({ ...shown, only: true, open: true, url: "https://github.com/wren/book-club-votes/releases" });
   await page.reload();
   await expect(part.getByRole("link", { name: "github.com/wren/book-club-votes/releases" })).toBeVisible();

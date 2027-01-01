@@ -303,6 +303,7 @@ export function HowItRuns({ detail, connected, questions }: { detail: ProductDet
       <Section name="Libraries">
         <Libraries
           name={p.name}
+          repository={p}
           libraries={detail.libraries}
           ready={connected && p.github}
           onPublish={(publish_package, package_only) => save({ publish_package, package_only })}
