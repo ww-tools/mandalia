@@ -1,6 +1,6 @@
 //! What a product's row keeps of its copy on GitHub.
 use crate::*;
-use domain::{results::Ask, *};
+use domain::{libraries::PackageFind, results::Ask, *};
 
 /// What is only needed while sending.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -76,6 +76,29 @@ impl Store {
     pub async fn set_publishing(&self, product: i64, on: Option<bool>, alone: Option<bool>, note: Option<&str>) -> Result<()> {
         let sql = "update products set publish_package = coalesce($2, publish_package), publish_alone = coalesce($3, publish_alone), publish_note = $4 where id = $1";
         sqlx::query(sql).bind(product).bind(on).bind(alone).bind(note).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// What holds the publishing of a library up.
+    pub async fn package_finds(&self, product: i64) -> Result<Vec<PackageFind>> {
+        let found: Json<Vec<PackageFind>> = sqlx::query_scalar("select publish_found from products where id = $1").bind(product).fetch_one(&self.pool).await?;
+        Ok(found.0)
+    }
+
+    pub async fn keep_package_finds(&self, product: i64, found: &[PackageFind]) -> Result<()> {
+        sqlx::query("update products set publish_found = $2 where id = $1").bind(product).bind(Json(found)).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// "That is fine" to a find: it is remembered with what was allowed for the copy, so neither
+    /// search stops at it again. Only what was found can be allowed. The note goes with the last one.
+    pub async fn allow_package_finds(&self, product: i64, ids: &[String]) -> Result<()> {
+        let sql = "update products set
+               github_allowed = github_allowed || coalesce((select jsonb_agg(i) from jsonb_array_elements(publish_found) f, jsonb_array_elements(f->'ids') i where i #>> '{}' = any($2)), '[]'),
+               publish_found = coalesce((select jsonb_agg(f) from jsonb_array_elements(publish_found) f where not (f->'ids' ?| $2)), '[]'),
+               publish_note = case when exists (select 1 from jsonb_array_elements(publish_found) f where not (f->'ids' ?| $2)) then publish_note end
+             where id = $1 and publish_found <> '[]'";
+        sqlx::query(sql).bind(product).bind(ids).execute(&self.pool).await?;
         Ok(())
     }
 
