@@ -156,6 +156,11 @@ impl Store {
         Ok(sqlx::query_as(sql).fetch_all(&self.pool).await?)
     }
 
+    pub async fn set_github_public(&self, product: i64, public: bool) -> Result<()> {
+        sqlx::query("update products set github_public = $2 where id = $1").bind(product).bind(public).execute(&self.pool).await?;
+        Ok(())
+    }
+
     /// The person's switch, also pressed to be asked again after "Not now". Either way an open question about it is over, and the next try is at once.
     /// With `forget`, switching on starts a new repository.
     pub async fn switch_github(&self, product: i64, on: bool, forget: &str) -> Result<()> {
@@ -164,6 +169,7 @@ impl Store {
             "update products set github_id = case when not github and $2 and github_note = $3 then null else github_id end,
                github_name = case when not github and $2 and github_note = $3 then null else github_name end,
                github_sent = case when (not github and $2 and github_note = $3) or github_state ? 'declined' then null else github_sent end,
+               github_public = github_public and not (not github and $2 and coalesce(github_note = $3, false)),
                github = $2, github_note = case when $2 then null else github_note end, github_state = github_state - 'next' - 'fails' - 'failing_since' - 'found' - 'theirs' - 'declined', updated_at = now()
                where id = $1 and (github <> $2 or ($2 and github_state ? 'declined'))",
         )

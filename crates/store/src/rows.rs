@@ -51,6 +51,8 @@ pub struct Product {
     /// Whether a private copy is kept on GitHub.
     pub github: bool,
     pub github_url: Option<String>,
+    /// Whether that repository is public, as GitHub last said.
+    pub github_public: bool,
     pub github_sent_at: Option<Time>,
     /// What stopped the copy from being kept up to date.
     pub github_note: Option<String>,

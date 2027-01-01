@@ -77,6 +77,60 @@ test("a library whose repository became public is not said to have a private cop
   await expect(page.getByRole("radio", { name: "Keep a private copy on GitHub" })).toBeChecked();
 });
 
+test("On GitHub says what GitHub says, whatever was published", async ({ page, request }) => {
+  await page.goto("/products/PDF/how-it-runs");
+  const on = page.locator(".setting", { has: page.getByRole("heading", { name: "On GitHub" }) });
+  await expect(on.getByRole("radio", { name: "Keep a private copy on GitHub" })).toBeChecked();
+
+  // Made public by hand on GitHub: no package, and the copy switched off too.
+  await request.post("/test/github-public", { data: { key: "PDF", public: true } });
+  await request.patch("/api/v1/products/PDF", { data: { github: false } });
+  await expect(on.getByText("It is public: anyone can read and copy it.")).toBeVisible();
+  await expect(on.getByRole("radio", { name: "Keep a copy on GitHub", exact: true })).toBeVisible();
+  await expect(on).not.toContainText(/private copy/i);
+
+  // And private again.
+  await request.post("/test/github-public", { data: { key: "PDF", public: false } });
+  await expect(on.getByRole("radio", { name: "Keep a private copy on GitHub" })).toBeVisible();
+  await expect(on.getByText("It is public")).toHaveCount(0);
+});
+
+test("the Libraries part says of the product's repository what GitHub says", async ({ page, request }) => {
+  const github = (isPublic: boolean) => request.post("/test/github-public", { data: { key: "BOOK", public: isPublic } });
+  const part = libraries(page);
+  const open = part.getByRole("button", { name: "Publish it for everyone" });
+  const dialog = page.getByRole("dialog", { name: "Publish it for everyone?" });
+  await page.goto("/products/BOOK/how-it-runs");
+
+  // Public although nothing was published: made so by hand, or every version was refused.
+  await github(true);
+  await expect(page.getByText("It is public: anyone can read and copy it.")).toBeVisible();
+  await open.click();
+  await expect(dialog.getByRole("radio", { name: "The whole product" })).toBeChecked();
+  await expect(dialog).toContainText("its repository on GitHub is public already, with all its code");
+  await dialog.getByRole("radio", { name: "Only the package" }).check();
+  await expect(dialog).toContainText("The product's repository is public already and stays so.");
+  await expect(dialog).not.toContainText("stays private");
+  await dialog.getByRole("button", { name: "Publish it", exact: true }).click();
+  await expect(part).toContainText("Only the package is put out. The product's repository is public from before.");
+  await expect(part).not.toContainText("stays private");
+
+  // Published whole, then made private on GitHub by hand.
+  await part.getByRole("button", { name: "Stop publishing" }).click();
+  await open.click();
+  await dialog.getByRole("radio", { name: "The whole product" }).check();
+  await dialog.getByRole("button", { name: "Publish it", exact: true }).click();
+  await expect(part).toContainText("The whole product is public, with its history.");
+  await github(false);
+  await expect(part).toContainText("The product's repository is not public on GitHub at the moment.");
+  await part.getByRole("button", { name: "Stop publishing" }).click();
+  await expect(part).toContainText("No new versions are sent.");
+  await expect(part).not.toContainText("What is there stays public.");
+  await open.click();
+  await expect(dialog.getByRole("radio", { name: "Only the package" })).toBeChecked();
+  await expect(dialog).toContainText("The product's repository stays private.");
+});
+
 test("publishing only the package keeps the product private, and switching asks again", async ({ page }) => {
   await page.goto("/products/BOOK/how-it-runs");
   const on = page.locator(".setting", { has: page.getByRole("heading", { name: "On GitHub" }) });
@@ -143,7 +197,7 @@ test("a harmless find in a library's history can be said to be fine, one at a ti
   await expect(part).not.toContainText("so nothing was made public");
 });
 
-test("after a change of way the page goes on naming where the published version is", async ({ page }) => {
+test("after a change of way the page goes on naming where the published version is", async ({ page, request }) => {
   // What the engine says between the yes and the sending, which waits while the copy on GitHub is held back.
   const say = (pack: object) =>
     page.route("**/api/v1/products/BOOK", async (route) => {
@@ -162,6 +216,7 @@ test("after a change of way the page goes on naming where the published version 
   );
 
   await page.unrouteAll();
+  await request.post("/test/github-public", { data: { key: "BOOK", public: true } });
   await say({ ...shown, only: true, open: true, url: "https://github.com/wren/book-club-votes/releases" });
   await page.reload();
   await expect(part.getByRole("link", { name: "github.com/wren/book-club-votes/releases" })).toBeVisible();
@@ -204,4 +259,16 @@ test("a product's page and the library's page name a package's versions by numbe
   const row = page.getByRole("list", { name: "Products" }).getByRole("listitem");
   await expect(row).toContainText("0.4.0, 2 versions behind: the newest one does not fit here yet");
   await expect(row).not.toContainText("copy");
+});
+
+test("a package of a library that is not on this computer names its update ticket", async ({ page, request }) => {
+  const url = "https://github.com/ww-tools/petal/releases";
+  const petal = { name: "petal", version: "0.4.0", newest: "0.5.0", why: "the newest one is about to be put in", ticket: "PDF-1", url };
+  const part = { libraries: { shares: false, uses: [], used_by: [], own: [], products: [], package: null, packages: [petal] } };
+  await request.post("/test/detail", { data: { key: "PDF", part } });
+  await page.goto("/products/PDF/how-it-runs");
+  const used = page.getByRole("list", { name: "It uses" });
+  await expect(used.getByRole("listitem")).toHaveText("petal0.4.0. The newest is 0.5.0: the newest one is about to be put in. PDF-1");
+  await used.getByRole("link", { name: "PDF-1" }).click();
+  await expect(page).toHaveURL(/\/ticket\/PDF-1$/);
 });

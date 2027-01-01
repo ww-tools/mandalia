@@ -22,7 +22,7 @@ use tokio::fs;
 
 /// Where a release's files are fetched from. GitHub sends the download on to another of its names.
 pub(crate) const PACKAGE_HOSTS: [&str; 3] = ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
-/// Where the newest numbers of libraries that are not products here are kept.
+/// Where the newest releases of the repositories that products have packages from are kept.
 const NEWEST: &str = "package_newest";
 
 #[derive(Default)]
@@ -76,6 +76,19 @@ pub(crate) fn release_of(address: &str) -> Option<(&str, &str)> {
     let (version, file) = rest.split_once('/')?;
     (repo.split('/').count() == 2 && repo.chars().all(|c| c.is_ascii_alphanumeric() || "/-._".contains(c)) && Number::parse(version).is_some() && file.ends_with(&format!("-{version}.tgz")))
         .then_some((repo, version))
+}
+
+/// The address of the packed file in a release of `repo`.
+pub(crate) fn address_of(repo: &str, package: &str, number: &str) -> String {
+    format!("https://github.com/{repo}/releases/download/v{number}/{}", file_of(package, number))
+}
+
+/// The latest release GitHub named for a library's repository: its number, and the `sha256` of each
+/// packed file in it.
+#[derive(serde::Deserialize)]
+pub(crate) struct Newest {
+    pub number: String,
+    pub files: BTreeMap<String, String>,
 }
 
 /// The dependencies of one package.json that are such files: name and address.
@@ -149,6 +162,7 @@ async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, mut to: Value, 
     }
     (to["main"], to["name"], to["allowed"], to["versions"]) = (json!(main), json!(name), json!(allowed), json!(versions));
     let (o, mut alone) = (shop.send(to, &engine.config.data.join("packages").join(p.home())).await?, None);
+    *locked(&engine.github.asked_public) = None;
     for line in o.stdout.lines() {
         if let Some((id, repo)) = line.strip_prefix("made ").and_then(|l| l.split_once(' ')) {
             engine.store.made_package(p.id, id.parse()?, repo).await?;
@@ -355,7 +369,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Asks GitHub once an hour for the newest release of each library that is not published from here.
+    /// Asks GitHub once an hour for the newest release of each repository a package comes from.
     async fn look_for_newest(&self) -> Result<()> {
         if locked(&self.packages.looked).is_some_and(|t| t.elapsed() < Duration::from_secs(3600)) {
             return Ok(());
@@ -377,6 +391,11 @@ impl Engine {
         self.store.keep(NEWEST, Some(&serde_json::from_str(&said.stdout)?)).await
     }
 
+    pub(crate) async fn newest_outside(&self) -> Result<BTreeMap<String, Newest>> {
+        let kept: BTreeMap<String, Value> = self.store.kept(NEWEST).await?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        Ok(kept.into_iter().filter_map(|(repo, v)| Some((repo, serde_json::from_value(v).ok()?))).collect())
+    }
+
     /// What a product's page says about packages.
     pub(crate) async fn add_packages(&self, slug: &str, page: &mut Libraries) -> Result<()> {
         let all = self.store.products().await?;
@@ -396,15 +415,29 @@ impl Engine {
             let found = self.store.package_finds(p.id).await?;
             page.package = Some(Package { publish, only, open: sent(false), url, newest, published, note, found });
         }
-        let cached: BTreeMap<String, String> = self.store.kept(NEWEST).await?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        let cached = self.newest_outside().await?;
         let repos = self.store.package_repos().await?;
-        for (name, address) in released_at(&repo, "main").await {
+        // By the version that runs, and main only where that does not have the package.
+        let mut used = match &p.released_commit {
+            Some(released) => released_at(&repo, released).await,
+            None => BTreeSet::new(),
+        };
+        let running: HashSet<String> = used.iter().map(|d| d.0.clone()).collect();
+        used.extend(released_at(&repo, "main").await.into_iter().filter(|d| !running.contains(&d.0)));
+        for (name, address) in used {
             let Some((of, version)) = release_of(&address) else { continue };
             // A library published from here is listed with the others, by what runs.
             if repos.iter().any(|r| r.1 == of && all.iter().any(|c| c.product.id == r.0 && c.product.home() != slug)) {
                 continue;
             }
-            page.packages.push(UsedPackage { name, version: version.to_owned(), newest: cached.get(of).cloned(), url: format!("https://github.com/{of}/releases") });
+            page.packages.push(UsedPackage {
+                name,
+                version: version.to_owned(),
+                newest: cached.get(of).map(|n| n.number.clone()),
+                why: None,
+                ticket: None,
+                url: format!("https://github.com/{of}/releases"),
+            });
         }
         Ok(())
     }

@@ -29,8 +29,8 @@ To try: the mock server, `/products/PDF/how-it-runs` unless said otherwise. `npx
 - Goes wrong: for one already published, "Publish it again" asks nothing on the mock and nothing visible changes. The mock takes "Publish it by itself" (`GET /test/seen`) but does not keep it: the mark goes back.
 
 ## Keep a copy on GitHub
-- There: its address, when it was last updated, "Keep a private copy on GitHub" or "Only on this computer". Behind it: [github-copies.md](github-copies.md).
-- Try: on BOOK choose "Only on this computer": its note goes and "nothing was deleted" shows.
+- There: its address, when it was last updated, "Keep a private copy on GitHub" or "Only on this computer". A public repository reads "Keep a copy on GitHub" and "It is public…". Behind it: [github-copies.md](github-copies.md).
+- Try: on BOOK choose "Only on this computer": its note goes and "nothing was deleted" shows. `POST /test/github-public {"key":"PDF","public":true}` is a repository made public on GitHub; `false`, private again.
 - Goes wrong: not connected, it says so and links to [Settings, GitHub](settings-github.md). Turning it off deletes nothing there.
 
 ## See libraries

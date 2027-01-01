@@ -236,7 +236,7 @@ impl Shelf {
             }
             let mut named = self.used(&p.repo, main).await;
             named.extend(self.packages_in(&p.repo, main).await);
-            named.extend(self.gone_packages(&p.repo, main).await);
+            named.extend(self.outside_packages(&p.repo, main).await);
             for library in &named {
                 let one = async {
                     let newest = self.target(&p.repo, main, library).await?;
@@ -452,7 +452,7 @@ impl Engine {
             Begins::Main => main,
             Begins::Close => {
                 // Otherwise main holds the newest version and so does what runs, or the library is gone.
-                let ends = match (has, shelf.find(library).await.is_some()) {
+                let ends = match (has, !newest.is_empty() || shelf.find(library).await.is_some()) {
                     (true, true) if refused && had.as_deref() != Some(newest.as_str()) => Ends::Refused,
                     (true, true) => Ends::Runs,
                     _ => Ends::Nothing,
@@ -515,7 +515,7 @@ impl Engine {
             let tree = |n: &str| shelf.given(library).and_then(|g| g.release(n)?.package_tree.clone());
             let diff = match (tree(&had), tree(&package.number), shelf.product(library)) {
                 (Some(had), Some(new), Some(l)) => must(&l.repo, &["diff", &had, &new]).await?,
-                _ => String::new(),
+                _ => format!("{library} is not published from this computer, so what changed in it is not here. Go by what the checks say.\n"),
             };
             self.put(a, "library-change.diff", tail(&diff, 200_000)).await?;
         }
@@ -529,6 +529,7 @@ mod tests {
     use super::super::packaged::Given;
     use super::super::tests::{USES_PETAL, add, commit, file, release, said as check, shelf};
     use super::*;
+    use crate::github::packages::Newest;
     use domain::StepKind;
     use domain::ladder::{Next, Past, next_update};
 
@@ -864,6 +865,41 @@ mod tests {
         let listed = shelf.page("petal").await.unwrap().used_by.into_iter().find(|u| &u.key == key).unwrap();
         assert_eq!((listed.copy, &listed.version), (shown.copy, &shown.version));
         (shown.copy, shown.version.unwrap_or_default(), shown.numbered.map(|n| n.behind))
+    }
+
+    /// What GitHub named as the newest release of the repository of a library that is not here.
+    fn github_names(shelf: &mut Shelf, number: &str, packed: bool) {
+        let files = packed.then(|| (format!("petal-{number}.tgz"), format!("{:02x}", sum(number)).repeat(32))).into_iter().collect();
+        shelf.outside.insert("ww/petal".into(), Newest { number: number.into(), files });
+    }
+
+    #[tokio::test]
+    async fn a_package_of_a_library_that_is_not_a_product_here_is_raised_to_the_newest_release_github_names() {
+        let (base, mut shelf) = shelf("outside").await;
+        with_package(&base, &mut shelf, "shop", "0.1.0").await;
+        // GitHub was not asked yet, the release has no checksum, or it is not newer: nothing to do.
+        assert!(sweep(&shelf, &[]).await.is_empty());
+        github_names(&mut shelf, "0.2.0", false);
+        assert!(sweep(&shelf, &[]).await.is_empty());
+        github_names(&mut shelf, "0.1.0", true);
+        assert!(sweep(&shelf, &[]).await.is_empty());
+
+        github_names(&mut shelf, "0.2.0", true);
+        assert_eq!(sweep(&shelf, &[]).await, ["file shop"]);
+        let ticket = |stands| Filed { ticket: 1, product: "shop".into(), library: "petal".into(), tree: "0.2.0".into(), stands };
+        assert!(sweep(&shelf, &[ticket(Stands::Waiting)]).await.is_empty());
+        assert!(sweep(&shelf, &[ticket(Stands::Refused)]).await.is_empty());
+        let at = repo(&shelf, "shop");
+        let head = shelf.take("petal", &at, "main", "Take in the newest Petal").await.unwrap().unwrap();
+        let show = async |file: &str| crate::git::git(&at, &["show", &format!("{head}:{file}")]).await.unwrap().stdout;
+        assert_eq!((show("package.json").await, show("package-lock.json").await), package("0.2.0"));
+
+        github_names(&mut shelf, "0.3.0", true);
+        assert_eq!(sweep(&shelf, &[ticket(Stands::Waiting)]).await, ["renew 1"]);
+        set_package(&mut shelf, "shop", "0.3.0", true).await;
+        assert_eq!(sweep(&shelf, &[ticket(Stands::UnderWay)]).await, Vec::<String>::new());
+        assert_eq!(sweep(&shelf, &[ticket(Stands::Waiting)]).await, ["close 1"]);
+        let _ = fs::remove_dir_all(base).await;
     }
 
     #[tokio::test]
