@@ -112,13 +112,25 @@ test("a harmless find in a library's history can be said to be fine, one at a ti
     { kind: "an email address", file: "LICENSE", ids: ["a", "b"] },
     { kind: "a GitHub token", file: null, ids: ["c"] },
   ];
-  const pack = { publish: true, only: false, open: false, url: null, newest: "0.2.1", published: null, note: "Its history has an email address in LICENSE, so nothing was made public.", found };
+  const pack = {
+    publish: true,
+    only: false,
+    open: false,
+    url: null,
+    newest: "0.2.1",
+    published: null,
+    note: "Its history has an email address in LICENSE, so nothing was made public.",
+    found,
+  };
   const none = { shares: true, uses: [], used_by: [], own: [], products: [], packages: [] };
   await request.post("/test/detail", { data: { key: "BOOK", part: { libraries: { ...none, package: pack } } } });
   await page.goto("/products/BOOK/how-it-runs");
   const part = libraries(page);
   const list = part.getByRole("list", { name: "What was found" });
-  await expect(list.getByRole("listitem")).toHaveText(["An email address in LICENSE (2 places)That is fine", "A GitHub key in the notes on its changesThat is fine"]);
+  await expect(list.getByRole("listitem")).toHaveText([
+    "An email address in LICENSE (2 places)That is fine",
+    "A GitHub key in the notes on its changesThat is fine",
+  ]);
 
   await list.getByRole("button", { name: "That is fine: an email address in LICENSE" }).click();
   await expect(list.getByRole("listitem")).toHaveCount(1);
