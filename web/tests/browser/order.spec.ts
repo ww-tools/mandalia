@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 const MADE = ["PDF Binder", "Book Club Votes", "Keep track of my plants"];
 
 // Tall enough for every row to be in sight: a mouse cannot press what is not.
-test.use({ viewport: { width: 1280, height: 1400 } });
+test.use({ viewport: { width: 1280, height: 1700 } });
 const names = (page: Page) => page.locator(".product h3 a");
 const handle = (page: Page, name: string) => page.getByRole("button", { name: `Move ${name}`, exact: true });
 const item = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });

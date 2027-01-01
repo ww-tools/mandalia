@@ -471,7 +471,9 @@ export interface World {
 }
 
 /** What the engine stores of a milestone. */
-export type Milestone = Pick<MilestoneRow, "id" | "product_id" | "name" | "description" | "try_it" | "position" | "starts_on" | "due_on" | "finished_at">;
+export type Milestone = Pick<MilestoneRow, "id" | "product_id" | "name" | "description" | "try_it" | "position" | "starts_on" | "due_on" | "finished_at"> & {
+  tried_at?: string;
+};
 
 const BUILDING = ["in_progress", "in_review", "needs_you"];
 
@@ -919,6 +921,7 @@ export function newWorld(): World {
         }),
       ],
       questions: structuredClone(QUESTIONS),
+      to_try: [],
       problems: [],
       usage: [
         { name: "five_hour", used: 0.42, resets_at: new Date(Date.now() + 130 * MINUTE).toISOString(), read_at: ago(1) },

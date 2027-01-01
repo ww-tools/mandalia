@@ -177,6 +177,9 @@ pub struct MilestoneRow {
     pub starts_on: Option<NaiveDate>,
     pub due_on: Option<NaiveDate>,
     pub finished_at: Option<Time>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub tried_at: Option<Time>,
     #[sqlx(skip)]
     pub state: MilestoneState,
     /// Its tickets that are not finished. Epics and dropped tickets count nowhere here.
