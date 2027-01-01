@@ -548,6 +548,56 @@ const all = {
     const title = (t) => t.title.endsWith("instead of own parts");
     same((await get(`/tickets?product=${user.key}`)).filter(title).length, 0, "no ticket");
   },
+  async "a library is published as a package, and a change of it gets the next number"() {
+    const p = await product("Words that other products build in");
+    await settled(await add("Gives out its words", "MAKES-LIBRARY HAS-PACKAGE", { product: p.key }));
+    const page = async () => (await get(`/products/${p.key}`)).libraries.package;
+    // The newest number, once it is released. A note says why publishing stopped.
+    const released = (after) =>
+      until(`a release after ${after ?? "the yes"}`, async () => {
+        const now = await page();
+        if (now.note) throw new Error(now.note);
+        return now.published === now.newest && now.published !== after && now;
+      }, 600);
+    const inGh = (file) => JSON.parse(sh(`docker run --rm --user 1000 --label mandalia.name=${name} -v ${name}-github:/gh mandalia/step cat ${file}`));
+    // What the stand-in's repository holds for a number is the file that was packed, with that content.
+    const holds = (url, number, word) => {
+      const there = `/gh/github${new URL(url).pathname.replace(/\/releases$/, "")}.git`;
+      same(inGh(`${there}/stand-in.json`).private, false, "the repository is public");
+      const release = inGh(`${there}/releases.json`).find((r) => r.tag_name === `v${number}`);
+      const file = `stand-in-words-${number}.tgz`;
+      same([release?.draft, release?.assets.map((a) => a.name)], [false, [file, `${file}.sha256`]], `release ${number}`);
+      const packed = `/data/packages/${p.slug}/${number}/${file}`;
+      same(release.assets[0].digest, `sha256:${sh(`docker exec ${name}-engine sha256sum ${packed}`).split(" ")[0]}`, "the file there");
+      const read = (inside) => sh(`docker exec ${name}-engine tar -xzOf ${packed} package/${inside}`);
+      same(JSON.parse(read("package.json")).version, number, "the number in the package");
+      same(read("word.ts"), `export const shared = "${word}";`, `what ${number} holds`);
+    };
+    await atRest(p.key);
+    const before = await page();
+    same([before.publish, before.published], [false, null], "nothing is published before the yes");
+    await call("DELETE", "/github");
+    try {
+      await post("/github/connect");
+      await until("connected", async () => (await get("/github")).state === "connected");
+      await call("PATCH", `/products/${p.key}`, { github: true });
+      // What the page's dialog sends for "The whole product" and "Publish it".
+      await call("PATCH", `/products/${p.key}`, { publish_package: true, package_only: false });
+      const first = await released(null);
+      holds(first.url, first.published, "petal");
+      const change = await add("Changes its words", "CHANGES-LIBRARY", { product: p.key });
+      await settled(change);
+      await atRest(p.key);
+      const next = await released(first.published);
+      const higher = next.published.localeCompare(first.published, "en", { numeric: true }) > 0;
+      same(higher, true, `${next.published} comes after ${first.published}`);
+      holds(next.url, next.published, change);
+      holds(next.url, first.published, "petal");
+    } finally {
+      await call("PATCH", `/products/${p.key}`, { publish_package: false });
+      await call("DELETE", "/github");
+    }
+  },
   async "a running step can still reach Claude after an update"() {
     const key = await add("Updated meanwhile", "HANG");
     const a = await until("it to run", async () => (await ticket(key)).attempts.find((a) => a.state === "running"));
