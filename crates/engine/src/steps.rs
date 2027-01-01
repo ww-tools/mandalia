@@ -129,8 +129,23 @@ impl Engine {
         let _ = fs::remove_dir_all(self.run_dir(id)).await;
     }
 
-    async fn conclude(&self, a: &Attempt, d: Done) -> Result<()> {
-        if !self.store.finish(a.id, d.outcome, &d.end).await? {
+    async fn conclude(&self, a: &Attempt, mut d: Done) -> Result<()> {
+        d.end.drop_nuls();
+        // The result is nowhere else, and given up here the step would read as running for good.
+        let running = loop {
+            match self.store.finish(a.id, d.outcome, &d.end).await {
+                Ok(running) => break running,
+                Err(why) => {
+                    eprintln!("attempt {}: its result is not saved yet: {why:#}", a.id);
+                    // The same values would be refused for ever: say why instead, and run it again.
+                    if store::work::refused(&why) {
+                        d = Done::trouble(format!("Its result could not be saved: {why:#}"));
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        };
+        if !running {
             return Ok(());
         }
         if let Some(found) = &d.end.findings {
@@ -1301,13 +1316,16 @@ esac
 
         /// Moves the attempt into the past: its start, and when mandalia was last there.
         async fn ago(&self, started: &str, seen: &str) {
+            let sql = "update attempts set started_at = now() - $1::interval, last_progress_at = now() - $2::interval where id = $3";
+            sqlx::query(sql).bind(started).bind(seen).bind(self.id).execute(&mut self.database().await).await.unwrap();
+        }
+
+        async fn database(&self) -> sqlx::PgConnection {
             let server = std::env::var("TEST_DATABASE_URL").unwrap();
             let (address, options) = server.split_once('?').unwrap_or((&server, ""));
             let name = self.e.config.data.file_name().unwrap().to_str().unwrap().split('-').nth(1).unwrap();
             let url = format!("{}/{name}?{options}", address.rsplit_once('/').unwrap().0);
-            let mut c = <sqlx::PgConnection as sqlx::Connection>::connect(&url).await.unwrap();
-            let sql = "update attempts set started_at = now() - $1::interval, last_progress_at = now() - $2::interval where id = $3";
-            sqlx::query(sql).bind(started).bind(seen).bind(self.id).execute(&mut c).await.unwrap();
+            <sqlx::PgConnection as sqlx::Connection>::connect(&url).await.unwrap()
         }
 
         async fn container(&self, state: &str) {
@@ -1332,6 +1350,59 @@ esac
         async fn runs(&self) -> usize {
             fs::read_to_string(self.e.config.data.join("calls")).await.unwrap().lines().count()
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_result_that_cannot_be_saved_is_kept_until_it_can() {
+        let s = Stopped::new("unsaved").await;
+        let mut c = s.database().await;
+        // Refuses the one write that ends a step, and counts the tries: a sequence is not rolled back.
+        let refuse = "create sequence tries; \
+            create function refuse() returns trigger language plpgsql as $$ begin perform nextval('tries'); raise 'away'; end $$; \
+            create trigger refuse before update on attempts for each row when (new.state = 'finished') execute function refuse()";
+        sqlx::raw_sql(refuse).execute(&mut c).await.unwrap();
+        s.container("false 255 false").await;
+        s.e.take_up().await.unwrap();
+        let tried = async |c: &mut sqlx::PgConnection| sqlx::query_scalar::<_, bool>("select is_called from tries").fetch_one(c).await.unwrap();
+        for _ in 0..200 {
+            if tried(&mut c).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(tried(&mut c).await);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        // Still looked after, with nothing tidied away.
+        assert!(crate::locked(&s.e.live).contains(&s.id));
+        assert!(s.e.run_dir(s.id).exists());
+        sqlx::raw_sql("drop trigger refuse on attempts").execute(&mut c).await.unwrap();
+        assert_eq!(s.ended().await.outcome, Some(Outcome::Environment));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_result_the_database_refuses_still_ends_its_step() {
+        // NUL characters, which a review of code about them may well write, are left out.
+        let s = Stopped::new("nul").await;
+        let a = s.e.store.attempt(s.id).await.unwrap();
+        let mut done = Done::work("check", "a\0b");
+        done.end.findings = Some(vec![serde_json::from_value(serde_json::json!({ "blocking": true, "claim": "c\0d", "proof": "e\0f" })).unwrap()]);
+        tokio::time::timeout(Duration::from_secs(20), s.e.conclude(&a, done)).await.expect("it is still trying").unwrap();
+        let a = s.ended().await;
+        let found = &a.findings.as_ref().unwrap()[0];
+        assert_eq!((a.outcome, a.detail.as_deref(), found.claim.as_str(), found.proof.as_str()), (Some(Outcome::Work), Some("ab"), "cd", "ef"));
+
+        // Any other value it will not take: the step ends with the reason and is run again.
+        let s = Stopped::new("refused").await;
+        let refuse = "create function refuse() returns trigger language plpgsql as $$ begin raise 'no such value' using errcode = '22000'; end $$; \
+            create trigger refuse before update on attempts for each row when (new.outcome = 'work') execute function refuse()";
+        sqlx::raw_sql(refuse).execute(&mut s.database().await).await.unwrap();
+        let a = s.e.store.attempt(s.id).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(20), s.e.conclude(&a, Done::work("check", "broken"))).await.expect("it is still trying").unwrap();
+        let a = s.ended().await;
+        assert_eq!(a.outcome, Some(Outcome::Environment));
+        assert!(a.detail.unwrap().contains("no such value"));
     }
 
     #[tokio::test]
