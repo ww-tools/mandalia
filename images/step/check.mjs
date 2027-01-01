@@ -40,6 +40,7 @@ function fail(name, what, out, code = 1) {
 }
 
 // A check that fails once and then passes is flaky; that is noted and not held against the work.
+// The engine gives the second run time of its own when it reads the "Trying" line (`again`, steps.rs).
 async function twice(id, name, command) {
   const first = await run(command);
   if (first.ok) return first;

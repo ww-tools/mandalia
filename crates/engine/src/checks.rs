@@ -452,6 +452,17 @@ esac"#
     }
 
     #[test]
+    fn the_engine_hears_that_a_failed_check_is_run_once_more() {
+        let dir = folder("once-more");
+        let mut plan = step_check(&dir);
+        plan["checks"] = serde_json::json!([{ "name": "everything", "run": "exit 1" }]);
+        fs::write(dir.join("in/checks.json"), plan.to_string()).unwrap();
+        let out = run_step_check(&dir);
+        assert!(String::from_utf8_lossy(&out.stdout).lines().any(crate::steps::again));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_library_whose_finder_answers_differently_fails_its_check() {
         let dir = folder("answers-differently");
         for finder in [
