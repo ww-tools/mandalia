@@ -20,7 +20,7 @@ fi
 cargo() { if [ -n "$sealed" ]; then command cargo "$@"; else ./cargo.sh "$@"; fi; }
 web() {
   if [ -n "$sealed" ]; then while [ "$1" != npm ] && [ "$1" != npx ]; do shift; done; (cd web && "$@"); return; fi
-  docker run --rm -v "$root/web:/web" -v "$root/images:/images:ro" -v "$root/template:/template:ro" -v "$root/tests:/tests:ro" -v "$root/release:/release:ro" -v mandalia-web-modules:/web/node_modules -w /web "$@";
+  docker run --rm -v "$root/web:/web" -v "$root/crates:/crates:ro" -v "$root/images:/images:ro" -v "$root/template:/template:ro" -v "$root/tests:/tests:ro" -v "$root/release:/release:ro" -v mandalia-web-modules:/web/node_modules -w /web "$@";
 }
 # Each stage writes to its own file, which is shown whole only when the stage fails.
 # While a stage works, a watcher says so each minute in which its file grew: without that a busy computer ends
@@ -58,15 +58,10 @@ direction() {
     const may={domain:[],store:["domain"],engine:["store","domain"],app:["engine","store","domain"]};
     let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let bad=0;for(const p of JSON.parse(s).packages)for(const d of p.dependencies)if(d.name in may&&!may[p.name].includes(d.name)){console.log(p.name+" may not use "+d.name);bad=1}process.exit(bad)})'
 }
-# The finder of each library mandalia uses, over its own parts. None until it uses one.
-drift() {
-  bad=0
-  for f in vendor/*/design/drift.mjs web/node_modules/*/design/drift.mjs; do
-    [ -e "$f" ] || continue
-    for d in web template crates images; do (cd $d && node "../$f") || { echo "in $d, by $f"; bad=1; }; done
-  done
-  return $bad
-}
+# The finder of each library among web's packages, over mandalia's own parts. Those packages are on the computer
+# only in a sealed step, otherwise in the volume, so there a container runs it. Apart from web(): sealed, that
+# one drops every word up to npm or npx.
+drift() { if [ -n "$sealed" ]; then (cd web && sh scripts/drift.sh); else web node:26-trixie-slim sh scripts/drift.sh; fi; }
 scenarios() { tests/down.sh "$1"; tests/up.sh "$1" "$2" scripted; who=$1 at=$2; shift 2; tests/run.sh "$who" "$at" "$@"; c=$?; [ $c = 0 ] && tests/down.sh "$who"; return $c; }
 
 [ -n "$sealed" ] || docker build -q -t mandalia-toolchain -f images/toolchain.Dockerfile images >/dev/null || exit 1

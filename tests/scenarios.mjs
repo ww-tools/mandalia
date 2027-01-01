@@ -131,8 +131,11 @@ const kinds = (t) =>
 
 const all = {
   async "every theme of Petal is saved"() {
-    // The Petal the instance was built with is the one in this folder.
-    const { lookChoices: choices } = await import("../web/node_modules/petal/ui/look.js");
+    // The Petal the instance was built with is the one among web's packages. In a release those are only in the
+    // Docker volume, not on the computer, so a container with the volume reads them. Only " around the
+    // command and ' inside it: cmd.exe runs it.
+    const read = "import { lookChoices } from './node_modules/petal/ui/look.js'; console.log(JSON.stringify(lookChoices))";
+    const choices = JSON.parse(sh(`docker run --rm --label mandalia.name=${name} -v mandalia-web-modules:/web/node_modules:ro -w /web node:26-trixie-slim node --input-type=module -e "${read}"`));
     const fields = { colors: "colors", type: "typefaces", size: "text_size" };
     const settings = async () => (await get("/state")).settings;
     const before = await settings();
