@@ -39,7 +39,7 @@ COPY --chown=1000:1000 roles roles
 COPY --chown=1000:1000 --from=petal /web/node_modules/petal/tokens.css web/node_modules/petal/
 COPY --chown=1000:1000 --from=petal /web/node_modules/petal/ui/look.js web/node_modules/petal/ui/
 COPY --chown=1000:1000 mandalia.json ./
-COPY --chown=1000:1000 template/mandalia.json template/CLAUDE.md template/
+COPY --chown=1000:1000 template/mandalia.json template/CLAUDE.md template/biome.json template/
 COPY --chown=1000:1000 template/docs/map/README.md template/docs/map/
 # Our own crates are taken out again, so that a step always builds the ones it was given.
 RUN cargo clippy -q --locked --all-targets && TS_RS_EXPORT_DIR=/tmp/types cargo test -q --locked --no-run \

@@ -1,7 +1,7 @@
 //! One product using another. The engine is on every product's network already and passes the
 //! requests on, so no two products share a network: the used one gets no way to the other.
 use crate::git::{self, must};
-use crate::manifest::{PORT, Tools};
+use crate::manifest::PORT;
 use crate::{Engine, docker::Spec, locked, run::tail, steps::own};
 use anyhow::Result;
 use domain::uses::{refusal, variable};
@@ -352,10 +352,10 @@ impl Engine {
             return Ok(Some("The built files of its released version are gone.".into()));
         }
         let m = self.manifest(p, commit).await?;
-        let image = m.tools.image(&self.config.step_image);
-        if m.tools != Tools::Web && !self.docker.has_image(&image).await? {
-            return Ok(Some(m.tools.missing()));
-        }
+        let image = match self.made(&m.tools, None).await {
+            Ok(image) => image,
+            Err(why) => return Ok(Some(format!("{why:#}"))),
+        };
         // Empty, and gone with the step's own folders.
         let data = format!("runs/{}/used-{}", a.id, p.id);
         let dir = self.config.data.join(&data);

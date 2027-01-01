@@ -436,10 +436,9 @@ esac"#
         fs::remove_dir_all(dir).unwrap();
     }
 
-    /// A made-up product in `dir` for the step's script, and a plan for it that passes.
-    fn step_check(dir: &Path) -> serde_json::Value {
+    /// The step's script, with its folders moved into one of this test.
+    fn step_script(dir: &Path) {
         let at = dir.to_str().unwrap().replace('\\', "/");
-        // The step's script, with its folders moved into one of this test.
         let mut script = fs::read_to_string(repository().join("images/step/check.mjs")).unwrap();
         for from in ["/workspace", "/in/", "/out/", "/tmp/data"] {
             for quote in ['"', '\u{60}'] {
@@ -447,6 +446,116 @@ esac"#
             }
         }
         fs::write(dir.join("check.mjs"), script).unwrap();
+    }
+
+    #[test]
+    fn a_package_that_cannot_be_had_is_the_fault_of_the_work_and_a_broken_transfer_is_not() {
+        let dir = folder("install-words");
+        for d in ["workspace", "in", "out"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        step_script(&dir);
+        fs::write(dir.join("in/checks.json"), r#"{"install":"cat ../in/said; exit 1"}"#).unwrap();
+        let code = |said: &str| {
+            fs::write(dir.join("in/said"), said).unwrap();
+            // By words alone: this test's own step has a relay, which is not asked.
+            Command::new("node").args(["check.mjs", "install"]).env_remove("HTTPS_PROXY").current_dir(&dir).output().unwrap().status.code()
+        };
+        const MAVEN: &str = "[ERROR] Failed to execute goal on project app: Could not resolve dependencies for project app:app:jar:1.0: ";
+        const CENTRAL: &str = "central (https://repo.maven.apache.org/maven2)";
+        const OTHER: &str = "[ERROR] Could not transfer artifact a:b:pom:1 from/to other (https://example.com/repo): ";
+        for work in [
+            format!("{MAVEN}Could not find artifact com.google.code.gson:gson:jar:99.0.0 in {CENTRAL} -> [Help 1]"),
+            format!("{OTHER}status code: 403, reason phrase: Forbidden (403)"),
+            "[ERROR] Could not transfer artifact a:b:pom:1 from/to maven-default-http-blocker (http://0.0.0.0/): Blocked".into(),
+            "WARNING: Retrying after connection broken by 'ProxyError('Cannot connect to proxy.', OSError('Tunnel connection failed: 403 Forbidden'))'".into(),
+            "warning: spurious network error: [56] CONNECT tunnel failed, response 403".into(),
+            "Downloading six-1.17.0-py2.py3-none-any.whl (502 kB)\nERROR: No matching distribution found for flask==99.0.0".into(),
+            "ERROR: No matching distribution found for networkx==99.0".into(),
+            "npm error notarget No matching version found for reconnecting-websocket@99.0.0.".into(),
+            "npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/no-such-package-of-mine - Not found".into(),
+            "go: example.com/app imports\n\tgithub.com/google/uuid/nothing: reading https://proxy.golang.org/github.com/google/uuid/@v/v9.9.9.zip: 404 Not Found".into(),
+            "go: github.com/google/uuid@v9.9.9: invalid version: unknown revision v9.9.9".into(),
+            // Not after the official address: a file of the product that ends too early.
+            "go: errors parsing go.mod:\n/workspace/go/go.mod:3: unexpected EOF".into(),
+            "Get \"https://example.com/x/@v/list\": unexpected EOF".into(),
+        ] {
+            assert_eq!(code(&work), Some(1), "{work}");
+        }
+        for trouble in [
+            format!("{MAVEN}Could not transfer artifact a:b:jar:1 from/to {CENTRAL}: Connect to repo.maven.apache.org:443 failed: Connect timed out"),
+            format!("{MAVEN}Could not transfer artifact a:b:jar:1 from/to {CENTRAL}: status code: 503, reason phrase: Service Unavailable (503)"),
+            "curl: (6) Could not resolve host: index.crates.io".into(),
+            "npm error code ECONNRESET\nnpm error network aborted".into(),
+            "go: module x: reading https://proxy.golang.org/x: 502 Bad Gateway".into(),
+            "go: github.com/google/uuid@v1.6.0: Get \"https://proxy.golang.org/github.com/google/uuid/@v/v1.6.0.mod\": unexpected EOF".into(),
+            "go: github.com/google/uuid@v1.6.0: Get \"https://proxy.golang.org/github.com/google/uuid/@v/v1.6.0.zip\": EOF".into(),
+            "go: downloading github.com/google/uuid v1.6.0\nGet \"https://proxy.golang.org/github.com/google/uuid/@v/v1.6.0.info\": Bad Gateway".into(),
+            "OSError: [Errno 28] No space left on device".into(),
+        ] {
+            assert_eq!(code(&trouble), Some(3), "{trouble}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_outage_while_packages_are_fetched_is_never_the_fault_of_the_work() {
+        let dir = folder("install-outage");
+        for d in ["workspace", "in", "out"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        step_script(&dir);
+        // The real relay, which this step may ask for one host that no lookup finds.
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let l = rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0))).unwrap();
+        let port = l.local_addr().unwrap().port();
+        const PERMITTED: &str = "no-such-host.example.com";
+        let (_tell, table) = tokio::sync::watch::channel(crate::relay::Table::from([("127.0.0.1".parse().unwrap(), vec![PERMITTED.to_owned()])]));
+        rt.spawn(crate::relay::relay(l, table));
+        // Asks the relay for each host the way a tool does, and ends when it has its answer.
+        let tool = r#"import { connect } from "node:net";
+for (const host of process.argv.slice(2)) {
+  await new Promise((done) => {
+    const c = connect(Number(new URL(process.env.HTTPS_PROXY).port), "127.0.0.1", () => c.write(`CONNECT ${host}:443 HTTP/1.1\r\n\r\n`));
+    c.on("data", () => c.end()).on("close", done);
+  });
+}
+"#;
+        fs::write(dir.join("workspace/tool.mjs"), tool).unwrap();
+        let proxy = format!("http://127.0.0.1:{port}");
+        let ends = |hosts: &str, said: &str| {
+            fs::write(dir.join("in/said"), said).unwrap();
+            fs::write(dir.join("in/checks.json"), serde_json::json!({ "install": format!("node tool.mjs {hosts}; cat ../in/said; exit 1") }).to_string()).unwrap();
+            let out = Command::new("node").args(["check.mjs", "install"]).env("HTTPS_PROXY", &proxy).current_dir(&dir).output().unwrap();
+            (out.status.code(), fs::read_to_string(dir.join("out/failure.txt")).unwrap())
+        };
+        const MISSING: &str = "npm error notarget No matching version found for left-pad@99.0.0.";
+        const BROKEN: &str = "npm error code ECONNRESET\nnpm error network aborted";
+        // What a tool prints when its proxy gives up is no guide: these words alone would blame the work.
+        for said in [MISSING, "npm error Proxy connection ended before receiving CONNECT response", "go: x: Get \"https://example.com/x\": Bad Gateway", ""] {
+            let (code, told) = ends(PERMITTED, said);
+            assert_eq!(code, Some(3), "{said}: {told}");
+            assert!(told.contains(&format!("{PERMITTED} could not be reached")), "{told}");
+        }
+        // Also when another host was refused beside it.
+        assert_eq!(ends(&format!("evil.example.org {PERMITTED}"), MISSING).0, Some(3));
+        // Only a host that is not permitted: the work asks where it may not, whatever the words say.
+        for said in [MISSING, BROKEN] {
+            let (code, told) = ends("evil.example.org", said);
+            assert_eq!(code, Some(1), "{said}: {told}");
+            assert!(told.contains("may not reach evil.example.org") && !told.contains(PERMITTED), "{told}");
+        }
+        // Nothing the relay knows of: the words decide, and an outage from before this install is not its own.
+        assert_eq!(ends("", BROKEN).0, Some(3));
+        let before = Command::new("node").args(["workspace/tool.mjs", PERMITTED]).env("HTTPS_PROXY", &proxy).current_dir(&dir).status().unwrap();
+        assert!(before.success());
+        assert_eq!(ends("", MISSING).0, Some(1));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A made-up product in `dir` for the step's script, and a plan for it that passes.
+    fn step_check(dir: &Path) -> serde_json::Value {
+        step_script(dir);
         fs::copy(repository().join("images/step/finder.mjs"), dir.join("finder.mjs")).unwrap();
         for d in ["workspace/src", "in", "out"] {
             fs::create_dir_all(dir.join(d)).unwrap();

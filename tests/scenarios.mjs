@@ -833,6 +833,17 @@ const all = {
     if (!["GRAPHICS_CARD=0", "GRAPHICS_CARD=1"].includes(card)) throw new Error(`the app was not told: ${card}`);
     same([app.Config.User, app.HostConfig.CapDrop, app.HostConfig.SecurityOpt], ["1000:1000", ["ALL"], ["no-new-privileges"]], "protections");
   },
+  async "a product gets tools of its own, and a package that does not exist is named to its builder"() {
+    const p = await ready();
+    const t = await settled(await add("Needs a tool", "NEEDS-TOOLS"), 900);
+    const back = t.attempts.find((a) => a.fingerprint?.startsWith("tools:"));
+    if (!back?.detail.includes("no-such-package")) throw new Error(`the package was not named: ${back?.detail}`);
+    same(t.attempts.filter((a) => a.outcome === "work").length, 0, "failed tries");
+    await until("the product to run", async () => (await get(`/products/${p.key}`)).product.run_state === "running", 300);
+    const image = sh(`docker inspect ${name}-app-${p.slug} --format "{{.Config.Image}}"`);
+    if (!image.startsWith(`${name}-tools:`)) throw new Error(`the app runs on ${image}`);
+    same(sh(`docker run --rm --label mandalia.name=${name} ${image} sh -c "id -u && jq --version >/dev/null"`), "1000", "the image");
+  },
   async "the phone is connected through a container of its own, serves every product and is disconnected"() {
     const p = await ready();
     const own = `${name}-tailscale`;

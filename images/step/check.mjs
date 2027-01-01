@@ -1,5 +1,5 @@
 // Runs a product's checks inside a step container. Lines starting with :: are shown to the person.
-// Exit codes: 0 passed, 1 the product fails, 3 the computer or the registry is at fault.
+// Exit codes: 0 passed, 1 the product fails, 3 the computer, the network or the registry is at fault.
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -81,12 +81,42 @@ if (phase === "before") {
   process.exit(0);
 }
 
+// What the relay could not reach ("unreached") or would not ("refused") for this step since it was last
+// asked, as pairs of host and state. None from no relay, or from one that cannot say yet.
+async function trouble() {
+  try {
+    const r = await fetch(new URL("/trouble", process.env.HTTPS_PROXY), { signal: AbortSignal.timeout(5000) });
+    return r.ok ? Object.entries(await r.json()) : [];
+  } catch {
+    return [];
+  }
+}
+
 if (phase === "install") {
   console.log("::Fetching packages");
+  // Emptied, so that what is read afterwards is this install's own.
+  await trouble();
   const r = await run(plan.install);
   if (!r.ok) {
-    const network = /ECONN|ETIMEDOUT|EAI_AGAIN|ENOSPC|socket hang up|network|50[0-9] /i.test(r.out);
-    fail("install", "The packages could not be installed:", r.out, network ? 3 : 1);
+    const asked = await trouble();
+    const hosts = (state) => asked.filter(([, s]) => s === state).map(([host]) => host).join(", ");
+    // The relay knows which host it could not reach: then it is an outage, whatever the tool printed.
+    const [unreached, barred] = [hosts("unreached"), hosts("refused")];
+    // Words decide only what the relay cannot see: a registry's own error, a full disk, a transfer
+    // cut midway. npm's, then those of pip, cargo, Go and Maven. A package or version that does not
+    // exist must not match, so a package's name or a download's size is never enough; Go's bare EOF
+    // counts only after its official address.
+    const network =
+      /\bECONN|ETIMEDOUT|EAI_AGAIN|ENOSPC|socket hang up|(?<![\w-])network(?![\w-])|(?<![\d.])50[0-9] (?![kMG]?i?B\b)|NewConnectionError|ReadTimeoutError|ProxyError|Max retries exceeded|name resolution|No space left|spurious|Could ?n.t (connect to|resolve (host|proxy))|download of config\.json failed|dial tcp|i\/o timeout|TLS handshake timeout|proxyconnect|Could not transfer|Connect(ion)? (timed out|refused|reset)|UnknownHost|Get "https:\/\/proxy\.golang\.org\/[^"\s]*": (unexpected EOF|EOF|Bad Gateway)/i.test(
+        r.out,
+      );
+    // What the relay or Maven refuses stays refused: the product asks somewhere other than the
+    // official registry, whatever else the words say.
+    const refused = /403 Forbidden|Forbidden \(403\)|status code:? 403|response 403|HTTP code 403|: Forbidden\b|maven-default-http-blocker/i.test(r.out);
+    let what = "The packages could not be installed:";
+    if (unreached) what = `The packages could not be installed: ${unreached} could not be reached from this computer. That is the network's fault, not the work's.`;
+    else if (barred) what = `The packages could not be installed: a step may not reach ${barred}. Packages come only from the official registries of the languages that mandalia.json names.`;
+    fail("install", what, r.out, unreached || (network && !refused && !barred) ? 3 : 1);
   }
   process.exit(0);
 }

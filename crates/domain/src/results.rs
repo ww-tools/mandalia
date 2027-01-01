@@ -3,6 +3,7 @@
 use crate::fields::{Choose, Known, LINE, Pick};
 use crate::matching::{Fit, Said};
 use crate::sources::{Source, check_host, check_key};
+use crate::tools::{C_VERSION, PACKAGES, Tools};
 use crate::{CriterionKind, HOSTS, Priority, ProductKind, TicketType};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
@@ -114,6 +115,13 @@ pub struct Plan {
     /// Outside sites the product reads. Plans saved before there were any have none.
     #[serde(default)]
     pub sources: Vec<Source>,
+    /// What it is built with beyond the usual. Plans saved before have the usual.
+    #[serde(default)]
+    #[ts(type = "string | { languages: { [name: string]: string }, packages: string[] }")]
+    pub tools: Tools,
+    /// One plain sentence on the technology and why, when it is more than the usual.
+    #[serde(default)]
+    pub technology: String,
     pub milestones: Vec<Milestone>,
     pub assumptions: Vec<String>,
 }
@@ -751,6 +759,9 @@ impl Answer for PlanAnswer {
                         p.0.push(format!("Screen id \"{}\" may hold only a-z, 0-9 and -.", s.id));
                     }
                 }
+                if plan.tools != Tools::Web {
+                    p.text("technology", &plan.technology, PLAIN);
+                }
                 if plan.sources.len() > SOURCES {
                     p.0.push(format!("{} sources; give at most {SOURCES}.", plan.sources.len()));
                 }
@@ -776,7 +787,11 @@ impl Answer for PlanAnswer {
         ask_rules(&mut o, sources, false);
         let _ = writeln!(
             o,
-            "- A plan: {{ \"name\" (at most 40 characters), \"key\" (2 or 3 capital letters), \"kind\" (app, artifact or website), \"purpose\", \"audience\", \"features\" (1 to 20 strings), \"left_out\" (strings), \"screens\" (1 to 8 of {{ \"id\", \"name\", \"shows\" }}), \"saves\", \"internet\" (true or false), \"sources\" (0 to {SOURCES} of {{ \"host\", \"purpose\" }}; only where a site asks for a key, and only in an app, also \"key\": {{ \"name\" (its environment variable: capitals, digits, _), \"from\" (one plain sentence on where the person gets it and whether it costs anything) }}), \"uses\" (short names of other products it uses, from /in/products.md; usually none), \"milestones\" (1 to 6 of {{ \"name\", \"try_it\" }}), \"assumptions\" (strings) }}."
+            "- A plan: {{ \"name\" (at most 40 characters), \"key\" (2 or 3 capital letters), \"kind\" (app, artifact or website), \"purpose\", \"audience\", \"features\" (1 to 20 strings), \"left_out\" (strings), \"screens\" (1 to 8 of {{ \"id\", \"name\", \"shows\" }}), \"saves\", \"internet\" (true or false), \"sources\" (0 to {SOURCES} of {{ \"host\", \"purpose\" }}; only where a site asks for a key, and only in an app, also \"key\": {{ \"name\" (its environment variable: capitals, digits, _), \"from\" (one plain sentence on where the person gets it and whether it costs anything) }}), \"uses\" (short names of other products it uses, from /in/products.md; usually none), \"tools\" (\"web\" unless it needs more), \"technology\" (empty for web), \"milestones\" (1 to 6 of {{ \"name\", \"try_it\" }}), \"assumptions\" (strings) }}."
+        );
+        let _ = writeln!(
+            o,
+            "- `tools` that are more than web: {{ \"languages\": {{ \"python\": \"3.13.11\" }}, \"packages\": [\"ffmpeg\"] }}. Languages: python, rust, go (exact versions, three numbers), java (21.0.5), c (only \"{C_VERSION}\", C and C++). Packages: at most {PACKAGES} of Debian trixie's. Or \"rust-ml\" for PyTorch with a graphics card. Then `technology` is one plain sentence on what is used and why, at most {PLAIN} characters."
         );
         let _ = writeln!(o, "- `purpose`, `audience`, `saves` and `try_it` at most {PLAIN} characters each and never empty. A screen `id` holds only a-z, 0-9 and -.");
         let _ = writeln!(
