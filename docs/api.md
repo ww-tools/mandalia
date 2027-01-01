@@ -40,7 +40,7 @@ Write calls accept an `Idempotency-Key` header. No session: `401` with code `no_
 Each product in `GET /state` has `version` (its newest finished one, or null) and `later` (changes in use since).
 | `PATCH /milestones/{id}` | `MilestoneEdit`: any of `{ name, description, starts_on, due_on, finished, open_to }` | `{}`. A day given as null is cleared. `finished: true` finishes it, `false` opens it again. With open tickets, finishing needs `open_to` (another milestone's id, or null for none), else `has_open_tickets` |
 | `DELETE /milestones/{id}?open_to` | | `{}`. With open tickets `open_to` is another milestone's id or `none`, else `has_open_tickets`. Its finished tickets are left in none |
-| `PATCH /schedules/{id}` | `{ enabled }` | `{}` |
+| `PATCH /schedules/{id}` | `{ enabled }` | `{}`. `true` also starts a check again that stopped filing |
 | `GET /plans/{id}` | | `{ plan: PlanRow, items: InterviewItem[], screens: string[], attempts: Attempt[] }` |
 | `GET /plans/{id}/screens/{screen}` | | HTML with a policy that blocks scripts and the network. Show in `<iframe sandbox="">` |
 | `POST /plans/{id}/answers` | `{ item, answer }` | `{}`. When every question of the round is answered, planning continues by itself |
@@ -130,3 +130,13 @@ When the request cannot be passed on, the answer is `{ code, message, fix }`: `5
 While the using product is built, reviewed and checked, the released version of each used one runs beside that step with an empty data folder, under the same variable.
 
 A product cannot open another at `http://<slug>.localhost`: that is for the person's browser, and asks for its pass.
+
+## Checks that file tickets
+
+An entry under `schedules` in a product's `mandalia.json` may have `files_ticket`: `{ title, body, criteria, limit }`, all four needed. `criteria` are a ticket's (`{ kind, text, run? }`), `limit` is 1 to 200.
+
+The job of such an entry gets `WANTED_FILE` (`/wanted/items.json`), in a folder apart from `DATA_DIR` that is empty at each start. It writes a JSON list of names there. An empty list or no file means nothing is needed; a job that fails files nothing. A name has at most 80 characters: letters, digits, spaces and `- _ . :`. Others are left out and counted. A file that is no list, or over 1 MB, is not read.
+
+mandalia files one ticket with those words and at most `limit` names under "What the check found". Its `reporter` is `check`.
+
+In `schedules` of `GET /products/{key}`, `checks` says that an entry files tickets. Then `last_run_at` is when it last looked, `found` and `dropped` what it read, `ticket` the last one it filed, `note` why none was filed, and `stopped` is `unchanged` or `dropped` once it files no more.

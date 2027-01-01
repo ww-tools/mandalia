@@ -15,6 +15,7 @@ pub mod tickets;
 pub mod tools;
 pub mod uses;
 pub mod versions;
+pub mod wanted;
 
 pub use kinds::*;
 

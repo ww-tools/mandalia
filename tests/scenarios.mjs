@@ -712,6 +712,25 @@ const all = {
     const ran = await until("the job", async () => (await get(`/products/${p.key}`)).schedules.find((s) => s.last_run_at));
     same(ran.last_ok, true, ran.last_output);
   },
+  async "a product's own check files one ticket for what is waiting"() {
+    const p = await ready();
+    const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;
+    await until("a finished product", async () => (await get("/state")).products.find((x) => x.key === p.key).open === 0);
+    await until("a clean folder", async () => sh(`${g} rev-parse HEAD`) === sh(`docker exec ${name}-engine git -C /data/repos/${p.slug}.git rev-parse main`));
+    const m = JSON.parse(sh(`docker exec ${name}-engine cat /products/${p.slug}/mandalia.json`));
+    const files_ticket = { title: "Describe the new cards", body: "Plain", criteria: [{ kind: "judgement", text: "Each card has a line." }], limit: 2 };
+    m.schedules = [{ name: "cards", cron: "* * * * *", command: `echo '["A-1","no!","A-2","A-3"]' > "$WANTED_FILE"`, files_ticket }];
+    command(`docker exec -i ${name}-engine sh -c "cat > /products/${p.slug}/mandalia.json"`, { input: laidOut(m) });
+    sh(`${g} commit -qam cards`);
+    await settled(await add("After the check", "Plain"));
+    const filed = async () => (await get(`/tickets?product=${p.key}`)).filter((t) => t.reporter === "check");
+    const [t] = await until("the check's ticket", async () => (await filed()).length > 0 && filed());
+    for (const words of ["A-1\nA-2\n", "listed here: 1.", "length: 1."]) same(t.body.includes(words), true, t.body);
+    await settled(t.key);
+    const check = (await get(`/products/${p.key}`)).schedules.find((s) => s.name === "cards");
+    same([check.found, check.dropped, check.ticket, (await filed()).length], [3, 1, t.key, 1], "what the check says");
+    await call("PATCH", `/schedules/${check.id}`, { enabled: false });
+  },
   async "a product gets its key, and what it prints is kept without it"() {
     const p = await product("Show words on a page WITH-KEY");
     const g = `docker exec ${name}-engine git -c user.name=me -c user.email=me@x -C /products/${p.slug}`;

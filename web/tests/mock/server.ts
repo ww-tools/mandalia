@@ -763,6 +763,11 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
       if (method === "PATCH" && b.publish_package === true && b.package_only !== true) world.whole[id] = true;
       if (what === "stop") return { used_by: productDetail(world, id)?.used_by ?? [] };
       return id === "" ? state.products[2] : state.products.find((p) => p.key === id);
+    case "schedules":
+      // As the engine: switching one on also starts a check again that stopped.
+      for (const x of world.schedules.filter((x) => x.id === Number(id))) Object.assign(x, { enabled: b.enabled, stopped: b.enabled ? null : x.stopped });
+      tell("state");
+      return {};
     case "components":
       return areaCall(method, Number(id), b, url.searchParams.get("move_to"));
     case "milestones":
