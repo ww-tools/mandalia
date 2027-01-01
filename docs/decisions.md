@@ -212,6 +212,6 @@
 - **Python has no virtual environment**: packages go to `.python-packages` and `PYTHONPATH` names it at `/workspace` and at `/app`. `PIP_NO_DEPS=1`, so what the requirements file does not name is not installed.
 - **What a step fetched** is kept in `/cache/tools/<product>/`, apart for each product, or in the product's folder where the running product needs it.
 - **A ticket's steps have the tools of its own branch**, so it can use what it added from its next step on. A new product's `mandalia.json` is given its plan's tools when it is made.
-- **The limit on Rust lines is 18780** (18350 before), and on TypeScript 10360 (10350 before).
+- **The limit on Rust lines is 18800** (18350 before; some 20 of it for MDL-204, built beside this), and on TypeScript 10360 (10350 before).
 
 **Not tried with real Docker:** making any such image; the tags and folders of the official images (Java's `JAVA_HOME`, Maven's `/usr/share/maven`); the Debian names Python needs; the words of a failed build by which a missing version or package is told from trouble; `docker build` from the engine with buildx; fetching through the relay with pip, cargo, Go and Maven; the scenario "a product gets tools of its own".
