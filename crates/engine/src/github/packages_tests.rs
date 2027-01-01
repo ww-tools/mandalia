@@ -284,6 +284,36 @@ async fn tried_scan(w: &World, main: &str) -> Vec<String> {
 
 #[tokio::test]
 #[ignore = "needs a database"]
+async fn a_find_the_person_says_is_fine_no_longer_stops_the_publishing_of_a_library() {
+    let address = format!("ada{}company.com", '\u{40}');
+    let l = Library::new("publishing_fine", &format!("Ask {address}\n")).await;
+    l.w.commit("LICENSE", &format!("Write to {address}\nor to {address} again\n")).await;
+    l.released().await;
+    l.e.publish_package_switch(l.id, true, false).await.unwrap();
+    let find = |file: &str, places: usize| ("an email address".to_owned(), Some(file.to_owned()), places);
+    let listed = async || l.page().await.found.into_iter().map(|f| (f.kind, f.file, f.ids.len())).collect::<Vec<_>>();
+    let ids = async || l.page().await.found.into_iter().flat_map(|f| f.ids).collect::<Vec<_>>();
+
+    // The packed file is searched first.
+    assert!(l.publish().await.unwrap().contains("The packed file of"));
+    assert_eq!(listed().await, [find("notes.md", 1)]);
+    // Only what is listed can be allowed.
+    l.e.allow_package_finds(l.id, &["made-up".to_owned()]).await.unwrap();
+    assert!(l.e.store.mirror(l.id).await.unwrap().allowed.is_empty() && l.page().await.note.is_some());
+    l.e.allow_package_finds(l.id, &ids().await).await.unwrap();
+    assert_eq!((listed().await, l.page().await.note), (vec![], None));
+
+    // Then the history: two places in one file are one line.
+    assert!(l.publish().await.unwrap().contains("Its history has an email address in LICENSE"));
+    assert_eq!(listed().await, [find("LICENSE", 2)]);
+    assert!(l.private() && l.there().is_empty());
+    l.e.allow_package_finds(l.id, &ids().await).await.unwrap();
+    assert_eq!(l.publish().await, None);
+    assert!(!l.private() && !l.there().is_empty() && listed().await.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
 async fn what_the_person_allowed_in_the_product_is_allowed_in_its_packed_file() {
     let l = Library::new("publishing_allowed", &format!("Ask ada{}company.com\n", '\u{40}')).await;
     l.e.publish_package_switch(l.id, true, false).await.unwrap();

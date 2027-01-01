@@ -2,8 +2,38 @@ import { Button, Dialog, Radios } from "petal";
 import { useState } from "react";
 import type { Package as Shown } from "../api/types/Package.ts";
 import type { Product } from "../api/types/Product.ts";
+import type { PackageFind } from "../api/types/PackageFind.ts";
 
 const WAYS = { whole: "The whole product", package: "Only the package" } as const;
+
+/** What the search found, each with the person's way to say that it is harmless. */
+function Finds({ found, onFine }: { found: PackageFind[]; onFine: (ids: string[]) => unknown }) {
+  return (
+    <>
+      <p>
+        Look at each one in the product. Say “That is fine” only when it is harmless: it may then become public, and mandalia does not stop at it again.
+        Publishing goes on once nothing is left.
+      </p>
+      <ul className="ruled" aria-label="What was found">
+        {found.map(({ kind, file, ids }) => {
+          // As a question about the copy on GitHub says it: "token" is no beginner's word.
+          const what = `${kind.replace("token", "key")} in ${file ?? "the notes on its changes"}`;
+          return (
+            <li key={ids[0]} className="find">
+              <span>
+                {what.charAt(0).toUpperCase() + what.slice(1)}
+                {ids.length > 1 && <span className="soft figures"> ({ids.length} places)</span>}
+              </span>
+              <Button label={`That is fine: ${what}`} onPress={() => onFine(ids)}>
+                That is fine
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
 
 /** A library given out as a package: where it is published, its newest version, and the switch. */
 export function Package({
@@ -11,14 +41,16 @@ export function Package({
   repository: { github_public: isPublic, github_url },
   ready,
   onPublish,
+  onFine,
 }: {
   pack: Shown;
   /** The product's own, as GitHub last said. `pack.open` only says that versions were sent there. */
   repository: Pick<Product, "github_public" | "github_url">;
   ready: boolean;
   onPublish: (on: boolean, only?: boolean) => unknown;
+  onFine: (ids: string[]) => unknown;
 }) {
-  const { publish, only, open, url, newest, published, note } = pack;
+  const { publish, only, open, url, newest, published, note, found } = pack;
   const [asking, setAsking] = useState(false);
   // What is public already cannot be taken back here, so that is offered first. Else the way that shows less.
   const [way, setWay] = useState<keyof typeof WAYS>("package");
@@ -40,6 +72,7 @@ export function Package({
         {published !== null && published !== newest && ` Newest published: ${published}.`}
       </p>
       {publish && note !== null && <p className="stuck">{note}</p>}
+      {publish && found.length > 0 && <Finds found={found} onFine={onFine} />}
       {publish ? (
         <>
           {!ready && <p className="stuck">Nothing is sent until GitHub is connected and a copy is kept there (under On GitHub).</p>}

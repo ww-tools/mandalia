@@ -788,6 +788,17 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
         world.whole[id] = true;
         madePublic(id, true);
       }
+      // As the engine: what is said to be fine leaves the list, and the note goes with the last one.
+      if (method === "PATCH" && Array.isArray(b.package_fine)) {
+        const libraries = world.said[id]?.libraries;
+        const pack = libraries?.package;
+        const fine = b.package_fine as string[];
+        if (libraries && pack) {
+          const found = pack.found.filter((find) => !find.ids.some((one) => fine.includes(one)));
+          libraries.package = { ...pack, found, note: found.length > 0 ? pack.note : null };
+          tell("state");
+        }
+      }
       if (what === "stop") return { used_by: productDetail(world, id)?.used_by ?? [] };
       return id === "" ? state.products[2] : state.products.find((p) => p.key === id);
     case "schedules":

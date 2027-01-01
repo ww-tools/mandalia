@@ -9,7 +9,7 @@ use crate::steps::{STEP_GB, own, path};
 use crate::{Engine, locked, manifest};
 use anyhow::{Context, Result, ensure};
 use domain::StepKind;
-use domain::libraries::{Libraries, Package, UsedPackage};
+use domain::libraries::{Libraries, Package, PackageFind, UsedPackage};
 use domain::versions::Number;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -95,13 +95,31 @@ pub(crate) async fn released_at(repo: &Path, commit: &str) -> BTreeSet<(String, 
     found
 }
 
+/// The finds as the page lists them: places of one kind in one file are one line, as nothing else
+/// tells them apart.
+fn listed(found: Vec<Found>) -> Vec<PackageFind> {
+    let mut all: Vec<PackageFind> = vec![];
+    for f in found {
+        if all.iter().any(|a| a.ids.contains(&f.id)) {
+            continue;
+        }
+        match all.iter_mut().find(|a| a.kind == f.kind && a.file == f.file) {
+            Some(a) => a.ids.push(f.id),
+            None => all.push(PackageFind { kind: f.kind, file: f.file, ids: vec![f.id] }),
+        }
+    }
+    all
+}
+
 /// Publishes what waits of a library, the oldest first: an upload that stopped, then the newest
-/// number. Returns why something was not sent, when that is for the person to know. `to` says where
+/// number. Returns why something was not sent, when that is for the person to know, and the finds that
+/// the person can say are fine. `to` says where
 /// the releases go: the product's repository, or with `alone` the package's. The newest number that
 /// was sent to the other of the two waits again, so a change of way is carried out at once.
-async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, mut to: Value, allowed: &[String], main: &str) -> Result<Option<String>> {
+async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, mut to: Value, allowed: &[String], main: &str) -> Result<(Option<String>, Vec<Found>)> {
     let (repo, releases) = (engine.repo(p.home()), engine.store.numbered(p.id).await?);
     let (mut waiting, mut versions, mut said, mut name) = (vec![], vec![], None, String::new());
+    let mut held: Vec<Found> = vec![];
     for (i, r) in releases.iter().filter(|r| r.package_tree.is_some()).enumerate().collect::<Vec<_>>().into_iter().rev() {
         // Sent counts only where numbers now go, for the newest: after a change of way it is sent there too.
         let there = r.package_sent_at.is_some() && (i > 0 || r.package_also || r.package_repo.is_some() != to["alone"].is_null());
@@ -113,8 +131,10 @@ async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, mut to: Value, 
         let library = shared(&repo, commit).await.context("it has no package.json")?;
         let (file, found) = shop.pack(commit, &library, &r.name).await?;
         let sha: String = Sha256::digest(fs::read(&file).await?).iter().map(|b| format!("{b:02x}")).collect();
-        if let Some(f) = found.iter().find(|f| !allowed.contains(&f.id)) {
+        let found: Vec<Found> = found.into_iter().filter(|f| !allowed.contains(&f.id)).collect();
+        if let Some(f) = found.first() {
             said = Some(format!("The packed file of {} has {} in {}, so it was not published.", r.name, f.kind, f.file.as_deref().unwrap_or_default()));
+            held.extend(found);
         } else if r.package_sha256.as_ref().is_some_and(|before| *before != sha) {
             said = Some(format!("{} would get other content than it was given before, so it was not published.", r.name));
         } else {
@@ -125,7 +145,7 @@ async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, mut to: Value, 
         }
     }
     if waiting.is_empty() {
-        return Ok(said);
+        return Ok((said, held));
     }
     (to["main"], to["name"], to["allowed"], to["versions"]) = (json!(main), json!(name), json!(allowed), json!(versions));
     let (o, mut alone) = (shop.send(to, &engine.config.data.join("packages").join(p.home())).await?, None);
@@ -139,9 +159,12 @@ async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, mut to: Value, 
             engine.store.package(r.id, None, None, true, alone).await?;
         }
         said = line.strip_prefix("said ").map(str::to_owned).or(said);
+        if let Some(found) = line.strip_prefix("found ") {
+            held.extend(serde_json::from_str::<Vec<Found>>(found)?);
+        }
     }
     ensure!(o.ok, "{}", super::said(&o.stderr));
-    Ok(said)
+    Ok((said, held))
 }
 
 impl Shop for Helpers {
@@ -250,10 +273,14 @@ impl Engine {
         let (true, true, Some(main), true) = (mirror.on, on, main, alone || id.is_some()) else { return Ok(()) };
         let record = self.record().await?.unwrap_or_default();
         let to = json!({ "id": id, "alone": alone.then(|| json!({ "place": record.place, "account": record.account })) });
-        let note = publish(shop, self, p, to, &mirror.allowed, main).await.unwrap_or_else(|why| {
+        let (note, found) = publish(shop, self, p, to, &mirror.allowed, main).await.unwrap_or_else(|why| {
             eprintln!("packages: {}: {}", p.name, super::clean(&format!("{why:#}")));
-            Some("Publishing did not work this time. mandalia tries again.".to_owned())
+            (Some("Publishing did not work this time. mandalia tries again.".to_owned()), vec![])
         });
+        // The person said that something is fine while this ran: what it found is old. Again at once.
+        if self.store.mirror(p.id).await?.allowed.0 != mirror.allowed.0 {
+            return Ok(());
+        }
         let problem = format!("package-{}", p.home());
         if let Some(why) = &note {
             locked(&self.packages.stopped).insert(p.id, (main.clone(), Instant::now()));
@@ -262,6 +289,7 @@ impl Engine {
             self.store.solved(&problem).await?;
         }
         self.store.set_publishing(p.id, None, None, note.as_deref()).await?;
+        self.store.keep_package_finds(p.id, &listed(found)).await?;
         self.tell("state", Some(p.id), None);
         Ok(())
     }
@@ -284,8 +312,17 @@ impl Engine {
     /// The person's switch on a library's page. A yes says whether only the package becomes public.
     pub async fn publish_package_switch(&self, product: i64, on: bool, alone: bool) -> Result<()> {
         self.store.set_publishing(product, Some(on), on.then_some(alone), None).await?;
+        self.store.keep_package_finds(product, &[]).await?;
         locked(&self.packages.stopped).remove(&product);
         self.store.solved(&format!("package-{}", self.store.product_by_id(product).await?.home())).await?;
+        self.nudge();
+        Ok(())
+    }
+
+    /// The person's "That is fine" on a library's page. Publishing goes on at once.
+    pub async fn allow_package_finds(&self, product: i64, ids: &[String]) -> Result<()> {
+        self.store.allow_package_finds(product, ids).await?;
+        locked(&self.packages.stopped).remove(&product);
         self.nudge();
         Ok(())
     }
@@ -357,7 +394,8 @@ impl Engine {
             // Where numbers now go once one is there, until then where the published ones are.
             let at = if sent(only) == only { repo.map(|r| format!("https://github.com/{r}")) } else { p.github_url.clone() };
             let url = at.filter(|_| published.is_some()).map(|u| format!("{u}/releases"));
-            page.package = Some(Package { publish, only, open: sent(false), url, newest, published, note });
+            let found = self.store.package_finds(p.id).await?;
+            page.package = Some(Package { publish, only, open: sent(false), url, newest, published, note, found });
         }
         let cached: BTreeMap<String, String> = self.store.kept(NEWEST).await?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
         let repos = self.store.package_repos().await?;
