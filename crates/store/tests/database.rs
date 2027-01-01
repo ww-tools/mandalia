@@ -850,7 +850,7 @@ async fn the_commands_of_system() {
     s.solved("f").await.unwrap();
     assert!(s.problems().await.unwrap().is_empty());
 
-    let nightly = |cron: &str| [("nightly".to_string(), cron.to_string(), "UTC".to_string(), "run".to_string())];
+    let nightly = |cron: &str| [("nightly".to_string(), cron.to_string(), "UTC".to_string(), "run".to_string(), None)];
     s.sync_schedules(p.id, &nightly("0 1 * * *")).await.unwrap();
     let id = s.schedules(Some(p.id)).await.unwrap()[0].id;
     s.schedule_next(id, Utc::now()).await.unwrap();

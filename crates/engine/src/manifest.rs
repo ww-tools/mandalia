@@ -93,6 +93,8 @@ pub struct Timer {
     #[serde(default = "utc")]
     pub timezone: String,
     pub command: String,
+    /// Makes it a check: it lists what is waiting, and mandalia files a ticket with these words.
+    pub files_ticket: Option<domain::wanted::FilesTicket>,
 }
 
 fn npm_ci() -> String {
@@ -129,6 +131,9 @@ pub fn read(text: &str) -> Result<Manifest> {
     }
     for t in &m.schedules {
         crate::schedule::next(&t.cron, &t.timezone, chrono::Utc::now()).with_context(|| format!("The schedule {} is not right", t.name))?;
+        if t.files_ticket.as_ref().is_some_and(|f| !f.is_right()) {
+            bail!("\"files_ticket\" of the schedule {} needs a title, a body, criteria and a limit from 1 to {}", t.name, domain::wanted::MOST);
+        }
     }
     let mut seen = std::collections::HashSet::new();
     m.uses.retain(|u| seen.insert(u.clone()));

@@ -216,3 +216,14 @@
 - **The limit on Rust lines is 18850** (18350 before; some 20 of it for MDL-204, built beside this, and 30 for what the relay keeps and answers), and on TypeScript 10360 (10350 before).
 
 **Not tried with real Docker:** making any such image; the tags and folders of the official images (Java's `JAVA_HOME`, Maven's `/usr/share/maven`); the Debian names Python needs; the words of a failed build by which a missing version or package is told from trouble; `docker build` from the engine with buildx; fetching through the relay with pip, cargo, Go and Maven, and what each of them prints for the relay's 502 (npm and cargo were tried against the real relay code, outside Docker); the scenario "a product gets tools of its own".
+
+## Checks that file tickets (MDL-101)
+
+- **A ticket's check is one that has not finished**, whatever its column. Only one that never started has its list brought up to date, and only the part mandalia wrote: where a person changed that part, it stays as they left it.
+- **"Left the same items"** means every name the finished ticket listed is still found. Only a finished ticket that took at least one off starts the count again. New names, on the list or on the next ticket, do not, so data that keeps arriving does not hide that the old ones stay.
+- **A finished ticket is judged by a look at a version that holds its change**, begun after it was closed. Until then the check files nothing.
+- **Dropped by anyone** (also as a duplicate) stops the check. Switching the check off and on starts it again, as "Start again" does.
+- **One a day** is 24 hours from the last one filed, also after "Start again".
+- **A renamed entry is a new check**: it does not know the old one's ticket.
+- **The limit on TypeScript lines is 10375** (10360 before), for what a check shows. Rust stays within 18850.
+

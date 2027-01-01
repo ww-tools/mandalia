@@ -11,6 +11,7 @@ import type { Question } from "../../src/api/types/Question.ts";
 import type { Release } from "../../src/api/types/Release.ts";
 import type { RuleRow } from "../../src/api/types/RuleRow.ts";
 import type { SavedView } from "../../src/api/types/SavedView.ts";
+import type { Schedule } from "../../src/api/types/Schedule.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
 import { planDetails } from "./plans.ts";
 
@@ -454,6 +455,7 @@ export interface World {
   said: Record<string, Partial<ProductDetail>>;
   /** The keys that are saved, by name. As the engine, nothing answers with one. */
   saved: string[];
+  schedules: Schedule[];
   plans: Map<number, PlanDetail>;
   milestones: Milestone[];
   /** Keys of the tickets the person took out of their milestone. */
@@ -629,6 +631,57 @@ function areasOf(world: World, product: number): AreaRow[] {
     });
 }
 
+/** Book Club Votes: a plain timed job, and two checks that file tickets, one of which stopped. */
+function schedules(): Schedule[] {
+  const job = {
+    product_id: 2,
+    timezone: "Europe/Paris",
+    enabled: true,
+    last_ok: true,
+    last_output: "",
+    next_run_at: new Date(Date.now() + 4 * DAY).toISOString(),
+  };
+  const plain = { checks: false, found: null, dropped: 0, note: null, ticket: null, stopped: null };
+  return [
+    {
+      ...job,
+      ...plain,
+      id: 1,
+      name: "Remind everyone to vote",
+      cron: "0 9 * * 1",
+      command: "remind",
+      last_run_at: daysAgo(3),
+      last_output: "Reminded 6 people.",
+    },
+    {
+      ...job,
+      ...plain,
+      id: 2,
+      checks: true,
+      name: "Look for books without a summary",
+      cron: "0 6 * * *",
+      command: "summaries",
+      last_run_at: daysAgo(1),
+      found: 12,
+      dropped: 1,
+      ticket: "BOOK-9",
+    },
+    {
+      ...job,
+      ...plain,
+      id: 3,
+      checks: true,
+      name: "Look for books without a cover",
+      cron: "0 7 * * *",
+      command: "covers",
+      last_run_at: daysAgo(1),
+      found: 2,
+      ticket: "BOOK-8",
+      stopped: "unchanged",
+    },
+  ];
+}
+
 export function productDetail(world: World, key: string): ProductDetail | null {
   const p = world.state.products.find((x) => x.key === key);
   if (p === undefined) return null;
@@ -638,24 +691,7 @@ export function productDetail(world: World, key: string): ProductDetail | null {
     milestones: milestonesOf(world, p.id),
     components: areasOf(world, p.id),
     releases: world.releases.filter((r) => r.product_id === p.id),
-    schedules:
-      p.id === 2
-        ? [
-            {
-              id: 1,
-              product_id: 2,
-              name: "Remind everyone to vote",
-              cron: "0 9 * * 1",
-              timezone: "Europe/Paris",
-              command: "remind",
-              enabled: true,
-              last_run_at: daysAgo(3),
-              last_ok: true,
-              last_output: "Reminded 6 people.",
-              next_run_at: new Date(Date.now() + 4 * DAY).toISOString(),
-            },
-          ]
-        : [],
+    schedules: world.schedules.filter((x) => x.product_id === p.id),
     events: [],
     version_pages: { download: null, github: {} },
     // The second product is a library that the other two build in.
@@ -904,6 +940,7 @@ export function newWorld(): World {
     releases: versions(),
     said: {},
     saved: ["HARDCOVER_API_KEY"],
+    schedules: schedules(),
     plans: planDetails(ago),
     milestones: [
       {

@@ -44,9 +44,9 @@ To try: the mock server, `/products/PDF/how-it-runs` unless said otherwise. `npx
 - Goes wrong: an empty name does nothing. No area can be renamed or removed here.
 
 ## Things it does by the clock
-- There: each with its next and last run, "What it said", "Turn off" or "Turn on". Without one: "None yet. Ask for a change to add one."
-- Try: on BOOK, "Remind everyone to vote": "What it said" shows "Reminded 6 people." The mock server has no `/schedules`: "Turn off" answers "schedules is not here."
-- Goes wrong: a run that failed says "and it did not work".
+- There: each with its next and last run, "What it said", "Turn off" or "Turn on". Without one: "None yet. Ask for a change to add one." One that files tickets (a check) says "Last looked", how many items it found and left out, its last ticket, and why none was filed or that it stopped, with "Start again".
+- Try: on BOOK, "Remind everyone to vote": "What it said" shows "Reminded 6 people." "Look for books without a summary" has found 12 items and links to BOOK-9; "Turn off" shows "Off". "Look for books without a cover" has stopped: "Start again" takes the line and the button away (`checks.spec.ts`).
+- Goes wrong: a run that failed says "and it did not work". A stopped check that is off has no "Start again": "Turn on" starts it again. How tickets are filed: [tickets.md](tickets.md).
 
 ## Remove it
 - There: last on the page, "Remove this product", held for one second, with the mouse, a finger, Enter or Space. Only a click that cannot be held, such as a screen reader's, is given twice instead. The text beside it says what stays (the folder, and the copy on GitHub) and who uses it.
