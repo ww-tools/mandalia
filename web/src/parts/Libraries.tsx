@@ -122,12 +122,14 @@ export function Libraries({
   libraries: { shares, uses, used_by, own, products, package: pack, packages },
   ready,
   onPublish,
+  onFine,
 }: {
   name: string;
   libraries: Uses;
   /** A copy of it can be sent to GitHub. */
   ready: boolean;
   onPublish: (on: boolean, only?: boolean) => unknown;
+  onFine: (ids: string[]) => unknown;
 }) {
   const library = shares || used_by.length > 0;
   // The products stand here as the person put them on Home.
@@ -139,7 +141,7 @@ export function Libraries({
       {library && (
         <>
           <p>This is a library: other products can build its parts in.</p>
-          {pack !== null && <Package pack={pack} ready={ready} onPublish={onPublish} />}
+          {pack !== null && <Package pack={pack} ready={ready} onPublish={onPublish} onFine={onFine} />}
           <h3>{products.length > 0 ? "Products" : "Used by"}</h3>
           {products.length > 0 ? (
             <Products library={name} products={inOrder(products)} />

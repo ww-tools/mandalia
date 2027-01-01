@@ -1,5 +1,6 @@
 // Publishes a library's packed versions as releases of its repository, with GitHub's program gh.
-//   node publish.mjs '<job>'          prints "sent <number>" for each, and "said <why>" for the person
+//   node publish.mjs '<job>'          prints "sent <number>" for each, "said <why>" for the person, and
+//       "found <json>" for what in the history the person can say is fine
 //   node publish.mjs newest <known> a/b c/d
 //       prints, as JSON, the number of each repository's latest release, keeping what was known
 // The job: repo (the library's, here), id, main (what GitHub has of it), name, allowed (findings the
@@ -51,8 +52,10 @@ function unsearched(full) {
   }
   const scan = fileURLToPath(new URL("scan.mjs", import.meta.url));
   const found = JSON.parse(run(process.execPath, [scan, job.repo, job.main, "-", "all"], { HOME: "/nonexistent" }));
-  const bad = found.find((f) => !job.allowed.includes(f.id));
-  return bad && `Its history has ${bad.kind} in ${bad.file ?? "the notes on its changes"}, so nothing was made public.`;
+  const bad = found.filter((f) => !job.allowed.includes(f.id));
+  if (bad.length === 0) return null;
+  console.log(`found ${JSON.stringify(bad)}`);
+  return `Its history has ${bad[0].kind} in ${bad[0].file ?? "the notes on its changes"}, so nothing was made public.`;
 }
 
 /** The package's own repository, made with nothing but a short README. Null when the name is taken. */

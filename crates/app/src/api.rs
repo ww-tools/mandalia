@@ -235,6 +235,8 @@ struct ProductEdit {
     github: Option<bool>,
     publish_package: Option<bool>,
     package_only: Option<bool>,
+    /// Fingerprints of finds that hold a library's publishing up: the person says they are fine.
+    package_fine: Option<Vec<String>>,
     hunts_itself: Option<bool>,
 }
 async fn edit_product(State(a): S, Path(key): Path<String>, Json(v): In) -> Out {
@@ -259,6 +261,9 @@ async fn edit_product(State(a): S, Path(key): Path<String>, Json(v): In) -> Out 
     }
     if let Some(on) = e.publish_package {
         a.engine.publish_package_switch(p.id, on, e.package_only == Some(true)).await?;
+    }
+    if let Some(ids) = &e.package_fine {
+        a.engine.allow_package_finds(p.id, ids).await?;
     }
     a.engine.tell("state", Some(p.id), None);
     out(a.engine.store.product(&key).await?)
