@@ -59,6 +59,13 @@ const STAND_INS = ['test', 's3cret'];
 // Words that say what a thing is, and are not a password.
 const NO_PASSWORD = /^(true|false|null|none|undefined|string|number|boolean|object|yes|no|\*+|\.\.\.)$/i;
 
+// In a file that lists packages, what follows a name is mostly its version, and the name can end like
+// a password's. A version or a range of them, with a point or a sign in front, so not a bare number.
+const PACKAGE_LISTS = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|Cargo\.toml)$/;
+const NUMBERS = 'v?(?:\\d+|[xX*])(?:\\.(?:\\d+|[xX*]))*(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?';
+const ONE_VERSION = `(?:(?:\\^|~>?|[<>]=?|=)\\s*${NUMBERS}|(?=v?\\d+\\.)${NUMBERS})`;
+const VERSIONS = new RegExp(`^${ONE_VERSION}(?:(?:\\s*(?:\\|\\||,)\\s*|\\s+-\\s+|\\s+)${ONE_VERSION})*$`);
+
 /** Whether the value is filled in from elsewhere: ${X}, $X, $(..), %X%, {x}, <x>. */
 function filledIn(value, quoted, program) {
   if (!quoted) return /^(\$|%\w+%|\{|<|process\.env)/.test(value);
@@ -113,10 +120,12 @@ export function secretIn(line, file = '', inTest = false, shared = []) {
   const notice = isNotice(file, shared) && /^Copyright \(c\) /.test(line);
   if (!notice && (line.match(EMAIL) ?? []).some((a) => !harmless(a))) return 'an email address';
   const program = PROGRAM.test(file);
+  const packages = PACKAGE_LISTS.test(file);
   for (const pattern of [...PASSWORDS, ...(program ? [IN_A_TEXT] : ELSEWHERE)]) {
     for (const { groups } of line.matchAll(pattern)) {
       const { q, v } = groups;
-      if (!NO_PASSWORD.test(v) && !filledIn(v, Boolean(q), program) && !(inTest && STAND_INS.includes(v))) return 'a password';
+      if (NO_PASSWORD.test(v) || filledIn(v, Boolean(q), program) || (inTest && STAND_INS.includes(v)) || (packages && VERSIONS.test(v))) continue;
+      return 'a password';
     }
   }
   return null;
