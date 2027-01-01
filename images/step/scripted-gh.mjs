@@ -4,7 +4,7 @@
 // Its repositories are bare ones on disk, in `github/<owner>/<name>.git`.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 
 const argv = process.argv.slice(2);
@@ -44,6 +44,14 @@ function make(owner) {
   writeFileSync(about(full), JSON.stringify(made));
   if (field("auto_init") === "true") readme(at(full), `# ${field("name")}\n${made.description}\n`);
   console.log(JSON.stringify(read(full)));
+}
+
+/** With `no-rename` beside the settings, renaming fails. */
+function rename(from, to) {
+  if (existsSync(`${here}/no-rename`)) fail("gh: Server Error (HTTP 500)");
+  if (existsSync(at(to))) fail("gh: Repository update failed: name already exists on this account (HTTP 422)");
+  renameSync(at(from), at(to));
+  return to;
 }
 
 /** A repository's releases, kept beside it. */
@@ -95,8 +103,8 @@ function api() {
     if (rest.join("/") === "actions/permissions") writeFileSync(about(full), JSON.stringify({ ...read(full), actions: field("enabled") === "true" }));
     else if (rest[0]?.startsWith("releases")) releases(full, method, rest);
     else {
-      if (method === "PATCH") writeFileSync(about(full), JSON.stringify({ ...read(full), private: field("private") === "true" }));
-      console.log(JSON.stringify(read(full)));
+      if (method === "PATCH" && field("private")) writeFileSync(about(full), JSON.stringify({ ...read(full), private: field("private") === "true" }));
+      console.log(JSON.stringify(read(method === "PATCH" && field("name") ? rename(full, `${second}/${field("name")}`) : full)));
     }
   } else missing();
 }

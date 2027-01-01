@@ -98,7 +98,7 @@ pub async fn world(name: &str) -> World {
     Arc::get_mut(&mut e).unwrap().docker.program = vec!["true".into()];
     let mut made = Vec::new();
     for (key, name) in [("BKS", "books"), ("GMS", "games")] {
-        let p = e.store.adopt_product(key, name, name, "abc").await.unwrap();
+        let p = e.store.adopt_product(key, name, name, "abc", true).await.unwrap();
         e.store.run_state(p.id, RunState::Running).await.unwrap();
         made.push(e.store.product_by_id(p.id).await.unwrap());
     }

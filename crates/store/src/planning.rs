@@ -11,9 +11,14 @@ use std::collections::HashMap;
 const PRODUCT: &str = "select p.*, array(select o.key from old_keys o where o.product_id = p.id order by o.key) as old_keys, array(select s.slug from old_slugs s where s.product_id = p.id order by s.slug) as old_slugs from products p where removed_at is null ";
 
 pub fn slug(name: &str) -> String {
+    plain(name).unwrap_or_else(|| "product".into())
+}
+
+/// The name as an address has it. None when nothing is left of it.
+pub fn plain(name: &str) -> Option<String> {
     let s: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     let s = s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-");
-    if s.is_empty() { "product".into() } else { s.chars().take(40).collect() }
+    (!s.is_empty()).then(|| s.chars().take(40).collect())
 }
 
 impl Store {
@@ -92,7 +97,8 @@ impl Store {
     }
 
     /// A product that was made elsewhere. It has no plan and has not been started here yet.
-    pub async fn adopt_product(&self, wanted: &str, folder: &str, name: &str, commit: &str) -> Result<Product> {
+    /// `github` is its switch for the copy there.
+    pub async fn adopt_product(&self, wanted: &str, folder: &str, name: &str, commit: &str, github: bool) -> Result<Product> {
         let mut tx = self.pool.begin().await?;
         if slugs_taken(&mut tx, 0).await?.contains(folder) {
             return refuse("taken", "There is or was a product with this folder.");
@@ -105,7 +111,7 @@ impl Store {
             .bind(folder)
             .bind(name)
             .bind(commit)
-            .bind(crate::github::ADOPTED_ON_GITHUB)
+            .bind(github)
             .fetch_one(&mut *tx)
             .await?;
         event(&mut tx, Some(id), None, "person", "product.adopted", json!({})).await?;

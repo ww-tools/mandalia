@@ -18,6 +18,8 @@ use store::Release;
 /// They stay there when the publishing stops, for the products that have the package.
 pub(super) struct Given {
     pub repo: String,
+    /// Every repository its package is or was in, under each name that one had.
+    pub repos: Vec<String>,
     pub out: Vec<Release>,
     /// The person's switch is on. Only then does a product come to the package.
     pub on: bool,
@@ -63,7 +65,7 @@ impl Shelf {
         }
         let had = released_at(repo, commit).await.into_iter().filter_map(|(name, address)| {
             let (from, number) = release_of(&address)?;
-            of.map_or(name == library, |g| from == g.repo || g.out.iter().any(|r| r.package_repo.as_deref() == Some(from))).then(|| Had { number: number.to_owned(), name, address: address.clone() })
+            of.map_or(name == library, |g| from == g.repo || g.repos.iter().any(|r| r == from)).then(|| Had { number: number.to_owned(), name, address: address.clone() })
         });
         had.min_by_key(|h| Number::parse(&h.number))
     }

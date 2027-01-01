@@ -2,9 +2,11 @@
 
 **There:** each product's repository, private unless it is a library the person published (see libraries.md, "Libraries given out as packages": the page then must not say "private"). `crates/engine/src/github/copies.rs` sends, `crates/store/src/github.rs` keeps, `images/step/scan.mjs` looks for keys.
 
+**Names:** a new repository is named after the product's present name (`About::repository`), and renaming the product (Name, at the top of its page) renames it at the next round (`follow_name`), if its name is still the one mandalia gave (`github_given`). A name changed on GitHub stays. An adopted product starts switched on unless its folder has a github.com remote (`on_github` in `products.rs`).
+
 **Get there:** connect an account (Settings, GitHub). The loop looks every ten seconds, and at once after a switch or an answer.
 
-**Try:** `cargo test github` (bare repositories on disk, `images/step/scripted-gh.mjs` as GitHub), or the scenario "private repository" with Docker. In a test instance the repositories are in the `<name>-github` volume under `github/`; a file `offline` or `rejected` there stands for no network or a refused sign-in.
+**Try:** `cargo test github` (bare repositories on disk, `images/step/scripted-gh.mjs` as GitHub; a file `no-rename` beside its settings makes renaming fail), or the scenario "private repository" with Docker. In a test instance the repositories are in the `<name>-github` volume under `github/`; a file `offline` or `rejected` there stands for no network or a refused sign-in.
 
 **Changes made there:** when GitHub's main has commits the product lacks, sending stops and `copies.rs` asks "Bring the changes from GitHub into the product?" (under Needs you and under How it runs on the product's page; the home row shows the note when they do not fit). "Bring them in" runs `agreed`, then the ticket "Check the changes from GitHub" (label `from-github`), which starts at the checks. "Not now" asks again when there is more there, or with "Ask me about the changes again" there.
 
@@ -17,5 +19,7 @@
 - A public product is searched for passwords and addresses too (`secretIn` in `images/step/secrets.mjs`, shared with `release/github.mjs` and libraries' packed files). A package named like a password (`pgpass`) is let through by its version, only in the package lists named there (not `yarn.lock` or `bun.lock`, whose lines were never taken for one).
 - Signed out: nothing is sent. Home says nothing; a product's How it runs says GitHub is not connected and links to Settings, GitHub, which gives the reason.
 - A failure is silent for a day, then `github_note` says it. What only the person can fix is said at once.
-- A product with an open question is left out until it is answered.
+- A product with an open question is left out until it is answered, renaming too.
+- A failed rename only sets `Sending.rename_next`: it must not count as a failed sending, which would hold back the push.
+- A rename changes nothing in main, so `due` asks for it apart from main.
 - After a restart, everything comes from the product's row; a repository made just before is taken up again only if empty.
