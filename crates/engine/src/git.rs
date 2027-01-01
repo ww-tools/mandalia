@@ -8,6 +8,9 @@ use std::time::Duration;
 /// Our own settings, in a file because git drops the ones on its command line for the half of a
 /// fetch that reads another repository.
 const SETTINGS: &str = "/tmp/mandalia.gitconfig";
+/// Numbers this process's scratch files. A name made from what was asked for (a commit) is shared by
+/// everyone who asks the same at once: one removes the file while another reads it.
+static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 pub async fn prepare() -> Result<()> {
     Ok(tokio::fs::write(
@@ -52,7 +55,6 @@ pub async fn export(repo: &Path, tree: &str, to: &Path) -> Result<()> {
 
 /// Git with a list of files of its own, so that nothing else is disturbed.
 async fn with_index(repo: &Path, steps: &[&[&str]]) -> Result<String> {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let index = std::env::temp_dir().join(format!("mandalia-index-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let env = [ENV, &[("GIT_INDEX_FILE", index.to_str().context("odd path")?)]].concat();
     let from = repo.to_str().context("odd path")?;
@@ -76,7 +78,7 @@ async fn with_index(repo: &Path, steps: &[&[&str]]) -> Result<String> {
 
 /// `commit`'s tree with these files, each with its mode and new text.
 pub async fn with_files(repo: &Path, commit: &str, files: &[(String, String, String)]) -> Result<String> {
-    let scratch = std::env::temp_dir().join(format!("mandalia-file-{}-{commit}", std::process::id()));
+    let scratch = std::env::temp_dir().join(format!("mandalia-file-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let at = scratch.to_str().context("odd path")?;
     let mut entries = vec![];
     for (mode, file, text) in files {
