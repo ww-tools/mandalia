@@ -865,7 +865,7 @@ require("node:https").createServer({ key, cert }, (q, a) => {
 `;
     const packed = (number) => `/data/packages/${library.slug}/${number}/stand-in-words-${number}.tgz`;
     const address = (p) => `${p.url}/download/v${p.published}/stand-in-words-${p.published}.tgz`;
-    const lockEntry = (slug) => JSON.parse(sh(`${engine} git -C /data/repos/${slug}.git show main:package-lock.json`)).packages["node_modules/stand-in-words"];
+    const lockEntry = (slug) => Object.entries(JSON.parse(sh(`${engine} git -C /data/repos/${slug}.git show main:package-lock.json`)).packages).find(([at]) => at.endsWith("/stand-in-words"))?.[1] ?? {};
     const updates = async (key) => (await get(`/tickets?product=${key}`)).filter((t) => /^Update .* to the latest version$/.test(t.title));
     const update = async (key, nth) => {
       const all = await until(`update ${nth} of ${key}`, async () => {
