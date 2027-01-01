@@ -244,8 +244,9 @@ export function HowItRuns({ detail, connected, questions }: { detail: ProductDet
   const own = questions.filter((q) => q.product_id === p.id);
   const asked = own.find((q) => q.kind === "publish" || q.kind === "publish_new");
   const path = `/products/${p.key}`;
-  const save = (change: Partial<Pick<Product, "internet" | "publish_auto" | "github">> & { publish_package?: boolean; package_only?: boolean; package_fine?: string[] }) =>
-    attempt(send<Product>("PATCH", path, change, ["state"]));
+  const save = (
+    change: Partial<Pick<Product, "internet" | "publish_auto" | "github">> & { publish_package?: boolean; package_only?: boolean; package_fine?: string[] },
+  ) => attempt(send<Product>("PATCH", path, change, ["state"]));
   return (
     <>
       <Section name="Name">
