@@ -465,6 +465,7 @@ mod tests {
             github: false,
             github_url: None,
             github_sent_at: None,
+            github_public: false,
             github_note: None,
             crashes: 0,
             created_at: Default::default(),

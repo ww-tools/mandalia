@@ -285,6 +285,8 @@ pub struct GitHub {
     sending: Arc<tokio::sync::Mutex<()>>,
     /// The products whose copy was looked at since the start.
     looked_at: Mutex<HashSet<i64>>,
+    /// When it was last asked which repositories are public.
+    pub(crate) asked_public: Mutex<Option<Instant>>,
 }
 
 impl GitHub {
@@ -303,6 +305,7 @@ impl Default for GitHub {
             looked: Mutex::default(),
             sending: Arc::default(),
             looked_at: Mutex::default(),
+            asked_public: Mutex::default(),
         }
     }
 }

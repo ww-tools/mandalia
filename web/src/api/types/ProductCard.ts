@@ -63,7 +63,11 @@ hunts_itself: boolean, public_url: string | null, main_commit: string | null, re
 /**
  * Whether a private copy is kept on GitHub.
  */
-github: boolean, github_url: string | null, github_sent_at: string | null, 
+github: boolean, github_url: string | null, 
+/**
+ * Whether that repository is public, as GitHub last said.
+ */
+github_public: boolean, github_sent_at: string | null, 
 /**
  * What stopped the copy from being kept up to date.
  */

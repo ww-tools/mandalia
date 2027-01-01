@@ -2,6 +2,7 @@ import { Button, Dialog, Radios } from "petal";
 import { useState } from "react";
 import type { Package as Shown } from "../api/types/Package.ts";
 import type { PackageFind } from "../api/types/PackageFind.ts";
+import type { Product } from "../api/types/Product.ts";
 
 const WAYS = { whole: "The whole product", package: "Only the package" } as const;
 
@@ -37,11 +38,14 @@ function Finds({ found, onFine }: { found: PackageFind[]; onFine: (ids: string[]
 /** A library given out as a package: where it is published, its newest version, and the switch. */
 export function Package({
   pack,
+  repository: { github_public: isPublic, github_url },
   ready,
   onPublish,
   onFine,
 }: {
   pack: Shown;
+  /** The product's own, as GitHub last said. `pack.open` only says that versions were sent there. */
+  repository: Pick<Product, "github_public" | "github_url">;
   ready: boolean;
   onPublish: (on: boolean, only?: boolean) => unknown;
   onFine: (ids: string[]) => unknown;
@@ -73,13 +77,15 @@ export function Package({
         <>
           {!ready && <p className="stuck">Nothing is sent until GitHub is connected and a copy is kept there (under On GitHub).</p>}
           <p>
-            {!only
-              ? open
-                ? "The whole product is public, with its history."
-                : `The whole product becomes public, with its history, once its copy on GitHub is up to date.${published === null ? "" : ` Version ${published} is then put there too.`}`
-              : open
+            {only
+              ? isPublic
                 ? "Only the package is put out. The product's repository is public from before."
-                : "Only the package is public. The product's repository stays private."}{" "}
+                : "Only the package is public. The product's repository stays private."
+              : isPublic
+                ? `The whole product is public, with its history.${open || published === null ? "" : ` Version ${published} is put there too once the copy on GitHub is up to date.`}`
+                : open
+                  ? "The product's repository is not public on GitHub at the moment. The next version that is sent there makes it public again."
+                  : `The whole product becomes public, with its history, once its copy on GitHub is up to date.${published === null ? "" : ` Version ${published} is then put there too.`}`}{" "}
             Every new version is put there by itself.
           </p>
           <div>
@@ -93,7 +99,9 @@ export function Package({
         </>
       ) : (
         <>
-          {url !== null && <p className="soft small">No new versions are sent. What is there stays public.</p>}
+          {url !== null && (
+            <p className="soft small">No new versions are sent.{(isPublic || !url.startsWith(`${github_url}/`)) && " What is there stays public."}</p>
+          )}
           {ready ? (
             <>
               <p>
@@ -103,7 +111,7 @@ export function Package({
               <div>
                 <Button
                   onPress={() => {
-                    setWay(open ? "whole" : "package");
+                    setWay(isPublic ? "whole" : "package");
                     setAsking(true);
                   }}>
                   Publish it for everyone
@@ -119,12 +127,13 @@ export function Package({
       <Dialog title="Publish it for everyone?" open={asking} onClose={() => setAsking(false)}>
         <Radios label="What becomes public?" words={WAYS} value={way} onChoose={setWay} />
         <p>
-          <strong>The whole product:</strong> its repository on GitHub becomes public, with all its code and its whole history.
+          <strong>The whole product:</strong> its repository on GitHub {isPublic ? "is public already" : "becomes public"}, with all its code and its whole
+          history.
         </p>
         <p>
           <strong>Only the package:</strong> a new public repository, named after the package, holds a short README and the packed file of each version. None of
           the product's code or history goes there.{" "}
-          {open ? "The product's repository is public already and stays so." : "The product's repository stays private."}
+          {isPublic ? "The product's repository is public already and stays so." : "The product's repository stays private."}
         </p>
         <p>Anyone can read and copy what is public. From then on, every new version is put there by itself.</p>
         {published !== null && (way === "package") !== only && (

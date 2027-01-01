@@ -11,7 +11,7 @@ use domain::results::{Ask, Choice, Criterion};
 use domain::{CriterionKind, Priority, Status, TicketType, ladder::FROM_GITHUB};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use std::{sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration, time::Instant};
 use store::{Product, Release, github::Mirror, rows::Time, tickets::NewTicket};
 
 /// What stopped a copy. The settings show these, so they are in plain words.
@@ -624,6 +624,32 @@ impl Engine {
             if m.state.fails == 0 {
                 locked(&self.github.looked_at).insert(product.id);
             }
+        }
+        self.look_who_is_public().await
+    }
+
+    /// Once an hour, and after publishing: the person can change it on GitHub too.
+    async fn look_who_is_public(self: &Arc<Self>) -> Result<()> {
+        if !self.github.connected() || locked(&self.github.asked_public).is_some_and(|at| at.elapsed() < Duration::from_secs(3600)) {
+            return Ok(());
+        }
+        *locked(&self.github.asked_public) = Some(Instant::now());
+        for card in self.store.products().await? {
+            let hub = Helpers { engine: self.clone(), gh: self.gh(), product: card.product };
+            if let Err(why) = self.look_whether_public(&hub, &hub.product).await {
+                eprintln!("github: {}: {}", hub.product.name, super::clean(&format!("{why:#}")));
+            }
+        }
+        Ok(())
+    }
+
+    /// A repository that GitHub does not show is not public. Without an answer, what was known stays.
+    pub(crate) async fn look_whether_public(&self, hub: &impl Hub, p: &Product) -> Result<()> {
+        let Some(id) = self.store.mirror(p.id).await?.id else { return Ok(()) };
+        let public = repository(hub.api(&[&format!("repositories/{id}")]).await?)?.is_some_and(|there| !there.private);
+        if public != p.github_public {
+            self.store.set_github_public(p.id, public).await?;
+            self.tell("state", Some(p.id), None);
         }
         Ok(())
     }

@@ -4,6 +4,7 @@ import type { CopyState } from "../api/types/CopyState.ts";
 import type { Leftovers } from "../api/types/Leftovers.ts";
 import type { Libraries as Uses } from "../api/types/Libraries.ts";
 import type { Numbered } from "../api/types/Numbered.ts";
+import type { Product } from "../api/types/Product.ts";
 import type { WatchedProduct } from "../api/types/WatchedProduct.ts";
 import { dataOf, useQuery } from "../data/cache.ts";
 import { go } from "../data/url.ts";
@@ -120,12 +121,14 @@ function Products({ library, products }: { library: string; products: readonly W
 /** What a product builds in, and, for a library, who builds it in. */
 export function Libraries({
   name,
+  repository,
   libraries: { shares, uses, used_by, own, products, package: pack, packages },
   ready,
   onPublish,
   onFine,
 }: {
   name: string;
+  repository: Pick<Product, "github_public" | "github_url">;
   libraries: Uses;
   /** A copy of it can be sent to GitHub. */
   ready: boolean;
@@ -142,7 +145,7 @@ export function Libraries({
       {library && (
         <>
           <p>This is a library: other products can build its parts in.</p>
-          {pack !== null && <Package pack={pack} ready={ready} onPublish={onPublish} onFine={onFine} />}
+          {pack !== null && <Package pack={pack} repository={repository} ready={ready} onPublish={onPublish} onFine={onFine} />}
           <h3>{products.length > 0 ? "Products" : "Used by"}</h3>
           {products.length > 0 ? (
             <Products library={name} products={inOrder(products)} />
