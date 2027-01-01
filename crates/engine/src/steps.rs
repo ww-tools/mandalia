@@ -129,12 +129,19 @@ impl Engine {
         let _ = fs::remove_dir_all(self.run_dir(id)).await;
     }
 
-    async fn conclude(&self, a: &Attempt, d: Done) -> Result<()> {
+    async fn conclude(&self, a: &Attempt, mut d: Done) -> Result<()> {
+        d.end.drop_nuls();
         // The result is nowhere else, and given up here the step would read as running for good.
         let running = loop {
             match self.store.finish(a.id, d.outcome, &d.end).await {
                 Ok(running) => break running,
-                Err(why) => eprintln!("attempt {}: its result is not saved yet: {why:#}", a.id),
+                Err(why) => {
+                    eprintln!("attempt {}: its result is not saved yet: {why:#}", a.id);
+                    // The same values would be refused for ever: say why instead, and run it again.
+                    if store::work::refused(&why) {
+                        d = Done::trouble(format!("Its result could not be saved: {why:#}"));
+                    }
+                }
             }
             tokio::time::sleep(Duration::from_secs(5)).await;
         };
@@ -1371,6 +1378,31 @@ esac
         assert!(s.e.run_dir(s.id).exists());
         sqlx::raw_sql("drop trigger refuse on attempts").execute(&mut c).await.unwrap();
         assert_eq!(s.ended().await.outcome, Some(Outcome::Environment));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_result_the_database_refuses_still_ends_its_step() {
+        // NUL characters, which a review of code about them may well write, are left out.
+        let s = Stopped::new("nul").await;
+        let a = s.e.store.attempt(s.id).await.unwrap();
+        let mut done = Done::work("check", "a\0b");
+        done.end.findings = Some(vec![serde_json::from_value(serde_json::json!({ "blocking": true, "claim": "c\0d", "proof": "e\0f" })).unwrap()]);
+        s.e.conclude(&a, done).await.unwrap();
+        let a = s.ended().await;
+        let found = &a.findings.as_ref().unwrap()[0];
+        assert_eq!((a.outcome, a.detail.as_deref(), found.claim.as_str(), found.proof.as_str()), (Some(Outcome::Work), Some("ab"), "cd", "ef"));
+
+        // Any other value it will not take: the step ends with the reason and is run again.
+        let s = Stopped::new("refused").await;
+        let refuse = "create function refuse() returns trigger language plpgsql as $$ begin raise 'no such value' using errcode = '22000'; end $$; \
+            create trigger refuse before update on attempts for each row when (new.outcome = 'work') execute function refuse()";
+        sqlx::raw_sql(refuse).execute(&mut s.database().await).await.unwrap();
+        let a = s.e.store.attempt(s.id).await.unwrap();
+        s.e.conclude(&a, Done::work("check", "broken")).await.unwrap();
+        let a = s.ended().await;
+        assert_eq!(a.outcome, Some(Outcome::Environment));
+        assert!(a.detail.unwrap().contains("no such value"));
     }
 
     #[tokio::test]
