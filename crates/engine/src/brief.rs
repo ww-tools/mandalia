@@ -127,6 +127,11 @@ mod tests {
         assert!(notes.contains("docs/map/README.md"));
         assert!(notes.contains("## Learned here"));
         assert!(notes.lines().count() <= 30);
+        // What other languages fetch and build is not the format check's.
+        let biome = include_str!("../../../template/biome.json");
+        for folder in ["!.python-packages", "!rust/target", "!java/target"] {
+            assert!(biome.contains(folder), "{folder}");
+        }
     }
 
     #[test]
