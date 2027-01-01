@@ -16,7 +16,7 @@ export default defineConfig({
   timeout: 20_000,
   // A busy computer needs more than the usual 5 seconds for a page's first answer.
   expect: { timeout: 10_000 },
-  // One failed stage makes the whole check run twice, for which a step has no time: a failed test is tried once more by itself.
+  // One failed stage makes the whole check run twice, which takes long: a failed test is tried once more by itself.
   retries: 1,
   use: { baseURL: at(Number(process.env.TEST_PARALLEL_INDEX ?? 0)), viewport: { width: 1280, height: 800 } },
   webServer: Array.from({ length: WORKERS }, (_, worker) => ({
