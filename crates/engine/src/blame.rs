@@ -288,7 +288,10 @@ impl Engine {
             }
         }
         let detail = if found.is_empty() { String::new() } else { serde_json::to_string(&found)? };
-        self.store.save_check(&tree, &config, found.is_empty(), &detail).await?;
+        // Never a failed install, as in `check_commit`: main would stay broken for good after one bad fetch.
+        if found.iter().all(|f| f.name != "install") {
+            self.store.save_check(&tree, &config, found.is_empty(), &detail).await?;
+        }
         Ok(Some(found))
     }
 }

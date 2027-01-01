@@ -939,7 +939,10 @@ impl Engine {
                 Ran::TooLong(why) => return Ok((Done::work("check", format!("{why} {}", tail(&fs::read_to_string(self.log_path(a.id)).await.unwrap_or_default(), 2000))), None)),
                 Ran::Exit(1) if !detail.is_empty() => {
                     let failed = self.failures(a).await.into_iter().next().map(|f| f.name);
-                    self.store.save_check(&tree, &config, false, &blame::kept(failed.as_deref(), &detail)).await?;
+                    // A failed install depends on the network too, not only on these files: it is tried again.
+                    if phase != "install" {
+                        self.store.save_check(&tree, &config, false, &blame::kept(failed.as_deref(), &detail)).await?;
+                    }
                     return Ok((Done::work("check", detail), failed));
                 }
                 Ran::Exit(code) => return Ok((Done::trouble(format!("The checks stopped with code {code}.")), None)),

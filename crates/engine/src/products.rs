@@ -1170,6 +1170,47 @@ esac
 
     #[tokio::test]
     #[ignore = "needs a database"]
+    async fn a_failed_install_is_tried_again_and_not_answered_from_what_was_saved() {
+        let w = World::new("failed_install").await;
+        let p = w.product("shop", "SH", &format!(r#"{{"schema":1,{RUN}"#), false).await;
+        let commit = w.commit("shop", "app.js", "new", "A change").await;
+        // The phase named in "fails" ends with 1 and says why, as the step's script does.
+        let (script, at) = (w.base.join("docker.sh"), w.base.display());
+        let fails = format!(
+            r#"case "$1 $2" in
+'run -d') echo 0 > {at}/code; case "$*" in *"check.mjs $(cat {at}/fails)") echo 1 > {at}/code; for out in {at}/data/runs/*/out; do
+  echo 'It did not work' > "$out/failure.txt"; echo "[{{\"name\":\"$(cat {at}/named)\",\"output\":\"\"}}]" > "$out/failures.json"; done ;; esac ;;
+'container inspect') case "$*" in *mandalia.check*|*mandalia.keys*) ;; *) echo "false $(cat {at}/code) false"; exit ;; esac ;;
+esac
+"#
+        );
+        fs::write(&script, fails + &fs::read_to_string(&script).await.unwrap()).await.unwrap();
+        // The phases that were started for one check of the same files.
+        let check = async || {
+            let start = store::work::Start { product: p.id, plan: None, ticket: None, kind: StepKind::Check, model: None, fresh: false };
+            let a = w.e.store.start(&start).await.unwrap().unwrap();
+            w.calls().await;
+            let (done, failed) = w.e.check_commit(&a, &p, &commit, &[]).await.unwrap();
+            assert_eq!((done.outcome, done.end.detail.as_deref().map(str::trim)), (Outcome::Work, Some("It did not work")));
+            w.e.store.finish(a.id, done.outcome, &done.end).await.unwrap();
+            let started = w.calls().await.into_iter().filter(|c| c.starts_with("run -d")).map(|c| c.rsplit(' ').next().unwrap().to_owned());
+            (failed, started.collect::<Vec<_>>())
+        };
+        for (phase, named) in [("install", "install"), ("check", "check:t")] {
+            fs::write(w.base.join("fails"), phase).await.unwrap();
+            fs::write(w.base.join("named"), named).await.unwrap();
+            let first = check().await;
+            assert_eq!(first, (Some(named.to_owned()), if phase == "install" { vec!["install".to_owned()] } else { vec!["install".to_owned(), "check".to_owned()] }));
+            // The packages are fetched anew, as the network may be another by now. What a check found
+            // in the same files is kept, and nothing runs for it.
+            let again = check().await;
+            assert_eq!(again, if phase == "install" { first } else { (first.0, vec![]) });
+        }
+        fs::remove_dir_all(&w.base).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
     async fn generated_titles_name_the_change() {
         let w = World::new("titles").await;
         let manifest = |more: &str| format!(r#"{{"schema":1,{more}{RUN}"#);
