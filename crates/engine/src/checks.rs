@@ -192,7 +192,7 @@ echo "$*" >> "$CALLS""#
         for program in ["docker", "cargo", "npm", "npx"] {
             stand_in(&dir, program, "exit 0");
         }
-        // Each stage would leave its watcher's `sleep 60` behind, and this many runs fill a step's processes.
+        // Each stage would leave its watcher's `sleep 60` behind: some 700, and the tests beside this one could start nothing.
         stand_in(&dir, "sleep", "exit 1");
         let git = |args: &[&str]| {
             let made = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).current_dir(&dir).output().unwrap();
@@ -394,7 +394,7 @@ esac"#
         fs::create_dir_all(native.join("bin")).unwrap();
         fs::create_dir_all(dir.join("temp")).unwrap();
         stand_in(&native, "initdb", r#"mkdir "$2""#);
-        stand_in(&native, "pg_ctl", r#"for last; do :; done; echo "$last" >> "$CALLS"; [ "$last" != start ] || touch "$2/postmaster.pid""#);
+        stand_in(&native, "pg_ctl", r#"for last; do :; done; echo "$last" >> "$CALLS"; [ "$last" != start ] || echo $PPID > "$2/postmaster.pid""#);
         let run = |tests: &str| {
             let _ = fs::remove_file(dir.join("calls"));
             stand_in(&dir, "cargo", &format!(r#"echo "real=$DATABASE_URL at=${{TEST_DATABASE_URL##*@}}" >> "$CALLS"; {tests}"#));
@@ -408,6 +408,22 @@ esac"#
         assert!(run(PASSED));
         assert!(!run("exit 101"));
         assert!(!run("echo 'test result: ok. 0 passed'"));
+        // Only a server that is gone has the tests run again, once, and what went wrong is said last.
+        let gone = |tests: &str| {
+            let _ = fs::remove_file(dir.join("calls"));
+            stand_in(&dir, "cargo", &format!(r#"echo tests >> "$CALLS"; {tests}"#));
+            let out = sh(&dir, &dir, &["-c", r#"TMPDIR="$PWD/temp" sh tools/database-tests.sh --sealed"#]);
+            assert_eq!(fs::read_dir(dir.join("temp")).unwrap().count(), 0);
+            (out.status.success(), calls(&dir).iter().filter(|c| *c == "tests").count(), String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        let fails = "echo \"thread 't' panicked at a.rs:1:\"; echo no answer; echo 'many names'; exit 101";
+        let dies = format!("echo > \"$(echo temp/*/data/postmaster.pid)\"; {fails}");
+        let (ok, times, said) = gone(fails);
+        assert!(!ok && times == 1 && said.rfind("no answer") > said.find("many names"), "{said}");
+        let (ok, times, said) = gone(&dies);
+        assert!(!ok && times == 2 && said.contains("PostgreSQL went away"), "{said}");
+        let (ok, times, said) = gone(&format!("[ $(grep -c tests \"$CALLS\") = 1 ] || {{ {PASSED}; exit 0; }}; {dies}"));
+        assert!(ok && times == 2, "{said}");
         // Neither a folder that cannot be made nor a server that does not start is passed over.
         for program in ["initdb", "pg_ctl"] {
             stand_in(&native, program, "exit 1");
