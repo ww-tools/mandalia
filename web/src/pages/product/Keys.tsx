@@ -1,5 +1,5 @@
+import { Button, Confirm } from "petal";
 import { useState } from "react";
-import { Button, Confirm } from "../../../../vendor/petal/ui";
 import type { KeyState } from "../../api/types/KeyState.ts";
 import { send, sends } from "../../data/cache.ts";
 

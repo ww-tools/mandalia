@@ -243,3 +243,15 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* A finger presses 44 px, and the row stays as high as it was: what is added is taken back in the margin. */
+@media (pointer: coarse) {
+  .figures-table summary {
+    min-height: var(--control);
+    margin-block: -4px; /* design: the room a finger needs, 44 px, without moving anything */
+  }
+  /* app.css takes the room above and below back, but of two margins that meet only one counts. */
+  .pointed li + li a {
+    margin-top: -16px; /* design: the room a finger needs, 44 px, without moving anything */
+  }
+}

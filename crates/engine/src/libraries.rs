@@ -108,18 +108,10 @@ impl Shelf {
         self.product(name).map_or(name, |p| &p.slug)
     }
 
-    /// The copies of libraries `commit` holds: each library's name and folder. mandalia itself, which has
-    /// `release/auto.mjs`, also has them where a new product and its pages need them, without naming them.
+    /// The copies of libraries `commit` holds: each library's name and folder.
     async fn copies(&self, repo: &Path, commit: &str) -> BTreeSet<(String, String)> {
         let named = manifest_at(repo, commit).await.map(|m| m.libraries).unwrap_or_default();
-        let mut found: BTreeSet<_> = named.into_iter().map(|n| (self.known_as(&n).to_owned(), format!("vendor/{n}"))).collect();
-        let own = ["release/auto.mjs", "template/vendor/", "web/vendor/"];
-        let listed = must(repo, &[&["ls-tree", "--name-only", commit, "--"][..], &own].concat()).await.unwrap_or_default();
-        if listed.lines().any(|l| l == own[0]) {
-            let folders = listed.lines().filter_map(|at| Some((at.strip_prefix(own[1]).or_else(|| at.strip_prefix(own[2]))?, at)));
-            found.extend(folders.filter(|(n, _)| is_slug(n)).map(|(n, at)| (self.known_as(n).to_owned(), at.to_owned())));
-        }
-        found
+        named.into_iter().map(|n| (self.known_as(&n).to_owned(), format!("vendor/{n}"))).collect()
     }
 
     /// The libraries `commit` has a copy of, or names.
@@ -264,19 +256,6 @@ impl Shelf {
                 CopyState::Newest | CopyState::Gone => false,
             };
             if changed {
-                return Ok(Some(format!("{at} is not the same as any released version of {called}: change it in {called}, not here. To put it right, replace {at} with /in/libraries/{name}.")));
-            }
-        }
-        // mandalia's other copies, which nothing names.
-        for (name, at) in self.copies(repo, commit).await {
-            let copy = folder_in(repo, commit, &at).await?;
-            if at.starts_with("vendor/") || folder_in(repo, "main", &at).await? == copy {
-                continue;
-            }
-            if let Some(from @ From::Product(p, ..)) = self.find(&name).await
-                && self.compare(Some(&from), copy.as_deref()).await? == CopyState::Changed
-            {
-                let called = &p.name;
                 return Ok(Some(format!("{at} is not the same as any released version of {called}: change it in {called}, not here. To put it right, replace {at} with /in/libraries/{name}.")));
             }
         }

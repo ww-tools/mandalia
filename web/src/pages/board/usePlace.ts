@@ -1,5 +1,5 @@
 import { type RefObject, useLayoutEffect } from "react";
-import { useMatches } from "../../../../vendor/petal/ui/scroller.ts";
+import { useNarrow } from "../../parts/useNarrow.ts";
 
 export const PHONE = "(max-width: 700px)";
 
@@ -11,7 +11,7 @@ const kept = new Map<string, number>();
  * the page does, and another column that was never read begins at its start.
  */
 export function usePlace(inside: RefObject<HTMLElement | null>, name: string): void {
-  const phone = useMatches(PHONE);
+  const phone = useNarrow(PHONE);
   useLayoutEffect(() => {
     const body = inside.current?.closest<HTMLElement>(".column-body");
     const board = body?.closest(".board");

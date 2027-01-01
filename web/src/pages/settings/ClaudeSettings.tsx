@@ -1,4 +1,4 @@
-import { Help, Select } from "../../../../vendor/petal/ui";
+import { Help, Select } from "petal";
 import type { State } from "../../api/shapes.ts";
 import { saveSettings } from "../../data/settings.ts";
 import { Section } from "../../parts/Section.tsx";

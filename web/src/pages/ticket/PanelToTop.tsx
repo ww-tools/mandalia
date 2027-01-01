@@ -1,5 +1,5 @@
+import { still } from "petal";
 import { useEffect, useRef, useState } from "react";
-import { still } from "../../../../vendor/petal/ui/motion.ts";
 
 /** What the button must not lie over: what can be pressed in the panel, and messages, which lie over the panel. */
 const PRESSED = "a[href], button, input, select, textarea, summary, label, [role='button'], [contenteditable='true'], [data-tip]";

@@ -1,3 +1,10 @@
+FROM node:26.15.1-trixie-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+COPY web .
+RUN npm run build
+
 FROM mandalia-toolchain AS rust
 # The crates are fetched before the code is copied, so that a change of the code does not download them again.
 # cargo wants each package to have a source file: empty ones stand in.
@@ -12,19 +19,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 COPY clippy.toml ./
 COPY crates crates
 COPY roles roles
-# Petal's colors are part of the program.
-COPY vendor vendor
+# Petal's colors and themes are part of the program: the two files of its package that are read.
+COPY --from=web /web/node_modules/petal/tokens.css web/node_modules/petal/
+COPY --from=web /web/node_modules/petal/ui/look.js web/node_modules/petal/ui/
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
     cargo build --release --locked -p app && cp target/release/mandalia /mandalia
-
-FROM node:26.15.1-trixie-slim AS web
-WORKDIR /web
-COPY web/package.json web/package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
-COPY web .
-# The shared library lies beside web/, which the pages import it from.
-COPY vendor /vendor
-RUN npm run build
 
 FROM docker:29.10.2-cli AS docker
 

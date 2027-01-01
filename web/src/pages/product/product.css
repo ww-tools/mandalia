@@ -25,7 +25,8 @@
   max-width: 100%;
   margin-left: calc(-1 * var(--s2));
 }
-.product-title select {
+/* Petal's Select draws the chosen words over the list, in a part of their own. */
+.product-title :is(select, .select-value) {
   min-height: var(--control);
   padding-right: 48px;
   font-family: var(--serif);

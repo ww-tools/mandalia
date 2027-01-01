@@ -8,13 +8,14 @@
   },
   "scripts": {
     "build": "vite build",
-    "lint": "biome check . && tsc --noEmit && node ../vendor/petal/design/check.mjs",
+    "lint": "biome check . && tsc --noEmit && petal-check",
     "format": "biome check --write .",
     "test": "vitest run",
     "browser": "playwright test",
     "shots": "node tests/shots.ts"
   },
   "dependencies": {
+    "petal": "https://github.com/ww-tools/petal/releases/download/v0.4.2/petal-0.4.2.tgz",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

@@ -1,5 +1,5 @@
+import { BackToTop, Link, Skeleton, Tips } from "petal";
 import { useEffect } from "react";
-import { BackToTop, Link, Skeleton, Tips } from "../../../vendor/petal/ui";
 import type { State } from "../api/shapes.ts";
 import { dataOf, useQuery } from "../data/cache.ts";
 import { connection } from "../data/connection.ts";

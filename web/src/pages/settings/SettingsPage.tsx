@@ -1,9 +1,9 @@
-import { Link } from "../../../../vendor/petal/ui";
-import { useMatches } from "../../../../vendor/petal/ui/scroller.ts";
+import { Link } from "petal";
 import type { State } from "../../api/shapes.ts";
 import { Under } from "../../app/under.tsx";
 import { type Address, go, pageFor } from "../../data/url.ts";
 import { Section } from "../../parts/Section.tsx";
+import { useNarrow } from "../../parts/useNarrow.ts";
 import { isKey, keysOf } from "../../words/words.ts";
 import { BackupSettings } from "./BackupSettings.tsx";
 import { ClaudeSettings } from "./ClaudeSettings.tsx";
@@ -57,7 +57,7 @@ function Body({ section, state }: { section: keyof typeof SECTIONS; state: State
 export function SettingsPage({ section, state, address }: { section: string; state: State; address: Address }) {
   const open = isKey(SECTIONS, section) ? section : "look";
   // Beside the page where there is room, else a line above it.
-  const above = useMatches("(max-width: 860px)");
+  const above = useNarrow("(max-width: 860px)");
   const sections = (
     <nav className="ways sections" aria-label="Settings">
       {keysOf(SECTIONS).map((key) => (

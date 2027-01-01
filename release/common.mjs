@@ -1,6 +1,6 @@
 // What release/github.mjs and release/auto.mjs both need: the look for what must not become public,
 // and the lock that lets only one run at a time. Also running a program within a time limit, for
-// release/auto.mjs and tests/command.mjs.
+// release/auto.mjs and tests/command.mjs. And the one way to web's packages, for tests/scenarios.mjs.
 export { homes, secretIn } from '../images/step/secrets.mjs';
 import { spawnSync } from 'node:child_process';
 import { linkSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -18,6 +18,18 @@ export function within(timeout, program, list, { stdio = ['pipe', 'pipe', 'pipe'
   // The longer limit here is only for a within.mjs that does not end itself.
   const o = spawnSync(process.execPath, [WITHIN, String(timeout), program, ...list], { maxBuffer: 2 ** 27, ...options, timeout: timeout + 180_000, stdio: [...stdio, 'pipe'] });
   return { ...o, late: String(o.output?.[3] ?? '') === 'late' || o.error?.code === 'ETIMEDOUT' };
+}
+
+// ---- web's packages -----------------------------------------------------------------------
+
+/** The line that runs a program of Node among web's packages and gives what it prints. In a release those
+ *  are only in the Docker volume, and their folder in web/ on the computer is missing or empty, so a container
+ *  with the volume runs it, in /web. No second way for when they are on disk: a ticket's step would then
+ *  try that one and not the release's. The program has ' and no ": cmd.exe runs the line in a release.
+ *  `name` is the instance the container is counted to. */
+export function amongPackages(name, program) {
+  if (program.includes('"')) throw new Error(`a program for cmd.exe has ' and no ": ${program}`);
+  return `docker run --rm --label mandalia.name=${name} -v mandalia-web-modules:/web/node_modules:ro -w /web node:26-trixie-slim node --input-type=module -e "${program}"`;
 }
 
 // ---- one run at a time ---------------------------------------------------------------------

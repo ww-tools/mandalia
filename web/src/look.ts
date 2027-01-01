@@ -1,7 +1,8 @@
 // How the pages look: what the person chose in mandalia, put on the page by Petal. Petal's look has no choice of
 // day or lamplight, so that one is kept and applied here.
+
+import { applyLook, type Look, setLook, shine } from "petal";
 import { useEffect } from "react";
-import { applyLook, type Look, setLook, shine } from "../../vendor/petal/ui";
 import type { Settings } from "./api/types/Settings.ts";
 
 export type Chosen = Pick<Settings, "colors" | "light" | "typefaces" | "text_size" | "still">;

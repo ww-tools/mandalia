@@ -1,5 +1,5 @@
+import { Button, EditableText, Link, toast, When } from "petal";
 import { useEffect, useRef } from "react";
-import { Button, EditableText, Link, toast, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State, TicketDetail } from "../../api/shapes.ts";
 import type { Measured } from "../../api/types/Measured.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";

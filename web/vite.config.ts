@@ -3,8 +3,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [react()],
-  // Petal lies beside web/, in ../vendor, and has no packages of its own: it takes these from here.
-  resolve: { dedupe: ["react", "react-dom"] },
   build: { outDir: "dist", assetsInlineLimit: 0 },
-  test: { environment: "jsdom", include: ["tests/unit/**/*.test.{ts,tsx}"] },
+  // Petal brings style sheets, which only Vite can read: its parts are built with the tests.
+  test: { environment: "jsdom", include: ["tests/unit/**/*.test.{ts,tsx}"], server: { deps: { inline: ["petal"] } } },
 });

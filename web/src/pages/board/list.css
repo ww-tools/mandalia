@@ -189,3 +189,11 @@
     display: none;
   }
 }
+
+/* A finger presses 44 px, and the row stays as high as it was: what is added is taken back in the margin. */
+@media (pointer: coarse) {
+  .tickets label {
+    min-height: var(--control);
+    margin-block: -4px; /* design: the room a finger needs, 44 px, without moving anything */
+  }
+}

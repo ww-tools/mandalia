@@ -1,5 +1,5 @@
+import { Working } from "petal";
 import { type ReactNode, useState } from "react";
-import { Working } from "../../../../vendor/petal/ui";
 import type { PlanDetail, Usual } from "../../api/shapes.ts";
 import { Peony } from "../../mark/Peony.tsx";
 import { seconds, usualFor } from "../../parts/TicketWork.tsx";

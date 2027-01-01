@@ -1,5 +1,5 @@
+import { Button, Dialog, Field } from "petal";
 import { useState } from "react";
-import { Button, Dialog, Field } from "../../../../vendor/petal/ui";
 import { call } from "../../api/client.ts";
 import type { ProductDetail, Renaming } from "../../api/shapes.ts";
 import type { Product } from "../../api/types/Product.ts";
