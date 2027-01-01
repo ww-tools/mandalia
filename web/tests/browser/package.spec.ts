@@ -77,6 +77,24 @@ test("a library whose repository became public is not said to have a private cop
   await expect(page.getByRole("radio", { name: "Keep a private copy on GitHub" })).toBeChecked();
 });
 
+test("On GitHub says what GitHub says, whatever was published", async ({ page, request }) => {
+  await page.goto("/products/PDF/how-it-runs");
+  const on = page.locator(".setting", { has: page.getByRole("heading", { name: "On GitHub" }) });
+  await expect(on.getByRole("radio", { name: "Keep a private copy on GitHub" })).toBeChecked();
+
+  // Made public by hand on GitHub: no package, and the copy switched off too.
+  await request.post("/test/github-public", { data: { key: "PDF", public: true } });
+  await request.patch("/api/v1/products/PDF", { data: { github: false } });
+  await expect(on.getByText("It is public: anyone can read and copy it.")).toBeVisible();
+  await expect(on.getByRole("radio", { name: "Keep a copy on GitHub", exact: true })).toBeVisible();
+  await expect(on).not.toContainText(/private copy/i);
+
+  // And private again.
+  await request.post("/test/github-public", { data: { key: "PDF", public: false } });
+  await expect(on.getByRole("radio", { name: "Keep a private copy on GitHub" })).toBeVisible();
+  await expect(on.getByText("It is public")).toHaveCount(0);
+});
+
 test("publishing only the package keeps the product private, and switching asks again", async ({ page }) => {
   await page.goto("/products/BOOK/how-it-runs");
   const on = page.locator(".setting", { has: page.getByRole("heading", { name: "On GitHub" }) });

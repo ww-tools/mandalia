@@ -35,6 +35,7 @@ function product(p: Partial<ProductCard> & Pick<ProductCard, "id" | "key" | "slu
     public_url: null,
     github: true,
     github_url: null,
+    github_public: false,
     github_sent_at: null,
     github_note: null,
     main_commit: "a1",

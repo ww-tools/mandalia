@@ -129,6 +129,7 @@ async fn publish(shop: &impl Shop, engine: &Engine, p: &Product, mut to: Value, 
     }
     (to["main"], to["name"], to["allowed"], to["versions"]) = (json!(main), json!(name), json!(allowed), json!(versions));
     let (o, mut alone) = (shop.send(to, &engine.config.data.join("packages").join(p.home())).await?, None);
+    *locked(&engine.github.asked_public) = None;
     for line in o.stdout.lines() {
         if let Some((id, repo)) = line.strip_prefix("made ").and_then(|l| l.split_once(' ')) {
             engine.store.made_package(p.id, id.parse()?, repo).await?;

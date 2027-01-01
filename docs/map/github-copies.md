@@ -2,6 +2,8 @@
 
 **There:** each product's repository, private unless it is a library the person published (see libraries.md, "Libraries given out as packages": the page then must not say "private"). `crates/engine/src/github/copies.rs` sends, `crates/store/src/github.rs` keeps, `images/step/scan.mjs` looks for keys.
 
+**Public or not:** `products.github_public` is what GitHub says, and `OnGitHub` (`web/src/pages/product/HowItRuns.tsx`) goes by it (`POST /test/github-public` on the mock). `look_who_is_public` in `copies.rs` asks once an hour, after a start and after publishing, for every repository, also with the copy switched off. So a change made by hand shows within an hour, and not while GitHub is not connected. No answer keeps what was known; a repository GitHub does not show counts as not public. The library part's words (`parts/Package.tsx`) still go by what was published (`Package.open`).
+
 **Names:** a new repository is named after the product's present name (`About::repository`), and renaming the product (Name, at the top of its page) renames it at the next round (`follow_name`), if its name is still the one mandalia gave (`github_given`). A name changed on GitHub stays. An adopted product starts switched on unless its folder has a github.com remote (`on_github` in `products.rs`).
 
 **Get there:** connect an account (Settings, GitHub). The loop looks every ten seconds, and at once after a switch or an answer.

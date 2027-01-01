@@ -20,7 +20,7 @@ import "./parts.css";
 const INTERNET = { no: "It cannot reach the internet", yes: "It may use the internet" } as const;
 const PUBLISH = { ask: "Ask me before publishing it", auto: "Publish it by itself" } as const;
 const KEEP = { on: "Keep a private copy on GitHub", off: "Only on this computer" } as const;
-/** For a library the person said yes to publishing: its repository is public, or becomes so. */
+/** For a repository that is public, or becomes so by publishing. */
 const KEEP_OPEN = { ...KEEP, on: "Keep a copy on GitHub" } as const;
 
 /** Why a check files no more tickets. */
@@ -150,8 +150,6 @@ function OnGitHub({
   onChoose: (keep: boolean) => void;
 }) {
   const now = useMinute();
-  // A release is out there: the repository was made public, and stopping the publishing does not hide it again.
-  const open = pack !== null && pack.open;
   return (
     <Section name="On GitHub" unnamed>
       <p className="soft">A repository is a place on GitHub that holds one product’s files and their history.</p>
@@ -163,7 +161,7 @@ function OnGitHub({
           </a>
         </p>
       )}
-      {open && <p>It is public: anyone can read and copy it. To hide it, make the repository private on GitHub.</p>}
+      {p.github_public && <p>It is public: anyone can read and copy it. To hide it, make the repository private on GitHub.</p>}
       {p.github_sent_at !== null ? (
         <p className="figures">Last updated {ago(p.github_sent_at, now)}.</p>
       ) : (
@@ -179,7 +177,7 @@ function OnGitHub({
       )}
       <Radios
         label="Keep a copy on GitHub?"
-        words={open || (pack?.publish && !pack.only) ? KEEP_OPEN : KEEP}
+        words={p.github_public || (pack?.publish && !pack.only) ? KEEP_OPEN : KEEP}
         value={p.github ? "on" : "off"}
         onChoose={(v) => onChoose(v === "on")}
       />

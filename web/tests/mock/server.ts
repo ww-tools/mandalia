@@ -601,6 +601,11 @@ function keepOnGitHub(key: string, github: boolean): void {
   tell("state");
 }
 
+function madePublic(key: string, github_public: boolean): void {
+  world.state.products = world.state.products.map((p) => (p.key === key ? { ...p, github_public } : p));
+  tell("state");
+}
+
 function askAboutKey(key: string): void {
   const p = world.state.products.find((x) => x.key === key);
   if (p === undefined) return;
@@ -779,7 +784,10 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
         state.products = state.products.map((p) => (p.key === id ? { ...p, hunts_itself: b.hunts_itself as boolean } : p));
       if (method === "PATCH" && typeof b.publish_package === "boolean") world.publishing[id] = b.publish_package;
       if (method === "PATCH" && b.publish_package === true) world.alone[id] = b.package_only === true;
-      if (method === "PATCH" && b.publish_package === true && b.package_only !== true) world.whole[id] = true;
+      if (method === "PATCH" && b.publish_package === true && b.package_only !== true) {
+        world.whole[id] = true;
+        madePublic(id, true);
+      }
       if (what === "stop") return { used_by: productDetail(world, id)?.used_by ?? [] };
       return id === "" ? state.products[2] : state.products.find((p) => p.key === id);
     case "schedules":
@@ -891,6 +899,7 @@ function test(what: string, b: Body): unknown {
   if (what === "github") setGitHub(b as Partial<GitHub>);
   if (what === "phone") setPhone(b as Partial<Phone>);
   if (what === "github-question") askAboutKey(String(b.key));
+  if (what === "github-public") madePublic(String(b.key), b.public === true);
   if (what === "github-changes") changedOnGitHub(String(b.key), String(b.note), b.ask === true);
   // For the reports: a product whose work is as old as said.
   if (what === "history") history(world, String(b.key), Number(b.days), Number(b.more ?? 0));

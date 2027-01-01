@@ -463,6 +463,46 @@ async fn published_as_only_the_package_a_number_is_a_release_of_the_package_s_ow
 /// The usual state: the newest number is out already when the person changes the way.
 #[tokio::test]
 #[ignore = "needs a database"]
+async fn whether_a_repository_is_public_is_what_github_says_and_not_what_was_published() {
+    let l = Library::new("public_or_not", "Splits a tip.\n").await;
+    let look = async || {
+        l.e.look_whether_public(&l.w, &l.product().await).await.unwrap();
+        l.product().await.github_public
+    };
+    assert!(!look().await);
+    // Made public, and the one version refused: nothing is out, yet anyone can read it.
+    let releases = l.w.at("test-person/tips").join("releases.json");
+    let other = json!([{"id": 9, "tag_name": "v0.0.1", "draft": true, "assets": [{"id": 7, "name": "tips-0.0.1.tgz", "state": "uploaded", "digest": "sha256:other"}]}]);
+    std::fs::write(releases, other.to_string()).unwrap();
+    l.e.publish_package_switch(l.id, true, false).await.unwrap();
+    *crate::locked(&l.e.github.asked_public) = Some(Instant::now());
+    assert!(l.publish().await.unwrap().contains("other content"));
+    assert!(crate::locked(&l.e.github.asked_public).is_none(), "asked again right after publishing");
+    assert!(look().await);
+    let page = l.page().await;
+    assert!(!page.open && page.published.is_none());
+    // The person stops publishing and the copy, then makes it private on GitHub, and public again.
+    l.e.publish_package_switch(l.id, false, false).await.unwrap();
+    l.e.store.switch_github(l.id, false, crate::github::GONE).await.unwrap();
+    assert!(l.product().await.github_public);
+    let about = l.w.at("test-person/tips").join("stand-in.json");
+    for private in [true, false] {
+        let mut said = l.w.about("tips");
+        said["private"] = json!(private);
+        std::fs::write(&about, said.to_string()).unwrap();
+        assert_eq!(look().await, !private);
+    }
+    // Without an answer what was known stays. One that GitHub no longer shows is not public.
+    l.w.switch("offline", true);
+    assert!(l.e.look_whether_public(&l.w, &l.product().await).await.is_err());
+    assert!(l.product().await.github_public);
+    l.w.switch("offline", false);
+    std::fs::remove_dir_all(l.w.at("test-person/tips")).unwrap();
+    assert!(!look().await);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
 async fn a_change_of_way_is_carried_out_at_once_for_the_number_that_is_published_already() {
     let first = async |l: &Library| l.e.store.numbered(l.id).await.unwrap().swap_remove(0);
     let l = Library::with_cards("way_to_whole").await;
