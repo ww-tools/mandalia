@@ -2,7 +2,8 @@
 //   node publish.mjs '<job>'          prints "sent <number>" for each, "said <why>" for the person, and
 //       "found <json>" for what in the history the person can say is fine
 //   node publish.mjs newest <known> a/b c/d
-//       prints, as JSON, the number of each repository's latest release, keeping what was known
+//       prints, as JSON, the number of each repository's latest release and GitHub's sha256 of its
+//       packed files, keeping what was known
 // The job: repo (the library's, here), id, main (what GitHub has of it), name, allowed (findings the
 // person said are fine), versions (number, commit, file, sha256), gh (the program) and github (where
 // repositories are). With `alone` (place, account) only the package becomes public: its releases go to
@@ -21,8 +22,11 @@ if (process.argv[2] === "newest") {
   const found = JSON.parse(process.argv[3]);
   for (const repo of process.argv.slice(4)) {
     const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: { "user-agent": "mandalia" } }).catch(() => null);
-    const number = r?.ok && /^v?(\d+\.\d+\.\d+)$/.exec((await r.json()).tag_name)?.[1];
-    if (number) found[repo] = number;
+    const release = r?.ok ? await r.json() : null;
+    const number = release && /^v?(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1];
+    if (!number) continue;
+    const packed = release.assets.filter((a) => a.name.endsWith(".tgz") && /^sha256:[0-9a-f]{64}$/.test(a.digest));
+    found[repo] = { number, files: Object.fromEntries(packed.map((a) => [a.name, a.digest.slice(7)])) };
   }
   console.log(JSON.stringify(found));
   process.exit(0);

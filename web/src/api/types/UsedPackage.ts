@@ -7,4 +7,8 @@ export type UsedPackage = { name: string, version: string,
 /**
  * The library's newest, when that is known.
  */
-newest: string | null, url: string, };
+newest: string | null, 
+/**
+ * Why it is behind, and the ticket that says more.
+ */
+why: string | null, ticket: string | null, url: string, };

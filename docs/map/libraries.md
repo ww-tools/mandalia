@@ -17,7 +17,7 @@
 - The look that follows a release runs before the released ticket is closed: what is new is read from merged tickets, closed or not.
 - Reload and restart: the look works from the stored tickets (`takes`, `takes_tree`, resolution, `reverts`) and the two commits of the product (`main_commit`, `released_commit`) alone.
 - Renamed: tickets, records and the shelf go by the first short name (`Product::home`), while an old `mandalia.json`, a page's request and `published()` carry any name it has had. The test is `a_renamed_library_keeps_who_uses_it_and_its_publishing` in `products.rs` (needs a database).
-- A library removed from the computer: waiting update tickets are closed, and products keep what they have. One whose number is on main and does not run yet stays, and is never renewed without a newest version.
+- A library removed from the computer: products with a copy keep it. Products with the package are served from GitHub's releases (below); while GitHub has named none, waiting update tickets are closed. One whose number is on main and does not run yet stays, and is never renewed without a newest version.
 - The table of all cases is the test `the_sweep_goes_by_what_runs_and_what_was_refused`; add a row when a case is added. Its second part has a refused ticket beside an open one: one ticket a row cannot show that a rule is asked in one arm only.
 
 ## What the check asks of a new Petal
@@ -66,15 +66,16 @@ There are two ways, chosen in the question (`products.publish_alone`). The whole
 
 ## A newer number reaches products by itself
 
-**What is there.** `libraries/packaged.rs`. A product has a package when a `package.json` names a release address of the library's repository; `mandalia.json` does not name it. `Use` holds numbers (`Shelf::target`, `Shelf::holds`), and a copy from before of a library that is being published (`Shelf::moves_to`) counts as older, so its one update ticket moves it. `Shelf::raise` rewrites the address in `package.json` and `package-lock.json`, and in the lock file the number and checksum, without npm. For a move the branch is main as it is; the check says it is still a copy (`not_taken`), and the builder gets `roles/move.md`. Why a product is behind: `why` in `updates.rs`.
+**What is there.** `libraries/packaged.rs`. A product has a package when a `package.json` names a release address of the library's repository; `mandalia.json` does not name it. `Use` holds numbers (`Shelf::target`, `Shelf::holds`), and a copy from before of a library that is being published (`Shelf::moves_to`) counts as older, so its one update ticket moves it. A package whose repository this computer sends no number to (`Shelf::published_here`) is a library by the package's name: its newest number and checksum come from GitHub's latest release, asked hourly by `publish.mjs newest` (`Newest`, kept as `package_newest`; `Shelf::latest`). So a product gets the update ticket also where the library is no product. `Shelf::raise` rewrites the address in `package.json` and `package-lock.json`, and in the lock file the number and checksum, without npm. For a move the branch is main as it is; the check says it is still a copy (`not_taken`), and the builder gets `roles/move.md`. Why a product is behind: `why` in `updates.rs`.
 
-**Try it.** Pages: `tests/browser/package.spec.ts` sets them with `POST /test/detail`.
+**Try it.** Pages: `tests/browser/package.spec.ts` sets them with `POST /test/detail`. The whole way without the library: `sh tools/database-tests.sh --sealed a_library_that_is_not_here`.
 
 **What easily goes wrong.**
 - "Was published once" is not "is given out now". The numbers that were sent (`Given::out`) are for products that have the package. Whether a copy moves, and whether a builder is told of a package (`Shelf::address_for`), also asks the switch (`Given::on`) and, for a copy, whether what is out is older than the copy (`Given::coming`: numbers not sent yet or held up).
 - Cancel: "Stop publishing" while a move is open. A waiting, held or set aside ticket is closed by the look; one a builder is at is closed at its next check (`move_is_off`). Products that have the package stay on it. A step may only fetch packages of libraries whose switch is on, or that the product's main has.
-- Only published numbers count, and only of a library that is a product here. A package of any other library is listed with the newest number GitHub names, and no ticket raises it.
-- A library removed from the computer is known by the package's name alone (`package_in`), so that what is merged and does not run keeps its ticket.
+- Of a library published from here only the numbers sent from here count, never what GitHub names. Of any other the latest release counts, and only once GitHub's answer has a `sha256` for the file of that package's name: without it (offline, not asked yet, a release with no such file) nothing is filed and an open ticket that has not started is closed.
+- The page lists such a package under its package name, by the version that runs (main where that does not have it), with why it is behind and the ticket (`say_why`). There is no "versions behind": only the newest number is known.
+- A library removed from the computer is known by the package's name alone (`package_in`), so that what is merged and does not run keeps its ticket, and it goes on getting newer releases from GitHub.
 - A version the person refused is not brought back under another name: a library that goes back gives old content a new number. `refused` also asks for every number and tree with that content (`Shelf::same_as`).
 - Both pages ask `Shelf::shown`: the version that runs, and main only where that does not have the library. So until a move runs they show the copy.
 - Petal's finder takes the release address since 0.4.2, and only from a repository named `petal`. `images/step/finder.mjs` no longer passes anything over.
