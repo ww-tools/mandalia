@@ -23,6 +23,35 @@ const KEEP = { on: "Keep a private copy on GitHub", off: "Only on this computer"
 /** For a library the person said yes to publishing: its repository is public, or becomes so. */
 const KEEP_OPEN = { ...KEEP, on: "Keep a copy on GitHub" } as const;
 
+/** Why a check files no more tickets. */
+const STOPPED: Record<string, string> = {
+  unchanged: "It stopped filing tickets: finished ones left the same items waiting.",
+  dropped: "It stopped filing tickets, because its ticket was dropped.",
+};
+
+/** What a check that files tickets found at its last look, and what came of it. */
+function Found({ schedule: s }: { schedule: Schedule }) {
+  const items = s.found === 1 ? "item" : "items";
+  return (
+    <>
+      <p className="small figures">
+        {s.found !== null && (s.found === 0 ? "Found nothing waiting. " : `Found ${s.found} ${items} waiting. `)}
+        {s.dropped > 0 && `Left out for their characters or length: ${s.dropped}. `}
+        {s.ticket !== null && (
+          <>
+            Its last ticket:{" "}
+            <Link go={go} href={`/ticket/${s.ticket}`}>
+              {s.ticket}
+            </Link>
+          </>
+        )}
+      </p>
+      {s.note !== null && <p className="soft small">{s.note}</p>}
+      {s.stopped !== null && <p className="stuck small">{STOPPED[s.stopped]}</p>}
+    </>
+  );
+}
+
 function ScheduleRow({ schedule: s }: { schedule: Schedule }) {
   const now = useMinute();
   const [open, setOpen] = useState(false);
@@ -32,15 +61,21 @@ function ScheduleRow({ schedule: s }: { schedule: Schedule }) {
         <p>{s.name}</p>
         <p className="soft small figures">
           {s.enabled ? (s.next_run_at === null ? "On" : `Next at ${until(s.next_run_at)}`) : "Off"}
-          {s.last_run_at !== null && `. Last ran ${ago(s.last_run_at, now)}`}
+          {s.last_run_at !== null && `. Last ${s.checks ? "looked" : "ran"} ${ago(s.last_run_at, now)}`}
           {s.last_ok === false && <span className="stuck">, and it did not work</span>}
         </p>
+        {s.checks && <Found schedule={s} />}
         {open && <pre className="log">{s.last_output}</pre>}
       </div>
       <span className="across">
         {s.last_output !== null && s.last_output !== "" && (
           <Button kind="bare" onPress={() => setOpen(!open)}>
             {open ? "Hide what it said" : "What it said"}
+          </Button>
+        )}
+        {s.stopped !== null && s.enabled && (
+          <Button label={`Start ${s.name} again`} onPress={() => send("PATCH", `/schedules/${s.id}`, { enabled: true }, ["state"])}>
+            Start again
           </Button>
         )}
         <Button label={`Turn ${s.name} ${s.enabled ? "off" : "on"}`} onPress={() => send("PATCH", `/schedules/${s.id}`, { enabled: !s.enabled }, ["state"])}>

@@ -15,6 +15,7 @@ pub mod sorting;
 pub mod system;
 pub mod tickets;
 pub mod versions;
+mod wanted;
 pub mod work;
 
 use anyhow::{Context, Result, bail};

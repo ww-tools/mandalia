@@ -168,6 +168,11 @@ select jsonb_build_object(
       from every e join products p on p.id = e.product_id, w group by p.id, w.since) x))
 ";
 
+/// A schedule as it is shown, with the key of the ticket it filed.
+const SCHEDULES: &str = "select s.*, s.files_ticket is not null as checks,
+  (select o.key || '-' || t.number from tickets t join products o on o.id = t.product_id where t.id = s.ticket_id) as ticket
+  from schedules s join products p on p.id = s.product_id";
+
 impl Store {
     pub async fn settings(&self) -> Result<Settings> {
         let v: Option<Value> = sqlx::query_scalar("select value from settings where key = 'all'").fetch_optional(&self.pool).await?;
@@ -222,27 +227,30 @@ impl Store {
     }
 
     pub async fn schedules(&self, product: Option<i64>) -> Result<Vec<Schedule>> {
-        Ok(sqlx::query_as("select s.* from schedules s join products p on p.id = s.product_id where p.removed_at is null and ($1::bigint is null or s.product_id = $1) order by s.id")
-            .bind(product)
-            .fetch_all(&self.pool)
-            .await?)
+        let sql = format!("{SCHEDULES} where p.removed_at is null and ($1::bigint is null or s.product_id = $1) order by s.id");
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(product).fetch_all(&self.pool).await?)
+    }
+
+    pub(crate) async fn schedule(&self, id: i64) -> Result<Schedule> {
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{SCHEDULES} where s.id = $1"))).bind(id).fetch_one(&self.pool).await?)
     }
 
     /// Makes a product's schedules match its manifest, keeping history and the on or off switch.
-    pub async fn sync_schedules(&self, product: i64, all: &[(String, String, String, String)]) -> Result<()> {
+    pub async fn sync_schedules(&self, product: i64, all: &[(String, String, String, String, Option<serde_json::Value>)]) -> Result<()> {
         let names: Vec<&String> = all.iter().map(|s| &s.0).collect();
         let mut tx = self.pool.begin().await?;
         sqlx::query("delete from schedules where product_id = $1 and name <> all($2)").bind(product).bind(&names).execute(&mut *tx).await?;
-        for (name, cron, zone, command) in all {
+        for (name, cron, zone, command, files) in all {
             sqlx::query(
-                "insert into schedules (product_id, name, cron, timezone, command) values ($1,$2,$3,$4,$5) on conflict (product_id, name) do update
-                 set next_run_at = case when schedules.cron = $3 and schedules.timezone = $4 then schedules.next_run_at end, cron = $3, timezone = $4, command = $5",
+                "insert into schedules (product_id, name, cron, timezone, command, files_ticket) values ($1,$2,$3,$4,$5,$6) on conflict (product_id, name) do update
+                 set next_run_at = case when schedules.cron = $3 and schedules.timezone = $4 then schedules.next_run_at end, cron = $3, timezone = $4, command = $5, files_ticket = $6",
             )
             .bind(product)
             .bind(name)
             .bind(cron)
             .bind(zone)
             .bind(command)
+            .bind(files)
             .execute(&mut *tx)
             .await?;
         }
@@ -261,7 +269,15 @@ impl Store {
     }
 
     pub async fn schedule_switch(&self, id: i64, on: bool) -> Result<()> {
-        sqlx::query("update schedules set enabled = $2, next_run_at = null where id = $1").bind(id).bind(on).execute(&self.pool).await?;
+        // Switching it on also starts a check again that stopped.
+        sqlx::query(
+            "update schedules set enabled = $2, next_run_at = null, repeats = case when $2 and stopped is not null then 0 else repeats end,
+                     judged = judged or ($2 and stopped is not null), stopped = case when not $2 then stopped end where id = $1",
+        )
+        .bind(id)
+        .bind(on)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 

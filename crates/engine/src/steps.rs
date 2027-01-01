@@ -641,6 +641,7 @@ impl Engine {
                 let base = self.store.main_before(t.id).await?.unwrap_or_else(|| "origin/main".into());
                 trouble.push_str(&fill(brief::MEASURE, &[("base", &base)]));
             }
+            trouble.push_str(brief::from_check(&t.reporter));
             trouble.push_str(brief::HELPERS);
             trouble.push_str(&brief::sources(&p.sources));
             trouble.push_str(&self.library_brief(p.home()).await?);
@@ -1033,7 +1034,7 @@ impl Engine {
                 ],
             );
             let persons = if self.persons_files(a, t).await? { brief::PERSONS } else { "" };
-            self.put(a, "brief.md", &(text + persons + brief::HELPERS + &brief::data(&p.sources))).await?;
+            self.put(a, "brief.md", &(text + persons + brief::from_check(&t.reporter) + brief::HELPERS + &brief::data(&p.sources))).await?;
             // The numbers in `seen` are those of the brief, whatever is edited meanwhile.
             self.put(a, "criteria.json", &serde_json::to_string(&t.criteria.0)?).await?;
         }
@@ -1156,7 +1157,7 @@ impl Engine {
                 ],
             );
             let persons = if self.persons_files(a, t).await? { brief::PERSONS } else { "" };
-            self.put(a, "brief.md", &(text + persons + brief::HELPERS + &brief::data(&p.sources))).await?;
+            self.put(a, "brief.md", &(text + persons + brief::from_check(&t.reporter) + brief::HELPERS + &brief::data(&p.sources))).await?;
         }
         let r = match self.ask_claude::<DiagnoseAnswer>(a, adopted, &rel, true, 0).await? {
             Said::Done(d) => return Ok(d),

@@ -408,6 +408,19 @@ pub struct Schedule {
     pub last_ok: Option<bool>,
     pub last_output: Option<String>,
     pub next_run_at: Option<Time>,
+    /// It files a ticket for what it finds.
+    pub checks: bool,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub files_ticket: Option<Json<domain::wanted::FilesTicket>>,
+    /// How many names it found at its last look, and how many more it left out.
+    pub found: Option<i32>,
+    pub dropped: i32,
+    pub note: Option<String>,
+    /// The last ticket it filed.
+    pub ticket: Option<String>,
+    /// Why it files no more: "unchanged" or "dropped".
+    pub stopped: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, TS)]

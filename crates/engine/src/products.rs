@@ -369,7 +369,7 @@ impl Engine {
                 }
                 self.hand_over(p).await?;
                 let m = self.manifest(p, &commit).await?;
-                let timers: Vec<_> = m.schedules.into_iter().map(|t| (t.name, t.cron, t.timezone, t.command)).collect();
+                let timers: Vec<_> = m.schedules.into_iter().map(|t| (t.name, t.cron, t.timezone, t.command, t.files_ticket.map(|f| serde_json::json!(f)))).collect();
                 self.store.sync_schedules(p.id, &timers).await?;
                 if p.publish_auto && p.public_url.is_some() {
                     self.start_publishing(&self.store.product_by_id(p.id).await?);

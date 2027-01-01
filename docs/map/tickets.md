@@ -48,3 +48,10 @@
 **What easily goes wrong.** Never matched: the ticket it was noticed in, finished tickets, groups, library updates and undos. A match by work two steps from the plan only comments, unless the ticket is set aside anyway. A step tried again must add nothing twice. A comment reaches no builder, so what is noticed about a ticket under way waits there for a person to read it.
 
 **Tools of a product** (`tools` in `mandalia.json`, and a plan's). Names and rules: `crates/domain/src/tools.rs`; the image, the step's caches and its brief block (`roles/tools.md`): `crates/engine/src/tools.rs`. To try it: mock server, `/plan/2` shows "What it is built with" (only when more than web). Goes wrong: a missing version or package returns the ticket to the builder ("It names a tool that does not exist" in its steps), trouble while making the image waits and is tried again.
+
+## Tickets a check files
+- There: a ticket from "Its own check", with the product's fixed words and a list under "What the check found". It starts by itself.
+- Behind it: `engine/src/schedule.rs` reads the job's list, `store/src/wanted.rs` decides, `domain/src/wanted.rs` holds the rules for names. A trigger (migration 0028) stops a check whose ticket is dropped.
+- Try: the database tests named `a_check_…` and `only_plain_items_reach_the_ticket` (`sh tools/database-tests.sh --sealed _check_`). The mock server files no ticket; its rows are on a product's page ([settings-products.md](settings-products.md)).
+- Goes wrong: nothing waiting files nothing. One open ticket a check, one a day, three open a product; the row says which of the last two held it back.
+

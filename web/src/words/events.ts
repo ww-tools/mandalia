@@ -21,6 +21,7 @@ const FIELD: Record<string, string> = {
 export function actorName(actor: string): string {
   if (actor === "person" || actor === "you") return "You";
   if (actor === "rule") return "A rule";
+  if (actor === "check") return "Its own check";
   return actor === "claude" ? "Claude" : actor;
 }
 
