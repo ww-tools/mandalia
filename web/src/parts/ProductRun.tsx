@@ -28,7 +28,7 @@ export function RunLine({ product: p }: { product: ProductCard }) {
 }
 
 /** Open, Stop and Start, whichever fit how it stands. */
-export function RunButtons({ product: p }: { product: ProductCard }) {
+export function RunButtons({ product: p, noStop }: { product: ProductCard; noStop?: boolean }) {
   const start = () => send("POST", `/products/${p.key}/start`, undefined, ["state"]);
   const stop = async (): Promise<void> => {
     const { used_by } = await send<{ used_by: string[] }>("POST", `/products/${p.key}/stop`, undefined, ["state"]);
@@ -47,7 +47,7 @@ export function RunButtons({ product: p }: { product: ProductCard }) {
           Open
         </a>
       )}
-      {p.run_state === "running" && <Button onPress={stop}>Stop</Button>}
+      {p.run_state === "running" && !noStop && <Button onPress={stop}>Stop</Button>}
       {(p.run_state === "stopped" || p.run_state === "broken") && <Button onPress={start}>Start</Button>}
     </>
   );

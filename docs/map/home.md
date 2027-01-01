@@ -35,3 +35,9 @@
 - There: how many tickets are open and finished, the tickets being worked on now (`parts/TicketWork.tsx`), when it last changed, and "GitHub" once it has a copy there. In the look of something stuck (class `stuck`; the accent color beside it is "A change is ready for you to read", class `needs`): the note that its folder on this computer could not be brought up to date (`folder_note`, from `hand_over` in `crates/engine/src/products.rs`), and the note that changes on GitHub do not fit. Other notes on the copy are only on the product's page.
 - Try: "GitHub" on PDF Binder opens its repository in a new tab and the page stays. For the folder note, read `GET /api/v1/state`, set a product's `folder_note` and send its `products` to `POST /test/state`: the note shows under the tickets being worked on. The other note shows the same way for a `github_note` that begins "The changes on GitHub do not fit".
 - Goes wrong: a new idea has no ticket counts. A folder with unsaved changes of the person's is left as it is, and the note stays until a later hand-over works.
+
+## Try a finished milestone
+- There (`ToTry.tsx`): "Ready for you to try", between the questions and "Your products". Each finished milestone with done work says what to try (its plan's `try_it`, or a general sentence), with "Open" or "Start", and "I tried it". `to_try` of `/state`, column `milestones.tried_at`.
+- Get there: Home. On the mock server "Put files together" of PDF Binder waits.
+- Try: `npx playwright test to-try`. By hand: press "I tried it", reload: the section stays gone.
+- Goes wrong: opening the product does not take it off, only "I tried it" does. There is no undo; a milestone opened again and finished again is asked about again. None left: no section. mandalia's own row has no "Open". Milestones finished before this existed were marked tried by migration 0030. The mock repeats the rule (`toTry` in `tests/mock/server.ts`).

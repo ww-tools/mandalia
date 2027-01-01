@@ -2,6 +2,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname } from "node:path";
 import type { GitHub, Phone, ProductDetail, Renaming, StreamMessage, TicketDetail } from "../../src/api/shapes.ts";
+import type { MilestoneRow } from "../../src/api/types/MilestoneRow.ts";
 import type { NewTicket } from "../../src/api/types/NewTicket.ts";
 import type { Ticket } from "../../src/api/types/Ticket.ts";
 import { keeper } from "./files.ts";
@@ -13,6 +14,7 @@ import {
   countProducts,
   follow,
   githubQuestion,
+  milestonesOf,
   newWorld,
   productDetail,
   publishedArtifact,
@@ -305,13 +307,24 @@ function milestoneCall(method: string, id: number, b: Body, openTo: string | nul
     }
     world.milestones = world.milestones.filter((x) => x.id !== id);
   } else {
-    const { finished, open_to, ...rest } = b;
+    const { finished, open_to, tried, ...rest } = b;
+    if (tried === true) m.tried_at = new Date().toISOString();
     if (finished === true) moveOpen(m, open_to as number | null | undefined);
     Object.assign(m, rest, finished === undefined ? {} : { finished_at: finished ? new Date().toISOString() : null });
   }
   tell("tickets");
   tell("state");
   return {};
+}
+
+/** As the engine: finished with work done, and not tried since. */
+function toTry(): MilestoneRow[] {
+  return world.state.products
+    .flatMap((p) => milestonesOf(world, p.id))
+    .filter((m) => {
+      const tried = world.milestones.find((x) => x.id === m.id)?.tried_at;
+      return m.finished_at !== null && m.done > 0 && (tried === undefined || tried < m.finished_at);
+    });
 }
 
 function addTicket(b: NewTicket): Ticket {
@@ -711,7 +724,7 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
   const { state } = world;
   switch (area) {
     case "state":
-      return state;
+      return { ...state, to_try: toTry() };
     case "github":
       return github(method, id, b);
     case "phone":

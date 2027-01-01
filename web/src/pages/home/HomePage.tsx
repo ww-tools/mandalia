@@ -6,6 +6,7 @@ import { HoursWait } from "../../parts/HoursWait.tsx";
 import { AskBox } from "./AskBox.tsx";
 import { NeedsYou } from "./NeedsYou.tsx";
 import { ProductList } from "./ProductList.tsx";
+import { ToTry } from "./ToTry.tsx";
 import "./home.css";
 
 export function HomePage({ state }: { state: State }) {
@@ -15,6 +16,7 @@ export function HomePage({ state }: { state: State }) {
       <AskBox name={state.settings.person_name} />
       <HoursWait state={state} />
       {state.questions.length > 0 && <NeedsYou questions={state.questions} />}
+      {state.to_try.length > 0 && <ToTry milestones={state.to_try} products={state.products} />}
       <section className="page">
         <div className="head">
           <h2>Your products</h2>

@@ -144,6 +144,7 @@ async fn state(State(a): S) -> Out {
         "waits_for_memory": waits_for_memory,
         "apps_in_the_way": apps,
         "questions": s.questions().await?,
+        "to_try": s.milestones_to_try().await?,
         "problems": s.problems().await?,
         "usage": s.usage().await?,
         "claude": e.sign_in.status(),
