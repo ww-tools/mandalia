@@ -220,7 +220,7 @@
 ## Checks that file tickets (MDL-101)
 
 - **A ticket's check is one that has not finished**, whatever its column. Only one that never started has its list brought up to date, and only the part mandalia wrote: where a person changed that part, it stays as they left it.
-- **"Left the same items"** means every name the finished ticket listed is still found. One that took even one off starts the count again, and so does a ticket that lists a new name. So new names arriving do not hide that the old ones stay.
+- **"Left the same items"** means every name the finished ticket listed is still found. Only a finished ticket that took at least one off starts the count again. New names, on the list or on the next ticket, do not, so data that keeps arriving does not hide that the old ones stay.
 - **A finished ticket is judged by a look at a version that holds its change**, begun after it was closed. Until then the check files nothing.
 - **Dropped by anyone** (also as a duplicate) stops the check. Switching the check off and on starts it again, as "Start again" does.
 - **One a day** is 24 hours from the last one filed, also after "Start again".

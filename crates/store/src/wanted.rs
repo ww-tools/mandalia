@@ -84,10 +84,6 @@ impl Store {
                     let n = Insert { title: words.title.trim(), body: &body, reporter: "check", criteria: &words.criteria, ..Insert::default() };
                     let ticket = insert(&mut tx, product, &n).await?;
                     sqlx::query("update tickets set schedule_id = $2 where id = $1").bind(ticket).bind(id).execute(&mut *tx).await?;
-                    // A list with something new in it starts the count again.
-                    if !listed.iter().all(|i| c.filed_items.contains(i)) {
-                        repeats = 0;
-                    }
                     judged = false;
                     sqlx::query("update schedules set ticket_id = $2, filed_at = now(), filed_items = $3, section = $4 where id = $1")
                         .bind(id)

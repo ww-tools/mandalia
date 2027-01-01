@@ -273,6 +273,16 @@ mod tests {
         }
         assert_eq!(look(&e, &s[0], r#"["A-2"]"#).await.stopped.as_deref(), Some("unchanged"));
 
+        // New names arriving do not hide that the old ones stay.
+        e.store.schedule_switch(s[0].id, true).await.unwrap();
+        let count = filed(&e, &p).await.len();
+        for arrived in [r#"["F-1"]"#, r#"["F-2","F-1"]"#] {
+            assert_eq!(look(&e, &s[0], arrived).await.stopped, None);
+            close(&e, &p, Resolution::Done).await;
+        }
+        assert_eq!(look(&e, &s[0], r#"["F-3","F-2","F-1"]"#).await.stopped.as_deref(), Some("unchanged"));
+        assert_eq!(filed(&e, &p).await.len(), count + 2);
+
         // A ticket is not judged by a version that does not hold its change yet.
         e.store.schedule_switch(s[0].id, true).await.unwrap();
         look(&e, &s[0], r#"["E-1"]"#).await;
