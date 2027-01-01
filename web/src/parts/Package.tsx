@@ -1,8 +1,8 @@
 import { Button, Dialog, Radios } from "petal";
 import { useState } from "react";
 import type { Package as Shown } from "../api/types/Package.ts";
-import type { Product } from "../api/types/Product.ts";
 import type { PackageFind } from "../api/types/PackageFind.ts";
+import type { Product } from "../api/types/Product.ts";
 
 const WAYS = { whole: "The whole product", package: "Only the package" } as const;
 
