@@ -718,8 +718,20 @@ async fn the_commands_of_github() {
     assert_eq!(s.publishers().await.unwrap().len(), 1);
     s.set_publishing(p.id, Some(true), Some(false), None).await.unwrap();
     assert!(s.publishers().await.unwrap().is_empty());
+    // Public or not stays when the copy is switched off, and goes with a repository that is forgotten.
+    let public = async || s.product_by_id(p.id).await.unwrap().github_public;
+    s.set_github_public(p.id, true).await.unwrap();
     s.switch_github(p.id, false, "gone").await.unwrap();
-    assert!(!s.mirror(p.id).await.unwrap().on);
+    assert!(!s.mirror(p.id).await.unwrap().on && public().await);
+    s.switch_github(p.id, true, "gone").await.unwrap();
+    assert!(public().await);
+    s.switch_github(p.id, false, "gone").await.unwrap();
+    let mut gone = s.mirror(p.id).await.unwrap();
+    gone.note = Some("gone".into());
+    s.save_mirror(p.id, &gone).await.unwrap();
+    s.switch_github(p.id, true, "gone").await.unwrap();
+    assert!(s.mirror(p.id).await.unwrap().id.is_none() && !public().await);
+    s.switch_github(p.id, false, "gone").await.unwrap();
     assert_eq!(s.purpose(p.id).await.unwrap(), "");
 }
 

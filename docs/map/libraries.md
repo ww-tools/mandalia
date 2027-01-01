@@ -61,7 +61,7 @@ There are two ways, chosen in the question (`products.publish_alone`). The whole
 - An upload that stops leaves a draft with a half file: the next try removes it and sends the same content.
 - A file there with other content is never replaced; newer versions still go.
 - Stopping the publishing does not make the repository private, and its copy goes on being sent.
-- Published whole, the same repository is the product's copy under On GitHub (`OnGitHub` in `web/src/pages/product/HowItRuns.tsx`). Once the yes to the whole product is given or a version is out there (`package.open`), the choice there reads "Keep a copy on GitHub" without "private", and with a version out the part says "It is public"; this stays after "Stop publishing". Every other product keeps "Keep a private copy on GitHub". Pictures: `node tests/shots.ts library-` in `web/`.
+- Published whole, the same repository is the product's copy under On GitHub. That part goes by `products.github_public`, not by what was published (see [github-copies.md](github-copies.md), "Public or not"). Pictures: `node tests/shots.ts library-` in `web/`.
 - Offline: fetched files stay in npm's cache volume; a lock file with checksums installs from it.
 
 ## A newer number reaches products by itself
