@@ -7,6 +7,13 @@ pub fn variable(slug: &str) -> String {
     format!("{}_URL", slug.to_uppercase().replace('-', "_"))
 }
 
+/// Whether `text` holds one of these as whole words, in any case.
+pub fn names(text: &str, wanted: &[String]) -> bool {
+    let part = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    let text = text.to_lowercase();
+    wanted.iter().map(|w| w.to_lowercase()).any(|w| !w.is_empty() && text.match_indices(&w).any(|(at, _)| !text[..at].ends_with(part) && !text[at + w.len()..].starts_with(part)))
+}
+
 /// Why the product `slug` may not use `uses`, in words for a person. `all` holds every product
 /// there is, by its short name, with the ones it uses itself.
 pub fn refusal(slug: &str, kind: ProductKind, uses: &[String], all: &BTreeMap<String, Vec<String>>) -> Option<String> {
@@ -71,6 +78,17 @@ mod tests {
         // A circle among others, which this product is no part of, ends the search all the same.
         let beside: &[(&str, &[&str])] = &[("a", &[]), ("b", &["c"]), ("c", &["b"])];
         assert_eq!(why("a", App, &["b"], beside), None);
+    }
+
+    #[test]
+    fn a_product_is_named_only_by_whole_words() {
+        let nashor = ["nash".to_owned(), "NASH_URL".to_owned(), "Small Nashor".to_owned()];
+        for text in ["Ask nash.", "Read `NASH_URL`", "with small nashor, please", "(Nash)"] {
+            assert!(names(text, &nashor), "{text}");
+        }
+        for text in ["Nashor", "nash-study", "MY_NASH_URL", "Small Nashorn", ""] {
+            assert!(!names(text, &nashor), "{text}");
+        }
     }
 
     #[test]

@@ -139,6 +139,11 @@ if (kind === "build") {
     if (has("A tool this product names does not exist")) writeFileSync(file, text.replace("no-such-package", "jq"));
     else if (!text.includes('"tools"')) manifest('"tools": { "packages": ["no-such-package"] }');
   }
+  // A ticket that connects its product to another: only one told of it, and given its docs, adds the name.
+  if (has("ADDS-USE")) {
+    const slug = brief.match(/may add `([a-z0-9-]+)` there/)?.[1];
+    if (existsSync(`/in/uses/${slug}/api.md`)) manifest(`"uses": ["${slug}"]`);
+  }
   if (has("MAKES-LIBRARY")) {
     mkdirSync("/workspace/petal", { recursive: true });
     writeFileSync("/workspace/petal/word.ts", 'export const shared = "petal";\n');

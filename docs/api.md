@@ -127,7 +127,9 @@ While both run, the using app and its timed jobs have an address in `NASHOR_URL`
 
 When the request cannot be passed on, the answer is `{ code, message, fix }`: `503` with `used_stopped`, `used_broken`, `used_starting`, `used_not_built` or `used_gone`, `502` with `used_silent`, `403` with `not_used`.
 
-While the using product is built, reviewed and checked, the released version of each used one runs beside that step with an empty data folder, under the same variable.
+While the using product is built, reviewed and checked, the released version of each used one runs beside that step with an empty data folder, under the same variable. So it does for a ticket that adds the name itself, once its branch holds it.
+
+A build, review, diagnosis, plan or sorting is told of the other products: those under `uses`, and those the ticket (or the request, or the waiting tickets) names by short name, address variable or full name as whole words. A round of a performance hunt is told of those under `uses`. The `docs` folder of each one's released version lies in `/in/uses/<slug>/`, read-only: plain files only, at most 1 MB a file and 5 MB in all.
 
 A product cannot open another at `http://<slug>.localhost`: that is for the person's browser, and asks for its pass.
 

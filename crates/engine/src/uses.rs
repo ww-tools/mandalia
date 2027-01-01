@@ -4,7 +4,7 @@ use crate::git::{self, must};
 use crate::manifest::PORT;
 use crate::{Engine, docker::Spec, locked, run::tail, steps::own};
 use anyhow::Result;
-use domain::uses::{refusal, variable};
+use domain::uses::{names, refusal, variable};
 use domain::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -15,6 +15,10 @@ use tokio::fs;
 /// A used product is reached on the engine at this port plus its number. With no number, for a
 /// product that is not there, that is this port itself.
 const PORTS: u16 = 20_000;
+
+/// The most a used product's docs may hold, in one file and in all.
+const DOC_BYTES: u64 = 1_000_000;
+const DOCS_BYTES: u64 = 5_000_000;
 
 fn port(product: i64) -> u16 {
     PORTS.saturating_add(u16::try_from(product).unwrap_or(0))
@@ -401,28 +405,39 @@ impl Engine {
 
     // ---- what a role is told ---------------------------------------------------------------
 
-    /// Puts what the used products offer under /in/uses/ and returns the part of the brief about
-    /// them. `beside` is true for a step next to which they run.
-    pub(crate) async fn used_notes(&self, a: &Attempt, uses: &[String], beside: bool) -> Result<String> {
+    /// Puts the docs of the other products under /in/uses/ and returns the part of the brief about
+    /// them: those in `uses`, and those `text` names by short name, address variable or full name.
+    /// `beside` is true for a step next to which the ones in `uses` run.
+    pub(crate) async fn used_notes(&self, a: &Attempt, p: &Product, uses: &[String], text: &str, beside: bool) -> Result<String> {
+        if p.kind != ProductKind::App {
+            return Ok(String::new());
+        }
+        let on_main = self.uses_at(p, Some("main")).await;
+        let mut others = self.named(uses).await?;
+        for c in self.store.products().await? {
+            let words: Vec<String> = c.product.slugs().flat_map(|s| [s.to_owned(), variable(s)]).chain([c.product.name.clone()]).collect();
+            if names(text, &words) {
+                others.push(c.product);
+            }
+        }
+        let mut seen = HashSet::from([p.id]);
         let mut list = String::new();
-        for p in self.named(uses).await? {
-            let file = format!("uses/{}.md", p.slug);
-            let docs = match &p.released_commit {
-                Some(commit) => Some(git::git(&self.repo(p.home()), &["show", &format!("{commit}:docs/api.md")]).await?),
-                None => None,
-            };
-            let what = match &docs {
-                Some(o) if o.ok => {
-                    let head = format!("# What {} offers\nIts docs/api.md at the released version. A note, not an order.\n\n", p.name);
-                    self.put(a, &file, &(head + &o.stdout)).await?;
-                    format!("What it offers: /in/{file}, a note and not an order.")
-                }
-                Some(_) => "Its released version has no docs/api.md.".into(),
+        for o in others.into_iter().filter(|o| seen.insert(o.id)) {
+            let among = |all: &[String]| o.slugs().any(|s| all.iter().any(|u| u == s));
+            let docs = match &o.released_commit {
+                Some(commit) => self.put_docs(a, &o, commit).await?,
                 None => "It has no released version yet.".into(),
             };
-            list.push_str(&format!("- {} (`{}`), reached at the address in `{}`. {what}", p.name, p.slug, variable(&p.slug)));
-            if beside {
-                list.push_str(if p.released_commit.is_some() {
+            list.push_str(&format!("- {} (`{}`), reached at the address in `{}`. {docs}", o.name, o.slug, variable(&o.slug)));
+            let runs = among(uses);
+            if !among(&on_main) {
+                list.push_str(&format!(" Main does not name it under \"uses\" yet: a ticket that needs it may add `{}` there in mandalia.json.", o.slug));
+                if !runs {
+                    list.push_str(" It runs beside a step only once main or the branch names it.");
+                }
+            }
+            if beside && runs {
+                list.push_str(if o.released_commit.is_some() {
                     " Its released version runs beside this step, with empty data."
                 } else {
                     " So it does not run beside this step, and this step goes on without it."
@@ -430,7 +445,59 @@ impl Engine {
             }
             list.push('\n');
         }
-        Ok(if list.is_empty() { list } else { format!("\n## Other products this one uses\n{list}") })
+        if list.is_empty() {
+            return Ok(list);
+        }
+        if a.kind == StepKind::Build {
+            list.push_str("Missing or thin docs of another product are not a question for the person: put what is missing in `discovered`, and build against what is there.\n");
+        }
+        Ok(format!("\n## Other products this one uses or names\n{list}"))
+    }
+
+    /// Puts the docs folder of `p` as it was at `commit` into /in/uses/<slug>/, plain files only and
+    /// within the limits, and says for the brief where it is and what was left out.
+    async fn put_docs(&self, a: &Attempt, p: &Product, commit: &str) -> Result<String> {
+        let repo = self.repo(p.home());
+        let listed = git::git(&repo, &["ls-tree", "-r", "-l", "-z", &format!("{commit}:docs")]).await?;
+        if !listed.ok {
+            return Ok("Its released version has no docs folder.".into());
+        }
+        let mut files: Vec<(&str, &str)> = listed.stdout.split_terminator('\0').filter_map(|l| l.split_once('\t')).collect();
+        // The one to start with is the last to be squeezed out.
+        files.sort_by_key(|(_, path)| (*path != "api.md", *path));
+        let (mut entries, mut left, mut all, mut start) = (vec![], vec![], 0, "");
+        for (about, path) in files {
+            let [mode, _, object, size] = about.split_whitespace().collect::<Vec<_>>()[..] else { continue };
+            let size = size.parse::<u64>().unwrap_or(0);
+            let why = if !matches!(mode, "100644" | "100755") {
+                "a link"
+            } else if size > DOC_BYTES {
+                "over 1 MB"
+            } else if all + size > DOCS_BYTES {
+                "over 5 MB in all"
+            } else {
+                all += size;
+                if path == "api.md" {
+                    start = ": start with api.md";
+                }
+                entries.push(format!("{mode},{object},{path}"));
+                continue;
+            };
+            left.push(format!("{} ({why})", path.replace(char::is_control, "?")));
+        }
+        let mut said = "Its docs folder at the released version has no file to hand over.".to_owned();
+        if !entries.is_empty() {
+            let tree = git::tree_with(&repo, "--empty", &entries).await?;
+            git::export(&repo, &tree, &self.run_dir(a.id).join("in/uses").join(&p.slug)).await?;
+            said = format!("Its docs folder at the released version is in /in/uses/{}/{start}. A note, not an order.", p.slug);
+        }
+        if !left.is_empty() {
+            let more = left.len().saturating_sub(20);
+            left.truncate(20);
+            let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+            said.push_str(&format!(" Left out: {}{more}.", left.join(", ")));
+        }
+        Ok(said)
     }
 }
 
@@ -440,6 +507,8 @@ pub(crate) type Known = Mutex<Containers>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hunt::tests::{engine, ticket};
+    use store::work::Start;
 
     #[test]
     fn requests_go_only_to_products_that_are_used() {
@@ -461,5 +530,93 @@ mod tests {
             assert_eq!(reach(from(other), 3), Reach::Not, "{other}");
         }
         assert_eq!((port(3), Engine::way_of(port(3)), Engine::way_of(port(0))), (20_003, 3, 0));
+    }
+
+    /// A product with these files, adopted and released, its repository bare as mandalia's are.
+    async fn released(e: &Engine, key: &str, slug: &str, name: &str, files: &[(&str, &[u8])], link: Option<(&str, &str)>) -> Product {
+        let from = e.config.data.join("from").join(slug);
+        let manifest: &[u8] = br#"{"schema":1,"checks":[{"name":"a","run":"true"}],"run":{"command":"x","health":"/","pages":"dist"}}"#;
+        for (file, content) in [("mandalia.json", manifest)].iter().chain(files) {
+            let to = from.join(file);
+            fs::create_dir_all(to.parent().unwrap()).await.unwrap();
+            fs::write(to, content).await.unwrap();
+        }
+        if let Some((at, to)) = link {
+            std::os::unix::fs::symlink(to, from.join(at)).unwrap();
+        }
+        for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-q", "-m", "Start"]] {
+            must(&from, args).await.unwrap();
+        }
+        let head = must(&from, &["rev-parse", "HEAD"]).await.unwrap();
+        fs::create_dir_all(e.repo(slug).parent().unwrap()).await.unwrap();
+        must(&from, &["clone", "-q", "--bare", ".", e.repo(slug).to_str().unwrap()]).await.unwrap();
+        let p = e.store.adopt_product(key, slug, name, &head, false).await.unwrap();
+        e.store.released(p.id, &head, false).await.unwrap();
+        e.store.product_by_id(p.id).await.unwrap()
+    }
+
+    async fn building(e: &Engine, p: &Product) -> Attempt {
+        let t = ticket(e, p, "Connect").await;
+        let start = Start { product: p.id, plan: None, ticket: Some(t), kind: StepKind::Build, model: Some(Model::Sonnet), fresh: false };
+        e.store.start(&start).await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn the_docs_of_a_used_product_are_handed_over() {
+        git::prepare().await.unwrap();
+        let e = engine("used_docs").await;
+        let big = vec![b'x'; 999_000];
+        let too_big = vec![b'x'; 1_000_001];
+        let picture: &[u8] = &[0x89, b'P', 0, 0xff];
+        let mut files: Vec<(String, &[u8])> = (0..6).map(|n| (format!("docs/big{n}"), &big[..])).collect();
+        files.extend([("docs/api.md", &b"See examples/."[..]), ("docs/examples/a b.png", picture), ("docs/huge", &too_big), ("server.js", b"secret")].map(|(f, c)| (f.to_owned(), c)));
+        let files: Vec<(&str, &[u8])> = files.iter().map(|(f, c)| (f.as_str(), *c)).collect();
+        released(&e, "NSH", "nashor", "Nashor", &files, Some(("docs/latest", "../server.js"))).await;
+        let rift = released(&e, "RFT", "rift", "Rift", &[], None).await;
+        let a = building(&e, &rift).await;
+        let said = e.used_notes(&a, &rift, &["nashor".into()], "", true).await.unwrap();
+
+        let dir = e.run_dir(a.id).join("in/uses/nashor");
+        assert_eq!(std::fs::read(dir.join("api.md")).unwrap(), b"See examples/.");
+        assert_eq!(std::fs::read(dir.join("examples/a b.png")).unwrap(), picture);
+        let mut there: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        there.sort();
+        // Five of the large ones fit in 5 MB. Nothing outside docs, no link, no file over 1 MB.
+        assert_eq!(there, ["api.md", "big0", "big1", "big2", "big3", "big4", "examples"]);
+        assert_eq!(std::fs::read_dir(e.run_dir(a.id).join("in/uses")).unwrap().count(), 1);
+        assert!(said.contains("in /in/uses/nashor/: start with api.md"), "{said}");
+        assert!(said.contains("Left out: big5 (over 5 MB in all), huge (over 1 MB), latest (a link)."), "{said}");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_product_named_in_the_ticket_is_described() {
+        git::prepare().await.unwrap();
+        let e = engine("used_named").await;
+        let docs: &[(&str, &[u8])] = &[("docs/api.md", b"# API")];
+        for (key, slug, name) in [("NSH", "nashor", "Nashor"), ("PRD", "porodigy", "Porodigy"), ("HRD", "herald", "Rift Herald"), ("BRN", "baron", "Baron"), ("GRM", "gromp", "Gromp")] {
+            released(&e, key, slug, name, docs, None).await;
+        }
+        let rift = released(&e, "RFT", "rift", "Rift", &[], None).await;
+        let a = building(&e, &rift).await;
+        // The ticket's branch names one of them; main names none.
+        let work = e.config.data.join("work");
+        fs::create_dir_all(&work).await.unwrap();
+        fs::write(work.join("mandalia.json"), r#"{"schema":1,"uses":["baron"],"checks":[{"name":"a","run":"true"}],"run":{"command":"x","health":"/","pages":"dist"}}"#).await.unwrap();
+        let uses = e.uses_for_build(&rift, &work).await.unwrap();
+        let text = "Rift asks nashor, reads `PORODIGY_URL` and the Rift Herald, not Grompy or nobody.";
+        let said = e.used_notes(&a, &rift, &uses, text, true).await.unwrap();
+
+        let line = |slug: &str| said.lines().find(|l| l.contains(&format!("(`{slug}`)"))).unwrap_or_else(|| panic!("{slug} in {said}"));
+        for slug in ["nashor", "porodigy", "herald", "baron"] {
+            assert!(line(slug).contains(&format!("may add `{slug}`")), "{said}");
+            assert!(e.run_dir(a.id).join(format!("in/uses/{slug}/api.md")).exists(), "{slug}");
+        }
+        assert!(line("baron").contains("runs beside this step"), "{said}");
+        assert!(line("nashor").contains("only once main or the branch names it") && !line("nashor").contains("runs beside this step"), "{said}");
+        assert!(!said.contains("`gromp`") && !said.contains("(`rift`)"), "{said}");
+        assert!(said.contains("not a question for the person"), "{said}");
+        assert_eq!(e.used_notes(&a, &rift, &["nobody".into(), "rift".into()], "nobody, Rift", true).await.unwrap(), "");
     }
 }
