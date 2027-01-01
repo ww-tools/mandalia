@@ -17,6 +17,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 fail() { echo "$*"; exit 1; }
+# A step keeps only the end of what a check prints, and the names of many failed tests fill that.
+# So what tells a fault in a test from one of PostgreSQL comes after them, and is short.
+why() {
+  echo "The first failures:"; grep -m 3 -A 2 ' panicked at ' "$tmp/out" | cut -c 1-300
+  [ -z "$name" ] || docker logs "$name" > "$tmp/log" 2>&1
+  echo "From PostgreSQL's log:"; grep -E 'FATAL|PANIC|terminated|shutdown|could not (fork|write|extend|resize)' "$tmp/log" | tail -n 5 | cut -c 1-300
+}
 
 sealed=; if [ "$1" = --sealed ]; then sealed=1; shift; else command -v docker >/dev/null || sealed=1; fi
 # What cargo's container reads has to lie in this folder.
@@ -74,5 +81,17 @@ else
 fi
 status=$?
 cat "$tmp/out"
-[ "$status" = 0 ] || fail "The database tests failed."
+if [ "$status" != 0 ]; then
+  why
+  # A server that is gone fails every test after it, which says nothing about them: once more, with a new one.
+  if [ -n "$sealed" ] && ! kill -0 "$(head -n 1 "$tmp/data/postmaster.pid" 2>/dev/null)" 2>/dev/null; then
+    echo "PostgreSQL went away during the database tests."
+    if [ -z "$DATABASE_TESTS_AGAIN" ]; then
+      echo "They run once more, with a new one."
+      cleanup
+      DATABASE_TESTS_AGAIN=1 exec sh tools/database-tests.sh --sealed "$@"
+    fi
+  fi
+  fail "The database tests failed."
+fi
 grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$tmp/out" || fail "No database test ran."

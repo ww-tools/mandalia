@@ -22,6 +22,24 @@ pub struct End {
     pub returned: bool,
 }
 
+impl End {
+    /// Takes out the one character that PostgreSQL holds neither in text nor in jsonb.
+    pub fn drop_nuls(&mut self) {
+        let found = self.findings.iter_mut().flatten();
+        let found = found.flat_map(|f| [Some(&mut f.claim), Some(&mut f.proof), f.same_as.as_mut(), f.name.as_mut()]);
+        for text in found.chain([self.detail.as_mut(), self.fingerprint.as_mut()]).flatten() {
+            text.retain(|c| c != '\0');
+        }
+    }
+}
+
+/// Whether the database answered and will not take these values (data, constraint or size), unlike
+/// one that is away or busy.
+pub fn refused(why: &anyhow::Error) -> bool {
+    let code = why.downcast_ref::<sqlx::Error>().and_then(|e| e.as_database_error()).and_then(|e| e.code());
+    code.is_some_and(|c| ["22", "23", "54"].iter().any(|class| c.starts_with(class)))
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Spent {
     pub tokens_in: i64,
