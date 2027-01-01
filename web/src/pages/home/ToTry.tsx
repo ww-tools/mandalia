@@ -1,8 +1,7 @@
-import { Button, Link } from "petal";
+import { Button } from "petal";
 import type { MilestoneRow } from "../../api/types/MilestoneRow.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import { send } from "../../data/cache.ts";
-import { go } from "../../data/url.ts";
 import { RunButtons, RunLine } from "../../parts/ProductRun.tsx";
 
 /** Finished milestones, each until the person says they tried it. */
@@ -19,12 +18,8 @@ export function ToTry({ milestones, products }: { milestones: readonly Milestone
             p && (
               <li key={m.id} className="to-try">
                 <div>
-                  <h3>
-                    “{m.name}” is finished in{" "}
-                    <Link go={go} href={`/products/${p.key}`}>
-                      {p.name}
-                    </Link>
-                  </h3>
+                  <h3>“{m.name}” is finished</h3>
+                  <p className="soft">In {p.name}</p>
                   <p>{m.try_it || "Open it and see that it does what you wanted."}</p>
                   <RunLine product={p} />
                 </div>

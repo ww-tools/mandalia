@@ -7,7 +7,8 @@ test.beforeEach(async ({ request }) => {
 test("Home asks to try a finished milestone until the person says they did", async ({ page }) => {
   await page.goto("/");
   const ask = page.getByRole("region", { name: "Ready for you to try" });
-  await expect(ask).toContainText("“Put files together” is finished in PDF Binder");
+  await expect(ask).toContainText("“Put files together” is finished");
+  await expect(ask).toContainText("In PDF Binder");
   await expect(ask).toContainText("Drop two files on the page and press Save.");
   await expect(ask.getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", /pdf-binder/);
   await expect(ask.getByRole("button", { name: "Stop" })).toHaveCount(0);
