@@ -192,6 +192,8 @@ echo "$*" >> "$CALLS""#
         for program in ["docker", "cargo", "npm", "npx"] {
             stand_in(&dir, program, "exit 0");
         }
+        // Each stage would leave its watcher's `sleep 60` behind: some 700, and the tests beside this one could start nothing.
+        stand_in(&dir, "sleep", "exit 1");
         let git = |args: &[&str]| {
             let made = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).current_dir(&dir).output().unwrap();
             assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
