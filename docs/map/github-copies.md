@@ -22,4 +22,5 @@
 - A product with an open question is left out until it is answered, renaming too.
 - A failed rename only sets `Sending.rename_next`: it must not count as a failed sending, which would hold back the push.
 - A rename changes nothing in main, so `due` asks for it apart from main.
+- GitHub keeps capitals: compare the repository's name with `github_given` to the letter, or a name the person only recapitalized is renamed over.
 - After a restart, everything comes from the product's row; a repository made just before is taken up again only if empty.

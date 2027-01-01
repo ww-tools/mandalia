@@ -130,10 +130,11 @@ async fn follow_name(hub: &impl Hub, about: &About<'_>, m: &mut Mirror, now: Tim
     let wanted = about.repository();
     let Some(full) = m.name.clone().filter(|_| renaming(m, &wanted, now)) else { return };
     let current = full.rsplit('/').next().unwrap_or_default();
-    // So already, as after a stop between the rename and writing it down.
-    if current.eq_ignore_ascii_case(&wanted) {
+    // So already, as after a stop between the rename and writing it down. Names are compared to the
+    // letter: GitHub keeps capitals, and one the person changed makes the name theirs.
+    if current == wanted {
         m.given = Some(current.to_owned());
-    } else if m.given.as_deref().is_some_and(|given| given.eq_ignore_ascii_case(current)) {
+    } else if m.given.as_deref() == Some(current) {
         match rename(hub, &full, &wanted).await {
             Ok(Some(there)) => (m.name, m.given) = (Some(there.full_name), Some(wanted.clone())),
             Ok(None) => {}

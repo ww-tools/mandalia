@@ -370,6 +370,19 @@ async fn github_keeps_a_name_the_person_gave() {
         w.round(&mut m).await;
         assert_eq!((w.there(), m.name.as_deref(), w.their_main("mine").await), (vec!["mine".to_owned()], Some("test-person/mine"), Some(next)));
     }
+
+    // Only its capitals changed. Neither a new name of the product nor going back to the old one,
+    // which differs from theirs in capitals alone, makes it mandalia's again.
+    let w = World::new("capitals").await;
+    let mut m = on();
+    w.round(&mut m).await;
+    std::fs::rename(w.at("test-person/tips"), w.at("test-person/Tips")).unwrap();
+    for (name, page) in [("Bill Share", "more\n"), ("Tips", "again\n"), ("Fair Share", "last\n")] {
+        w.rename(name);
+        let next = w.commit("page.txt", page).await;
+        w.round(&mut m).await;
+        assert_eq!((w.there(), m.name.as_deref(), w.their_main("Tips").await), (vec!["Tips".to_owned()], Some("test-person/Tips"), Some(next)));
+    }
 }
 
 #[tokio::test]
