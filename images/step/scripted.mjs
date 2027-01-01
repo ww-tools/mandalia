@@ -1,7 +1,7 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS, TWICE,
 // PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, WITH-KEY, MAKES-LIBRARY,
-// BRINGS-FINDER, KEEPS-OWN, HELPERS, LEAVES-SERVER,
+// HAS-PACKAGE, CHANGES-LIBRARY, BRINGS-FINDER, KEEPS-OWN, HELPERS, LEAVES-SERVER,
 // SPEEDUP (in a ticket's title: a performance hunt of that product finds two speed-ups, one without a number), NEEDS-TOOLS.
 // Sorting, tickets and filling answer the fields that take judgement.
 import { execSync } from "node:child_process";
@@ -149,6 +149,9 @@ if (kind === "build") {
     writeFileSync("/workspace/petal/word.ts", 'export const shared = "petal";\n');
     manifest('"shares": "petal"');
   }
+  // With a package.json the shared folder is given out as a package.
+  if (has("HAS-PACKAGE")) writeFileSync("/workspace/petal/package.json", `${JSON.stringify({ name: "stand-in-words" }, null, 2)}\n`);
+  if (has("CHANGES-LIBRARY")) writeFileSync("/workspace/petal/word.ts", `export const shared = "${key}";\n`);
   // A finder that knows one part, and a product that keeps its own of it until asked to stop.
   if (has("BRINGS-FINDER")) {
     mkdirSync("/workspace/petal/design", { recursive: true });
