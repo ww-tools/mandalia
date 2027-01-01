@@ -88,11 +88,9 @@ pub(crate) struct About<'a> {
     pub(super) tags: &'a [String],
 }
 
-impl About<'_> {
-    /// What a repository of the product is to be called.
-    fn repository(&self) -> String {
-        store::planning::plain(self.name).unwrap_or_else(|| self.folder.to_owned())
-    }
+/// What a repository of a product is to be called.
+fn called(name: &str, folder: &str) -> String {
+    store::planning::plain(name).unwrap_or_else(|| folder.to_owned())
 }
 
 #[derive(Debug)]
@@ -109,9 +107,17 @@ fn renaming(m: &Mirror, wanted: &str, now: Time) -> bool {
     m.id.is_some() && m.named.as_deref().is_some_and(|named| named != wanted) && m.state.rename_next.is_none_or(|next| next <= now)
 }
 
+/// What the repository is to be called when the product has this name, sooner or later. None when it
+/// keeps its own: names are compared to the letter, as GitHub keeps capitals, and one the person
+/// changed makes the name theirs. The rename dialog tells this before the yes.
+pub fn new_name(m: &Mirror, name: &str, folder: &str) -> Option<String> {
+    let (wanted, current) = (called(name, folder), m.name.as_deref()?.rsplit('/').next());
+    (m.on && renaming(m, &wanted, Time::MAX_UTC) && current == m.given.as_deref() && current != Some(&wanted)).then_some(wanted)
+}
+
 /// Whether there is something to send, to rename or to `look` at, and no reason to wait.
 fn due(m: &Mirror, about: &About<'_>, main: &str, look: bool, now: Time) -> bool {
-    m.on && (look || m.sent.as_deref() != Some(main) || renaming(m, &about.repository(), now)) && m.state.next.is_none_or(|next| next <= now)
+    m.on && (look || m.sent.as_deref() != Some(main) || renaming(m, &called(about.name, about.folder), now)) && m.state.next.is_none_or(|next| next <= now)
 }
 
 /// None when the name is taken.
@@ -127,14 +133,12 @@ async fn rename(hub: &impl Hub, full: &str, name: &str) -> Result<Option<Reposit
 /// Renames the repository after the product's new name, if it still has the name mandalia gave it.
 /// A taken name is not tried again. Any other failure is, later, and stops nothing.
 async fn follow_name(hub: &impl Hub, about: &About<'_>, m: &mut Mirror, now: Time) {
-    let wanted = about.repository();
+    let wanted = called(about.name, about.folder);
     let Some(full) = m.name.clone().filter(|_| renaming(m, &wanted, now)) else { return };
-    let current = full.rsplit('/').next().unwrap_or_default();
-    // So already, as after a stop between the rename and writing it down. Names are compared to the
-    // letter: GitHub keeps capitals, and one the person changed makes the name theirs.
-    if current == wanted {
-        m.given = Some(current.to_owned());
-    } else if m.given.as_deref() == Some(current) {
+    // So already, as after a stop between the rename and writing it down.
+    if full.rsplit('/').next() == Some(&wanted) {
+        m.given = Some(wanted.clone());
+    } else if new_name(m, about.name, about.folder).is_some() {
         match rename(hub, &full, &wanted).await {
             Ok(Some(there)) => (m.name, m.given) = (Some(there.full_name), Some(wanted.clone())),
             Ok(None) => {}
@@ -202,7 +206,7 @@ pub(crate) async fn agreed(hub: &impl Hub, repo: &Path, m: &mut Mirror, theirs: 
 
 /// Makes the product's repository, under its name or the first of name-2, name-3 … that is free.
 async fn make(hub: &impl Hub, about: &About<'_>, m: &mut Mirror) -> Result<()> {
-    let wanted = about.repository();
+    let wanted = called(about.name, about.folder);
     for n in 1..100 {
         let name = if n == 1 { wanted.clone() } else { format!("{wanted}-{n}") };
         let full = format!("{}/{name}", about.place);

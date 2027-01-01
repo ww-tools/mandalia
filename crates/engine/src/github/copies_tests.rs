@@ -318,6 +318,11 @@ async fn github_repository_follows_the_name() {
     w.round(&mut m).await;
     assert_eq!((w.there(), m.name.as_deref()), (vec!["tip-splitter".to_owned()], Some("test-person/tip-splitter")));
 
+    // What the person reads before the yes is what happens then.
+    let told = |m: &Mirror, name: &str| new_name(m, name, "tips-folder");
+    assert_eq!((told(&m, "Bill Share").as_deref(), told(&m, "Ω!").as_deref()), (Some("bill-share"), Some("tips-folder")));
+    assert_eq!((told(&m, "Tip splitter"), told(&Mirror { on: false, ..m.clone() }, "Bill Share")), (None, None));
+
     // Renamed with nothing to send, and found by its number afterwards.
     w.rename("Bill Share");
     w.round(&mut m).await;
@@ -350,6 +355,7 @@ async fn github_repository_follows_the_name() {
     let calls = *w.calls.lock().unwrap();
     w.round_in(&mut m, TimeDelta::days(2)).await;
     assert_eq!(*w.calls.lock().unwrap(), calls);
+    assert_eq!((told(&m, "Taken"), told(&m, "Bill Share").as_deref()), (None, Some("bill-share")));
 
     // Nothing is left of the name: the folder's is used.
     w.rename("Ω!");
@@ -369,6 +375,7 @@ async fn github_keeps_a_name_the_person_gave() {
         let next = w.commit("page.txt", page).await;
         w.round(&mut m).await;
         assert_eq!((w.there(), m.name.as_deref(), w.their_main("mine").await), (vec!["mine".to_owned()], Some("test-person/mine"), Some(next)));
+        assert_eq!(new_name(&m, "Another Name", "tips"), None);
     }
 
     // Only its capitals changed. Neither a new name of the product nor going back to the old one,
