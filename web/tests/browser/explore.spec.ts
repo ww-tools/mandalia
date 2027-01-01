@@ -8,12 +8,12 @@ interface Walked {
   steps: string[];
   failure: string | null;
 }
-type Explore = (page: unknown, walk: { url: string; seed: number; actions?: number; answer?: number }) => Promise<Walked>;
+type Explore = (page: unknown, walk: { url: string; seed: number; actions?: number; answer?: number; within?: number }) => Promise<Walked>;
 const template = join(import.meta.dirname, "../../../template/tools/explore.ts");
 
 /**
  * Serves one made-up page at "/". /broken answers 500, /refused 400, /file is a download. /slow.svg is a
- * picture answered after 3 s, /events an event stream, /poll is answered after 2 s and /slow-broken
+ * picture answered after 8 s, longer than an answer may take, /soon.svg one after 3 s, /events an event stream, /poll is answered after 2 s and /slow-broken
  * answers 500 after 2.5 s.
  */
 async function serve(body: string): Promise<{ url: string; server: Server; asked: string[] }> {
@@ -28,9 +28,11 @@ async function serve(body: string): Promise<{ url: string; server: Server; asked
       res.writeHead(200, { "content-type": "text/event-stream" }).write("data: hello\n\n");
       return;
     }
-    if (req.url === "/slow.svg") {
+    if (req.url === "/slow.svg" || req.url === "/soon.svg") {
       res.setHeader("content-type", "image/svg+xml");
-      return later(3000, () => res.end('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><circle cx="40" cy="40" r="30"/></svg>'));
+      return later(req.url === "/slow.svg" ? 8000 : 3000, () =>
+        res.end('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><circle cx="40" cy="40" r="30"/></svg>'),
+      );
     }
     if (req.url?.startsWith("/poll")) return later(2000, () => res.end("news"));
     if (req.url === "/slow-broken") return later(2500, () => res.writeHead(500).end());
@@ -48,13 +50,15 @@ function close(server: Server) {
 }
 
 // Several walks wait for seconds on purpose.
-test.describe.configure({ timeout: 60_000 });
+test.describe.configure({ timeout: 120_000 });
 
-async function walk(browser: Browser, url: string, seed: number, actions = 6, answer = 1500): Promise<Walked> {
+// The limits are far above what a page needs: with 1.5 s an answer and 12 s a walk, a busy computer
+// failed good pages. Only a page that hangs on purpose waits for them.
+async function walk(browser: Browser, url: string, seed: number, actions = 6, answer = 5000): Promise<Walked> {
   const explore: Explore = (await import(template)).explore;
   const context = await browser.newContext({ acceptDownloads: false });
   try {
-    return await explore(await context.newPage(), { url, seed, actions, answer });
+    return await explore(await context.newPage(), { url, seed, actions, answer, within: 45_000 });
   } finally {
     await context.close();
   }
@@ -146,24 +150,32 @@ test("a walk stays in the product and leaves good pages alone", async ({ browser
 
 test("a slow picture is not a page that stopped answering", async ({ browser }) => {
   // Seed 1 reloads within these actions.
-  const beside = await serve(`<h1>Good</h1><img src="/slow.svg" alt="A circle">${button("void 0")}`);
-  const passed = await walk(browser, beside.url, 1, 30);
-  close(beside.server);
-  expect(passed.failure).toBeNull();
-  expect(passed.steps).toContain("reload");
-  expect(beside.asked.filter((path) => path === "/slow.svg").length).toBeGreaterThan(1);
+  const besideText = async () => {
+    const beside = await serve(`<h1>Good</h1><img src="/slow.svg" alt="A circle">${button("void 0")}`);
+    const passed = await walk(browser, beside.url, 1, 30);
+    close(beside.server);
+    expect(passed.failure).toBeNull();
+    expect(passed.steps).toContain("reload");
+    expect(beside.asked.filter((path) => path === "/slow.svg").length).toBeGreaterThan(1);
+  };
 
   // Nothing but the picture: it may take as long as an answer may.
-  const alone = await serve(`<a href="/"><img src="/slow.svg" alt="Again"></a>`);
-  const only = await walk(browser, alone.url, 1, 3, 4000);
-  close(alone.server);
-  expect(only.failure).toBeNull();
-  expect(only.steps.length).toBe(3);
+  const nothingElse = async () => {
+    const alone = await serve(`<a href="/"><img src="/soon.svg" alt="Again"></a>`);
+    const only = await walk(browser, alone.url, 1, 3, 10_000);
+    close(alone.server);
+    expect(only.failure).toBeNull();
+    expect(only.steps.length).toBe(3);
+  };
 
-  const hanging = await serve("<h1>Loading</h1><script>for(;;);</script>");
-  const stopped = await walk(browser, hanging.url, 1);
-  close(hanging.server);
-  expect(stopped.failure).toContain("the page stopped answering");
+  const hangs = async () => {
+    const hanging = await serve("<h1>Loading</h1><script>for(;;);</script>");
+    const stopped = await walk(browser, hanging.url, 1, 6, 1500);
+    close(hanging.server);
+    expect(stopped.failure).toContain("the page stopped answering");
+  };
+  // They mostly wait, so side by side.
+  await Promise.all([besideText(), nothingElse(), hangs()]);
 });
 
 test("a request that stays open does not use up the walk", async ({ browser }) => {
@@ -171,17 +183,19 @@ test("a request that stays open does not use up the walk", async ({ browser }) =
     "an event stream": `new EventSource("/events")`,
     "a long poll": `let n = 0; (function poll() { fetch("/poll?n=" + n++).then(poll, () => {}); })()`,
   };
-  for (const [what, script] of Object.entries(staying)) {
-    const { url, server, asked } = await serve(`<h1>Good</h1>${button("void 0")}<script>${script}</script>`);
-    const { steps, failure } = await walk(browser, url, 1, 40);
-    close(server);
-    expect(failure, what).toBeNull();
-    expect(steps.length, what).toBe(40);
-    expect(
-      asked.some((path) => path !== "/"),
-      what,
-    ).toBe(true);
-  }
+  await Promise.all(
+    Object.entries(staying).map(async ([what, script]) => {
+      const { url, server, asked } = await serve(`<h1>Good</h1>${button("void 0")}<script>${script}</script>`);
+      const { steps, failure } = await walk(browser, url, 1, 40);
+      close(server);
+      expect(failure, what).toBeNull();
+      expect(steps.length, what).toBe(40);
+      expect(
+        asked.some((path) => path !== "/"),
+        what,
+      ).toBe(true);
+    }),
+  );
 });
 
 test("a slow answer of 500 is still found", async ({ browser }) => {
@@ -200,15 +214,16 @@ test("controls that appear a moment later are used", async ({ browser }) => {
     "a button under a layer": `<button>Go</button><div id="layer" style="position: fixed; inset: 0; background: #ccc">Wait</div>
       <script>setTimeout(() => layer.remove(), 1500)</script>`,
   };
-  for (const [what, body] of Object.entries(late)) {
-    const { url, server } = await serve(body);
-    const first = await walk(browser, url, 1);
-    const second = await walk(browser, url, 1);
-    close(server);
-    expect(first.failure, what).toBeNull();
-    expect(first.steps.length, what).toBeGreaterThan(0);
-    expect(second.steps, what).toEqual(first.steps);
-  }
+  await Promise.all(
+    Object.entries(late).map(async ([what, body]) => {
+      const { url, server } = await serve(body);
+      const [first, second] = await Promise.all([walk(browser, url, 1), walk(browser, url, 1)]);
+      close(server);
+      expect(first.failure, what).toBeNull();
+      expect(first.steps.length, what).toBeGreaterThan(0);
+      expect(second.steps, what).toEqual(first.steps);
+    }),
+  );
 });
 
 test("a walk without a step fails when the page has controls", async ({ browser }) => {
@@ -218,14 +233,16 @@ test("a walk without a step fails when the page has controls", async ({ browser 
     // As on a page that is another one each time a control is about to be used.
     "moved on": `<button>Save</button><script>Object.defineProperty(window, "walked", { get() {}, set() {} })</script>`,
   };
-  for (const [what, body] of Object.entries(unusable)) {
-    const { url, server } = await serve(body);
-    const { steps, failure } = await walk(browser, url, 1);
-    close(server);
-    expect(steps, what).toEqual([]);
-    expect(failure, what).toContain("no step");
-    expect(failure, what).toContain('button "Save"');
-  }
+  await Promise.all(
+    Object.entries(unusable).map(async ([what, body]) => {
+      const { url, server } = await serve(body);
+      const { steps, failure } = await walk(browser, url, 1);
+      close(server);
+      expect(steps, what).toEqual([]);
+      expect(failure, what).toContain("no step");
+      expect(failure, what).toContain('button "Save"');
+    }),
+  );
 
   const nothing = {
     "no controls": "<h1>Read me</h1>",

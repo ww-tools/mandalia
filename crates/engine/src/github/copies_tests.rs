@@ -184,6 +184,31 @@ async fn github_makes_one_private_repository_per_product() {
 }
 
 #[tokio::test]
+async fn github_lets_a_lock_file_with_pgpass_through() {
+    let w = World::new("pgpass").await;
+    // Put together here, as this file is searched too.
+    let (pg, word) = (["pg", "pass"].concat(), ["pass", "word"].concat());
+    w.commit("package.json", &format!("{{\n  \"dependencies\": {{\n    \"{pg}\": \"^1.0.5\"\n  }}\n}}\n")).await;
+    w.commit("package-lock.json", &format!("      \"dependencies\": {{\n        \"{pg}\": \"1.x\"\n      }}\n")).await;
+    let main = w.commit("web/pnpm-lock.yaml", &format!("      {pg}: 1.0.5\n")).await;
+    // "all" is what is asked for a public product.
+    let found = w.scan(&main, None, true).await.unwrap();
+    assert!(found.is_empty(), "{:?}", found.iter().map(|f| (&f.kind, &f.file)).collect::<Vec<_>>());
+
+    // A version elsewhere counts as before, and so does what is no version in a list of packages.
+    w.commit("settings.yaml", &format!("{word}: 1.0.5\n")).await;
+    w.commit("web/package.json", &format!("\"{word}\": \"12345678\"\n")).await;
+    w.commit("npm-shrinkwrap.json", &format!("\"url\": \"postgres://app:{}@db/app\"\n", ["hunter2", "x"].concat())).await;
+    w.commit("web/package-lock.json", &format!("\"author\": \"someone@{}\"\n", ["somewhere", ".org"].concat())).await;
+    let main = w.commit("Cargo.toml", &format!("token = \"{}{}\"\n", "ghp_", "a".repeat(36))).await;
+    let mut found: Vec<_> = w.scan(&main, None, true).await.unwrap().into_iter().map(|f| (f.file.unwrap_or_default(), f.kind)).collect();
+    found.sort();
+    let expected =
+        [("Cargo.toml", "a GitHub token"), ("npm-shrinkwrap.json", "a password"), ("settings.yaml", "a password"), ("web/package-lock.json", "an email address"), ("web/package.json", "a password")];
+    assert_eq!(found, expected.map(|(file, kind)| (file.to_owned(), kind.to_owned())));
+}
+
+#[tokio::test]
 async fn github_gets_the_version_tags() {
     let w = World::new("tags").await;
     let mut m = on();

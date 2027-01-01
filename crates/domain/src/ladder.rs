@@ -42,6 +42,14 @@ pub fn ran_out_of_time(fingerprint: Option<&str>) -> bool {
     fingerprint.is_some_and(|f| f.starts_with("time:"))
 }
 
+/// Whether this check or start found a tool that does not exist, going by its fingerprint.
+pub fn no_such_tool(fingerprint: Option<&str>) -> bool {
+    fingerprint.is_some_and(|f| f.starts_with("tools:"))
+}
+
+/// Returns to the builder for a tool that does not exist, after which the ticket is given up.
+const NO_TOOL_RETURNS: usize = 3;
+
 /// Whether this review did not show what it saw, going by its fingerprint.
 pub fn showed_nothing(fingerprint: Option<&str>) -> bool {
     fingerprint.is_some_and(|f| f.starts_with("pictures:"))
@@ -109,7 +117,7 @@ pub fn next_measured(past: &[Past], start: usize) -> Next {
 /// troubleshooter rewrites it: what it asks for is fixed.
 pub fn next_update(past: &[Past], start: usize, written: bool) -> Next {
     let last = past.iter().rev().find(|p| matches!(p.outcome, Outcome::Ok | Outcome::Work | Outcome::Conflict));
-    if last.is_none_or(|p| !written && p.outcome == Outcome::Conflict) {
+    if last.is_none_or(|p| !written && p.outcome == Outcome::Conflict && !no_such_tool(p.fingerprint.as_deref())) {
         return Next::Check;
     }
     let next = decide(past, start, false);
@@ -129,6 +137,10 @@ fn decide(past: &[Past], start: usize, troubleshooter: bool) -> Next {
     // after every failure would go round for ever.
     let diagnose = troubleshooter && (DIAGNOSE..RUNGS).contains(&at) && start <= DIAGNOSE && !settled.iter().any(|p| p.kind == StepKind::Diagnose);
     let Some(last) = settled.last() else { return if diagnose { Next::Diagnose } else { build(at, at >= 2) } };
+    // It is no failed try, and so it needs an end of its own.
+    if past.iter().filter(|p| p.outcome == Outcome::Conflict && no_such_tool(p.fingerprint.as_deref())).count() >= NO_TOOL_RETURNS {
+        return Next::GiveUp;
+    }
     // Two tickets changed the same lines. That is nobody's failure, so the rung stays.
     if last.outcome == Outcome::Conflict {
         return build(at, false);
@@ -190,6 +202,17 @@ mod tests {
 
     fn p(kind: StepKind, outcome: Outcome, f: &str) -> Past {
         Past { kind, outcome, fingerprint: (!f.is_empty()).then(|| f.into()) }
+    }
+
+    #[test]
+    fn a_tool_that_does_not_exist_goes_back_to_the_builder_and_in_the_end_stops() {
+        let no = p(StepKind::Check, Outcome::Conflict, "tools: there is no python");
+        let mut past = vec![p(StepKind::Build, Outcome::Ok, ""), no.clone()];
+        // No failed try: the rung stays.
+        assert_eq!((next(&past, 0), rung(&past)), (Next::Build { model: Model::Sonnet, fresh: false }, 0));
+        assert_eq!(next_update(&past, 0, false), Next::Build { model: Model::Sonnet, fresh: false });
+        past.extend([no.clone(), no]);
+        assert_eq!(next(&past, 0), Next::GiveUp);
     }
 
     #[test]

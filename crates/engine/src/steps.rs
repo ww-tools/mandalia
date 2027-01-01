@@ -7,7 +7,7 @@ use crate::run::tail;
 use crate::{Engine, before, blame, locked, manifest, pictures};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration as Span, Utc};
-use domain::ladder::{FROM_GITHUB, Past, REPAIRS_MAIN, fingerprint, late_review, ran_out_of_time, showed_nothing, without_pictures};
+use domain::ladder::{FROM_GITHUB, Past, REPAIRS_MAIN, fingerprint, late_review, no_such_tool, ran_out_of_time, showed_nothing, without_pictures};
 use domain::repeats;
 use domain::results::{self, Answer, BuildAnswer, BuildOutcome, DiagnoseAnswer, Finding, ReviewAnswer};
 use domain::*;
@@ -56,6 +56,17 @@ impl Done {
     pub(crate) fn trouble(why: impl Into<String>) -> Done {
         Done { outcome: Outcome::Environment, end: End { detail: Some(why.into()), ..End::default() }, pictures: None }
     }
+    /// Back to the builder as after a clash, so that no try is counted.
+    pub(crate) fn no_tool(why: String) -> Done {
+        Done { outcome: Outcome::Conflict, end: End { fingerprint: Some(fingerprint("tools", &why)), detail: Some(why), ..End::default() }, pictures: None }
+    }
+    /// Trouble with a product's tools: the computer's, unless something does not exist.
+    pub(crate) fn tool_trouble(why: &anyhow::Error) -> Done {
+        match why.downcast_ref::<crate::tools::NoSuchTool>() {
+            Some(no) => Done::no_tool(no.0.clone()),
+            None => Done::trouble(format!("{why:#}")),
+        }
+    }
     pub(crate) fn work(step: &str, why: impl Into<String>) -> Done {
         let why = why.into();
         Done { outcome: Outcome::Work, end: End { fingerprint: Some(fingerprint(step, tail(&why, 1500))), detail: Some(why), ..End::default() }, pictures: None }
@@ -99,7 +110,7 @@ impl Engine {
                 None => e.ticket_step(&a, adopted).await,
             };
             // A fault of ours is never held against the work.
-            let done = done.unwrap_or_else(|why| Done::trouble(format!("{why:#}")));
+            let done = done.unwrap_or_else(|why| Done::tool_trouble(&why));
             if let Err(why) = e.conclude(&a, done).await {
                 eprintln!("attempt {}: {why:#}", a.id);
             }
@@ -122,6 +133,7 @@ impl Engine {
         let name = self.step_name(id);
         self.docker.remove(&name).await;
         crate::locked(&self.packages.fetching).remove(&id);
+        crate::locked(&self.equipped).remove(&id);
         // Its sources go before its network does: Docker hands the address out again.
         self.reach_changed().await;
         self.docker.drop_network(&name, &[&format!("{}-relay", self.config.name), &format!("{}-engine", self.config.name)]).await;
@@ -220,18 +232,6 @@ impl Engine {
             command,
             ..Spec::default()
         }
-    }
-
-    /// The image with what a product needs to be worked on.
-    async fn tools_of(&self, product: i64) -> Result<String> {
-        let p = self.store.product_by_id(product).await?;
-        if p.main_commit.is_none() {
-            return Ok(self.config.step_image.clone());
-        }
-        let tools = self.manifest(&p, "main").await?.tools;
-        let image = tools.image(&self.config.step_image);
-        anyhow::ensure!(tools == manifest::Tools::Web || self.docker.has_image(&image).await?, tools.missing());
-        Ok(image)
     }
 
     /// Puts a step on a network of its own with only the relay on it.
@@ -344,14 +344,20 @@ impl Engine {
         let name = self.step_name(a.id);
         if adopted && self.docker.exists(&name).await? {
             // An update replaces the relay, and the new one is not yet on this step's network.
+            // The step runs already: what cannot be read only keeps its registries closed.
+            if let Ok(tools) = self.tools_of(a).await {
+                self.note_tools(a.id, &tools);
+            }
             self.docker.network(&name, true, &[(&format!("{}-relay", self.config.name), "relay")]).await?;
             self.sync_relay().await?;
         } else {
             self.docker.remove(&name).await;
             let command = if self.config.scripted { vec!["node".into(), "/opt/mandalia/scripted.mjs".into(), a.kind.to_string()] } else { claude::command(model, claude::effort(a.kind)) };
             let mut s = self.step_spec(a, work, read_only, command);
-            s.image = self.tools_of(a.product_id).await?;
             s.env.extend(claude::env());
+            if let Some(why) = self.equip_claude(&mut s, a).await? {
+                self.add_to_brief(a, &why).await?;
+            }
             s.mounts.push((self.volume("programs"), "/opt/claude".into(), true));
             s.mounts.push((self.volume("claude"), "/claude".into(), false));
             let places = self.places(&self.store.settings().await?, self.store.products().await?.len());
@@ -364,6 +370,8 @@ impl Engine {
             }
             self.starting_one(self.docker.start(&s)).await?;
         }
+        // Making its tools may have taken time, which is not the step's.
+        let a = &self.store.attempt(a.id).await?;
         let mut r = Reader::default();
         let answer = self.run_dir(a.id).join("out/result.json");
         let listen = |l: &str| {
@@ -411,10 +419,14 @@ impl Engine {
 
     /// Tells the worker what it and its helpers have to work with.
     async fn say_size(&self, a: &Attempt, cpus: u32) -> Result<()> {
-        let mut f = fs::OpenOptions::new().append(true).open(self.run_dir(a.id).join("in/brief.md")).await?;
         let text = format!(
             "\n## Your step\nIt has {cpus} processors and {STEP_GB} GB of memory, for you and your helpers together. When compiling or full test runs side by side would not fit, run them one after another.\n"
         );
+        self.add_to_brief(a, &text).await
+    }
+
+    async fn add_to_brief(&self, a: &Attempt, text: &str) -> Result<()> {
+        let mut f = fs::OpenOptions::new().append(true).open(self.run_dir(a.id).join("in/brief.md")).await?;
         f.write_all(text.as_bytes()).await?;
         Ok(f.flush().await?)
     }
@@ -610,8 +622,12 @@ impl Engine {
             for (asked, chosen) in self.store.decisions(t.id).await? {
                 trouble.push_str(&format!("\n## Decided by the person\n{asked}\nTheir answer: {chosen}\n"));
             }
-            if let Some(files) =
-                earlier.iter().rev().find(|x| x.id < a.id && x.state == AttemptState::Finished && !x.returned).filter(|x| x.outcome == Some(Outcome::Conflict)).and_then(|x| x.detail.as_deref())
+            if let Some(files) = earlier
+                .iter()
+                .rev()
+                .find(|x| x.id < a.id && x.state == AttemptState::Finished && !x.returned)
+                .filter(|x| x.outcome == Some(Outcome::Conflict) && !no_such_tool(x.fingerprint.as_deref()))
+                .and_then(|x| x.detail.as_deref())
             {
                 trouble.push_str(&format!("\n## Your work is done, but another ticket changed the same places first\nThe places: {files}. Run `git merge origin/main`, keep what both sides meant, check, and commit. Change nothing else.\n"));
             }
@@ -632,6 +648,9 @@ impl Engine {
                 trouble.push_str(&self.library_change(a, p, library, &work).await?);
             }
             let m = self.manifest(p, "main").await?;
+            if matches!(self.tools_of(a).await?, manifest::Tools::Named { .. }) {
+                trouble.push_str(brief::TOOLS);
+            }
             let filing = results::filing_rule(&self.library_backlogs(p, &work).await?);
             trouble.push_str(&self.used_notes(a, &self.uses_for_build(p, &work).await?, true).await?);
             let text = fill(
@@ -692,6 +711,9 @@ impl Engine {
 
     async fn keep_work(&self, work: &Path, repo: &Path, branch: &str, t: &Ticket) -> Result<String> {
         git::disarm(work).await?;
+        // What the tools of other languages fetch and build is never part of the product.
+        fs::create_dir_all(work.join(".git/info")).await?;
+        fs::write(work.join(".git/info/exclude"), "/.python-packages/\n__pycache__/\n/rust/target/\n/go/bin/\n/java/target/\n").await?;
         must(work, &["add", "-A"]).await?;
         if !git::git(work, &["diff", "--cached", "--quiet"]).await?.ok {
             must(work, &["commit", "-q", "-m", &format!("{}: {}", t.key, t.title)]).await?;
@@ -824,6 +846,15 @@ impl Engine {
         if m.mandalia && !self.may_be_itself(p).await? {
             return Ok((Done::work("check", "Only the one product that holds mandalia's own code may say \"mandalia\" in mandalia.json."), None));
         }
+        let files = must(&repo, &["ls-tree", "-r", "--name-only", commit]).await?;
+        let files: Vec<&str> = files.lines().collect();
+        let mut locks = std::collections::HashMap::new();
+        for lock in m.tools.languages().flat_map(|(l, _)| l.locks()).filter(|l| files.contains(l)) {
+            locks.insert(*lock, must(&repo, &["show", &format!("{commit}:{lock}")]).await?);
+        }
+        if let Some(why) = m.tools.lock_refusal(&files, |f| locks.get(f).cloned().unwrap_or_default()) {
+            return Ok((Done::work("check", why), None));
+        }
         let runs = |k: CriterionKind| criteria.iter().filter(move |c| c.kind == k).filter_map(|c| c.run.clone()).collect::<Vec<_>>();
         let mut plan = json!({
             "checks": m.checks.iter().map(|c| json!({ "name": c.name, "run": c.run })).collect::<Vec<_>>(),
@@ -839,7 +870,7 @@ impl Engine {
         // nothing new, so that their kept check results stay valid.
         m.shares.iter().for_each(|f| (plan["shares"], plan["slug"]) = (json!(f), json!(p.home())));
         let plan = plan.to_string();
-        let image = m.tools.image(&self.config.step_image);
+        let image = self.image_of(&m.tools);
         let used = self.used_versions(&m.uses).await?;
         let config: String = Sha256::digest(format!("{plan}{image}{used}")).iter().map(|b| format!("{b:02x}")).collect();
         // A container that is there already was started before a restart. It is followed if it checks
@@ -863,10 +894,10 @@ impl Engine {
                 return Ok((Done::work("check", detail), failed.map(str::to_owned)));
             }
         }
-        if m.tools != manifest::Tools::Web && !self.docker.has_image(&image).await? {
-            // The computer's lack, not a fault of the work.
-            return Ok((Done::trouble(m.tools.missing()), None));
+        if let Err(why) = self.made(&m.tools, Some(a)).await {
+            return Ok((Done::tool_trouble(&why), None));
         }
+        let a = &self.store.attempt(a.id).await?;
         // Never in `trees/`: a running product has its folder there mounted.
         let rel = format!("runs/{}/tree", a.id);
         let built = self.config.data.join(&rel);
@@ -883,7 +914,7 @@ impl Engine {
             if found != Some(phase) {
                 self.docker.remove(&name).await;
                 let mut s = self.step_spec(a, &rel, false, vec!["node".into(), "/opt/mandalia/check.mjs".into(), phase.into()]);
-                s.image.clone_from(&image);
+                self.equip(&mut s, &m.tools, Some(a)).await?;
                 s.labels.push(("check".into(), mark(phase)));
                 if phase == "install" {
                     self.join_relay(&mut s).await?;
@@ -893,6 +924,7 @@ impl Engine {
                 self.starting_one(self.docker.start(&s)).await?;
             } else if phase == "install" {
                 // As for a Claude step: an update replaces the relay.
+                self.note_tools(a.id, &m.tools);
                 self.docker.network(&name, true, &[(&format!("{}-relay", self.config.name), "relay")]).await?;
                 self.sync_relay().await?;
             }
@@ -906,7 +938,10 @@ impl Engine {
                 Ran::TooLong(why) => return Ok((Done::work("check", format!("{why} {}", tail(&fs::read_to_string(self.log_path(a.id)).await.unwrap_or_default(), 2000))), None)),
                 Ran::Exit(1) if !detail.is_empty() => {
                     let failed = self.failures(a).await.into_iter().next().map(|f| f.name);
-                    self.store.save_check(&tree, &config, false, &blame::kept(failed.as_deref(), &detail)).await?;
+                    // A failed install depends on the network too, not only on these files: it is tried again.
+                    if phase != "install" {
+                        self.store.save_check(&tree, &config, false, &blame::kept(failed.as_deref(), &detail)).await?;
+                    }
                     return Ok((Done::work("check", detail), failed));
                 }
                 Ran::Exit(code) => return Ok((Done::trouble(format!("The checks stopped with code {code}.")), None)),

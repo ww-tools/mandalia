@@ -158,7 +158,8 @@ pub(crate) async fn copy_packages(from: &Path, to: &Path) -> Result<()> {
             if !e.file_type().await?.is_dir() || e.file_name() == ".git" {
                 continue;
             }
-            if e.file_name() != "node_modules" {
+            // What pip fetched lies in the product too; without it every Python test would fail there.
+            if e.file_name() != "node_modules" && e.file_name() != ".python-packages" {
                 folders.push(e.path());
                 continue;
             }
@@ -231,7 +232,7 @@ impl Engine {
         }
         let repo = self.repo(p.home());
         let m = self.manifest(p, head).await?;
-        let image = m.tools.image(&self.config.step_image);
+        let image = self.image_of(&m.tools);
         let plan = json!({ "test": m.test, "build": m.build, "tests": tests }).to_string();
         let used = self.used_versions(&m.uses).await?;
         let config: String = Sha256::digest(format!("before{plan}{image}{used}")).iter().map(|b| format!("{b:02x}")).collect();
@@ -252,7 +253,11 @@ impl Engine {
                 own(&before).await?;
                 self.put(a, "checks.json", &plan).await?;
                 let mut s = self.step_spec(a, &format!("runs/{}/before", a.id), false, vec!["node".into(), "/opt/mandalia/check.mjs".into(), "before".into()]);
-                s.image = image;
+                if let Err(why) = self.equip(&mut s, &m.tools, Some(a)).await {
+                    self.not_known(a, &format!("{why:#}")).await;
+                    return Ok(Done::ok());
+                }
+                let a = &self.store.attempt(a.id).await?;
                 if let Some(why) = self.start_beside(a, &mut s, &uses).await? {
                     self.not_known(a, &why).await;
                     return Ok(Done::ok());

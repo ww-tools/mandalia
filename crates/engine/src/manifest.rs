@@ -1,5 +1,6 @@
 //! `mandalia.json`: how a product is checked and run.
 use anyhow::{Context, Result, bail};
+pub use domain::tools::Tools;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use std::path::Path;
@@ -37,42 +38,6 @@ pub struct Manifest {
     /// Short names of the other products this one uses.
     #[serde(default)]
     pub uses: Vec<String>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Tools {
-    #[default]
-    Web,
-    Rust,
-    /// Rust, and Python with PyTorch.
-    #[serde(rename = "rust-ml")]
-    RustMl,
-}
-
-impl Tools {
-    /// The image for these tools, beside the ordinary one: mandalia/step:1, step-rust:1, step-rust-ml:1.
-    pub fn image(self, step: &str) -> String {
-        let more = match self {
-            Tools::Web => return step.to_owned(),
-            Tools::Rust => "rust",
-            Tools::RustMl => "rust-ml",
-        };
-        match step.split_once(':') {
-            Some((name, version)) => format!("{name}-{more}:{version}"),
-            None => format!("{step}-{more}"),
-        }
-    }
-
-    /// What to say when the image for these tools is not on this computer.
-    pub fn missing(self) -> String {
-        let what = match self {
-            Tools::Web => "mandalia's own tools, which are",
-            Tools::Rust => "Rust, which is",
-            Tools::RustMl => "Rust, Python and PyTorch, which are",
-        };
-        format!("This product needs {what} not on this computer. That is not part of the download: it is made when mandalia is built from its code on this computer.")
-    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -174,6 +139,18 @@ pub async fn load(dir: &Path) -> Result<Manifest> {
     read(&tokio::fs::read_to_string(dir.join("mandalia.json")).await.context("mandalia.json is missing")?)
 }
 
+/// Writes a plan's tools into a new product's `mandalia.json`, keeping the rest as it is laid out.
+pub async fn name_tools(dir: &Path, tools: &Tools) -> Result<()> {
+    if *tools == Tools::Web {
+        return Ok(());
+    }
+    let file = dir.join("mandalia.json");
+    let text = tokio::fs::read_to_string(&file).await.context("mandalia.json is missing")?;
+    let new = text.replacen("\"schema\": 1,", &format!("\"schema\": 1,\n  \"tools\": {},", serde_json::to_string(tools)?), 1);
+    anyhow::ensure!(read(&new)?.tools == *tools, "the plan's tools could not be written into mandalia.json");
+    Ok(tokio::fs::write(&file, new).await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,7 +159,18 @@ mod tests {
     fn mandalia_and_the_template_describe_themselves_correctly() {
         let template = read(include_str!("../../../template/mandalia.json")).unwrap();
         assert_eq!((template.tools, template.build.as_str()), (Tools::Web, "npm run build"));
-        assert_eq!(read(include_str!("../../../mandalia.json")).unwrap().tools.image("mandalia/step:1"), "mandalia/step-rust:1");
+        assert_eq!(read(include_str!("../../../mandalia.json")).unwrap().tools, Tools::Rust);
+    }
+
+    #[tokio::test]
+    async fn a_new_product_names_the_tools_of_its_plan() {
+        let dir = std::env::temp_dir().join(format!("mandalia-name-tools-{}", std::process::id()));
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        tokio::fs::write(dir.join("mandalia.json"), include_str!("../../../template/mandalia.json")).await.unwrap();
+        let tools: Tools = serde_json::from_str(r#"{"languages":{"python":"3.13.11"}}"#).unwrap();
+        name_tools(&dir, &tools).await.unwrap();
+        assert_eq!(load(&dir).await.unwrap().tools, tools);
+        tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
     fn with(tools: &str, run: &str) -> Result<Manifest> {
@@ -199,7 +187,6 @@ mod tests {
     fn a_product_can_ask_for_more_and_nonsense_is_refused_by_name() {
         let m = with(r#""tools":"rust-ml","#, r#","processors":4,"memory_gb":8,"graphics_card":true"#).unwrap();
         assert_eq!((m.tools, m.run.processors, m.run.memory_gb, m.run.graphics_card), (Tools::RustMl, Some(4), Some(8), Some(true)));
-        assert_eq!(m.tools.image("mandalia/step:1"), "mandalia/step-rust-ml:1");
         for (key, value) in
             [("processors", "0"), ("processors", "1.5"), ("memory_gb", "-4"), ("memory_gb", r#""8g""#), ("memory_gb", "5000"), ("graphics_card", r#""yes""#), ("graphics_card", "null"), ("disk", "3")]
         {

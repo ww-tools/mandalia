@@ -151,6 +151,7 @@ impl Shop for Helpers {
         let name = file_of(&library.name, version);
         let file = dir.join(version).join(&name);
         let manifest = e.manifest(&self.product, commit).await?;
+        let image = e.made(&manifest.tools, None).await?;
         // As the helpers that send copies, with the product's tools and no more than a step may use.
         let run = async |network: &str, mounts: &[(&str, &str)], command: &[&str]| {
             let mut more = vec!["--memory".to_owned(), format!("{STEP_GB}g"), "--cpus".into(), "2".into(), "-e".into(), "npm_config_cache=/cache/npm".into()];
@@ -159,7 +160,7 @@ impl Shop for Helpers {
             let proxy = format!("HTTPS_PROXY=http://relay:{}", crate::relay::PORT);
             let env: &[&str] = if network == "none" { &["HOME=/tmp"] } else { &["HOME=/tmp", "CI=1", &proxy] };
             let mut args = self.args(network, env, &more, command);
-            args.iter_mut().filter(|a| **a == e.config.step_image).for_each(|a| *a = manifest.tools.image(&e.config.step_image));
+            args.iter_mut().filter(|a| **a == e.config.step_image).for_each(|a| a.clone_from(&image));
             let o = self.run(args).await?;
             ensure!(o.ok, "{}", crate::run::tail(&o.stderr, 300));
             anyhow::Ok(o.stdout)

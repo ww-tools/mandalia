@@ -433,6 +433,7 @@ impl Engine {
         }
         let mut keep = HashSet::new();
         let mut open = HashSet::new();
+        let mut tools = HashSet::new();
         for c in self.store.products().await? {
             let p = c.product;
             let repo = self.repo(p.home());
@@ -442,6 +443,9 @@ impl Engine {
                 if let Some(tree) = crate::git::rev(&repo, &format!("{commit}^{{tree}}")).await? {
                     keep.insert(tree);
                 }
+                if let Ok(m) = self.manifest(&p, &commit).await {
+                    tools.insert(self.image_of(&m.tools));
+                }
             }
             let unfinished = live.iter().filter(|t| t.status != Status::Done);
             open.extend(unfinished.flat_map(|t| crate::steps::names(&p, t)).map(|name| (p.home().to_owned(), name)));
@@ -449,6 +453,7 @@ impl Engine {
         if !locked(&self.live).is_empty() {
             return Ok(());
         }
+        self.remove_unused_tools(&tools).await?;
         let mut d = tokio::fs::read_dir(self.config.data.join("trees")).await?;
         while let Some(f) = d.next_entry().await? {
             if !keep.contains(&*f.file_name().to_string_lossy()) {

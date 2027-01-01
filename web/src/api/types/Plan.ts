@@ -12,4 +12,12 @@ uses: Array<string>,
 /**
  * Outside sites the product reads. Plans saved before there were any have none.
  */
-sources: Array<Source>, milestones: Array<Milestone>, assumptions: Array<string>, };
+sources: Array<Source>, 
+/**
+ * What it is built with beyond the usual. Plans saved before have the usual.
+ */
+tools: string | { languages: { [name: string]: string }, packages: string[] }, 
+/**
+ * One plain sentence on the technology and why, when it is more than the usual.
+ */
+technology: string, milestones: Array<Milestone>, assumptions: Array<string>, };
