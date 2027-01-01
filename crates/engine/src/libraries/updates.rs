@@ -884,7 +884,7 @@ mod tests {
             assert_eq!((show("package.json").await, show("package-lock.json").await), package("0.2.0"));
             assert_eq!(must(&at, &["diff", "--name-only", "main", &head]).await.unwrap(), "package-lock.json\npackage.json");
             let manifest = crate::manifest::read(&file("")).unwrap();
-            assert_eq!(shelf.refusal(&at, &head, &manifest).await.unwrap(), None);
+            assert_eq!(shelf.refusal(&at, &head, &manifest, None).await.unwrap(), None);
         }
 
         // Shop fits. Blog's checks fail, and so does every try to fit it.

@@ -1264,6 +1264,44 @@ esac
         fs::remove_dir_all(&w.base).await.unwrap();
     }
 
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn the_check_lets_the_undo_of_a_move_to_the_package_bring_the_copy_back_and_no_other_ticket() {
+        let w = World::new("undone_move").await;
+        let manifest = |more: &str| format!(r#"{{"schema":1,{more}{RUN}"#);
+        fs::create_dir_all(w.work("shop").join("vendor/petal")).await.unwrap();
+        fs::write(w.work("shop").join("vendor/petal/a.ts"), "a").await.unwrap();
+        let shop = w.product("shop", "SH", &manifest(r#""libraries":["petal"],"#), false).await;
+        let (s, work, repo) = (&w.e.store, w.work("shop"), w.e.repo("shop"));
+        let new = |title: &str| store::tickets::NewTicket { product: "SH".into(), title: title.into(), ..Default::default() };
+        let moving = s.add_ticket(&new("Update Petal"), "person").await.unwrap();
+        must(&work, &["checkout", "-q", "-b", "move"]).await.unwrap();
+        fs::remove_dir_all(work.join("vendor")).await.unwrap();
+        fs::write(work.join("mandalia.json"), manifest("")).await.unwrap();
+        must(&work, &["commit", "-q", "-a", "-m", "Move"]).await.unwrap();
+        must(&work, &["checkout", "-q", "main"]).await.unwrap();
+        must(&work, &["merge", "-q", "--no-ff", "-m", "merged", "move"]).await.unwrap();
+        let merged = must(&work, &["rev-parse", "HEAD"]).await.unwrap();
+        must(&repo, &["fetch", "-q", path(&work).unwrap(), "+HEAD:refs/heads/main"]).await.unwrap();
+        s.merged(moving, shop.id, &merged).await.unwrap();
+
+        // The person presses Undo, and the build step takes the merge back.
+        let undo = s.add_undo(moving, "person").await.unwrap();
+        must(&work, &["revert", "--no-edit", "-m", "1", &merged]).await.unwrap();
+        let back = must(&work, &["rev-parse", "HEAD"]).await.unwrap();
+        must(&repo, &["fetch", "-q", path(&work).unwrap(), "+HEAD:refs/heads/t/undo"]).await.unwrap();
+        let other = s.add_ticket(&new("Copy Petal"), "person").await.unwrap();
+        for (ticket, refused) in [(undo, false), (other, true)] {
+            let start = store::work::Start { product: shop.id, plan: None, ticket: Some(ticket), kind: StepKind::Check, model: None, fresh: false };
+            let a = s.start(&start).await.unwrap().unwrap();
+            let (done, _) = w.e.check_commit(&a, &shop, &back, &[]).await.unwrap();
+            assert_eq!(done.end.detail.as_deref().is_some_and(|d| d.contains("cannot be copied into a product")), refused, "{:?}", done.end.detail);
+            assert_eq!(done.outcome == Outcome::Ok, !refused, "{:?}", done.end.detail);
+            s.finish(a.id, done.outcome, &done.end).await.unwrap();
+        }
+        fs::remove_dir_all(&w.base).await.unwrap();
+    }
+
     /// The person's folder of a product, looked at again after a rename.
     async fn settled(w: &World, id: i64) -> Product {
         w.e.settle_folder(id).await.unwrap();

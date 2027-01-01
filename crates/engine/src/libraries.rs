@@ -5,7 +5,7 @@ use crate::git::{self, must};
 use crate::{Engine, manifest};
 use anyhow::Result;
 use domain::libraries::{Libraries, LibraryUser, UsedLibrary, is_folder};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use store::Attempt;
 use tokio::fs;
@@ -45,6 +45,16 @@ async fn folder_in(repo: &Path, commit: &str, folder: &str) -> Result<Option<Str
         Some(id) if must(repo, &["cat-file", "-t", &id]).await? == "tree" => Some(id),
         _ => None,
     })
+}
+
+/// The libraries `commit` names as copies, each with the tree in its folder.
+async fn named_copies(repo: &Path, commit: &str) -> Result<BTreeMap<String, Option<String>>> {
+    let mut found = BTreeMap::new();
+    for name in manifest_at(repo, commit).await.map(|m| m.libraries).unwrap_or_default() {
+        let tree = folder_in(repo, commit, &format!("vendor/{name}")).await?;
+        found.insert(name, tree);
+    }
+    Ok(found)
 }
 
 /// The folder the product shared in one of its versions. Only this is read, so that an old
@@ -160,26 +170,32 @@ impl Shelf {
         false
     }
 
-    /// Why `commit` of the product `slug` may not stand as it is, in words for the person. None when it may.
-    async fn refusal(&self, repo: &Path, commit: &str, m: &manifest::Manifest) -> Result<Option<String>> {
+    /// Why `commit` of a product may not stand as it is, in words for the person. None when it may.
+    /// `undoes` is the merge that the ticket takes back, if it is an undo.
+    async fn refusal(&self, repo: &Path, commit: &str, m: &manifest::Manifest, undoes: Option<&str>) -> Result<Option<String>> {
         if let Some(folder) = &m.shares
             && folder_in(repo, commit, folder).await?.is_none()
         {
             return Ok(Some(format!("mandalia.json shares the folder {folder}, which is not in the product.")));
         }
-        // A copy that was there before this change stays as it was. Nothing else is one.
+        // A copy that was there before this change stays as it was. Nothing else is one, but for what
+        // an undo brings back: a copy that the undone change itself took out.
         let base = git::git(repo, &["merge-base", "main", commit]).await?.stdout.trim().to_owned();
-        let had = manifest_at(repo, &base).await.map(|m| m.libraries).unwrap_or_default();
+        let mut had = named_copies(repo, &base).await?;
+        if let Some(merge) = undoes {
+            let left = named_copies(repo, merge).await?;
+            let before = named_copies(repo, &format!("{merge}^1")).await?;
+            had.extend(before.into_iter().filter(|(name, _)| !left.contains_key(name)));
+        }
         for name in &m.libraries {
             let at = format!("vendor/{name}");
-            let copy = folder_in(repo, commit, &at).await?;
             let called = self.product(name).map_or(name.as_str(), |p| &p.name);
-            if !had.contains(name) {
+            let Some(was) = had.get(name) else {
                 return Ok(Some(format!(
                     "{called} cannot be copied into a product: a library is used as a package. Take {name} out of \"libraries\" in mandalia.json, and {at} with it. Where a package is listed for it, add that to package.json."
                 )));
-            }
-            if copy.is_none() || folder_in(repo, &base, &at).await? != copy {
+            };
+            if was.is_none() || folder_in(repo, commit, &at).await? != *was {
                 return Ok(Some(format!("{at} is an old copy of {called}, which is not changed any more. Put it back as it was, or move to the package.")));
             }
         }
@@ -263,8 +279,15 @@ impl Engine {
         Ok(shelf.with_backlog(p.home(), named).await)
     }
 
-    pub(crate) async fn library_refusal(&self, slug: &str, commit: &str, m: &manifest::Manifest) -> Result<Option<String>> {
-        self.shelf().await?.refusal(&self.repo(slug), commit, m).await
+    /// See `Shelf::refusal`. `ticket` is the one whose work `commit` is, if any.
+    pub(crate) async fn library_refusal(&self, slug: &str, commit: &str, m: &manifest::Manifest, ticket: Option<i64>) -> Result<Option<String>> {
+        let mut undoes = None;
+        if let Some(id) = ticket
+            && let Some(undone) = self.store.ticket(id).await?.reverts
+        {
+            undoes = self.store.ticket(undone).await?.merged_commit;
+        }
+        self.shelf().await?.refusal(&self.repo(slug), commit, m, undoes.as_deref()).await
     }
 
     pub async fn libraries_of(&self, slug: &str) -> Result<Libraries> {
@@ -359,7 +382,7 @@ pub(super) mod tests {
         let manifest = file(more);
         let head = commit(repo, &[files, &[("mandalia.json", manifest.as_str())]].concat()).await;
         must(repo, &["checkout", "-q", "main"]).await.unwrap();
-        shelf.refusal(repo, &head, &manifest::read(&manifest).unwrap()).await.unwrap()
+        shelf.refusal(repo, &head, &manifest::read(&manifest).unwrap(), None).await.unwrap()
     }
 
     pub(super) const USES_PETAL: &str = r#""libraries":["petal"],"#;
@@ -435,6 +458,45 @@ pub(super) mod tests {
         assert_eq!(page.used_by.iter().map(|u| (u.name.as_str(), u.copy)).collect::<Vec<_>>(), [("Shop", CopyState::Copy)]);
         shelf.products.retain(|p| p.slug != "petal");
         assert_eq!(shelf.page("shop").await.unwrap().uses[0].copy, CopyState::Gone);
+        fs::remove_dir_all(base).await.unwrap();
+    }
+
+    /// The person's way back when a move turns out badly: the product gets what it had itself.
+    #[tokio::test]
+    async fn undoing_the_move_to_the_package_brings_back_the_copy_the_product_had_and_no_other() {
+        let (base, mut shelf) = shelf("undo").await;
+        add(&base, &mut shelf, "petal", r#""shares":"petal","#, &[("petal/a.ts", "one")]).await;
+        add(&base, &mut shelf, "shop", USES_PETAL, &[("vendor/petal/a.ts", "one")]).await;
+        let repo = shelf.product("shop").unwrap().repo.clone();
+        let merge = async |work: &str| {
+            must(&repo, &["checkout", "-q", "main"]).await.unwrap();
+            must(&repo, &["merge", "-q", "--no-ff", "-m", "merged", work]).await.unwrap();
+            must(&repo, &["rev-parse", "main"]).await.unwrap()
+        };
+        // Work from before the move, which had the copy and did not take it out.
+        must(&repo, &["checkout", "-q", "-b", "t/other"]).await.unwrap();
+        commit(&repo, &[("page.ts", "work")]).await;
+        let other = merge("t/other").await;
+        must(&repo, &["checkout", "-q", "-b", "t/move"]).await.unwrap();
+        fs::remove_dir_all(repo.join("vendor")).await.unwrap();
+        commit(&repo, &[("mandalia.json", &file("")), ("package.json", "{}")]).await;
+        let moved = merge("t/move").await;
+        // As a build step takes a change back.
+        must(&repo, &["checkout", "-q", "-b", "t/undo"]).await.unwrap();
+        must(&repo, &["revert", "--no-edit", "-m", "1", &moved]).await.unwrap();
+        let back = must(&repo, &["rev-parse", "HEAD"]).await.unwrap();
+        let named = manifest::read(&file(USES_PETAL)).unwrap();
+        let says = async |commit: &str, undoes: Option<&str>| shelf.refusal(&repo, commit, &named, undoes).await.unwrap().unwrap_or_default();
+        assert_eq!(says(&back, Some(&moved)).await, "");
+        for undoes in [None, Some(other.as_str())] {
+            assert!(says(&back, undoes).await.contains("cannot be copied into a product"), "{undoes:?}");
+        }
+        let changed = commit(&repo, &[("vendor/petal/a.ts", "by hand")]).await;
+        assert!(says(&changed, Some(&moved)).await.contains("is an old copy of Petal"));
+        // Once the undo is in, the copy is one from before, for any other work.
+        must(&repo, &["reset", "-q", "--hard", &back]).await.unwrap();
+        merge("t/undo").await;
+        assert_eq!(said(&shelf, "shop", USES_PETAL, &[("page.ts", "more")]).await, None);
         fs::remove_dir_all(base).await.unwrap();
     }
 

@@ -601,7 +601,7 @@ impl Engine {
                 trouble.push_str(&format!("\n## Your work is done, but another ticket changed the same places first\nThe places: {files}. Run `git merge origin/main`, keep what both sides meant, check, and commit. Change nothing else.\n"));
             }
             if t.reverts.is_some() {
-                trouble.push_str("\nThis ticket takes back an earlier change that later work built on. Remove that change and keep the later work.\n");
+                trouble.push_str("\nThis ticket takes back an earlier change that later work built on. Remove that change and keep the later work. A library's copy in vendor/ that it took out comes back exactly as it was, with its name under \"libraries\" in mandalia.json.\n");
             }
             if p.kind == ProductKind::Artifact {
                 trouble.push_str(brief::ARTIFACT);
@@ -800,7 +800,7 @@ impl Engine {
             Err(why) => return Ok((Done::work("check", format!("{why:#}")), None)),
         };
         // Before what is kept from earlier runs: the answer also depends on what each library has released.
-        if let Some(why) = self.library_refusal(p.home(), commit, &m).await? {
+        if let Some(why) = self.library_refusal(p.home(), commit, &m, a.ticket_id).await? {
             return Ok((Done::work("check", why), None));
         }
         if let Some(why) = self.uses_refusal(&p.slug, p.kind, &m.uses).await? {
