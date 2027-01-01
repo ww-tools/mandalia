@@ -153,7 +153,7 @@ impl Engine {
             let rules = HuntAnswer::rules(&[]) + &self.store.known(p.id).await?.rules(true);
             let round = self.store.open_hunts().await?.iter().find(|h| h.product_id == p.id).map_or(1, |h| h.round);
             let text = fill(brief::HUNT, &[("name", &p.name), ("slug", &p.slug), ("rules", &rules)]) + &self.so_far(&p, round).await? + &brief::data(&p.sources);
-            let used = self.used_notes(a, &uses, true).await?;
+            let used = self.used_notes(a, &p, &uses, "", true).await?;
             let earlier = self.store.steps_of(p.id, StepKind::Hunt).await?;
             self.put(a, "brief.md", &(text + &used + &Self::handed_back(&earlier, StepKind::Hunt))).await?;
         }

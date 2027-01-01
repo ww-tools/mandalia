@@ -8,6 +8,13 @@
 
 - Files: the app has `trees/<tree>` of its released commit mounted as `/app`, so nothing may remove or rewrite that folder while it runs. A check works in its own folder (`check_commit` in `steps.rs`), also when a ticket changes nothing and so has the same tree.
 
+## What a step is told of the products it uses
+
+- What: `used_notes` (`crates/engine/src/uses.rs`) writes "Other products this one uses or names" into the brief and their `docs` folder to `/in/uses/<slug>/`. Who counts: `uses_for_build` (`steps.rs`) or `uses` at main or the branch, plus names in the ticket's words (`domain::uses::names`).
+- Get there: no screen. A step's brief, of a product that uses another or whose ticket names one.
+- Try: no Playwright; `sh tools/database-tests.sh --sealed the_docs_of` and `a_product_named`.
+- Goes wrong: no released version, no docs folder, or a link or file over the limits: the brief says so and the step goes on.
+
 ## Who can open its address
 
 - What: on this computer only a browser the person let in (`crates/app/src/entry.rs`, called from `forward` in `proxy.rs`; the rules are in `docs/api.md`). The pass is worked out from the session secret and the product's `id` (`Access::pass`), so it survives restarts and needs no table.
