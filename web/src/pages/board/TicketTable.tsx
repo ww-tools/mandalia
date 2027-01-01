@@ -1,4 +1,4 @@
-import { Check, Link, Select } from "../../../../vendor/petal/ui";
+import { Check, Link, Select } from "petal";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { attempt } from "../../data/cache.ts";
 import { edit } from "../../data/tickets.ts";

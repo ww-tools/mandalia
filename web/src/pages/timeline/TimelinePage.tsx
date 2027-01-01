@@ -1,5 +1,5 @@
+import { Button, Radios, When } from "petal";
 import { type CSSProperties, useMemo, useRef, useState } from "react";
-import { Button, Radios, When } from "../../../../vendor/petal/ui";
 import type { State } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { Under } from "../../app/under.tsx";

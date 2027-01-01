@@ -150,11 +150,35 @@ function onlyCopy(commit, library) {
   return files.length > 0 && files.every((f) => ['', 'template/', 'web/'].some((at) => f.startsWith(`${at}vendor/${library}/`)));
 }
 
-/** Whether a library's newer copy went in on its checks alone, as it may: its own change was reviewed
+/** Whether a commit does nothing but give this library's package another release's address, in package.json
+ *  and lock files. */
+function onlyRaise(commit, library) {
+  const files = git('diff-tree', '-r', '-z', '--name-only', '--no-renames', '--no-commit-id', `${commit}^1`, commit).split('\0').filter(Boolean);
+  // What is left of such a file without all that says which version of the library it is.
+  const rest = (at, file) => {
+    const all = JSON.parse(git('show', `${at}:${file}`));
+    for (const of of [all, all.packages?.[''] ?? {}]) {
+      for (const kind of ['dependencies', 'devDependencies']) {
+        if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\/v/.test(of[kind]?.[library])) delete of[kind][library];
+      }
+    }
+    const locked = all.packages?.[`node_modules/${library}`];
+    if (locked) for (const field of ['version', 'resolved', 'integrity']) delete locked[field];
+    return JSON.stringify(all);
+  };
+  try {
+    return files.length > 0 && files.every((f) => /^(?:(?:web|template)\/)?package(-lock)?\.json$/.test(f) && rest(`${commit}^1`, f) === rest(commit, f));
+  } catch {
+    // A file that was added, removed or cannot be read is not a raise.
+    return false;
+  }
+}
+
+/** Whether a library's newer version went in on its checks alone, as it may: its own change was reviewed
  *  in the library. What counts is what came last before this very commit was merged. A review from
  *  before the ticket was started afresh says nothing about it, nor does one of later work. */
 function copied(commit, library, finished) {
-  if (!library || !onlyCopy(commit, library)) return false;
+  if (!library || !(onlyCopy(commit, library) || onlyRaise(commit, library))) return false;
   const merge = finished.find((a) => a.kind === 'merge' && a.output_commit === commit);
   const last = finished.find((a) => (!merge || a.id < merge.id) && (a.kind === 'check' || a.kind === 'review') && (a.outcome === 'ok' || a.outcome === 'work'));
   return last?.kind === 'check' && last.outcome === 'ok';
@@ -191,7 +215,7 @@ function report(commit, key) {
     oneLine(t.plain_summary || 'No summary was written.', 600),
     '',
     checks.length ? `Checks passed: ${checks.join(', ')}.` : 'Checks: no passed run is on record.',
-    copy ? 'Only the copy of a library moved; its change was reviewed there.' : found.length ? `The review passed, and noted:\n${found.slice(0, 8).join('\n')}` : 'The review passed and found nothing.',
+    copy ? 'Only the version of a library moved; its change was reviewed there.' : found.length ? `The review passed, and noted:\n${found.slice(0, 8).join('\n')}` : 'The review passed and found nothing.',
   ].join('\n');
 }
 

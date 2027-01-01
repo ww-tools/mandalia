@@ -2,8 +2,8 @@ import { StrictMode } from "react";
 import { version } from "../package.json";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { applyLook, followLight, Toasts } from "../vendor/petal/ui";
-import "../vendor/petal/base.css";
+import { applyLook, followLight, Toasts } from "petal";
+import "petal/base.css";
 import "./app.css";
 
 followLight();

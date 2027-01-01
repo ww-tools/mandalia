@@ -1,5 +1,5 @@
+import { Button, Link, When } from "petal";
 import { useRef } from "react";
-import { Button, Link, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import { fetched, useQuery } from "../../data/cache.ts";

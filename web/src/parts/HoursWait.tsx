@@ -1,4 +1,4 @@
-import { Button } from "../../../vendor/petal/ui";
+import { Button } from "petal";
 import type { HoursLine, State } from "../api/shapes.ts";
 import { send } from "../data/cache.ts";
 import { DAY, until, useMinute } from "../words/time.ts";

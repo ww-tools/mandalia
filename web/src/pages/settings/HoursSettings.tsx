@@ -1,6 +1,5 @@
+import { Button, Radios, Select } from "petal";
 import { type KeyboardEvent, useRef, useState } from "react";
-import { Button, Radios, Select } from "../../../../vendor/petal/ui";
-import { useMatches } from "../../../../vendor/petal/ui/scroller.ts";
 import type { State } from "../../api/shapes.ts";
 import type { Hours } from "../../api/types/Hours.ts";
 import type { WorkHours } from "../../api/types/WorkHours.ts";
@@ -8,6 +7,7 @@ import { saveHuntsItself, saveSettings } from "../../data/settings.ts";
 import { HoursWait } from "../../parts/HoursWait.tsx";
 import { Section } from "../../parts/Section.tsx";
 import { Switch } from "../../parts/Switch.tsx";
+import { useNarrow } from "../../parts/useNarrow.ts";
 import { DAYS, HOURS, hourName, sentence } from "../../words/hours.ts";
 import { day } from "../../words/time.ts";
 import "./hours.css";
@@ -27,7 +27,7 @@ const KEYS: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1
 
 /** A tick box for every hour of the week: days down and hours across, turned on its side on a narrow window. */
 function Grid({ name, days, onChange }: { name: string; days: Hours["days"]; onChange: (days: Hours["days"]) => void }) {
-  const narrow = useMatches("(max-width: 700px)");
+  const narrow = useNarrow("(max-width: 700px)");
   const rows = narrow ? HOURS : WEEK;
   const columns = narrow ? WEEK : HOURS;
   // One stop for the Tab key; the arrows move from there.

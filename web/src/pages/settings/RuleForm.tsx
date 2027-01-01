@@ -1,5 +1,5 @@
+import { Button, Field, Select } from "petal";
 import { useState } from "react";
-import { Button, Field, Select } from "../../../../vendor/petal/ui";
 import type { Action } from "../../api/types/Action.ts";
 import type { Rule } from "../../api/types/Rule.ts";
 import type { RuleRow } from "../../api/types/RuleRow.ts";

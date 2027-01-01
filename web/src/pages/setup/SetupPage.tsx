@@ -1,5 +1,5 @@
+import { BackToTop, Button, toast } from "petal";
 import type { ReactNode } from "react";
-import { BackToTop, Button, toast } from "../../../../vendor/petal/ui";
 import type { State } from "../../api/shapes.ts";
 import { Banner } from "../../app/Banner.tsx";
 import { send } from "../../data/cache.ts";

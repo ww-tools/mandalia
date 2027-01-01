@@ -1,4 +1,4 @@
-import { Link, Working } from "../../../vendor/petal/ui";
+import { Link, Working } from "petal";
 import type { Usual } from "../api/shapes.ts";
 import type { StepKind } from "../api/types/StepKind.ts";
 import type { Ticket } from "../api/types/Ticket.ts";

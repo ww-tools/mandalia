@@ -1,5 +1,5 @@
+import { Link, Select, When } from "petal";
 import { useEffect } from "react";
-import { Link, Select, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import { Under } from "../../app/under.tsx";

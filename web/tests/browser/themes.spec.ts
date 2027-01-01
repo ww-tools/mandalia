@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 // Not the library's index: that brings its style sheets, which a test cannot load.
-import { lookChoices } from "../../../vendor/petal/ui/look.ts";
+import { lookChoices } from "../../node_modules/petal/ui/look.js";
 import { type ByLight, type Font, type Fonts, judgeColors, judgeSize, judgeTypeface } from "./theme-judge.ts";
 
 // A theme of each kind after the other, with a reload for each.
@@ -12,7 +12,7 @@ test.describe.configure({ timeout: 90_000 });
 /** Petal's usual theme of a kind has no rule of its own to be judged by. Petal does not give it out, so it is read
  *  from the text, as the engine does (crates/store/src/looks.rs). */
 function usualOf(kind: keyof typeof lookChoices): string {
-  const text = readFileSync(new URL("../../../vendor/petal/ui/look.ts", import.meta.url), "utf8");
+  const text = readFileSync(new URL("../../node_modules/petal/ui/look.js", import.meta.url), "utf8");
   const found = text.match(new RegExp(`const usual[^=]*=\\s*\\{[^}]*\\b${kind}:\\s*"([^"]+)"`))?.[1];
   if (found === undefined) throw new Error(`Petal's usual ${kind} could not be read from ui/look.ts`);
   return found;

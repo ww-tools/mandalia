@@ -1,5 +1,5 @@
+import { Menu, type MenuItem } from "petal";
 import { type MouseEvent, type PointerEvent, useEffect, useRef, useState } from "react";
-import { Menu, type MenuItem } from "../../../vendor/petal/ui";
 import "./handle.css";
 
 /** How long a finger rests on the handle before the row comes with it. */
@@ -19,7 +19,15 @@ const button = (box: HTMLElement | null): HTMLButtonElement | null => box?.query
  * The grip of a row: pressed, it opens a menu of places to go; dragged, or held by a finger and then dragged,
  * it takes the row along.
  */
-export function Handle({ label, items, onDrag }: { label: string; items: readonly MenuItem[]; onDrag: (press: PointerEvent<HTMLElement>) => void }) {
+export function /* petal: mandalia's own, from before Petal had Handle, MDL-134 */ Handle({
+  label,
+  items,
+  onDrag,
+}: {
+  label: string;
+  items: readonly MenuItem[];
+  onDrag: (press: PointerEvent<HTMLElement>) => void;
+}) {
   const box = useRef<HTMLSpanElement>(null);
   const press = useRef({ timer: 0, x: 0, y: 0, touch: false, dragged: false });
   const [held, setHeld] = useState(false);

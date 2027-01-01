@@ -1,5 +1,5 @@
+import { Choices, Link } from "petal";
 import { useState } from "react";
-import { Choices, Link } from "../../../vendor/petal/ui";
 import type { State } from "../api/shapes.ts";
 import type { Question } from "../api/types/Question.ts";
 import { dataOf, send, useQuery } from "../data/cache.ts";

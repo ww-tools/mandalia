@@ -1,5 +1,5 @@
+import { Button, toast, When } from "petal";
 import { useState } from "react";
-import { Button, toast, When } from "../../../../vendor/petal/ui";
 import { call } from "../../api/client.ts";
 import type { Backup, State, Update } from "../../api/shapes.ts";
 import { attempt, dataOf, fetched, refreshAll, send, useQuery } from "../../data/cache.ts";

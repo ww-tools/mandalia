@@ -1,4 +1,4 @@
-import { BackToTop, PageHead } from "../vendor/petal/ui";
+import { BackToTop, PageHead } from "petal";
 
 export function App() {
   return (

@@ -1,5 +1,5 @@
+import { Button, EditableText, Fold, Help, Select } from "petal";
 import { useState } from "react";
-import { Button, EditableText, Fold, Help, Select } from "../../../../vendor/petal/ui";
 import type { Criterion } from "../../api/types/Criterion.ts";
 import type { CriterionKind } from "../../api/types/CriterionKind.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";

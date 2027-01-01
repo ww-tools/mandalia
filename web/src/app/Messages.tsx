@@ -1,5 +1,5 @@
+import { Toasts } from "petal";
 import { useEffect } from "react";
-import { Toasts } from "../../../vendor/petal/ui";
 
 /**
  * Keeps the pile from getting lower under a resting pointer. Without it, closing the top message leaves the pointer

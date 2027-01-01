@@ -1,9 +1,10 @@
+import { Link } from "petal";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
-import { Link } from "../../../../vendor/petal/ui";
 import type { FinishedDay } from "../../api/types/FinishedDay.ts";
 import type { Point } from "../../api/types/Point.ts";
 import type { Took } from "../../api/types/Took.ts";
 import { go } from "../../data/url.ts";
+import { useNarrow } from "../../parts/useNarrow.ts";
 import { clockTime, day } from "../../words/time.ts";
 import { count } from "../../words/words.ts";
 import { byKind, KINDS, lasted, topOf } from "./figures.ts";
@@ -158,6 +159,8 @@ export function DoneChart({ says, days, open }: { says: string; days: readonly F
   const [at, setAt] = useState<string | null>(null);
   const touch = useRef(false);
   const shown = days.find((d) => d.day === at);
+  // Days are too narrow to be links under a finger (44 px): there the listed tickets are the links.
+  const Day = useNarrow("(pointer: coarse)") ? "g" : "a";
   return (
     <>
       <Plot says={says} highest={Math.max(1, ...days.map((d) => d.tickets.length))}>
@@ -175,8 +178,8 @@ export function DoneChart({ says, days, open }: { says: string; days: readonly F
                     {day(d.day)}
                   </text>
                 )}
-                <a
-                  href={d.tickets.length === 0 ? undefined : open(d)}
+                <Day
+                  href={Day === "g" || d.tickets.length === 0 ? undefined : open(d)}
                   className={d.day === at ? "day chosen" : "day"}
                   aria-label={d.tickets.length === 0 ? undefined : `${day(d.day)}: ${count(d.tickets.length, "ticket")} finished`}
                   onPointerDown={(event) => {
@@ -185,7 +188,7 @@ export function DoneChart({ says, days, open }: { says: string; days: readonly F
                   }}
                   onPointerEnter={() => setAt(d.day)}
                   onFocus={() => setAt(d.day)}
-                  onClick={(event) => {
+                  onClick={(event: React.MouseEvent) => {
                     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
                     event.preventDefault();
                     setAt(d.day);
@@ -200,7 +203,7 @@ export function DoneChart({ says, days, open }: { says: string; days: readonly F
                       <rect key={kind.id} className={`kind-${kind.id}`} x={middle - bar / 2} width={bar} y={y(below)} height={y(below - many) - y(below)} />
                     );
                   })}
-                </a>
+                </Day>
               </g>
             );
           });
@@ -316,7 +319,7 @@ export function TookChart({ says, took, middle, slow }: { says: string; took: re
               go(`/ticket/${t.key}`);
             }}>
             {/* As high as a link has to be; a press beside the dot goes to whichever dot is nearest. */}
-            <rect className="reach" x={cx - 18} y={cy - 18} width={36} height={36} />
+            <rect className="reach" x={cx - 22} y={cy - 22} width={44} height={44} />
             <circle className={t.hours > slow ? "dot slow" : "dot of-finished"} cx={cx} cy={cy} r={6} />
           </a>
         ))}

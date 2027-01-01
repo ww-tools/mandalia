@@ -2,6 +2,7 @@
 const [port, token, ...only] = process.argv.slice(2);
 const base = `http://127.0.0.1:${port}/api/v1`;
 const { command } = await import("./command.mjs");
+const { amongPackages } = await import("../release/common.mjs");
 const { readFileSync } = await import("node:fs");
 const http = await import("node:http");
 const name = process.env.NAME;
@@ -131,9 +132,10 @@ const kinds = (t) =>
 
 const all = {
   async "every theme of Petal is saved"() {
-    // The Petal the instance was built with is the one in this folder. Its choices are a plain object written out.
-    const look = (await import("node:fs")).readFileSync(new URL("../vendor/petal/ui/look.ts", import.meta.url), "utf8");
-    const choices = Function(`return ${look.match(/const lookChoices = (\{[\s\S]*?\}) as const/)[1]}`)();
+    // The Petal the instance was built with is the one among web's packages. Those are not on the computer in a
+    // release, so nothing is imported here: release/common.mjs has the one way to them.
+    const read = "import { lookChoices } from './node_modules/petal/ui/look.js'; console.log(JSON.stringify(lookChoices))";
+    const choices = JSON.parse(sh(amongPackages(name, read)));
     const fields = { colors: "colors", type: "typefaces", size: "text_size" };
     const settings = async () => (await get("/state")).settings;
     const before = await settings();

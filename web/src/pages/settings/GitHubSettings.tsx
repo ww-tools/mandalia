@@ -1,5 +1,5 @@
+import { Button, Radios, toast, When, Working } from "petal";
 import { Fragment, useState } from "react";
-import { Button, Radios, toast, When, Working } from "../../../../vendor/petal/ui";
 import type { GitHub } from "../../api/shapes.ts";
 import { attempt, fetched, put, send, useQuery } from "../../data/cache.ts";
 import { Section } from "../../parts/Section.tsx";
