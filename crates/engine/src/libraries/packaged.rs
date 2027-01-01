@@ -5,7 +5,7 @@ use super::updates::why;
 use super::{Known, Shelf, kept_at};
 use crate::Engine;
 use crate::git::{self, git, must};
-use crate::github::packages::{file_of, release_of, released_at, shared};
+use crate::github::packages::{address_of, file_of, release_of, released_at, shared};
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -40,8 +40,15 @@ impl Given {
 
     fn address(&self, package: &str, release: &Release) -> String {
         let (repo, number) = (release.package_repo.as_ref().unwrap_or(&self.repo), &release.name);
-        format!("https://github.com/{repo}/releases/download/v{number}/{}", file_of(package, number))
+        address_of(repo, package, number)
     }
+}
+
+/// The newest number there is of a package, and what installing it takes.
+struct Latest {
+    number: String,
+    address: String,
+    sha256: Option<String>,
 }
 
 /// A library as a package.json has it.
@@ -56,23 +63,43 @@ impl Shelf {
         self.product(library)?.given.as_ref().filter(|g| !g.out.is_empty())
     }
 
+    /// Whether the releases of this repository are numbered and sent from this computer.
+    fn published_here(&self, repo: &str) -> bool {
+        self.products.iter().filter_map(|p| p.given.as_ref()).any(|g| !g.out.is_empty() && (g.repo == repo || g.repos.iter().any(|r| r == repo)))
+    }
+
     /// The package of `library` that `commit` has: the lowest number, where package.json files differ.
-    /// A library that is no longer here is known by the package's name alone.
+    /// A library that is not published from here is known by the package's name alone.
     pub(super) async fn package_in(&self, repo: &Path, commit: &str, library: &str) -> Option<Had> {
         let of = self.given(library);
-        if of.is_none() && self.product(library).is_some() {
-            return None;
-        }
         let had = released_at(repo, commit).await.into_iter().filter_map(|(name, address)| {
             let (from, number) = release_of(&address)?;
-            of.map_or(name == library, |g| from == g.repo || g.repos.iter().any(|r| r == from)).then(|| Had { number: number.to_owned(), name, address: address.clone() })
+            let its = match of {
+                Some(g) => from == g.repo || g.repos.iter().any(|r| r == from),
+                None => name == library && !self.published_here(from),
+            };
+            its.then(|| Had { number: number.to_owned(), name, address: address.clone() })
         });
         had.min_by_key(|h| Number::parse(&h.number))
     }
 
-    /// The packages of libraries that are not here, which only their update tickets still ask about.
-    pub(super) async fn gone_packages(&self, repo: &Path, commit: &str) -> Vec<String> {
-        released_at(repo, commit).await.into_iter().map(|d| d.0).filter(|n| self.product(n).is_none()).collect()
+    /// The packages of libraries that are not published from here.
+    pub(super) async fn outside_packages(&self, repo: &Path, commit: &str) -> Vec<String> {
+        let all = released_at(repo, commit).await.into_iter();
+        all.filter(|(n, address)| self.given(n).is_none() && release_of(address).is_some_and(|(from, _)| !self.published_here(from))).map(|d| d.0).collect()
+    }
+
+    /// The newest of a package that a product has: what was published from here, else what GitHub
+    /// named at the last look. None: that is not known.
+    fn latest(&self, library: &str, had: &Had) -> Option<Latest> {
+        if let Some(given) = self.given(library) {
+            let new = given.out.first()?;
+            return Some(Latest { number: new.name.clone(), address: given.address(&had.name, new), sha256: new.package_sha256.clone() });
+        }
+        let (from, _) = release_of(&had.address)?;
+        let new = self.outside.get(from)?;
+        let sha256 = new.files.get(&file_of(&had.name, &new.number))?.clone();
+        Some(Latest { number: new.number.clone(), address: address_of(from, &had.name, &new.number), sha256: Some(sha256) })
     }
 
     /// Where `commit` has `library`, `vendor/` or `node_modules/`, and the repository and tree of
@@ -87,10 +114,10 @@ impl Shelf {
         (at.clone(), repo.to_owned(), format!("{commit}:{at}"))
     }
 
-    /// The libraries `commit` has as packages.
+    /// The libraries published from here that `commit` has as packages.
     pub(super) async fn packages_in(&self, repo: &Path, commit: &str) -> Vec<String> {
         let mut found = vec![];
-        for p in self.products.iter().filter(|p| p.given.is_some()) {
+        for p in self.products.iter().filter(|p| self.given(&p.slug).is_some()) {
             if self.package_in(repo, commit, &p.slug).await.is_some() {
                 found.push(p.slug.clone());
             }
@@ -126,24 +153,23 @@ impl Shelf {
     /// The number a product with main at `commit` is to have: the newest published one, for a
     /// package and for a copy that is to move. None: there is nothing to give it.
     pub(super) async fn target(&self, repo: &Path, commit: &str, library: &str) -> Result<Option<String>> {
-        let to = match self.package_in(repo, commit, library).await {
-            Some(_) => self.given(library).and_then(|g| g.out.first()),
-            None => self.moves_to(repo, commit, library).await?,
-        };
-        Ok(to.map(|r| r.name.clone()))
+        Ok(match self.package_in(repo, commit, library).await {
+            Some(had) => self.latest(library, &had).map(|l| l.number),
+            None => self.moves_to(repo, commit, library).await?.map(|r| r.name.clone()),
+        })
     }
 
     /// A commit on `main` with the package at its newest number: in every package.json and its lock
     /// file the address, and in the lock file also the number and checksum. Nothing else changes.
     pub(super) async fn raise(&self, repo: &Path, main: &str, library: &str, message: &str) -> Result<Option<String>> {
-        let (Some(given), Some(had)) = (self.given(library), self.package_in(repo, main, library).await) else { return Ok(None) };
-        let new = given.out.first().context("nothing is published")?;
-        if Number::parse(&had.number) >= Number::parse(&new.name) {
+        let Some(had) = self.package_in(repo, main, library).await else { return Ok(None) };
+        let Some(new) = self.latest(library, &had) else { return Ok(None) };
+        if Number::parse(&had.number) >= Number::parse(&new.number) {
             return Ok(None);
         }
-        let sum = new.package_sha256.as_deref().context("its checksum is not known")?;
+        let sum = new.sha256.as_deref().context("its checksum is not known")?;
         let bytes: Vec<u8> = (0..sum.len() / 2).filter_map(|i| u8::from_str_radix(sum.get(2 * i..2 * i + 2)?, 16).ok()).collect();
-        let (address, integrity) = (given.address(&had.name, new), format!("sha256-{}", STANDARD.encode(bytes)));
+        let integrity = format!("sha256-{}", STANDARD.encode(bytes));
         let mut files = vec![];
         for line in must(repo, &["ls-tree", "-r", main]).await?.lines() {
             let Some((entry, file)) = line.split_once('\t') else { continue };
@@ -153,7 +179,7 @@ impl Shelf {
             let text = git(repo, &["show", &format!("{main}:{file}")]).await?.stdout;
             if text.contains(&had.address) {
                 let mode = entry.split(' ').next().unwrap_or("100644").to_owned();
-                files.push((mode, file.to_owned(), raised(&text, &had.address, &address, &new.name, &integrity)));
+                files.push((mode, file.to_owned(), raised(&text, &had.address, &new.address, &new.number, &integrity)));
             }
         }
         let tree = git::with_files(repo, main, &files).await?;
@@ -235,6 +261,16 @@ impl Engine {
             n.why = why.map(str::to_owned);
             if let Some(id) = ticket {
                 n.ticket = Some(self.store.ticket(id).await?.key);
+            }
+        }
+        for u in page.packages.iter_mut().filter(|u| u.newest.as_ref().is_some_and(|n| *n != u.version)) {
+            let (Some(p), Some(newest)) = (shelf.product(slug), &u.newest) else { continue };
+            let mine = filed.iter().filter(|f| f.product == slug && f.library == u.name);
+            let main = shelf.package_in(&p.repo, "main", &u.name).await.map(|h| h.number);
+            let (why, ticket) = why(mine, newest, &[], main.as_ref() == Some(newest));
+            u.why = why.map(str::to_owned);
+            if let Some(id) = ticket {
+                u.ticket = Some(self.store.ticket(id).await?.key);
             }
         }
         Ok(())

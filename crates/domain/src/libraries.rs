@@ -129,6 +129,9 @@ pub struct UsedPackage {
     pub version: String,
     /// The library's newest, when that is known.
     pub newest: Option<String>,
+    /// Why it is behind, and the ticket that says more.
+    pub why: Option<String>,
+    pub ticket: Option<String>,
     pub url: String,
 }
 
