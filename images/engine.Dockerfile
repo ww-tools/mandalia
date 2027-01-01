@@ -1,20 +1,29 @@
-FROM mandalia-toolchain AS rust
-COPY Cargo.toml Cargo.lock clippy.toml ./
-COPY crates crates
-COPY roles roles
-# Petal's colors are part of the program.
-COPY vendor vendor
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p app && cp target/release/mandalia /mandalia
-
 FROM node:26.15.1-trixie-slim AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY web .
-# The shared library lies beside web/, which the pages import it from.
-COPY vendor /vendor
 RUN npm run build
+
+FROM mandalia-toolchain AS rust
+# The crates are fetched before the code is copied, so that a change of the code does not download them again.
+# cargo wants each package to have a source file: empty ones stand in.
+COPY Cargo.toml Cargo.lock ./
+COPY crates/app/Cargo.toml crates/app/
+COPY crates/domain/Cargo.toml crates/domain/
+COPY crates/engine/Cargo.toml crates/engine/
+COPY crates/store/Cargo.toml crates/store/
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    for c in crates/*; do mkdir $c/src && touch $c/src/lib.rs; done \
+ && sh /usr/local/bin/fetch-crates.sh --locked && rm -rf crates
+COPY clippy.toml ./
+COPY crates crates
+COPY roles roles
+# Petal's colors and themes are part of the program: the two files of its package that are read.
+COPY --from=web /web/node_modules/petal/tokens.css web/node_modules/petal/
+COPY --from=web /web/node_modules/petal/ui/look.js web/node_modules/petal/ui/
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
+    cargo build --release --locked -p app && cp target/release/mandalia /mandalia
 
 FROM docker:29.10.2-cli AS docker
 

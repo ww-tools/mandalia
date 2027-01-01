@@ -30,24 +30,66 @@ pub struct Found {
 }
 
 pub(crate) const LABEL: &str = "10WH";
-const ROUNDS: &str = "select id, product_id, started_at, by_hand, round, stopped from hunts where closed_at is null";
+/// The rounds that are not over. Whatever reads them begins here, so that none meets a removed product's.
+const ROUNDS: &str = "select id, product_id, started_at, by_hand, round, stopped from hunts where closed_at is null and product_id in (select id from products where removed_at is null)";
 /// The rounds of the hunt of product $1 that began last.
 const LAST_HUNT: &str = "h.product_id = $1 and h.id >= (select max(id) from hunts where product_id = $1 and round = 1)";
 /// Of a ticket `t`: finished, and not taken back since.
 const IS_IN: &str = "t.resolution = 'done' and not exists (select 1 from tickets r where r.reverts = t.id and r.resolution = 'done')";
 
 impl Store {
+    /// The product mandalia hunts next by itself: the one whose last hunt lies longest ago, one
+    /// never hunted first. `itself` is mandalia's own product, or 0: what runs of it is told by its
+    /// finished versions, not by a commit.
+    pub async fn next_to_hunt(&self, itself: i64) -> Result<Option<i64>> {
+        Ok(sqlx::query_scalar(
+            "select p.id from products p
+             left join lateral (select closed_at, running from hunts where product_id = p.id and closed_at is not null order by closed_at desc limit 1) h on true
+             where p.removed_at is null and p.hunts_itself and p.main_commit is not null
+               and exists (select 1 from releases r where r.product_id = p.id and r.released_at is not null and not r.package_only)
+               and not exists (select 1 from hunts o where o.product_id = p.id and o.closed_at is null)
+               and (h.closed_at is null or h.closed_at <= now() - interval '7 days' and case when p.id = $1
+                 then exists (select 1 from releases r where r.product_id = p.id and r.released_at > h.closed_at and not r.package_only)
+                 else p.released_commit is distinct from h.running end)
+             order by h.closed_at nulls first, p.id limit 1",
+        )
+        .bind(itself)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// The rounds of the hunts mandalia started that are going on, oldest first.
+    pub async fn own_hunts(&self) -> Result<Vec<Hunt>> {
+        let sql = format!("{ROUNDS} and not by_hand and not stopped order by id");
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql)).fetch_all(&self.pool).await?)
+    }
+
+    /// The person's switch for hunts that mandalia starts itself.
+    pub async fn set_hunts_itself(&self, product: i64, on: bool) -> Result<()> {
+        sqlx::query("update products set hunts_itself = $2, updated_at = now() where id = $1").bind(product).bind(on).execute(&self.pool).await?;
+        Ok(())
+    }
+
     /// Begins a hunt with its first round. Refused while one of this product is going on; one that
-    /// was stopped and only waits for its last tickets is ended first.
-    pub async fn start_hunt(&self, product: i64) -> Result<()> {
+    /// was stopped and only waits for its last tickets is ended first, and one that mandalia started
+    /// becomes the person's when they start one: it goes on where it was, at any hour.
+    pub async fn start_hunt(&self, product: i64, by_hand: bool) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         if sqlx::query_scalar::<_, bool>("select exists (select 1 from hunts where product_id = $1 and closed_at is null and stopped)").bind(product).fetch_one(&mut *tx).await? {
             end_hunt(&mut tx, product).await?;
         }
-        if sqlx::query("insert into hunts (product_id) values ($1) on conflict do nothing").bind(product).execute(&mut *tx).await?.rows_affected() == 0 {
+        if by_hand {
+            let sql = format!("update hunts h set by_hand = true where {LAST_HUNT} and exists (select 1 from hunts where product_id = $1 and closed_at is null and not by_hand and not stopped)");
+            if sqlx::query(sqlx::AssertSqlSafe(sql)).bind(product).execute(&mut *tx).await?.rows_affected() > 0 {
+                event(&mut tx, Some(product), None, "person", "product.hunt_asked", json!({})).await?;
+                tx.commit().await?;
+                return Ok(());
+            }
+        }
+        if sqlx::query("insert into hunts (product_id, by_hand) values ($1, $2) on conflict do nothing").bind(product).bind(by_hand).execute(&mut *tx).await?.rows_affected() == 0 {
             return refuse("busy", "A performance hunt of this product is already going on.");
         }
-        event(&mut tx, Some(product), None, "person", "product.hunt_asked", json!({})).await?;
+        event(&mut tx, Some(product), None, if by_hand { "person" } else { "mandalia" }, "product.hunt_asked", json!({})).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -72,7 +114,7 @@ impl Store {
 
     /// The rounds that were measured and whose tickets decide what comes next.
     pub async fn measured_rounds(&self) -> Result<Vec<Hunt>> {
-        let sql = format!("{ROUNDS} and finished_at is not null and product_id in (select id from products where removed_at is null) order by id");
+        let sql = format!("{ROUNDS} and finished_at is not null order by id");
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql)).fetch_all(&self.pool).await?)
     }
 
@@ -263,7 +305,11 @@ impl Store {
 }
 
 async fn end_hunt(c: &mut sqlx::PgConnection, product: i64) -> Result<()> {
-    let ended = sqlx::query("update hunts set closed_at = now() where product_id = $1 and closed_at is null and finished_at is not null").bind(product).execute(&mut *c).await?;
+    let ended =
+        sqlx::query("update hunts set closed_at = now(), running = (select released_commit from products where id = $1) where product_id = $1 and closed_at is null and finished_at is not null")
+            .bind(product)
+            .execute(&mut *c)
+            .await?;
     if ended.rows_affected() == 0 {
         return Ok(());
     }

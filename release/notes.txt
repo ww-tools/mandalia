@@ -1,7 +1,2 @@
-- The newest version, where products can use outside websites, is now combined with this change, where one product can use another.
-- You can connect your GitHub account under Settings, GitHub, and disconnect it again.
-- New tickets that have nothing to do with the finished work no longer hold a release up.
-- A product can now be a library whose parts other products build in.
-- Your GitHub work is now combined with the newest version of mandalia, which added libraries.
-- When you drop or undo an update to a library version, that version now stays out of the product for good, also when another update ticket for a newer version is open and the library then goes back.
-- And more small changes.
+- Nothing on the screen is different from the last try.
+- Each try to download the Rust packages now stops after 3 minutes and starts again, up to 5 times.

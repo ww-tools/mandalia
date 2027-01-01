@@ -42,6 +42,8 @@ pub struct Product {
     #[ts(as = "Vec<Source>")]
     pub sources: Json<Vec<Source>>,
     pub publish_auto: bool,
+    /// Whether mandalia may start a performance hunt of it by itself.
+    pub hunts_itself: bool,
     pub public_url: Option<String>,
     pub main_commit: Option<String>,
     pub released_commit: Option<String>,
@@ -84,6 +86,10 @@ pub struct ProductCard {
     pub plan_state: Option<PlanState>,
     /// The backlog is being sorted right now.
     pub sorting: bool,
+    /// A performance hunt is measuring it right now.
+    pub hunting: bool,
+    /// When a performance hunt last looked at it.
+    pub hunted_at: Option<Time>,
     /// The number of its newest finished version, such as 0.2.0.
     pub version: Option<String>,
     /// Changes in use that came after that version.
@@ -190,8 +196,7 @@ pub struct MilestoneRow {
     pub begun: bool,
 }
 
-#[derive(Clone, Debug, Serialize, FromRow, TS)]
-#[ts(export)]
+#[derive(Clone, Debug, Serialize, FromRow)]
 pub struct Named {
     pub id: i64,
     pub name: String,

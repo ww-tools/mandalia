@@ -1,6 +1,6 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS, TWICE,
-// PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, MAKES-LIBRARY, USES-LIBRARY,
+// PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, WITH-KEY, MAKES-LIBRARY, USES-LIBRARY,
 // CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY, BRINGS-FINDER, KEEPS-OWN, HELPERS, LEAVES-SERVER,
 // SPEEDUP (in a ticket's title: a performance hunt of that product finds two speed-ups, one without a number), NEEDS-TOOLS.
 // Sorting, tickets and filling answer the fields that take judgement.
@@ -54,7 +54,9 @@ const judged = () => ({ size: 2, milestone: "First", release: release(), area: "
 
 if (kind === "fill") {
   const tickets = JSON.parse(readFileSync("/in/tickets.json", "utf8"));
+  const areas = existsSync("/in/areas.json") ? JSON.parse(readFileSync("/in/areas.json", "utf8")) : [];
   give({
+    areas: areas.map(({ id, name }) => ({ id, line: `What belongs to ${name}.` })),
     items: tickets.map(({ ticket, title, lacks }) => ({
       ticket,
       ...judged(),
@@ -74,7 +76,7 @@ if (kind === "plan") {
   const wish = readFileSync("/in/request.md", "utf8");
   give({
     outcome: "plan",
-    plan: { name: "Test product", key: "TST", kind: wish.includes("WEBSITE") ? "website" : wish.includes("ARTIFACT") ? "artifact" : "app", purpose: wish.slice(0, 200), audience: "Testers", features: ["One"], left_out: [], screens: [{ id: "home", name: "Home", shows: "Words" }], saves: "Nothing", internet: false, milestones: [{ name: "First", try_it: "Open it" }], assumptions: [] },
+    plan: { name: "Test product", key: "TST", kind: wish.includes("WEBSITE") ? "website" : wish.includes("ARTIFACT") ? "artifact" : "app", purpose: wish.slice(0, 200), audience: "Testers", features: ["One"], left_out: [], screens: [{ id: "home", name: "Home", shows: "Words" }], saves: "Nothing", internet: false, sources: says(wish, "WITH-KEY") ? [{ host: "service.stand-in.dev", purpose: "The words to show.", key: { name: "STAND_IN_KEY", from: "Made up for tests." } }] : [], milestones: [{ name: "First", try_it: "Open it" }], assumptions: [] },
   });
   end();
 }

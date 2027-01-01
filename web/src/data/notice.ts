@@ -1,4 +1,4 @@
-import { toast } from "../../../vendor/petal/ui";
+import { toast } from "petal";
 import { Refusal, Unreachable } from "../api/client.ts";
 
 /** Says why something that was pressed did not work. */

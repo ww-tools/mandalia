@@ -1,11 +1,12 @@
+import { Button, Link, Select } from "petal";
 import { useEffect, useRef, useState } from "react";
-import { Button, Link, Select } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { SavedView } from "../../api/types/SavedView.ts";
 import { attempt, dataOf, send, sends, useQuery } from "../../data/cache.ts";
 import { FILTERS } from "../../data/tickets.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
 import { AboutProduct } from "../../parts/AboutProduct.tsx";
+import { day } from "../../words/time.ts";
 import { isKey, PRIORITY, STATUS, TYPE, WHO, type Words } from "../../words/words.ts";
 import "./filters.css";
 
@@ -97,62 +98,100 @@ function Views({ address }: { address: Address }) {
   );
 }
 
-export function ProductSelect({ state, address, all = true }: { state: State; address: Address; all?: boolean }) {
+export function ProductSelect({ state, address }: { state: State; address: Address }) {
   const key = address.query.get("product") ?? "";
   return (
     <Select
       label="Product"
       items={state.products.map((p) => ({ id: p.key, name: p.name }))}
-      {...(all ? { empty: "All products" } : {})}
+      empty="All products"
       value={key}
-      onChoose={(chosen) => go(withQuery(address, { product: chosen, milestone: null, release: null, ticket: null }))}
+      onChoose={(chosen) => go(withQuery(address, { product: chosen, milestone: null, release: null, area: null, ticket: null, only: null, finished: null }))}
     />
   );
 }
 
 /** One row over the board, the list and the timeline. Every choice is in the address. */
-export function Filters({ state, address, status = false, about = true }: { state: State; address: Address; status?: boolean; about?: boolean }) {
+export function Filters({
+  state,
+  address,
+  status = false,
+  about = true,
+  few = false,
+}: {
+  state: State;
+  address: Address;
+  status?: boolean;
+  about?: boolean;
+  /** Only the product and the search, until more are asked for or one of them narrows. */
+  few?: boolean;
+}) {
   const product = address.query.get("product");
   const detail = dataOf(useQuery<ProductDetail>(product === null ? null : `/products/${encodeURIComponent(product)}`));
   const milestone = Number(address.query.get("milestone"));
   const release = detail?.releases.find((r) => String(r.id) === address.query.get("release"));
   const narrowed = [...FILTERS].some((f) => f !== "product" && address.query.has(f));
+  const [more, setMore] = useState(false);
+  const all = !few || more || narrowed;
   return (
     <search className="filters unnamed">
       <ProductSelect state={state} address={address} />
       {about && <AboutProduct products={state.products} chosen={product} />}
       <Search address={address} />
-      {status && <OneOf address={address} name="status" label="Status" empty="Any status" words={STATUS} />}
-      <OneOf address={address} name="priority" label="Priority" empty="Any priority" words={PRIORITY} />
-      <OneOf address={address} name="type" label="Kind" empty="Any kind" words={TYPE} />
-      <OneOf address={address} name="assignee" label="Who does it" empty="Anyone" words={WHO} />
-      {product !== null && (
-        <Select
-          label="Milestone"
-          items={(detail?.milestones ?? []).map((m) => ({ id: String(m.id), name: m.name }))}
-          value={milestone === 0 ? "" : String(milestone)}
-          empty="Any milestone"
-          onChoose={(id) => go(withQuery(address, { milestone: id }))}
-        />
+      {all && (
+        <>
+          {status && <OneOf address={address} name="status" label="Status" empty="Any status" words={STATUS} />}
+          <OneOf address={address} name="priority" label="Priority" empty="Any priority" words={PRIORITY} />
+          <OneOf address={address} name="type" label="Kind" empty="Any kind" words={TYPE} />
+          <OneOf address={address} name="assignee" label="Who does it" empty="Anyone" words={WHO} />
+          {product !== null && (
+            <Select
+              label="Milestone"
+              items={(detail?.milestones ?? []).map((m) => ({ id: String(m.id), name: m.name }))}
+              value={milestone === 0 ? "" : String(milestone)}
+              empty="Any milestone"
+              onChoose={(id) => go(withQuery(address, { milestone: id }))}
+            />
+          )}
+          {product !== null && (
+            <Select
+              label="Area"
+              items={(detail?.components ?? []).map((a) => ({ id: String(a.id), name: a.name }))}
+              value={address.query.get("area") ?? ""}
+              empty="Any area"
+              onChoose={(id) => go(withQuery(address, { area: id }))}
+            />
+          )}
+          {product !== null && (
+            <Select
+              label="Version"
+              items={[...(detail?.releases ?? [])].map((r) => ({ id: String(r.id), name: r.name }))}
+              value={String(release?.id ?? "")}
+              empty="Any version"
+              onChoose={(id) => go(withQuery(address, { release: id }))}
+            />
+          )}
+          {product !== null && release !== undefined && (
+            <Link go={go} href={`/products/${encodeURIComponent(product)}/releases?open=${release.id}`}>
+              About {release.name}
+            </Link>
+          )}
+          <Views address={address} />
+        </>
       )}
-      {product !== null && (
-        <Select
-          label="Version"
-          items={[...(detail?.releases ?? [])].map((r) => ({ id: String(r.id), name: r.name }))}
-          value={String(release?.id ?? "")}
-          empty="Any version"
-          onChoose={(id) => go(withQuery(address, { release: id }))}
-        />
+      {few && !narrowed && (
+        <Button kind="bare" expanded={more} onPress={() => setMore(!more)}>
+          {more ? "Fewer filters" : "More filters"}
+        </Button>
       )}
-      {product !== null && release !== undefined && (
-        <Link go={go} href={`/products/${encodeURIComponent(product)}/releases?open=${release.id}`}>
-          About {release.name}
-        </Link>
-      )}
-      <Views address={address} />
       {address.query.has("label") && (
         <Link go={go} href={withQuery(address, { label: null })} className="button">
           Label {address.query.get("label")}, show all
+        </Link>
+      )}
+      {address.query.has("only") && (
+        <Link go={go} href={withQuery(address, { only: null, finished: null })} className="button">
+          Finished {day(address.query.get("finished") ?? "")}, show all
         </Link>
       )}
       {narrowed && (

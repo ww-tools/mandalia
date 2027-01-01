@@ -1,6 +1,8 @@
-.reports {
+.reports,
+.reports .stack {
   display: grid;
-  gap: var(--s3);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
   align-content: start;
 }
 .report-choices {
@@ -12,47 +14,197 @@
 .report-choices > div {
   width: 240px;
 }
-.report-summary {
+.answers {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: var(--s5);
+  margin: 0;
+  padding: 0;
+  border-bottom: var(--heavy-rule);
+  list-style: none;
+}
+/* Titles, figures and sentences share their rows across the answers: a tall one moves the others down. */
+.answers li,
+.answers a {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+.answers li {
+  padding-bottom: var(--s3);
+}
+.answers a {
+  align-items: center;
+  color: var(--ink);
+  text-decoration: none;
+}
+.answers a:hover {
+  background: var(--tab-hover);
+}
+.answers strong {
+  font-family: var(--figures-serif);
+  font-size: calc(var(--title) * 1.6);
+  line-height: 1.1;
+}
+/* "about 13 days" is longer than a number and is to stay on one line. */
+.answers .worded {
+  font-size: var(--title);
+}
+.answers .little {
   font-family: var(--serif);
   font-size: var(--head);
-  text-wrap: pretty;
 }
-.charts {
+.answers .finished {
+  color: var(--leaf-text);
+}
+.panels {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  gap: var(--s3) var(--s5);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s5);
 }
-.charts svg {
+.report-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  align-content: start;
+}
+.drawing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  align-content: start;
+  min-height: 220px;
+}
+.drawing svg {
   display: block;
   /* Before it has been measured it is as wide as its place, not wider. */
   max-width: 100%;
-  margin-top: var(--s2);
+  overflow: visible;
 }
-.charts text {
+.drawing h3 {
+  margin: var(--s2) 0 0;
+}
+.drawing text {
   fill: var(--soft);
   font-size: var(--small);
 }
-.charts .told {
+.drawing .told {
   fill: var(--ink);
   font-weight: 700;
 }
-.charts .guide {
+.drawing .guide {
   stroke: var(--rule);
 }
-.charts .axis {
+.drawing .axis {
   stroke: var(--rule-2);
 }
-.charts .line {
-  fill: none;
-  stroke: var(--line);
-  stroke-width: 2.5;
-  stroke-linejoin: round;
+.drawing .mark-line {
+  stroke: var(--rule-2);
+  stroke-dasharray: 4 3;
 }
-.charts .line-end {
-  fill: var(--line);
+/* What is counted has one color in every drawing: a line, an area, a dot, a mark of the key. */
+.of-finished {
+  fill: var(--leaf-text);
+  background: var(--leaf-text);
 }
-.charts .week {
-  fill: var(--btn);
+.of-open {
+  fill: var(--rule-2);
+  background: var(--rule-2);
+}
+.of-stopped {
+  background: var(--cold);
+}
+/* Time is no state of a ticket. */
+.of-claude {
+  background: var(--ink);
+}
+.drawing .dot.slow {
+  fill: var(--ground);
+  stroke: var(--leaf-text);
+  stroke-width: 3;
+}
+.drawing .reach {
+  fill: transparent;
+  pointer-events: none;
+}
+.drawing a:focus-visible .dot {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.drawing .slot {
+  fill: transparent;
+}
+.drawing .day.chosen .slot,
+.drawing a.day:focus-visible .slot {
+  fill: var(--tab);
+}
+.kind-new {
+  fill: var(--leaf-text);
+  background: var(--leaf-text);
+}
+.kind-repair {
+  fill: color-mix(in srgb, var(--leaf-text) 65%, var(--ground));
+  background: color-mix(in srgb, var(--leaf-text) 65%, var(--ground));
+}
+.kind-small {
+  fill: color-mix(in srgb, var(--leaf-text) 38%, var(--ground));
+  background: color-mix(in srgb, var(--leaf-text) 38%, var(--ground));
+}
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tone-mark {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: var(--s1);
+}
+.pointed ul {
+  margin: 0 0 var(--s2);
+  padding: 0;
+  list-style: none;
+}
+.pointed li a {
+  display: flex;
+  align-items: center;
+  min-height: var(--row);
+}
+.bars {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bars .bar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 1.5fr);
+  gap: 0 var(--s3);
+  align-content: center;
+  align-items: center;
+  min-height: var(--control);
+  padding-block: var(--s1);
+  border-bottom: var(--light-rule);
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.bars a.bar-row:hover {
+  background: var(--tab-hover);
+}
+.bars .here .bar-name {
+  font-weight: 700;
+}
+.bar-line {
+  height: 12px;
+}
+.bar-line span {
+  display: block;
+  height: 100%;
 }
 .figures-table summary {
   display: inline-flex;
@@ -68,28 +220,38 @@
   border-collapse: collapse;
 }
 .figures-table :is(th, td) {
-  padding: var(--s2) 0;
+  padding: var(--s2) var(--s2) var(--s2) 0;
   border-bottom: var(--light-rule);
   text-align: left;
   font-weight: 400;
+  overflow-wrap: break-word;
 }
-.progress-row {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 5fr) 10rem 8rem;
-  gap: var(--s1) var(--s4);
+.figures-table td a {
+  display: inline-flex;
   align-items: center;
-  min-height: var(--control);
+  min-height: var(--row);
 }
-@media (max-width: 860px) {
-  .charts {
+@media (max-width: 960px) {
+  /* Nothing stands beside a drawing here, so a short one leaves no gap. */
+  .drawing {
+    min-height: 0;
+  }
+  .panels {
     grid-template-columns: minmax(0, 1fr);
   }
-  .progress-row {
-    grid-template-columns: 1fr auto;
-    padding-block: var(--s2);
+  .answers {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .progress-line {
-    grid-column: 1 / -1;
-    grid-row: 2;
+}
+
+/* A finger presses 44 px, and the row stays as high as it was: what is added is taken back in the margin. */
+@media (pointer: coarse) {
+  .figures-table summary {
+    min-height: var(--control);
+    margin-block: -4px; /* design: the room a finger needs, 44 px, without moving anything */
+  }
+  /* app.css takes the room above and below back, but of two margins that meet only one counts. */
+  .pointed li + li a {
+    margin-top: -16px; /* design: the room a finger needs, 44 px, without moving anything */
   }
 }

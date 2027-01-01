@@ -728,7 +728,7 @@ esac"#;
         w.finished("MDL-1: Take in the newest Petal", "vendor/petal/a.ts", "two\n");
         let (code, out) = w.send();
         assert_eq!(code, 0, "{out}");
-        assert!(w.pulls()[0]["text"].as_str().unwrap().contains("Only the copy of a library moved"));
+        assert!(w.pulls()[0]["text"].as_str().unwrap().contains("Only the version of a library moved"));
 
         // Anything beside the copy was written by someone, and needs its review.
         update("MDL-2", &[("check", "ok"), ("merge", "ok")]);
@@ -736,6 +736,28 @@ esac"#;
         let (code, out) = w.send();
         assert!(code == 1 && out.contains("MDL-2 was not sent"), "{out}");
         assert_eq!(w.pulls().len(), 1);
+    }
+
+    #[test]
+    fn a_newer_package_of_a_library_is_sent_without_a_review() {
+        let package = |number: &str, react: &str| format!(r#"{{"dependencies":{{"petal":"https://github.com/o/petal/releases/download/v{number}/petal-{number}.tgz","react":"{react}"}}}}"#);
+        let w = World::new("raise");
+        w.commit("MDL-1: Add the pages", "web/package.json", &package("0.1.0", "1"));
+        w.good("MDL-1");
+        let update = |key: &str, text: String| {
+            w.ticket(key, "Newest Petal.", &[("check", "ok"), ("merge", "ok")]);
+            let at = w.t.join(format!("tickets/{key}.json"));
+            put(&at, &read(&at).replace(r#""plain_summary":"#, r#""takes":"petal","plain_summary":"#));
+            w.finished(&format!("{key}: Take in the newest Petal"), "web/package.json", &text);
+        };
+        update("MDL-2", package("0.2.0", "1"));
+        let (code, out) = w.send();
+        assert_eq!(code, 0, "{out}");
+        assert!(w.pulls()[1]["text"].as_str().unwrap().contains("Only the version of a library moved"));
+        // Another package changed beside it was written by someone.
+        update("MDL-3", package("0.3.0", "2"));
+        let (code, out) = w.send();
+        assert!(code == 1 && out.contains("MDL-3 was not sent"), "{out}");
     }
 
     #[test]
@@ -766,7 +788,7 @@ esac"#;
             w.finished("MDL-2: Something else", "two.txt", "two\n");
             let (code, out) = w.send();
             assert_eq!((code, w.pulls().len()), if sent { (0, 2) } else { (1, 0) }, "{name}: {out}");
-            assert!(!sent || w.pulls()[0]["text"].as_str().unwrap().contains("Only the copy of a library moved"), "{name}");
+            assert!(!sent || w.pulls()[0]["text"].as_str().unwrap().contains("Only the version of a library moved"), "{name}");
             // Nothing is left to stop at the next time.
             assert_eq!(w.send().0, code, "{name}");
         };
@@ -853,7 +875,9 @@ esac"#;
         }
         if (a.slice(0, 3).join(" ") !== "exec mandalia-engine mandalia" || read("dead-" + running()) !== undefined) process.exit(1);
         const [what, verb, key] = a.slice(3);
-        if (what === "status") {
+        if (what === "open") {
+          console.log("http://localhost:7700/enter?k=once");
+        } else if (what === "status") {
           // What a test says of the product "pdf" for this version: its state, or "gone".
           const state = read("state-" + running(), "running");
           const pdf = state === "gone" ? [] : [{ slug: "pdf", run_state: state }];
@@ -879,6 +903,10 @@ esac"#;
 
     const CHECK: &str = r#"echo check >> "$GH_DIR/log"
 echo "MANDALIA_KEY=${MANDALIA_KEY-unset}" > "$T/seen"
+# A command that never ends.
+if [ -e "$T/hangs" ]; then sleep 120 & echo "$$ $!" > "$T/pids"; wait; fi
+# A folder of the copy that cannot be removed.
+if [ -e "$T/held" ]; then mkdir held && touch held/file && chmod 500 held && echo "the first failure" && exit 1; fi
 if [ -e "$T/broken-check" ]; then
   echo "error in $HOME/someone-elses/file.rs"
   cat "$T/broken-check"
@@ -935,7 +963,7 @@ if [ -e "$T/fell-back" ]; then
 fi
 [ ! -e "$T/old-breaks" ] || touch "$T/dead-0.1.0"
 # The computer is switched off before the run can look.
-[ ! -e "$T/die" ] || { rm "$T/die"; kill -9 $PPID; }
+[ ! -e "$T/die" ] || { rm "$T/die"; kill -9 $(ps -o ppid= -p $PPID) $PPID; }
 "#;
 
     /// The owner's folder with version 0.1.0 published two days ago, and everything around it.
@@ -953,7 +981,8 @@ fi
     }
 
     /// Answers as mandalia's door does: the running product's page opens, unless a test has closed
-    /// it for the version that runs.
+    /// it for the version that runs. A version named in a file `pass-…` asks for a pass first, as
+    /// `crates/app/src/entry.rs` does, so that nothing is heard of the product without one.
     fn door(t: PathBuf) -> u16 {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
@@ -961,11 +990,28 @@ fi
             for mut s in l.incoming().map_while(Result::ok) {
                 let mut asked = [0; 2048];
                 let n = std::io::Read::read(&mut s, &mut asked).unwrap_or(0);
+                let asked = String::from_utf8_lossy(&asked[..n]).to_lowercase();
+                let path = asked.split(' ').nth(1).unwrap_or("");
                 let version = fs::read_to_string(t.join("installed")).unwrap_or_else(|_| "0.1.0".into());
-                let closed = t.join(format!("closed-{}", version.trim())).exists();
-                let found = !closed && String::from_utf8_lossy(&asked[..n]).to_lowercase().contains("host: pdf.localhost:");
-                let status = if found { "200 OK" } else { "503 Service Unavailable" };
-                let _ = s.write_all(format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes());
+                let version = version.trim();
+                let product = asked.contains("host: pdf.localhost:");
+                let found = !t.join(format!("closed-{version}")).exists() && product;
+                let asks = t.join(format!("pass-{version}")).exists();
+                let at = |status: &str, to: String| format!("{status}\r\nlocation: {to}");
+                let answer = if asks && path.starts_with("/enter?k=once") {
+                    "303 See Other\r\nset-cookie: mandalia=in; HttpOnly".into()
+                } else if asks && path.starts_with("/pass?to=pdf") && asked.contains("cookie: mandalia=in") {
+                    at("303 See Other", format!("http://pdf.localhost:{port}/_mandalia/pass?k=code"))
+                } else if asks && product && path.starts_with("/_mandalia/pass?k=code") {
+                    "303 See Other\r\nset-cookie: mandalia_entry=held; HttpOnly".into()
+                } else if asks && product && !asked.contains("cookie: mandalia_entry=held") {
+                    at("303 See Other", format!("http://localhost:{port}/pass?to=pdf&at=%2F"))
+                } else if found {
+                    "200 OK".into()
+                } else {
+                    "503 Service Unavailable".into()
+                };
+                let _ = s.write_all(format!("HTTP/1.1 {answer}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes());
             }
         });
         port
@@ -1073,6 +1119,117 @@ fi
 
         fn head(&self) -> String {
             self.git(&["rev-parse", "main"])
+        }
+    }
+
+    /// Whether a process is there and more than what is left until its parent has asked about it.
+    fn running(pid: &str) -> bool {
+        let o = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+        let state = String::from_utf8_lossy(&o.stdout);
+        !state.trim().is_empty() && !state.trim().starts_with('Z')
+    }
+
+    #[test]
+    fn a_test_starts_a_step_that_starts_a_child_of_its_own_lets_the_time_limit_pass_and_finds_neither_of_them_running() {
+        let o = Owner::new("late");
+        o.done(1, "roles/a.md", serde_json::json!({}));
+        put(&o.t.join("hangs"), "");
+        let (code, out) = o.auto_with(&[], &[("MANDALIA_RELEASE_STEP_LIMIT", "20000")]);
+        let late = "Out of time: the check and build of version 0.2.0 did not end within 20 seconds";
+        assert!(code == 1 && out.contains(late), "{out}");
+        let pids = read(&o.t.join("pids"));
+        let pids: Vec<&str> = pids.split_whitespace().collect();
+        assert_eq!(pids.len(), 2, "{out}");
+        // Ending them takes the computer a moment.
+        for _ in 0..20 {
+            if !pids.iter().any(|p| running(p)) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        for pid in pids {
+            assert!(!running(pid), "{pid} still runs");
+        }
+        assert!(read(&o.state().join("log")).contains(late), "{out}");
+        assert!(o.tickets().iter().any(|t| t["body"].as_str().is_some_and(|b| b.contains("ran out of time") && b.contains(late))), "{out}");
+        assert!(!o.state().join("copy").exists(), "{out}");
+    }
+
+    #[test]
+    fn a_child_that_holds_the_output_of_an_ended_program_is_ended_at_the_time_limit() {
+        let late = std::env::temp_dir().join(format!("mandalia-within-{}", std::process::id()));
+        let within = concat!(env!("CARGO_MANIFEST_DIR"), "/../../release/within.mjs");
+        let script = r#"node "$0" 2000 sh -c 'sleep 60 & echo $!' 3>"$1""#;
+        let o = Command::new("sh").args(["-c", script, within]).arg(&late).output().unwrap();
+        let pid = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+        assert_eq!(read(&late), "late");
+        fs::remove_file(&late).unwrap();
+        for _ in 0..20 {
+            if !running(&pid) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(!pid.is_empty() && !running(&pid), "{pid} still runs");
+    }
+
+    /// Runs JavaScript that has `command` of tests/command.mjs, as an argument of `before`, and gives
+    /// what it printed. `$F` is a file for the ids of what it starts, which must all be ended after.
+    fn leaves_nothing(name: &str, before: &[&str], script: &str) -> String {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let pids = std::env::temp_dir().join(format!("mandalia-{name}-{}", std::process::id()));
+        let script = format!("const {{ command }} = await import('{root}/tests/command.mjs'); {script}");
+        let node = ["node", "--input-type=module", "-e", &script];
+        let all = [before, &node].concat();
+        let o = Command::new("sh").args(["-c", "exec \"$@\" 3>/dev/null", "sh"]).args(all).current_dir(root).env("F", &pids).output().unwrap();
+        let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let started = read(&pids);
+        fs::remove_file(&pids).unwrap();
+        assert_eq!(started.split_whitespace().count(), 2, "{out}");
+        for _ in 0..20 {
+            if !started.split_whitespace().any(running) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        for pid in started.split_whitespace() {
+            assert!(!running(pid), "{pid} still runs: {out}");
+        }
+        out
+    }
+
+    #[test]
+    fn a_scenario_command_that_never_ends_fails_by_name_and_leaves_nothing_running() {
+        let script = r#"try { command('sleep 60 & echo $$ $! > "$F"; wait', { timeout: 3000 }); } catch (e) { console.log(e.message); }
+            console.log(command('cat; echo "a b"', { input: 'in ' }));
+            try { command('echo why >&2; exit 3'); } catch (e) { console.log(e.message); }"#;
+        let out = leaves_nothing("command", &[], script);
+        assert!(out.contains("no end after 3 s: sleep 60") && out.contains("in a b\n") && out.contains("Command failed: echo why >&2; exit 3\nwhy"), "{out}");
+    }
+
+    #[test]
+    fn a_step_that_runs_out_of_time_during_a_scenario_command_ends_that_too() {
+        // The command has a process group of its own, inside that of the step.
+        leaves_nothing("nested", &["node", "release/within.mjs", "5000"], r#"command('sleep 60 & echo $$ $! > "$F"; wait')"#);
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_removed_does_not_hide_the_first_failure() {
+        let o = Owner::new("held");
+        o.done(1, "roles/a.md", serde_json::json!({}));
+        put(&o.t.join("held"), "");
+        let (code, out) = o.auto();
+        let held = o.state().join("copy/held");
+        // Whoever may remove everything, as root does, cannot make such a folder.
+        if held.exists() {
+            let stays = "copy could not be removed";
+            assert!(code == 1 && out.contains("the first failure") && out.find("the first failure") < out.find(stays), "{out}");
+            assert!(out.trim_end().ends_with("The check or build of version 0.2.0 failed. Nothing was published."), "{out}");
+            assert_eq!(o.tickets().len(), 2, "{out}");
+            // The next try says the same in plain words and does not count as a failure of the release.
+            let (code, out) = o.auto_with(&["--again"], &[]);
+            assert!(code == 2 && out.contains(stays) && out.contains("No release can be built"), "{out}");
+            Command::new("chmod").arg("700").arg(&held).status().unwrap();
         }
     }
 
@@ -1579,6 +1736,31 @@ fi
             fs::remove_file(o.t.join("closed-0.2.0")).unwrap();
             o
         }
+    }
+
+    #[test]
+    fn a_release_notices_a_closed_product_behind_the_pass() {
+        // Which versions ask for a pass: none, only the new one, both.
+        for (name, asking) in [("pass-none", &[][..]), ("pass-new", &["0.2.0"]), ("pass-both", &["0.1.0", "0.2.0"])] {
+            let o = Owner::new(name);
+            for version in asking {
+                put(&o.t.join(format!("pass-{version}")), "");
+            }
+            put(&o.t.join("home/someone/.mandalia/.env"), "NAME=mandalia\nENGINE_IMAGE=mandalia/engine:0.1.0\n");
+            put(&o.t.join("home/someone/.mandalia/compose.yaml"), "services: {}\n");
+            put(&o.t.join("closed-0.2.0"), "");
+            o.done(1, "roles/a.md", serde_json::json!({}));
+            let (code, out) = o.auto();
+            assert!(code == 1 && out.contains("These products do not open again: pdf."), "{name}: {out}");
+            assert!(out.contains("The version before, 0.1.0, was put back. All products open again."), "{name}: {out}");
+            assert_eq!(o.releases().len(), 1, "{name}");
+        }
+        // One that is open behind the pass is not taken for closed.
+        let o = Owner::new("pass-open");
+        put(&o.t.join("pass-0.2.0"), "");
+        o.done(1, "roles/a.md", serde_json::json!({}));
+        let (code, out) = o.auto();
+        assert!(code == 0 && out.contains("Version 0.2.0 is released."), "{out}");
     }
 
     #[test]

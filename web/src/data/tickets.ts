@@ -1,4 +1,4 @@
-import { toast } from "../../../vendor/petal/ui";
+import { toast } from "petal";
 import type { Change } from "../api/shapes.ts";
 import type { Assignee } from "../api/types/Assignee.ts";
 import type { Filter } from "../api/types/Filter.ts";
@@ -8,7 +8,18 @@ import type { Ticket } from "../api/types/Ticket.ts";
 import { attempt, putEach, send } from "./cache.ts";
 
 /** The parts of the address that narrow the tickets shown. */
-export const FILTERS = ["product", "status", "type", "priority", "assignee", "label", "milestone", "release", "q"] as const satisfies readonly (keyof Filter)[];
+export const FILTERS = [
+  "product",
+  "status",
+  "type",
+  "priority",
+  "assignee",
+  "label",
+  "milestone",
+  "release",
+  "area",
+  "q",
+] as const satisfies readonly (keyof Filter)[];
 
 export function ticketsPath(query: URLSearchParams, without: readonly string[] = []): string {
   const asked = new URLSearchParams();

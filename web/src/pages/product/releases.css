@@ -47,6 +47,12 @@
 .release-ticket > a {
   flex: 1 1 240px;
 }
+/* As in areas.css: what a finger's room takes back from its place is given to it. */
+@media (pointer: coarse) {
+  .release-ticket > a {
+    flex-basis: calc(240px + 2 * 9px); /* design: the room a finger needs, 44 px, without moving anything */
+  }
+}
 
 @media (max-width: 860px) {
   .release-edit {

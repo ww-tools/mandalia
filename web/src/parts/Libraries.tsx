@@ -1,4 +1,4 @@
-import { Link } from "../../../vendor/petal/ui";
+import { Link } from "petal";
 import type { State } from "../api/shapes.ts";
 import type { CopyState } from "../api/types/CopyState.ts";
 import type { Leftovers } from "../api/types/Leftovers.ts";

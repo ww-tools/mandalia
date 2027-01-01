@@ -1,5 +1,5 @@
+import { Button } from "petal";
 import { useState } from "react";
-import { Button } from "../../../../vendor/petal/ui";
 import { call } from "../../api/client.ts";
 import type { State } from "../../api/shapes.ts";
 import type { Product } from "../../api/types/Product.ts";

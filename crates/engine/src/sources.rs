@@ -81,6 +81,11 @@ impl Engine {
         if before.internet == after.internet {
             return Ok(());
         }
+        self.start_anew(before, after).await
+    }
+
+    /// Removes a product's app and network, and starts it again when it ran.
+    pub(crate) async fn start_anew(&self, before: &Product, after: &Product) -> Result<()> {
         let runs = before.run_state == domain::RunState::Running;
         if runs {
             self.stop_product(before).await?;

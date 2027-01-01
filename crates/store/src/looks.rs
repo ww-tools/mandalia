@@ -1,4 +1,4 @@
-//! The themes of the Petal built into the program, read from its `ui/look.ts`.
+//! The themes of the Petal built into the program, read from its package's `ui/look.js`.
 use crate::Settings;
 use serde_json::Value;
 use std::{collections::HashMap, sync::LazyLock};
@@ -16,7 +16,7 @@ pub struct Looks {
 
 /// The tests read this very text, so a Petal that cannot be read is never built into a release.
 #[allow(clippy::expect_used)]
-pub static LOOKS: LazyLock<Looks> = LazyLock::new(|| read(include_str!("../../../vendor/petal/ui/look.ts")).expect("Petal's ui/look.ts could not be understood"));
+pub static LOOKS: LazyLock<Looks> = LazyLock::new(|| read(include_str!("../../../web/node_modules/petal/ui/look.js")).expect("Petal's ui/look.js could not be understood"));
 
 /// None unless all three groups were read whole, each with its usual one among them.
 pub fn read(text: &str) -> Option<Looks> {
@@ -82,7 +82,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    const TOKENS: &str = include_str!("../../../vendor/petal/tokens.css");
+    const TOKENS: &str = include_str!("../../../web/node_modules/petal/tokens.css");
     /// Both ways of writing a key, a group on one line and one on several.
     const MADE_UP: &str = r#"
 export const lookChoices = {

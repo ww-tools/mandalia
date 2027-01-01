@@ -71,6 +71,11 @@ const DOCUMENT: Plan = {
   sources: [
     { host: "openlibrary.org", purpose: "It finds the author and the cover of a book from its title." },
     { host: "date.nager.at", purpose: "It knows the holidays, so no meeting is set on one." },
+    {
+      host: "hardcover.app",
+      purpose: "It knows how readers rate a book.",
+      key: { name: "HARDCOVER_API_KEY", from: "It is free: sign up at hardcover.app and copy it from your account’s page." },
+    },
   ],
   uses: ["pdf-binder"],
   tools: { languages: { python: "3.13.11" }, packages: [] },

@@ -122,6 +122,11 @@
   grid-column: 3;
   margin-left: var(--s2);
 }
+@media (pointer: coarse) {
+  .ticket-field > a {
+    margin-left: calc(var(--s2) - 9px); /* design: the room a finger needs, 44 px, without moving anything */
+  }
+}
 .ticket-fields input[type="date"] {
   padding-inline: var(--s2);
   border-color: transparent;

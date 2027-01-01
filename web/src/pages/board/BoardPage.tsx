@@ -1,6 +1,5 @@
+import { Link, ScrollColumns } from "petal";
 import type { DragEvent } from "react";
-import { Link, ScrollColumns } from "../../../../vendor/petal/ui";
-import { useMatches } from "../../../../vendor/petal/ui/scroller.ts";
 import type { State } from "../../api/shapes.ts";
 import type { Status } from "../../api/types/Status.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
@@ -10,6 +9,7 @@ import { fetched, useSteadyQuery } from "../../data/cache.ts";
 import { ticketsPath } from "../../data/tickets.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";
 import { HoursWait } from "../../parts/HoursWait.tsx";
+import { useNarrow } from "../../parts/useNarrow.ts";
 import { isKey, keysOf, STATUS } from "../../words/words.ts";
 import { TicketPanel } from "../ticket/TicketPanel.tsx";
 import { BoardSkeleton } from "./BoardSkeleton.tsx";
@@ -67,7 +67,7 @@ interface Props {
 
 function Board({ state, address, tickets, drag }: Props) {
   // A phone shows one column at a time, chosen above it.
-  const phone = useMatches(PHONE);
+  const phone = useNarrow(PHONE);
   const asked = address.query.get("column") ?? "";
   const front = isKey(STATUS, asked) ? asked : "in_progress";
   return (

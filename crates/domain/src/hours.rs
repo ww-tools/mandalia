@@ -78,6 +78,12 @@ pub fn open(hours: &Hours, zone: &str, now: DateTime<Utc>) -> Open {
     Open { now: false, next: (first..first + 15 * 96).filter_map(|q| DateTime::from_timestamp(q * 900, 0)).find(|at| chosen(*at)) }
 }
 
+/// Whether a round of a hunt that mandalia started may begin: in the hours, and not in their
+/// last 30 minutes.
+pub fn round_may_begin(hours: &Hours, zone: &str, now: DateTime<Utc>) -> bool {
+    hours.when != When::Never && open(hours, zone, now).now && open(hours, zone, now + TimeDelta::minutes(30)).now
+}
+
 /// A time as the clock of the zone shows it, such as `Tue 22:00`.
 pub fn local(zone: &str, at: DateTime<Utc>) -> String {
     at.with_timezone(&tz(zone)).format("%a %H:%M").to_string()
@@ -160,6 +166,17 @@ mod tests {
         assert_eq!(is(&morning, "2027-07-01T00:00:00Z").next, Some(at("2027-07-01T06:00:00Z")));
         // A zone half an hour off.
         assert_eq!(open(&morning, "Asia/Kolkata", at("2027-07-01T00:00:00Z")).next, Some(at("2027-07-01T02:30:00Z")));
+    }
+
+    #[test]
+    fn no_round_begins_in_the_last_half_hour() {
+        let night = every_day(&[22, 23]);
+        let may = |time| round_may_begin(&night, "UTC", at(time));
+        assert!(may("2026-12-30T22:00:00Z") && may("2026-12-30T22:45:00Z") && may("2026-12-30T23:29:00Z"));
+        assert!(!may("2026-12-30T23:30:00Z") && !may("2026-12-30T21:59:00Z"));
+        assert!(round_may_begin(&Hours::default(), "UTC", at("2026-12-30T23:59:00Z")));
+        let never = Hours { when: When::Never, lifted_until: Some(at("2027-01-01T00:00:00Z")), ..Hours::default() };
+        assert!(!round_may_begin(&never, "UTC", at("2026-12-30T12:00:00Z")));
     }
 
     #[test]

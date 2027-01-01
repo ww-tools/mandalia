@@ -1,5 +1,5 @@
+import { Button, Link } from "petal";
 import { type ReactNode, useState } from "react";
-import { Button, Link } from "../../../../vendor/petal/ui";
 import type { Usual } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";

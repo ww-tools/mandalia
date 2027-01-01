@@ -108,7 +108,7 @@ impl Library {
     async fn released(&self) {
         let main = must(&self.w.repo, &["rev-parse", "main"]).await.unwrap();
         self.e.store.main_commit(self.id, &main).await.unwrap();
-        self.e.store.released(self.id, &main).await.unwrap();
+        self.e.store.released(self.id, &main, false).await.unwrap();
         crate::libraries::keep_released(&self.w.repo, &main).await.unwrap();
         self.e.number_package(&self.product().await).await.unwrap();
         self.copy().await;
@@ -246,7 +246,7 @@ async fn tests_with_a_stand_in_for_github_cover_a_finished_change_becomes_a_vers
 #[tokio::test]
 #[ignore = "needs a database"]
 async fn petal_itself_is_published_with_the_licences_of_its_fonts() {
-    let petal = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/petal");
+    let petal = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/node_modules/petal");
     let l = Library::with("publishing_petal", "Parts.\n", Some(&petal)).await;
     l.e.publish_package_switch(l.id, true, false).await.unwrap();
     assert_eq!(l.publish().await, None);
@@ -358,7 +358,7 @@ impl User<'_> {
     async fn runs(&self) {
         let main = must(&self.0.e.repo("shop"), &["rev-parse", "main"]).await.unwrap();
         self.0.e.store.main_commit(self.1.id, &main).await.unwrap();
-        self.0.e.store.released(self.1.id, &main).await.unwrap();
+        self.0.e.store.released(self.1.id, &main, false).await.unwrap();
     }
 
     /// Its open update ticket after a look, with the version that is for.
@@ -551,7 +551,7 @@ async fn a_key_in_the_product_s_history_does_not_stop_only_the_package_a_key_in_
     l.e.store.github_question(l.id, &ask, &why).await.unwrap();
     l.only_the_package(true).await;
     assert!(l.e.store.publishers().await.unwrap().iter().any(|p| p.id == l.id));
-    l.e.store.released(l.id, &main).await.unwrap();
+    l.e.store.released(l.id, &main, false).await.unwrap();
     crate::libraries::keep_released(&l.w.repo, &main).await.unwrap();
     assert_eq!(l.publish().await, None);
     assert_eq!(l.releases_of("tips-cards"), [cards("0.0.2")]);
@@ -559,7 +559,7 @@ async fn a_key_in_the_product_s_history_does_not_stop_only_the_package_a_key_in_
 
     let main = l.w.commit("lib/a.js", &format!("export default \"{key}\";\n")).await;
     l.e.store.main_commit(l.id, &main).await.unwrap();
-    l.e.store.released(l.id, &main).await.unwrap();
+    l.e.store.released(l.id, &main, false).await.unwrap();
     crate::libraries::keep_released(&l.w.repo, &main).await.unwrap();
     l.e.number_package(&l.product().await).await.unwrap();
     let why = l.publish().await.unwrap();

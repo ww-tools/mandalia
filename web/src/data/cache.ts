@@ -21,7 +21,7 @@ const entries = new Map<string, Entry>();
 
 const PATHS: Record<Topic, readonly string[]> = {
   state: ["/state", "/products/", "/rules", "/views", "/github", "/phone"],
-  tickets: ["/tickets", "/state", "/products/", "/reports/"],
+  tickets: ["/tickets", "/state", "/products/", "/reports"],
   plan: ["/plans/", "/state", "/products/"],
   attempt: ["/tickets", "/plans/"],
 };

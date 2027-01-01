@@ -1,5 +1,5 @@
+import { Button, Check, Confirm, DateField, Dialog, EditableText, Labeled, Link, Menu, type MenuItem, Select, When } from "petal";
 import { type DragEvent, useRef, useState } from "react";
-import { Button, Check, Confirm, DateField, Dialog, EditableText, Labeled, Link, Menu, type MenuItem, Select, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail } from "../../api/shapes.ts";
 import type { MilestoneEdit } from "../../api/types/MilestoneEdit.ts";
 import type { MilestoneRow } from "../../api/types/MilestoneRow.ts";
@@ -16,8 +16,8 @@ import { count, listed, STATUS } from "../../words/words.ts";
 import { MILESTONE, outlook } from "./milestoneWords.ts";
 import "./milestones.css";
 
-/** The order in which an open milestone shows its tickets: what needs the person first. */
-const BY_STATE: readonly Status[] = ["needs_you", "in_review", "in_progress", "todo", "backlog", "done"];
+/** The order in which an open milestone or area shows its tickets: what needs the person first. */
+export const BY_STATE: readonly Status[] = ["needs_you", "in_review", "in_progress", "todo", "backlog", "done"];
 
 const change = (m: MilestoneRow, body: MilestoneEdit) => send("PATCH", `/milestones/${m.id}`, body, ["state", "tickets"]);
 

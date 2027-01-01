@@ -6,9 +6,10 @@
   "scripts": {
     "build": "vite build && node tools/touch-icon.mjs dist",
     "start": "node server.js",
-    "check": "biome format . && biome lint . && tsc --noEmit && node vendor/petal/design/check.mjs && vitest run && npm run build && node tools/icon.mjs dist && playwright test"
+    "check": "biome format . && biome lint . && tsc --noEmit && petal-check && vitest run && npm run build && node tools/icon.mjs dist && playwright test"
   },
   "dependencies": {
+    "petal": "https://github.com/ww-tools/petal/releases/download/v0.4.2/petal-0.4.2.tgz",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

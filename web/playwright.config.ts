@@ -8,15 +8,13 @@ const at = (worker: number) => `http://localhost:${7799 - worker}`;
 
 export default defineConfig({
   testDir: "tests/browser",
-  // Petal lies beside web/, in ../vendor, and has no packages of its own: its parts take React from here.
-  tsconfig: "./tsconfig.playwright.json",
   workers: WORKERS,
   // Tests of one file run beside each other too: one file that waits a lot kept a worker for over a minute.
   fullyParallel: true,
   timeout: 20_000,
   // A busy computer needs more than the usual 5 seconds for a page's first answer.
   expect: { timeout: 10_000 },
-  // One failed stage makes the whole check run twice, for which a step has no time: a failed test is tried once more by itself.
+  // One failed stage makes the whole check run twice, which takes long: a failed test is tried once more by itself.
   retries: 1,
   use: { baseURL: at(Number(process.env.TEST_PARALLEL_INDEX ?? 0)), viewport: { width: 1280, height: 800 } },
   webServer: Array.from({ length: WORKERS }, (_, worker) => ({

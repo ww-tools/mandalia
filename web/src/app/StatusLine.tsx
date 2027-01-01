@@ -1,4 +1,4 @@
-import { Button } from "../../../vendor/petal/ui";
+import { Button } from "petal";
 import type { State } from "../api/shapes.ts";
 import type { Usage } from "../api/types/Usage.ts";
 import { send } from "../data/cache.ts";
@@ -39,6 +39,11 @@ export function StatusLine({ state }: { state: State }) {
     // Petal's BackToTop moves aside from what has a tip: the empty one keeps it off this whole line, not only its buttons.
     <footer className="status-line small" data-tip="">
       {words !== null && <p className="stuck">{words}</p>}
+      {state.products
+        .filter((p) => p.hunting)
+        .map((p) => (
+          <p key={p.id}>Looking for speed-ups in {p.name}.</p>
+        ))}
       <HoursWait state={state} small />
       <Button kind="bare" onPress={() => send("POST", paused ? "/resume" : "/pause", undefined, ["state"])}>
         {paused ? "Go on with the work" : "Pause all work"}

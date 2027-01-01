@@ -11,7 +11,6 @@ import {
   ago,
   changesQuestion,
   countProducts,
-  days,
   follow,
   githubQuestion,
   newWorld,
@@ -21,6 +20,7 @@ import {
 } from "./fixtures.ts";
 import { picture } from "./pictures.ts";
 import { SCREENS, thinking } from "./plans.ts";
+import { history, report } from "./report.ts";
 
 const DIST = new URL("../../dist/", import.meta.url);
 const built = keeper();
@@ -214,7 +214,7 @@ function fill(key: string): void {
   const id = t.product_id;
   const open = (): number | undefined => world.releases.findLast((r) => r.product_id === id && r.released_at === null)?.id;
   if (open() === undefined) addRelease(key.split("-")[0] ?? "", "0.1.0");
-  if (!world.areas.some((a) => a.product_id === id)) world.areas.push({ id: id * 100, product_id: id, name: "First steps" });
+  if (!world.areas.some((a) => a.product_id === id)) world.areas.push({ id: id * 100, product_id: id, name: "First steps", description: "" });
   let milestone = world.milestones.findLast((m) => m.product_id === id && m.finished_at === null);
   if (milestone === undefined) milestone = addMilestone(id, { name: "The first version" });
   const next: Ticket = {
@@ -261,6 +261,37 @@ function moveOpen(m: Milestone, to: number | null | undefined): void {
   if (open.length === 0) return;
   if (to === undefined) throw new Refused(422, "has_open_tickets", `"${m.name}" has open tickets. Say where they go.`);
   for (const t of open) editTicket(t.key, { milestone_id: to });
+}
+
+/** As the engine: an area with tickets goes only when they have another one to go to. */
+function areaCall(method: string, id: number, b: Body, moveTo: string | null): unknown {
+  const area = world.areas.find((a) => a.id === id);
+  if (area === undefined) throw new Refused(404, "not_found", "That area is gone.");
+  const others = world.areas.filter((a) => a.product_id === area.product_id && a.id !== id);
+  if (method === "DELETE") {
+    const held = world.tickets.filter((t) => t.component_id === id);
+    const to = others.find((a) => String(a.id) === moveTo);
+    if (moveTo !== null && to === undefined) throw new Refused(404, "not_found", "Choose another area of this product.");
+    if (to === undefined && held.length > 0) throw new Refused(409, "has_tickets", "It has tickets. Say which area they go to.");
+    for (const t of held) t.component_id = to?.id ?? null;
+    world.areas = world.areas.filter((a) => a.id !== id);
+  } else {
+    const name = typeof b.name === "string" ? b.name.trim() : null;
+    if (name === "") throw new Refused(400, "bad_name", "An area's name has 1 to 60 characters.");
+    if (others.some((a) => a.name.toLowerCase() === name?.toLowerCase()))
+      throw new Refused(409, "taken", "Another area has this name. To put the two together, join one into the other.");
+    Object.assign(area, name === null ? {} : { name }, typeof b.description === "string" ? { description: b.description.trim() } : {});
+  }
+  tell("tickets");
+  tell("state");
+  return {};
+}
+
+function addArea(product_id: number, name: string): { id: number } {
+  const id = Math.max(0, ...world.areas.map((a) => a.id)) + 1;
+  world.areas.push({ id, product_id, name, description: "" });
+  tell("state");
+  return { id };
 }
 
 function milestoneCall(method: string, id: number, b: Body, openTo: string | null): unknown {
@@ -384,6 +415,7 @@ function listTickets(q: URLSearchParams): Ticket[] {
     )
     .filter((t) => !q.has("milestone") || String(t.milestone_id) === q.get("milestone"))
     .filter((t) => !q.has("release") || String(t.release_id) === q.get("release"))
+    .filter((t) => !q.has("area") || String(t.component_id) === q.get("area"))
     .filter((t) => `${t.key} ${t.title} ${t.body}`.toLowerCase().includes(words))
     .sort((a, b) => a.rank - b.rank || a.id - b.id);
 }
@@ -422,6 +454,21 @@ function sourceCall(method: string, key: string, last: string, b: Body): unknown
   }
   tell("state");
   return world.state.products.find((p) => p.key === key);
+}
+
+/** As the engine: the answer says nothing of the key, and it is kept nowhere here. */
+function keyCall(method: string, key: string, name: string, b: Body): unknown {
+  const asked = world.state.products.find((p) => p.key === key)?.sources.some((s) => s.key?.name === name);
+  if (!asked) throw new Refused(422, "not_found", "This product asks for no key of that name.");
+  if (method === "POST") {
+    const value = String(b.value ?? "");
+    if (/[\n\r\0]/.test(value)) throw new Refused(422, "bad_secret", "A key is one line. Copy only the key itself.");
+    if (value.trim() === "") throw new Refused(422, "bad_secret", "Paste the key first.");
+    if (new TextEncoder().encode(value.trim()).length > 4000) throw new Refused(422, "bad_secret", "That is too long to be a key.");
+  }
+  world.saved = [...world.saved.filter((n) => n !== name), ...(method === "POST" ? [name] : [])];
+  tell("state");
+  return {};
 }
 
 function planCall(id: number, what: string, b: Body): unknown {
@@ -689,7 +736,9 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
       if (what === "rename") return renaming(id, url.searchParams.get("name") ?? "");
       if (method === "PATCH" && typeof b.name === "string") rename(id, b.name);
       if (what === "sources") return sourceCall(method, id, last, b);
+      if (what === "keys") return keyCall(method, id, last, b);
       if (what === "releases") return addRelease(id, String(b.name));
+      if (what === "components") return addArea(state.products.find((p) => p.key === id)?.id ?? 0, String(b.name));
       if (what === "milestones" && last === "order") {
         for (const [at, one] of (b.ids as number[]).entries()) Object.assign(world.milestones.find((m) => m.id === one) ?? {}, { position: at + 1 });
         tell("state");
@@ -707,11 +756,15 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
       if (what === "plans") return { id: 3 };
       if (what === "publish") publish(id, b.new_page === true);
       if (method === "PATCH" && typeof b.github === "boolean") keepOnGitHub(id, b.github);
+      if (method === "PATCH" && typeof b.hunts_itself === "boolean")
+        state.products = state.products.map((p) => (p.key === id ? { ...p, hunts_itself: b.hunts_itself as boolean } : p));
       if (method === "PATCH" && typeof b.publish_package === "boolean") world.publishing[id] = b.publish_package;
       if (method === "PATCH" && b.publish_package === true) world.alone[id] = b.package_only === true;
       if (method === "PATCH" && b.publish_package === true && b.package_only !== true) world.whole[id] = true;
       if (what === "stop") return { used_by: productDetail(world, id)?.used_by ?? [] };
       return id === "" ? state.products[2] : state.products.find((p) => p.key === id);
+    case "components":
+      return areaCall(method, Number(id), b, url.searchParams.get("move_to"));
     case "milestones":
       return milestoneCall(method, Number(id), b, url.searchParams.get("open_to"));
     case "releases":
@@ -738,7 +791,12 @@ async function answer(method: string, url: URL, b: Body): Promise<unknown> {
       await answerQuestion(Number(id), b);
       return {};
     case "reports":
-      return days(world, state.products.find((p) => p.key === id)?.id ?? 0, Number(url.searchParams.get("days") ?? 30));
+      return report(
+        world,
+        state.products.find((p) => p.key === keyNow(url.searchParams.get("product") ?? ""))?.id ?? null,
+        Number(url.searchParams.get("milestone")),
+        Number(url.searchParams.get("days") ?? 30),
+      );
     case "views":
       if (method === "POST") world.views.push({ id: Date.now(), name: String(b.name), query: String(b.query) });
       return world.views;
@@ -810,6 +868,8 @@ function test(what: string, b: Body): unknown {
   if (what === "phone") setPhone(b as Partial<Phone>);
   if (what === "github-question") askAboutKey(String(b.key));
   if (what === "github-changes") changedOnGitHub(String(b.key), String(b.note), b.ask === true);
+  // For the reports: a product whose work is as old as said.
+  if (what === "history") history(world, String(b.key), Number(b.days), Number(b.more ?? 0));
   if (what === "artifact") publishedArtifact(world, String(b.key));
   if (what === "ticket") change(String(b.key), b.part as Partial<Ticket>);
   // What the builder of a performance hunt's ticket measured.

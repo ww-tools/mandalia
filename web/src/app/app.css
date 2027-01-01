@@ -225,3 +225,48 @@ a:where(:not([class]), .time-name, .ticket-card-title, .needs, .soft, .small, .r
 .app:has(.panel) > .page-to-top {
   visibility: hidden;
 }
+
+/* An answer's name stands over what it does, at every width. */
+.choices .choice-words /* petal: Choices cannot be told to keep one column */ {
+  grid-template-columns: minmax(0, 1fr); /* petal: Choices cannot be told to keep one column */
+  grid-template-rows: none; /* petal: the same */
+}
+.choices .choice-words > .choice-effect /* petal: the same */ {
+  grid-area: auto; /* petal: the same */
+}
+.choices .choice-recommended /* petal: nor to leave the mark in the words' color */ {
+  color: inherit; /* petal: the same, for the mark's color */
+}
+
+/* A finger needs 44 px each way (DESIGN.md, "Phone and touch"). Again only the room that takes a press grows.
+   The links of Petal's own lists have that room already: they would get the margin without the padding, and move together. */
+@media (pointer: coarse) {
+  /* A table's rows stay as high as they were; the links in them have a finger's room all the same. */
+  :root {
+    --row: 36px; /* petal: its rows grow to 44 px under a finger, and List and Reports with them */
+  }
+  a:where(:not([class]), .time-name, .ticket-card-title, .needs, .soft, .small, .row-link, .waiting):not(
+    :where(.top-pages, .tabs, .side-rows, .contents) a
+  ) /* petal: these set their own padding */ {
+    margin-block: calc(-1 * 14px); /* design: the room a finger needs, 44 px, without moving anything */
+    padding-block: 14px; /* design: the room a finger needs, 44 px, without moving anything */
+  }
+  a:where(:not([class]), .small):not(:where(.top-pages, .tabs, .side-rows, .contents) a) /* petal: the same */ {
+    margin-inline: -9px; /* design: the room a finger needs, 44 px, without moving anything */
+    padding-inline: 9px; /* design: the room a finger needs, 44 px, without moving anything */
+  }
+  .phone-address {
+    margin-block: -4px; /* design: the room a finger needs, 44 px, without moving anything */
+    padding-block: 4px; /* design: the room a finger needs, 44 px, without moving anything */
+  }
+  /* Petal's least width under a finger takes the place of the one a button's words give it: beside words in a row
+     the button was squeezed into its padding. A button with a picture keeps Petal's. */
+  .button:not(.pictured) /* petal: its least width under a finger lets a button shrink below its words */ {
+    min-width: auto; /* petal: the same */
+  }
+  .tickets label {
+    min-width: var(--control);
+    margin-inline: -4px; /* design: the room a finger needs, 44 px, without moving anything */
+    padding-left: 4px; /* design: the room a finger needs, 44 px, without moving anything */
+  }
+}

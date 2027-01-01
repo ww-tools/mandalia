@@ -1,4 +1,4 @@
-import { Link } from "../../../../vendor/petal/ui";
+import { Link } from "petal";
 import { API } from "../../api/client.ts";
 import type { Screen } from "../../api/types/Screen.ts";
 import { type Address, go, withQuery } from "../../data/url.ts";

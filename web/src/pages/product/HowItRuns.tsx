@@ -1,5 +1,5 @@
+import { Button, Confirm, Field, Link, Radios } from "petal";
 import { useState } from "react";
-import { Button, Confirm, Field, Link, Radios } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { Package } from "../../api/types/Package.ts";
 import type { Product } from "../../api/types/Product.ts";
@@ -13,6 +13,7 @@ import { Section } from "../../parts/Section.tsx";
 import { Sites } from "../../parts/Sites.tsx";
 import { ago, until, useMinute } from "../../words/time.ts";
 import { changedThere, whoUses } from "../../words/words.ts";
+import { Keys } from "./Keys.tsx";
 import { Name } from "./Name.tsx";
 import "./parts.css";
 
@@ -220,6 +221,11 @@ export function HowItRuns({ detail, connected, questions }: { detail: ProductDet
         <Radios label="May it use the internet?" words={INTERNET} value={p.internet ? "yes" : "no"} onChoose={(v) => void save({ internet: v === "yes" })} />
         <OutsideSites product={p} />
       </Section>
+      {detail.keys.length > 0 && (
+        <Section name="Keys">
+          <Keys product={p} keys={detail.keys} />
+        </Section>
+      )}
       <Section name="When a change is finished" unnamed>
         <Radios
           label="When a change is finished"

@@ -1,4 +1,4 @@
-import { ScrollColumns, Skeleton } from "../../../../vendor/petal/ui";
+import { ScrollColumns, Skeleton } from "petal";
 import { keysOf, STATUS } from "../../words/words.ts";
 
 export function BoardSkeleton() {

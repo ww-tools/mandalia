@@ -289,7 +289,7 @@ impl Store {
             milestones: sqlx::query_as("select id, name from milestones where product_id = $1 and finished_at is null order by position").bind(product).fetch_all(&self.pool).await?,
             releases: open.rev().map(|r| (r.id, r.name.clone())).collect(),
             finished,
-            areas: self.components(product).await?.into_iter().map(|c| (c.id, c.name)).collect(),
+            areas: self.areas(product).await?.into_iter().map(|c| (c.id, if c.description.is_empty() { c.name } else { format!("{} ({})", c.name, c.description) })).collect(),
         })
     }
 

@@ -1,6 +1,6 @@
+import { type Look, lookChoices, Radios } from "petal";
+import tokens from "petal/tokens.css?raw";
 import { type CSSProperties, type ReactNode, useState, useSyncExternalStore } from "react";
-import tokens from "../../../../vendor/petal/tokens.css?raw";
-import { type Look, lookChoices, Radios } from "../../../../vendor/petal/ui";
 import type { Settings } from "../../api/types/Settings.ts";
 import { saveSettings } from "../../data/settings.ts";
 import { lightNow } from "../../look.ts";

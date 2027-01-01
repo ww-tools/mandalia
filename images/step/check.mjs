@@ -1,7 +1,9 @@
 // Runs a product's checks inside a step container. Lines starting with :: are shown to the person.
 // Exit codes: 0 passed, 1 the product fails, 3 the computer or the registry is at fault.
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const phase = process.argv[2];
@@ -38,6 +40,7 @@ function fail(name, what, out, code = 1) {
 }
 
 // A check that fails once and then passes is flaky; that is noted and not held against the work.
+// The engine gives the second run time of its own when it reads the "Trying" line (`again`, steps.rs).
 async function twice(id, name, command) {
   const first = await run(command);
   if (first.ok) return first;
@@ -99,6 +102,7 @@ if (phase === "install") {
 // What a library has, the product does not keep of its own. The library's finder says what that is,
 // from the copy in the product, whatever the product's mandalia.json lists as checks. It runs first,
 // before a check could touch the copy.
+const through = fileURLToPath(new URL("./finder.mjs", import.meta.url));
 // A copy lies in vendor/, a package where the package.json that names it installed it.
 const libraries = (plan.libraries ?? []).map((name) => [name, `vendor/${name}`]);
 for (const folder of ["", ...readdirSync("/workspace", { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `${e.name}/`)]) {
@@ -113,9 +117,28 @@ for (const [library, place] of libraries) {
   const finder = `${place}/design/drift.mjs`;
   if (!existsSync(`/workspace/${finder}`)) continue;
   console.log("::Looking for parts of its own that a library has");
-  const through = fileURLToPath(new URL("./finder.mjs", import.meta.url));
   const r = await run(`'${process.execPath}' '${through}' ${finder}`);
   if (!r.ok) fail(`drift:${library}`, `The product keeps its own of what ${library} has. Use the one in ${place} and remove these (${finder}):`, r.out);
+}
+
+// The product that is itself a library: its finder must answer the way mandalia reads it, or other
+// products get wrong results without an error. It is tried over a folder that holds only a copy.
+if (plan.shares && existsSync(`/workspace/${plan.shares}/design/drift.mjs`)) {
+  console.log("::Checking how the finder it shares answers");
+  const root = mkdtempSync(join(tmpdir(), "finder-"));
+  // A copy, never a link: Node resolves links, and the finder would then look elsewhere.
+  cpSync(`/workspace/${plan.shares}`, `${root}/vendor/${plan.slug}`, { recursive: true, dereference: true, filter: (from) => basename(from) !== "node_modules" });
+  for (const [folder, up] of [["", ""], ["empty", "../"]]) {
+    mkdirSync(join(root, folder), { recursive: true });
+    const finder = `${up}vendor/${plan.slug}/design/drift.mjs`;
+    const r = spawnSync(process.execPath, [through, finder], { cwd: join(root, folder), encoding: "utf8" });
+    const odd = r.stdout.split("\n").some((line) => line.trim() && !/^exception: .+?:\d+: \S/.test(line.trim()));
+    if (r.status === 0 && !odd) continue;
+    rmSync(root, { recursive: true, force: true });
+    const must = `Run with no arguments over a folder with nothing of its own, from that folder and from one below it (through ../vendor), ${plan.shares}/design/drift.mjs must exit 0 and print nothing but lines "exception: file:line: reason": no heading, no total. It prints one line for each finding and exits 0 only when nothing is left.`;
+    fail(`drift:${plan.slug}`, must, `node ${finder} ended with ${r.status} and printed:\n${r.stdout}${r.stderr}`);
+  }
+  rmSync(root, { recursive: true, force: true });
 }
 
 for (const c of plan.checks) {

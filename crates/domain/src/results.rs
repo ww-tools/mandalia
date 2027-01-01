@@ -1,8 +1,8 @@
 //! What each role must return. The limits here are the only copy: `check` enforces them and
 //! `rules` writes them into the brief, so Claude is always told what its answer is held to.
-use crate::fields::{Choose, Known, Pick};
+use crate::fields::{Choose, Known, LINE, Pick};
 use crate::matching::{Fit, Said};
-use crate::sources::{Source, check_host};
+use crate::sources::{Source, check_host, check_key};
 use crate::tools::{C_VERSION, PACKAGES, Tools};
 use crate::{CriterionKind, HOSTS, Priority, ProductKind, TicketType};
 use serde::{Deserialize, Serialize};
@@ -354,8 +354,18 @@ pub struct Filling {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AreaLine {
+    pub id: i64,
+    pub line: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FillAnswer {
     pub items: Vec<Filling>,
+    /// The line for each area that had none.
+    #[serde(default)]
+    pub areas: Vec<AreaLine>,
 }
 
 /// How much a speed-up wins or risks. Declared from the most to the least, which is how it is ranked.
@@ -757,6 +767,9 @@ impl Answer for PlanAnswer {
                 }
                 for s in &plan.sources {
                     p.source(&format!("Source {}", s.host.chars().take(80).collect::<String>()), &s.host, &s.purpose);
+                    if let Some(Err(why)) = s.key.as_ref().map(|k| check_key(k, plan.kind)) {
+                        p.0.push(format!("Source {}: {why}", s.host.chars().take(80).collect::<String>()));
+                    }
                 }
                 if plan.milestones.is_empty() || plan.milestones.len() > 6 {
                     p.0.push("Give 1 to 6 milestones.".into());
@@ -774,7 +787,7 @@ impl Answer for PlanAnswer {
         ask_rules(&mut o, sources, false);
         let _ = writeln!(
             o,
-            "- A plan: {{ \"name\" (at most 40 characters), \"key\" (2 or 3 capital letters), \"kind\" (app, artifact or website), \"purpose\", \"audience\", \"features\" (1 to 20 strings), \"left_out\" (strings), \"screens\" (1 to 8 of {{ \"id\", \"name\", \"shows\" }}), \"saves\", \"internet\" (true or false), \"sources\" (0 to {SOURCES} of {{ \"host\", \"purpose\" }}), \"uses\" (short names of other products it uses, from /in/products.md; usually none), \"tools\" (\"web\" unless it needs more), \"technology\" (empty for web), \"milestones\" (1 to 6 of {{ \"name\", \"try_it\" }}), \"assumptions\" (strings) }}."
+            "- A plan: {{ \"name\" (at most 40 characters), \"key\" (2 or 3 capital letters), \"kind\" (app, artifact or website), \"purpose\", \"audience\", \"features\" (1 to 20 strings), \"left_out\" (strings), \"screens\" (1 to 8 of {{ \"id\", \"name\", \"shows\" }}), \"saves\", \"internet\" (true or false), \"sources\" (0 to {SOURCES} of {{ \"host\", \"purpose\" }}; only where a site asks for a key, and only in an app, also \"key\": {{ \"name\" (its environment variable: capitals, digits, _), \"from\" (one plain sentence on where the person gets it and whether it costs anything) }}), \"uses\" (short names of other products it uses, from /in/products.md; usually none), \"tools\" (\"web\" unless it needs more), \"technology\" (empty for web), \"milestones\" (1 to 6 of {{ \"name\", \"try_it\" }}), \"assumptions\" (strings) }}."
         );
         let _ = writeln!(
             o,
@@ -991,13 +1004,19 @@ impl Answer for FillAnswer {
                 p.criteria(&i.ticket, &i.criteria);
             }
         }
+        for a in &self.areas {
+            p.text(&format!("area {} line", a.id), &a.line, LINE);
+        }
         p.done()
     }
     fn places(&self, known: &Known) -> Vec<String> {
         self.items.iter().flat_map(|i| refusals(known, &i.ticket, Some(i.milestone.as_ref()), i.release.as_ref(), i.area.as_ref())).collect()
     }
     fn rules(_: &[&str]) -> String {
-        let mut o = String::from("{ \"items\": [ { \"ticket\", \"body\", \"criteria\", \"size\", \"milestone\", \"release\", \"area\" } ] } with exactly one item for each ticket.\n");
+        let mut o = String::from(
+            "{ \"items\": [ { \"ticket\", \"body\", \"criteria\", \"size\", \"milestone\", \"release\", \"area\" } ], \"areas\": [ { \"id\", \"line\" } ] } with exactly one item for each ticket.\n",
+        );
+        let _ = writeln!(o, "- `areas`: for each area in /in/areas.json, one plain line (at most {LINE} characters) on what belongs to it, from its tickets. Left out without that file.");
         let _ = writeln!(o, "- `body` (at most {BODY} characters) and `criteria` where the ticket's `lacks` names them, otherwise leave them out.");
         let _ = writeln!(
             o,
@@ -1088,6 +1107,20 @@ mod tests {
         let old = r#"{"name":"N","key":"NN","kind":"app","purpose":"p","audience":"a","features":["f"],"left_out":[],"screens":[{"id":"a","name":"A","shows":"s"}],"saves":"s","internet":false,"milestones":[{"name":"m","try_it":"t"}],"assumptions":[]}"#;
         let plan: Plan = serde_json::from_str(old).unwrap();
         assert!(plan.sources.is_empty());
+    }
+
+    #[test]
+    fn a_published_product_is_never_planned_with_a_key() {
+        let plan = |kind: &str| {
+            format!(
+                r#"{{"outcome":"plan","plan":{{"name":"N","key":"NN","kind":"{kind}","purpose":"p","audience":"a","features":["f"],"left_out":[],"screens":[{{"id":"a","name":"A","shows":"s"}}],"saves":"s","internet":true,"sources":[{{"host":"boundrift.com","purpose":"Results.","key":{{"name":"BOUNDRIFT_KEY","from":"Free on their page."}}}}],"milestones":[{{"name":"m","try_it":"t"}}],"assumptions":[]}}}}"#
+            )
+        };
+        assert!(read::<PlanAnswer>(&plan("app"), 0, &[], &Known::default()).is_ok());
+        for kind in ["website", "artifact"] {
+            let why = read::<PlanAnswer>(&plan(kind), 0, &[], &Known::default()).unwrap_err().join(" ");
+            assert!(why.contains("cannot keep a key secret"), "{kind}: {why}");
+        }
     }
 
     #[test]

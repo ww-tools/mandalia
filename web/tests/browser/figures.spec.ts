@@ -1,7 +1,7 @@
 // The rule that a changing number does not jiggle, measured in mandalia's own pages.
 import { expect, test } from "@playwright/test";
 // Not the library's index: that brings its style sheets, which a test cannot load.
-import { lookChoices } from "../../../vendor/petal/ui/look.ts";
+import { lookChoices } from "../../node_modules/petal/ui/look.js";
 
 test("every digit of a changing number is equally wide in mandalia's own typefaces", async ({ page, request }) => {
   await request.post("/test/reset", { data: {} });

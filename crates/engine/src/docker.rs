@@ -1,6 +1,6 @@
 //! Containers, through the docker program. Every name starts with this installation's name and
 //! every object carries its labels, so nothing else on the computer is ever touched.
-use crate::run::{Out, run, run_on};
+use crate::run::{Out, run_on, run_with};
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -40,6 +40,8 @@ pub struct Seen {
     pub running: bool,
     /// Processors and gigabytes it was given above the ordinary; nothing for one with the ordinary.
     pub holds: (u64, u64),
+    /// Whether it was given keys.
+    pub keyed: bool,
 }
 
 /// What a container uses at one moment: processors and bytes of memory.
@@ -60,6 +62,14 @@ fn used(line: &str) -> Option<(String, Use)> {
     Some((name.into(), Use { cpus: cpu.strip_suffix('%')?.parse::<f64>().ok()? / 100.0, memory }))
 }
 
+/// What marks a `docker run` built by hand, not from a `Spec`, as a helper's.
+pub const HELPER: [&str; 4] = ["--label", "mandalia.kind=helper", "--oom-score-adj", "1000"];
+/// Which kinds the kernel ends first when memory runs out, the higher the sooner. The others, apps and
+/// timed jobs, keep the ordinary standing; nothing goes below it. The value counts beside the memory
+/// used, so only the highest puts a small step before an app that holds most of the memory. A used
+/// product's copy goes before a real app, but after the step that would see it vanish.
+const STANDING: [(&str, &str); 3] = [("step", HELPER[3]), ("helper", HELPER[3]), ("beside", "500")];
+
 /// `--gpus` alone may hand over only the card's tools, not what computes on it.
 const GPU: [&str; 4] = ["--gpus", "all", "-e", "NVIDIA_DRIVER_CAPABILITIES=compute,utility"];
 /// Tells an app whether it got the card.
@@ -69,7 +79,7 @@ fn seen(line: &str) -> Option<Seen> {
     let mut w = line.split('\t');
     let (name, state) = (w.next()?, w.next()?);
     let mut number = || w.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-    Some(Seen { name: name.into(), running: state == "running", holds: (number(), number()) })
+    Some(Seen { name: name.into(), running: state == "running", holds: (number(), number()), keyed: w.next().is_some_and(|k| !k.is_empty()) })
 }
 
 /// One container to start.
@@ -83,6 +93,8 @@ pub struct Spec {
     /// (what, where, read only). `what` is `volume` or `volume:folder/inside`.
     pub mounts: Vec<(String, String, bool)>,
     pub env: Vec<(String, String)>,
+    /// As `env`, but no value stands in the command: it is in the environment of the docker program.
+    pub secrets: Vec<(String, String)>,
     pub cpus: u32,
     pub memory_gb: u32,
     /// The NVIDIA card. Only a product's own app is ever given it.
@@ -93,13 +105,21 @@ pub struct Spec {
 
 impl Docker {
     pub async fn call(&self, args: &[&str], limit: Duration) -> Result<Out> {
+        self.call_with(args, &[], limit).await
+    }
+
+    async fn call_with(&self, args: &[&str], env: &[(&str, &str)], limit: Duration) -> Result<Out> {
         let (program, before) = self.program.split_first().context("no docker program")?;
         let all: Vec<&str> = before.iter().map(String::as_str).chain(args.iter().copied()).collect();
-        run(program, &all, limit).await
+        run_with(program, &all, env, limit).await
     }
 
     async fn must(&self, args: &[&str]) -> Result<String> {
-        let o = self.call(args, SHORT).await?;
+        self.must_with(args, &[]).await
+    }
+
+    async fn must_with(&self, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
+        let o = self.call_with(args, env, SHORT).await?;
         if !o.ok {
             bail!("docker {}: {}", args.first().unwrap_or(&""), o.stderr.trim());
         }
@@ -180,6 +200,13 @@ impl Docker {
         for (k, v) in &s.labels {
             a.extend(["--label".into(), format!("mandalia.{k}={v}")]);
         }
+        let standing = STANDING.iter().find(|x| x.0 == s.kind);
+        a.extend(standing.into_iter().flat_map(|x| ["--oom-score-adj".into(), x.1.into()]));
+        // So that `given` knows which of its variables are keys.
+        if !s.secrets.is_empty() {
+            let names: Vec<&str> = s.secrets.iter().map(|(k, _)| k.as_str()).collect();
+            a.extend(["--label".into(), format!("mandalia.keys={}", names.join(","))]);
+        }
         a.extend(["--network".into(), s.network.clone().unwrap_or_else(|| "none".into())]);
         for (what, to, ro) in &s.mounts {
             let mut m = match what.split_once(':') {
@@ -191,9 +218,9 @@ impl Docker {
             }
             a.extend(["--mount".into(), m]);
         }
-        for (k, v) in &s.env {
-            a.extend(["-e".into(), format!("{k}={v}")]);
-        }
+        // First, so that what mandalia sets under the same name wins.
+        a.extend(s.secrets.iter().flat_map(|(k, _)| ["-e".into(), k.clone()]));
+        a.extend(s.env.iter().flat_map(|(k, v)| ["-e".into(), format!("{k}={v}")]));
         if !s.workdir.is_empty() {
             a.extend(["-w".into(), s.workdir.clone()]);
         }
@@ -208,7 +235,8 @@ impl Docker {
     pub async fn start(&self, s: &Spec) -> Result<()> {
         let args = self.args(s);
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        self.must(&refs).await.map(drop)
+        let env: Vec<(&str, &str)> = s.secrets.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        self.must_with(&refs, &env).await.map(drop)
     }
 
     /// Runs one short program to its end, with every protection of a step. One that does not end
@@ -247,9 +275,8 @@ impl Docker {
     /// A trial start: true when a container gets the card and finds an NVIDIA card in it.
     async fn card_works(&self, image: &str) -> bool {
         let name = format!("mandalia.name={}", self.name);
-        let mut a = vec!["run", "--rm", "--label", &name, "--label", "mandalia.kind=helper", "--network", "none", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"];
-        a.extend(GPU);
-        a.extend([image, "nvidia-smi", "-L"]);
+        let mut a = vec!["run", "--rm", "--label", &name, "--network", "none", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"];
+        a.extend(HELPER.into_iter().chain(GPU).chain([image, "nvidia-smi", "-L"]));
         self.call(&a, SHORT).await.is_ok_and(|o| o.ok)
     }
 
@@ -279,7 +306,9 @@ impl Docker {
     /// Containers of this installation of one kind.
     pub async fn list(&self, kind: &str) -> Result<Vec<Seen>> {
         let (a, b) = (format!("label=mandalia.name={}", self.name), format!("label=mandalia.kind={kind}"));
-        let out = self.must(&["ps", "-a", "--filter", &a, "--filter", &b, "--format", "{{.Names}}\t{{.State}}\t{{.Label \"mandalia.cpus\"}}\t{{.Label \"mandalia.memory\"}}"]).await?;
+        let out = self
+            .must(&["ps", "-a", "--filter", &a, "--filter", &b, "--format", "{{.Names}}\t{{.State}}\t{{.Label \"mandalia.cpus\"}}\t{{.Label \"mandalia.memory\"}}\t{{.Label \"mandalia.keys\"}}"])
+            .await?;
         Ok(out.lines().filter_map(seen).collect())
     }
 
@@ -311,6 +340,23 @@ impl Docker {
     pub async fn remove(&self, container: &str) {
         // Gone already is as good as removed.
         let _ = self.call(&["rm", "-f", container], SHORT).await;
+    }
+
+    /// A container's id, and the keys it was really given: those saved may have changed since.
+    pub async fn given(&self, container: &str) -> Result<(String, Vec<(String, String)>)> {
+        #[derive(serde::Deserialize)]
+        struct Said {
+            id: String,
+            env: Vec<String>,
+            /// Docker may say null for a label that is not there.
+            keys: Option<String>,
+        }
+        let format = r#"{"id":{{json .Id}},"env":{{json .Config.Env}},"keys":{{json (index .Config.Labels "mandalia.keys")}}}"#;
+        let said = self.must(&["container", "inspect", container, "--format", format]).await?;
+        let said: Said = serde_json::from_str(&said).context("docker did not say what the container was given")?;
+        let names: Vec<&str> = said.keys.as_deref().unwrap_or_default().split(',').collect();
+        let keys = said.env.iter().filter_map(|e| e.split_once('=')).filter(|(k, _)| names.contains(k));
+        Ok((said.id, keys.map(|(k, v)| (k.to_owned(), v.to_owned())).collect()))
     }
 
     pub async fn logs(&self, container: &str, lines: u32) -> String {
@@ -366,22 +412,30 @@ impl Docker {
         for m in members {
             let _ = self.call(&["network", "disconnect", "-f", net, m], SHORT).await;
         }
-        let _ = self.call(&["network", "rm", net], SHORT).await;
+        if let Some(why) = self.must(&["network", "rm", net]).await.err().filter(|why| !why.to_string().contains(&format!("network {net} not found"))) {
+            eprintln!("{net}: {why:#}");
+        }
     }
 
     /// Removes a container and the network of its name. A network holds its range until it is
     /// removed, and counts as in use while the engine is on it, so neither is left behind.
     pub async fn close(&self, name: &str, engine: &str) {
         self.remove(name).await;
-        self.drop_network(name, &[engine]).await;
+        // A timed job may still be on it, and a network with a container on it is not removed.
+        let on = self.must(&["network", "inspect", name, "--format", "{{range .Containers}}{{println .Name}}{{end}}"]).await.unwrap_or_default();
+        let mut members = vec![engine];
+        for m in on.lines().filter(|m| *m != engine) {
+            members.extend(self.must(&["container", "inspect", m, "--format", "{{index .Config.Labels \"mandalia.name\"}}"]).await.is_ok_and(|label| label == self.name).then_some(m));
+        }
+        self.drop_network(name, &members).await;
     }
 
     /// A short job of our own as root, such as handing a folder over. Labelled, so that one left by
     /// a crash is found and removed.
     pub async fn helper(&self, network: &str, mount: &str, image: &str, command: &[&str], limit: Duration) -> Result<Out> {
         let label = format!("mandalia.name={}", self.name);
-        let mut a = vec!["run", "--rm", "--label", &label, "--label", "mandalia.kind=helper", "--network", network, "--user", "0", "--mount", mount, image];
-        a.extend(command);
+        let mut a = vec!["run", "--rm", "--label", &label, "--network", network, "--user", "0", "--mount", mount];
+        a.extend(HELPER.into_iter().chain([image]).chain(command.iter().copied()));
         self.call(&a, limit).await
     }
 
@@ -428,6 +482,39 @@ mod tests {
         }
         // What comes after the image is the product's command, so the card's arguments stand before it.
         assert_eq!(more.last().map(String::as_str), Some("step"));
+    }
+
+    #[tokio::test]
+    async fn a_key_is_never_on_the_command_line() {
+        let (d, log) = stand_in("key", "nothing").await;
+        let dir = log.parent().unwrap().to_owned();
+        // It also notes what it was given in its environment.
+        let script = format!("echo \"$*\" >> '{}'\necho \"$SERVICE_KEY\" >> '{}'\n", log.display(), dir.join("given").display());
+        tokio::fs::write(dir.join("docker.sh"), script).await.unwrap();
+        let value = ["made", "up", "value"].join("-");
+        d.start(&Spec { secrets: vec![("SERVICE_KEY".into(), value.clone())], ..spec() }).await.unwrap();
+        let calls = tokio::fs::read_to_string(&log).await.unwrap();
+        assert!(calls.contains(" -e SERVICE_KEY ") && !calls.contains(&value), "{calls}");
+        assert_eq!(tokio::fs::read_to_string(dir.join("given")).await.unwrap().trim(), value);
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_step_is_ended_before_an_app_when_memory_runs_out() {
+        let d = docker(&["docker"]);
+        for (kind, standing) in [("step", vec!["1000"]), ("helper", vec!["1000"]), ("beside", vec!["500"]), ("app", vec![]), ("job", vec![])] {
+            let a = d.args(&Spec { kind, ..spec() });
+            assert_eq!(after(&a, "--oom-score-adj"), standing, "{kind}");
+            // Behind the image it would be the program's argument, not Docker's.
+            assert_eq!(a.last().map(String::as_str), Some("step"), "{kind}");
+        }
+        // The helpers that are started without a `Spec`.
+        let (d, log) = stand_in("oom", "nothing").await;
+        d.helper("none", "type=volume,src=v,dst=/v", "step", &["true"], SHORT).await.unwrap();
+        d.card_works("step").await;
+        let calls = tokio::fs::read_to_string(&log).await.unwrap();
+        assert_eq!(calls.lines().filter(|c| c.contains(" --oom-score-adj 1000 ")).count(), 2, "{calls}");
+        tokio::fs::remove_dir_all(log.parent().unwrap()).await.unwrap();
     }
 
     #[test]
@@ -557,8 +644,38 @@ mod tests {
         let (d, log) = stand_in("close", "nothing").await;
         d.close("m-app-x", "m-engine").await;
         let calls = tokio::fs::read_to_string(&log).await.unwrap();
-        assert_eq!(calls, "rm -f m-app-x\nnetwork disconnect -f m-app-x m-engine\nnetwork rm m-app-x\n");
+        assert_eq!(calls, "rm -f m-app-x\nnetwork inspect m-app-x --format {{range .Containers}}{{println .Name}}{{end}}\nnetwork disconnect -f m-app-x m-engine\nnetwork rm m-app-x\n");
         tokio::fs::remove_dir_all(log.parent().unwrap()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn closing_an_app_gives_up_its_network_while_a_job_is_on_it() {
+        let (d, log) = stand_in("job", "nothing").await;
+        let dir = log.parent().unwrap().to_owned();
+        let on = dir.join("on");
+        // As Docker does: a network with a container on it is not removed. `theirs` is not ours.
+        let script = format!(
+            r#"echo "$*" >> '{log}'
+case "$*" in
+"network inspect "*) cat '{on}' ;;
+"container inspect theirs "*) echo another ;;
+"container inspect "*) echo m ;;
+"network disconnect "*) grep -vx "$5" '{on}' > '{on}.left'; mv '{on}.left' '{on}' ;;
+"network rm "*) if [ -s '{on}' ]; then echo 'network has active endpoints' >&2; exit 1; fi; rm '{on}' ;;
+esac
+"#,
+            log = log.display(),
+            on = on.display()
+        );
+        tokio::fs::write(dir.join("docker.sh"), script).await.unwrap();
+        tokio::fs::write(&on, "m-engine\nm-job-7\n").await.unwrap();
+        d.close("m-app-x", "m-engine").await;
+        assert!(!on.exists(), "the network is still there");
+        // Someone else's container stays on it, and so does the network.
+        tokio::fs::write(&on, "m-engine\ntheirs\n").await.unwrap();
+        d.close("m-app-x", "m-engine").await;
+        assert_eq!(tokio::fs::read_to_string(&on).await.unwrap(), "theirs\n");
+        tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
     #[test]

@@ -1,5 +1,5 @@
+import { Button, Check, Confirm, DateField, EditableText, Labeled, Link, Select, When } from "petal";
 import { useState } from "react";
-import { Button, Check, Confirm, DateField, EditableText, Labeled, Link, Select, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail } from "../../api/shapes.ts";
 import type { Release } from "../../api/types/Release.ts";
 import type { ReleaseEdit } from "../../api/types/ReleaseEdit.ts";

@@ -155,7 +155,7 @@ impl Engine {
         let may = |claude: usize| closed.is_none() && claude < room;
         let mut started = 0;
 
-        self.keep_hunting().await?;
+        self.keep_hunting(s.hours.hunts.when == domain::hours::When::Never).await?;
         let (all, edges) = self.store.board().await?;
         let gate = self.gate(&s).await?;
         let busy = |id: i64| running.iter().any(|a| a.ticket_id == Some(id));
@@ -168,7 +168,8 @@ impl Engine {
             if busy(id) {
                 continue;
             }
-            if self.step(id, gate.open(id), in_use + started < room, may(claude), &mut claude).await? {
+            let free = in_use + started < room && !self.holds_back(in_use + started > 0);
+            if self.step(id, gate.open(id), free, may(claude), &mut claude).await? {
                 started += 1;
             }
         }
@@ -185,18 +186,21 @@ impl Engine {
         let mut tickets = ready(&all, &edges);
         tickets.retain(|t| gate.open(t.id));
         // No other is under way for the product, and the hours let it: one the person started runs at
-        // any. A round after the first also lets every such ticket of its product go ahead of it.
+        // any. A round after the first also lets every such ticket of its product go ahead of it;
+        // those that wait for their hours are not among them.
+        if gate.rounds && may(claude) {
+            self.hunt_by_itself().await?;
+        }
         let hunts = self.store.open_hunts().await?;
-        let due = hunts.iter().filter(|h| (h.by_hand || gate.hunts.now) && (h.round == 1 || !tickets.iter().any(|t| t.product == h.product_id)));
+        let own = if gate.rounds { self.own_round_due(&hunts, &running).await? } else { None };
+        let due = hunts.iter().filter(|h| (h.by_hand || own == Some(h.product_id)) && (h.round == 1 || !tickets.iter().any(|t| t.product == h.product_id)));
         wants.extend(due.filter(|h| !running.iter().any(|a| a.kind == StepKind::Hunt && a.product_id == h.product_id)).map(|h| Want { product: h.product_id, work: Work::Hunt }));
         wants.extend(tickets.iter().map(|t| Want { product: t.product, work: Work::Ticket(t.id) }));
         wants.extend(products.iter().map(|c| Want { product: c.product.id, work: Work::Sort }));
         // The product of every place in use.
         let mut taken: Vec<i64> = all.values().filter(|t| t.under_way() && (gate.open(t.id) || busy(t.id))).map(|t| t.product).collect();
         taken.extend(running.iter().filter(|a| holds_a_place(a)).map(|a| a.product_id));
-        // No new ticket while apps leave little memory free. What is being built goes on, above.
-        let tight = self.memory_tight(&s);
-        let some_ready = !tight && taken.is_empty() && !tickets.is_empty();
+        let some_ready = !self.holds_back(false) && taken.is_empty() && !tickets.is_empty();
         let last = self.store.last_worked().await?;
         while let Some(mut i) = next_place(&wants, room, &taken, &last) {
             // Ready tickets of the person come before those that follow the hours for hunts.
@@ -204,6 +208,10 @@ impl Engine {
                 i = wants.iter().position(|w| matches!(w.work, Work::Ticket(id) if !gate.for_hunts(id))).unwrap_or(i);
             }
             let Want { product, work } = wants.remove(i);
+            // Nothing new while memory is short. What runs is never stopped for it.
+            if self.holds_back(!taken.is_empty()) {
+                continue;
+            }
             match work {
                 Work::Plan(id) => {
                     if may(claude) && self.plan_next(&self.store.plan(id).await?).await? {
@@ -214,7 +222,7 @@ impl Engine {
                 }
                 Work::Ticket(id) => {
                     // Some tickets begin with the checks, which need no Claude.
-                    if tight || !may(claude) && !starts_at_checks(&self.store.ticket(id).await?) {
+                    if !may(claude) && !starts_at_checks(&self.store.ticket(id).await?) {
                         continue;
                     }
                     self.store.set_status(id, Status::InProgress, None, "mandalia").await?;
