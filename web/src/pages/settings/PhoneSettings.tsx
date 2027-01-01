@@ -1,5 +1,5 @@
+import { Button, When, Working } from "petal";
 import { type ReactNode, useState } from "react";
-import { Button, When, Working } from "../../../../vendor/petal/ui";
 import type { Phone } from "../../api/shapes.ts";
 import { fetched, send, useQuery } from "../../data/cache.ts";
 import { Section } from "../../parts/Section.tsx";

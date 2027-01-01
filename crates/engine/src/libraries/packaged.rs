@@ -99,11 +99,10 @@ impl Shelf {
 
     /// The number that the copy in `commit` is to move to. None when it holds no copy, or the copy
     /// stays one: the library is not being published, or what is published is older than the copy.
-    /// mandalia's own copies stay too: they are in more places than `vendor/`.
     pub(super) async fn moves_to(&self, repo: &Path, commit: &str, library: &str) -> Result<Option<&Release>> {
         let Some(given) = self.given(library).filter(|g| g.on) else { return Ok(None) };
         let named = manifest_at(repo, commit).await.is_some_and(|m| m.libraries.iter().any(|l| self.known_as(l) == library));
-        if !named || self.places(repo, commit, library).await.len() != 1 || self.package_in(repo, commit, library).await.is_some() {
+        if !named || self.package_in(repo, commit, library).await.is_some() {
             return Ok(None);
         }
         let copy = self.copy_in(repo, commit, library, "").await?;

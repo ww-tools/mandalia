@@ -1,5 +1,5 @@
+import { Link } from "petal";
 import { type PointerEvent, type ReactNode, useState } from "react";
-import { Link } from "../../../../vendor/petal/ui";
 import type { MilestoneRow } from "../../api/types/MilestoneRow.ts";
 import type { Release } from "../../api/types/Release.ts";
 import { go } from "../../data/url.ts";

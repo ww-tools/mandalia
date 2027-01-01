@@ -1,5 +1,5 @@
+import { When } from "petal";
 import { useState } from "react";
-import { When } from "../../../../vendor/petal/ui";
 import type { State } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { Under } from "../../app/under.tsx";

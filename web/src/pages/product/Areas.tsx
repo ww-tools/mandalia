@@ -1,5 +1,5 @@
+import { Button, Confirm, Dialog, EditableText, Labeled, Link, Menu, type MenuItem, Select, When } from "petal";
 import { useState } from "react";
-import { Button, Confirm, Dialog, EditableText, Labeled, Link, Menu, type MenuItem, Select, When } from "../../../../vendor/petal/ui";
 import type { AreaEdit } from "../../api/types/AreaEdit.ts";
 import type { AreaRow } from "../../api/types/AreaRow.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";

@@ -71,15 +71,16 @@ mod tests {
     /// Whether the stage of this Dockerfile that runs cargo has `file` in its place.
     fn copies(dockerfile: &str, file: &str) -> bool {
         let stage = dockerfile.split("\nFROM ").find(|s| s.contains("cargo build ") || s.contains("cargo clippy ")).unwrap();
-        stage.lines().filter_map(|l| l.strip_prefix("COPY ")).filter(|l| !l.contains("--from=")).any(|line| {
+        stage.lines().filter_map(|l| l.strip_prefix("COPY ")).any(|line| {
             let mut from: Vec<&str> = line.split_whitespace().filter(|w| !w.starts_with("--")).collect();
             let to = from.pop().unwrap().trim_start_matches("./");
             let folder = to.trim_end_matches('/');
             let folder = if folder.is_empty() || folder == "." { String::new() } else { format!("{folder}/") };
             let into_folder = to.is_empty() || to == "." || to.ends_with('/');
-            from.iter().any(|source| match file.strip_prefix(&format!("{}/", source.trim_end_matches('/'))) {
+            // From another stage, a file lies at the same place under its `/web/`.
+            from.iter().map(|s| s.trim_start_matches('/')).any(|source| match file.strip_prefix(&format!("{}/", source.trim_end_matches('/'))) {
                 Some(below) => format!("{folder}{below}") == file,
-                None if *source != file => false,
+                None if source != file => false,
                 None if into_folder => format!("{folder}{}", file.rsplit('/').next().unwrap()) == file,
                 None => to == file,
             })

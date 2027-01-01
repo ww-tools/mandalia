@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 // Not the library's index: that brings its style sheets, which a test cannot load.
-import { lookChoices } from "../../../vendor/petal/ui/look.ts";
+import { lookChoices } from "../../node_modules/petal/ui/look.js";
 
 /** As this browser remembers it from before mandalia used the shared library. */
 const BEFORE = { colors: "plum", light: "lamplight", typefaces: "clear", text_size: "large", still: true };

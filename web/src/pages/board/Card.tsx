@@ -1,4 +1,4 @@
-import { Link, Menu, type MenuItem } from "../../../../vendor/petal/ui";
+import { Link, Menu, type MenuItem } from "petal";
 import type { Usual } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import { move, moveLast, movesFrom } from "../../data/tickets.ts";

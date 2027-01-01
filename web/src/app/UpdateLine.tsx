@@ -1,5 +1,5 @@
+import { Button, Working } from "petal";
 import { useEffect, useRef } from "react";
-import { Button, Working } from "../../../vendor/petal/ui";
 import type { Updating } from "../api/shapes.ts";
 import { send } from "../data/cache.ts";
 

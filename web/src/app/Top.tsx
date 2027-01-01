@@ -1,7 +1,8 @@
 // The top of every page: Petal's TopBar with mandalia's pages, its peony and what waits for the person.
+
+import { Link, TopBar } from "petal";
 import { useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link, TopBar } from "../../../vendor/petal/ui";
 import { type Address, go, pageFor } from "../data/url.ts";
 import { Peony } from "../mark/Peony.tsx";
 import { useUnderLine } from "./under.tsx";

@@ -2,7 +2,7 @@
 // cut in two and every control has a name.
 import { expect, type Page, test } from "@playwright/test";
 // Not the library's index: that brings its style sheets, which a test cannot load.
-import { lookChoices } from "../../../vendor/petal/ui/look.ts";
+import { lookChoices } from "../../node_modules/petal/ui/look.js";
 import { CANNOT_START } from "../../src/words/words.ts";
 
 // Each test sets up what it needs, on the server of its worker.

@@ -1,5 +1,5 @@
+import { Button, Field, Form } from "petal";
 import { type ClipboardEvent, type DragEvent, useEffect, useRef, useState } from "react";
-import { Button, Field, Form } from "../../../vendor/petal/ui";
 import type { useDraft } from "../data/draft.ts";
 import { fileSize, isPicture } from "../words/files.ts";
 import "./reply.css";

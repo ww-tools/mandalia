@@ -1,5 +1,5 @@
+import { Entrance, Link, Select, Skeleton, When } from "petal";
 import type { ReactNode } from "react";
-import { Entrance, Link, Select, Skeleton, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail, State } from "../../api/shapes.ts";
 import type { ProductCard } from "../../api/types/ProductCard.ts";
 import type { Report } from "../../api/types/Report.ts";

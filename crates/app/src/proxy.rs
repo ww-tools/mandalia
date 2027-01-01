@@ -15,7 +15,7 @@ static CLIENT: OnceLock<Client<HttpConnector, Body>> = OnceLock::new();
 
 /// Petal's colors and fonts, taken when mandalia is built. These pages are served on a product's own
 /// address, where nothing else of mandalia's can be fetched.
-const TOKENS: &str = include_str!("../../../vendor/petal/tokens.css");
+const TOKENS: &str = include_str!("../../../web/node_modules/petal/tokens.css");
 /// Day or lamplight, as the computer says, before anything is painted.
 pub const LIGHT: &str = "<script>document.documentElement.dataset.light=matchMedia('(prefers-color-scheme: dark)').matches?'lamplight':'day'</script>";
 /// The one button of a page that has one, in the colors of Petal's main button.

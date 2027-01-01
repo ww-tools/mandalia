@@ -1,5 +1,5 @@
+import { Button, Check, Confirm, DateField, Dialog, EditableText, Labeled, Link, Menu, type MenuItem, Select, When } from "petal";
 import { type DragEvent, useRef, useState } from "react";
-import { Button, Check, Confirm, DateField, Dialog, EditableText, Labeled, Link, Menu, type MenuItem, Select, When } from "../../../../vendor/petal/ui";
 import type { ProductDetail } from "../../api/shapes.ts";
 import type { MilestoneEdit } from "../../api/types/MilestoneEdit.ts";
 import type { MilestoneRow } from "../../api/types/MilestoneRow.ts";

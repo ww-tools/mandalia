@@ -246,7 +246,7 @@ async fn tests_with_a_stand_in_for_github_cover_a_finished_change_becomes_a_vers
 #[tokio::test]
 #[ignore = "needs a database"]
 async fn petal_itself_is_published_with_the_licences_of_its_fonts() {
-    let petal = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/petal");
+    let petal = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/node_modules/petal");
     let l = Library::with("publishing_petal", "Parts.\n", Some(&petal)).await;
     l.e.publish_package_switch(l.id, true, false).await.unwrap();
     assert_eq!(l.publish().await, None);

@@ -22,9 +22,9 @@ const { TOKENS } = vi.hoisted(() => ({
 `,
 }));
 
-vi.mock("../../../vendor/petal/tokens.css?raw", () => ({ default: TOKENS }));
-vi.mock("../../../vendor/petal/ui", async (original) => {
-  const petal = await original<typeof import("../../../vendor/petal/ui")>();
+vi.mock("petal/tokens.css?raw", () => ({ default: TOKENS }));
+vi.mock("petal", async (original) => {
+  const petal = await original<typeof import("petal")>();
   const colors = { first: "The first", "made-up": "Made up", worn: "Worn" };
   return { ...petal, lookChoices: { ...petal.lookChoices, colors } };
 });

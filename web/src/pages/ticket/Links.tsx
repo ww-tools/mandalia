@@ -1,5 +1,5 @@
+import { Button, Fold, Link, Select } from "petal";
 import { useState } from "react";
-import { Button, Fold, Link, Select } from "../../../../vendor/petal/ui";
 import type { Link as TicketLink } from "../../api/types/Link.ts";
 import type { LinkKind } from "../../api/types/LinkKind.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";

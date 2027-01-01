@@ -655,33 +655,6 @@ mod tests {
         shelf.product(slug).unwrap().repo.clone()
     }
 
-    /// mandalia keeps its copies where a new product and its pages need them and names none: its
-    /// update ticket brings them all, and a change made there is refused.
-    #[tokio::test]
-    async fn mandalias_own_copies_are_kept_up_to_date_together() {
-        let (base, mut shelf) = petal("own", &[]).await;
-        let copies = [("release/auto.mjs", ""), ("template/vendor/petal/a.ts", "one"), ("web/vendor/petal/a.ts", "one")];
-        add(&base, &mut shelf, "mandalia", "", &copies).await;
-        // Without release/auto.mjs a folder of this name is nothing to do with libraries.
-        add(&base, &mut shelf, "shop", "", &copies[1..]).await;
-        assert_eq!(sweep(&shelf, &[]).await, [""; 0]);
-        new_petal(&mut shelf, "petal/a.ts", "two").await;
-        assert_eq!(sweep(&shelf, &[]).await, ["file mandalia"]);
-
-        let repo = repo(&shelf, "mandalia");
-        let head = shelf.take("petal", &repo, "main", "MDL-1").await.unwrap().unwrap();
-        for at in ["template/vendor/petal/a.ts", "web/vendor/petal/a.ts"] {
-            assert_eq!(must(&repo, &["show", &format!("{head}:{at}")]).await.unwrap(), "two");
-        }
-        assert!(must(&repo, &["cat-file", "-e", &format!("{head}:vendor")]).await.is_err());
-        must(&repo, &["merge", "-q", "--ff-only", &head]).await.unwrap();
-        assert_eq!(shelf.take("petal", &repo, "main", "MDL-2").await.unwrap(), None);
-
-        let said = super::super::tests::said(&shelf, "mandalia", "", &[("web/vendor/petal/a.ts", "mine")]).await;
-        assert!(said.is_some_and(|w| w.starts_with("web/vendor/petal is not the same as any released version")));
-        let _ = fs::remove_dir_all(base).await;
-    }
-
     /// A new version of Petal, and its commit.
     async fn new_petal(shelf: &mut Shelf, path: &str, text: &str) -> String {
         let made = commit(&repo(shelf, "petal"), &[(path, text)]).await;
@@ -1115,10 +1088,11 @@ mod tests {
     #[tokio::test]
     async fn a_copy_of_a_published_library_is_moved_by_its_one_ticket() {
         let (base, mut shelf) = petal("moves", &["shop"]).await;
-        add(&base, &mut shelf, "mandalia", USES_PETAL, &[("release/auto.mjs", ""), ("template/vendor/petal/a.ts", "one"), ("web/vendor/petal/a.ts", "one")]).await;
+        // mandalia's own product, which has `release/auto.mjs`, moves like any other.
+        add(&base, &mut shelf, "mandalia", USES_PETAL, &[("release/auto.mjs", ""), ("vendor/petal/a.ts", "one")]).await;
         publish(&mut shelf, "0.1.0").await;
-        // mandalia's own copies stay copies.
         assert_eq!(sweep(&shelf, &[]).await, ["file mandalia", "file shop"]);
+        assert_eq!(shelf.moves_to(&repo(&shelf, "mandalia"), "main", "petal").await.unwrap().unwrap().name, "0.1.0");
         let at = repo(&shelf, "shop");
         assert_eq!(shelf.moves_to(&at, "main", "petal").await.unwrap().unwrap().name, "0.1.0");
         // Nothing is put in: a builder moves it, from main as it is, and is told how.
@@ -1128,7 +1102,7 @@ mod tests {
             assert!(brief.contains(words), "{brief}");
         }
         let waiting = Filed { ticket: 1, product: "shop".into(), library: "petal".into(), tree: "0.1.0".into(), stands: Stands::Waiting };
-        let own = Filed { ticket: 2, product: "mandalia".into(), library: "petal".into(), tree: shelf.newest("petal").await.unwrap().unwrap(), stands: Stands::Waiting };
+        let own = Filed { ticket: 2, product: "mandalia".into(), library: "petal".into(), tree: "0.1.0".into(), stands: Stands::Waiting };
         let both = [waiting, own];
         assert!(sweep(&shelf, &both).await.is_empty());
         publish(&mut shelf, "0.2.0").await;

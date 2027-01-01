@@ -1,4 +1,4 @@
-import { Button } from "../../../../vendor/petal/ui";
+import { Button } from "petal";
 import type { Change } from "../../api/shapes.ts";
 import type { Ticket } from "../../api/types/Ticket.ts";
 import type { Edits } from "./useEdits.ts";

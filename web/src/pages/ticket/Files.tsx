@@ -1,5 +1,5 @@
+import { Button } from "petal";
 import { useRef } from "react";
-import { Button } from "../../../../vendor/petal/ui";
 import { API } from "../../api/client.ts";
 import type { Attachment } from "../../api/types/Attachment.ts";
 import { attempt, send } from "../../data/cache.ts";

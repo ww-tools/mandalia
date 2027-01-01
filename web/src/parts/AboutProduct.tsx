@@ -1,4 +1,4 @@
-import { Link } from "../../../vendor/petal/ui";
+import { Link } from "petal";
 import type { ProductCard } from "../api/types/ProductCard.ts";
 import { go } from "../data/url.ts";
 

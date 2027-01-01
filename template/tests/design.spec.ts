@@ -1,6 +1,6 @@
-// The rules of vendor/petal/DESIGN.md on every screen listed in design-pages.json. Add each new screen there.
+// The rules of Petal's DESIGN.md (node_modules/petal) on every screen listed in design-pages.json. Add each new screen there.
 import { expect, test } from "@playwright/test";
-import { designTests } from "../vendor/petal/design/design.spec";
+import { designTests } from "petal/design";
 import addresses from "./design-pages.json" with { type: "json" };
 
 designTests({ test, expect }, addresses);
