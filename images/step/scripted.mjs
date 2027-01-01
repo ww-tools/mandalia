@@ -1,11 +1,11 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS, TWICE,
 // PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, WITH-KEY, MAKES-LIBRARY,
-// HAS-PACKAGE, CHANGES-LIBRARY, BRINGS-FINDER, KEEPS-OWN, HELPERS, LEAVES-SERVER,
+// HAS-PACKAGE, CHANGES-LIBRARY, ADDS-PACKAGE (then the address), BRINGS-FINDER, KEEPS-OWN, HELPERS, LEAVES-SERVER,
 // SPEEDUP (in a ticket's title: a performance hunt of that product finds two speed-ups, one without a number), NEEDS-TOOLS.
 // Sorting, tickets and filling answer the fields that take judgement.
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { says } from "./scripted-words.mjs";
 
@@ -157,6 +157,19 @@ if (kind === "build") {
     mkdirSync("/workspace/petal/design", { recursive: true });
     const finder = 'import { existsSync } from "node:fs";\n\nif (existsSync("src/own-part.ts")) {\n  console.log("src/own-part.ts: the library has this part");\n  process.exitCode = 1;\n}\n';
     writeFileSync("/workspace/petal/design/drift.mjs", finder);
+  }
+  // A library taken as a package, asked for by a ticket or by the brief that moves a copy to it. The tests'
+  // stand-in for where it is fetched from has a certificate of its own, which npm is told to accept.
+  const moved = /remove vendor\/([a-z0-9-]+) and its name/.exec(brief)?.[1];
+  const address = (moved ? /npm install --save-exact (https:[^\s`]+)/ : /ADDS-PACKAGE (https:\S+)/).exec(brief)?.[1];
+  if (address) {
+    writeFileSync("/workspace/.npmrc", "strict-ssl=false\n");
+    if (moved) {
+      rmSync(`/workspace/vendor/${moved}`, { recursive: true });
+      const file = "/workspace/mandalia.json";
+      writeFileSync(file, readFileSync(file, "utf8").replace(/\n *"libraries": \[[^\]]*\],/, ""));
+    }
+    execSync(`npm install --save-exact --no-audit --no-fund ${address}`, { cwd: "/workspace", stdio: ["ignore", "ignore", "inherit"] });
   }
   if (has("KEEPS-OWN")) writeFileSync("/workspace/src/own-part.ts", `${KEPT}export const own = 1;\n`);
   execSync("git add -A && git -c user.name=t -c user.email=t@t commit -qm work", { cwd: "/workspace" });
