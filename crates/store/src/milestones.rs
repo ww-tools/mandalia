@@ -93,9 +93,10 @@ impl Store {
         Ok(all)
     }
 
-    /// Those finished with work done that the person has not tried since.
+    /// Those finished with work done that the person has not tried since, of products not removed.
     pub async fn milestones_to_try(&self) -> Result<Vec<MilestoneRow>> {
-        Ok(self.milestones(None).await?.into_iter().filter(|m| m.finished_at.is_some() && m.done > 0 && m.tried_at < m.finished_at).collect())
+        let there: Vec<i64> = sqlx::query_scalar("select id from products where removed_at is null").fetch_all(&self.pool).await?;
+        Ok(self.milestones(None).await?.into_iter().filter(|m| there.contains(&m.product_id) && m.finished_at.is_some() && m.done > 0 && m.tried_at < m.finished_at).collect())
     }
 
     pub async fn milestone(&self, id: i64) -> Result<MilestoneRow> {

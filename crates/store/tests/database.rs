@@ -937,6 +937,11 @@ async fn the_commands_of_system() {
     // A question without a product is not among those of a removed one.
     let overdue = s.overdue_questions().await.unwrap();
     assert_eq!(overdue.iter().map(|q| q.kind).collect::<Vec<_>>(), [QuestionKind::Usage]);
+
+    // Nothing of a removed product is left to try: Home would have no row to take it off with.
+    assert_eq!(s.milestones_to_try().await.unwrap().len(), 1);
+    s.remove_product(p.id).await.unwrap();
+    assert!(s.milestones_to_try().await.unwrap().is_empty());
 }
 
 #[tokio::test]
