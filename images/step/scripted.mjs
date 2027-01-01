@@ -1,11 +1,11 @@
 // Stands in for Claude in tests. What it does is chosen by words in the brief:
 // FAIL-CHECK-ONCE, FAIL-REVIEW-ONCE, SLOW, CLASH, ASK, BAD-ANSWER-ONCE, HANG, LIMIT, SIGNED-OUT, NEVER, NOTICES, DIGS, TWICE,
-// PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, WITH-KEY, MAKES-LIBRARY, USES-LIBRARY,
-// CHANGES-LIBRARY-ONCE, NEW-PARTS, STOPS-WITH-NEW-PARTS, FOR-LIBRARY, BRINGS-FINDER, KEEPS-OWN, HELPERS, LEAVES-SERVER,
+// PROVES-NOTHING, SAME-MISTAKE, NO-PICTURE-ONCE, FETCH-SOURCE, NEEDS-SOURCE, WITH-KEY, MAKES-LIBRARY,
+// BRINGS-FINDER, KEEPS-OWN, HELPERS, LEAVES-SERVER,
 // SPEEDUP (in a ticket's title: a performance hunt of that product finds two speed-ups, one without a number), NEEDS-TOOLS.
 // Sorting, tickets and filling answer the fields that take judgement.
 import { execSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { says } from "./scripted-words.mjs";
 
@@ -119,17 +119,7 @@ if (kind === "build") {
   const KEPT = "// petal: written by the stand-in\n";
   if (/^# \S+: Fix the .+ check after manual changes/.test(brief)) writeFileSync("/workspace/src/broken.ts", `${KEPT}export const mended: number = 1;\n`);
   if (has("CLASH")) writeFileSync("/workspace/src/shared.ts", `${KEPT}export const from_${key.replace("-", "_")} = 1;\n`);
-  // The ticket names the library it means: /in/libraries holds what every product here shares.
-  const meant = () => /\bLIBRARY=([a-z0-9-]+)/.exec(brief)[1];
-  const forLibrary = () => [{ title: "Noticed for the parts", body: "Plain", product: meant() }];
-  const discovered = has("FOR-LIBRARY") ? forLibrary() : has("NOTICES") ? ["plain", "again", "choice", "choice two", "untrue"].map((x) => ({ title: `Noticed ${x}`, body: "Plain" })) : has("DIGS") ? [{ title: `Deeper ${key}`, body: "DIGS" }] : has("TWICE") ? [{ title: "Noticed the slow word list", body: "Plain" }] : [];
-  // A new product already names the library it starts with: another one is added beside it.
-  const uses = (library) => {
-    const file = "/workspace/mandalia.json";
-    const text = readFileSync(file, "utf8");
-    if (!text.includes('"libraries": [')) return manifest(`"libraries": ["${library}"]`);
-    writeFileSync(file, text.replace(/"libraries": \[([^\]]*)\]/, (_, had) => `"libraries": [${had}, "${library}"]`));
-  };
+  const discovered = has("NOTICES") ? ["plain", "again", "choice", "choice two", "untrue"].map((x) => ({ title: `Noticed ${x}`, body: "Plain" })) : has("DIGS") ? [{ title: `Deeper ${key}`, body: "DIGS" }] : has("TWICE") ? [{ title: "Noticed the slow word list", body: "Plain" }] : [];
   const tried = has("The last try did not pass");
   const bad = (has("FAIL-CHECK-ONCE") && !tried) || has("NEVER");
   mkdirSync("/workspace/src/words", { recursive: true });
@@ -161,29 +151,6 @@ if (kind === "build") {
     writeFileSync("/workspace/petal/design/drift.mjs", finder);
   }
   if (has("KEEPS-OWN")) writeFileSync("/workspace/src/own-part.ts", `${KEPT}export const own = 1;\n`);
-  if (has("instead of own parts")) {
-    // Not Petal, which the product starts with and has a finder of its own.
-    const [library] = readdirSync("/in/libraries").filter((l) => l !== "petal" && existsSync(`/in/libraries/${l}/design/drift.mjs`));
-    cpSync(`/in/libraries/${library}`, `/workspace/vendor/${library}`, { recursive: true });
-    uses(library);
-    rmSync("/workspace/src/own-part.ts");
-  }
-  if (has("NEW-PARTS")) writeFileSync("/workspace/petal/word.ts", 'export const shared = "newer petal";\n');
-  if (has("USES-LIBRARY")) {
-    const library = meant();
-    cpSync(`/in/libraries/${library}`, `/workspace/vendor/${library}`, { recursive: true });
-    uses(library);
-    // Passes every check, and does not start with the newer parts while its data says "stop".
-    if (has("STOPS-WITH-NEW-PARTS")) {
-      const stop = `import { existsSync as there, readFileSync as read } from "node:fs";\nconst word = new URL("./vendor/${library}/word.ts", import.meta.url);\nif (there(\`\${process.env.DATA_DIR}/stop\`) && read(word, "utf8").includes("newer")) process.exit(1);\n`;
-      writeFileSync("/workspace/server.js", stop + readFileSync("/workspace/server.js", "utf8"));
-    }
-  }
-  if (has("CHANGES-LIBRARY-ONCE")) {
-    const library = meant();
-    if (tried) cpSync(`/in/libraries/${library}/word.ts`, `/workspace/vendor/${library}/word.ts`);
-    else appendFileSync(`/workspace/vendor/${library}/word.ts`, "export const mine = 1;\n");
-  }
   execSync("git add -A && git -c user.name=t -c user.email=t@t commit -qm work", { cwd: "/workspace" });
   const summary = has("FETCH-SOURCE") ? `source ${await reach("source.stand-in.dev")}; other ${await reach("other.stand-in.dev")}` : "s";
   const times = { condition: "Listing the words", before: 900, after: 90, unit: "ms", variation: 20 };

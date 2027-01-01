@@ -25,7 +25,7 @@ pub struct Manifest {
     pub build: String,
     /// The folder other products receive; only a library has one.
     pub shares: Option<String>,
-    /// Libraries built into this product, each copied into `vendor/<slug>`.
+    /// Libraries an old product still holds as a copy in `vendor/<slug>`: read, never written.
     #[serde(default)]
     pub libraries: Vec<String>,
     /// The product is mandalia itself: for the person it is the running app.

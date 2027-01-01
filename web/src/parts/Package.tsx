@@ -21,7 +21,7 @@ export function Package({ pack, ready, onPublish }: { pack: Shown; ready: boolea
           </a>
         </p>
       ) : (
-        <p>{publish ? "Nothing is published yet." : "It is not published. Other products build in copies of it."}</p>
+        <p>{publish ? "Nothing is published yet." : "It is not published, so other products cannot take it in."}</p>
       )}
       <p className="figures">
         {newest === null ? "It has no version yet." : `Newest version: ${newest}.`}

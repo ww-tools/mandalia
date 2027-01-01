@@ -3,12 +3,12 @@
 //! in `vendor/<slug>`: each line it prints is one finding, `exception: ...` lines are what is kept
 //! on purpose with the reason, and it ends with an error when something is left.
 //! The checks of a step run it too (`images/step/check.mjs`).
-use super::{From, Known, Shelf, folder_in, manifest_at, updates};
-use crate::git::{self, must};
+use super::{Known, Shelf, folder_in, manifest_at};
+use crate::git;
 use crate::{Engine, docker::Spec};
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
-use domain::libraries::{CopyState, Leftovers, Libraries, OwnParts, WatchedProduct};
+use domain::libraries::{Leftovers, Libraries, OwnParts, WatchedProduct};
 use domain::results::Criterion;
 use domain::{CriterionKind, Priority, Resolution, Status};
 use serde::{Deserialize, Serialize};
@@ -185,15 +185,14 @@ fn parts(n: usize) -> String {
 }
 
 /// What the ticket says. `has`: where the product has the library already. `address`: where its
-/// package is, when it is given out as one.
-fn words(library: &str, slug: &str, product: &str, left: &[String], has: Option<&str>, address: Option<&str>) -> String {
+/// package is, for a product that does not have it.
+fn words(library: &str, product: &str, left: &[String], has: Option<&str>, address: &str) -> String {
     let list: Vec<String> = left.iter().map(|l| format!("- {l}")).collect();
-    let from = match (has, address) {
-        (Some(at), _) => format!("Use the ones in {at} and remove these. Leave that {} as it is.", if at.starts_with("vendor/") { "copy" } else { "package" }),
-        (None, Some(address)) => format!("Use the ones of {library} and remove these: add the package to package.json, at exactly {address}. Never copy it into the product."),
-        (None, None) => format!("Use the ones of {library} and remove these: copy /in/libraries/{slug} to vendor/{slug} and name it in mandalia.json under \"libraries\"."),
+    let from = match has {
+        Some(at) => format!("Use the ones in {at} and remove these. Leave that {} as it is.", if at.starts_with("vendor/") { "copy" } else { "package" }),
+        None => format!("Use the ones of {library} and remove these: add the package to package.json, at exactly {address}. Never copy it into the product."),
     };
-    let accepts = has.map_or_else(|| if address.is_some() { "its finder".to_owned() } else { format!("vendor/{slug}/{FINDER}") }, |at| format!("{at}/{FINDER}"));
+    let accepts = has.map_or_else(|| "its finder".to_owned(), |at| format!("{at}/{FINDER}"));
     format!("{product} has {} of its own that {library} has:\n\n{}\n\n{from} Where one really has to stay, excuse it the way {accepts} accepts, with the reason.", parts(left.len()), list.join("\n"))
 }
 
@@ -204,11 +203,8 @@ fn label(library: &str) -> String {
 impl Shelf {
     /// The version of a library's newest release, when it brings a finder.
     async fn finder(&self, library: &str) -> Result<Option<String>> {
-        let has = match self.find(library).await {
-            Some(From::Product(p, released, folder)) => git::rev(&p.repo, &format!("{released}:{folder}/{FINDER}")).await?.is_some(),
-            Some(From::Template(dir)) => dir.join(FINDER).is_file(),
-            None => false,
-        };
+        let Some((p, released, folder)) = self.find(library).await else { return Ok(None) };
+        let has = git::rev(&p.repo, &format!("{released}:{folder}/{FINDER}")).await?.is_some();
         Ok(if has { self.newest(library).await? } else { None })
     }
 }
@@ -233,7 +229,12 @@ impl Engine {
             let _ = fs::remove_dir_all(&there).await;
             match copy {
                 Some(_) => git::export(&from, &tree, &there).await?,
-                None => shelf.put(library, &there).await?,
+                None => {
+                    // The newest one, where there is such a library.
+                    if let Some((l, released, folder)) = shelf.find(library).await {
+                        git::export(&l.repo, &format!("{released}:{folder}"), &there).await?;
+                    }
+                }
             }
             let mut all = Found::default();
             for folder in folders(repo, commit).await? {
@@ -296,7 +297,7 @@ impl Engine {
         let shelf = self.shelf().await?;
         let mut records = self.records().await?;
         let mut watched = vec![];
-        for library in shelf.each().await? {
+        for library in shelf.each() {
             let Some(finder) = shelf.finder(&library).await? else { continue };
             for p in &shelf.products {
                 let Some(main) = &p.main else { continue };
@@ -366,11 +367,12 @@ impl Engine {
         let (place, from, tree) = shelf.place(&self.repo(product), looked, library).await;
         let has = git::rev(&from, &tree).await?.is_some().then_some(place.as_str());
         let package = shelf.address_for(&self.repo(product), looked, library).await;
-        // Without a copy the ticket puts the newest one in, so that one is asked about here too.
-        if has.is_none() && self.version_refused(shelf, product, library, &seen.finder).await? {
+        // Without the library the ticket adds its package: there has to be one, of a version the
+        // person did not refuse.
+        if has.is_none() && !left.is_empty() && (package.is_none() || self.version_refused(shelf, product, library, &seen.finder).await?) {
             return Ok(());
         }
-        let body = words(name, library, &p.name, left, has, package.as_ref().map(|p| p.1.as_str()));
+        let body = words(name, &p.name, left, has, package.as_ref().map_or("", |p| &p.1));
         let undone = self.store.undone().await?;
         let mine: Vec<Own> =
             tickets.iter().map(|t| Own { ticket: t.id, status: t.status, resolution: t.resolution, body: t.body.clone(), simplified: t.simplified, undone: undone.contains(&t.id) }).collect();
@@ -430,7 +432,7 @@ impl Engine {
     pub(super) async fn add_leftovers(&self, shelf: &Shelf, slug: &str, page: &mut Libraries) -> Result<()> {
         let records = self.records().await?;
         let Some(this) = shelf.product(slug) else { return Ok(()) };
-        for library in shelf.each().await? {
+        for library in shelf.each() {
             if let Some(seen) = records.get(&record(slug, &library)) {
                 let name = shelf.product(&library).map_or_else(|| library.clone(), |l| l.name.clone());
                 page.own.push(OwnParts { library: name, leftovers: self.leftovers(Some(seen), &this.key, &library).await? });
@@ -443,18 +445,11 @@ impl Engine {
             if p.main.is_none() || p.slug == slug || shelf.reaches(slug, &p.slug).await {
                 continue;
             }
-            let (mut copy, mut since, mut version, mut numbered) = (None, None, None, None);
-            if let Some(shown) = shelf.shown(p, slug).await? {
-                if let (None, CopyState::Older, Some(From::Product(l, released, folder)), Some(had)) = (&shown.numbered, shown.copy, shelf.find(slug).await, &shown.tree)
-                    && let Some(commit) = updates::version(l, released, &folder, had).await?
-                {
-                    since = Some(must(&l.repo, &["show", "-s", "--format=%cI", &commit]).await?);
-                }
-                (copy, version, numbered) = (Some(shown.copy), shown.version, shown.numbered);
-            }
+            let shown = shelf.shown(p, slug).await;
+            let (copy, version, numbered) = shown.map_or((None, None, None), |s| (Some(s.copy), s.version, s.numbered));
             let seen = records.get(&record(&p.slug, slug));
             let exceptions = seen.and_then(|s| s.found.as_ref()).map(|f| f.exceptions.clone()).unwrap_or_default();
-            page.products.push(WatchedProduct { key: p.key.clone(), name: p.name.clone(), copy, since, version, numbered, leftovers: self.leftovers(seen, &p.key, slug).await?, exceptions });
+            page.products.push(WatchedProduct { key: p.key.clone(), name: p.name.clone(), copy, version, numbered, leftovers: self.leftovers(seen, &p.key, slug).await?, exceptions });
         }
         Ok(())
     }
@@ -497,7 +492,7 @@ mod tests {
         for (main, finder, later) in [("a", "f", 24), ("b", "f", 0), ("a", "g", 0)] {
             assert!(due(Some(&seen), main, finder, now + TimeDelta::hours(later)));
         }
-        assert!(words("Petal", "petal", "Shop", &left, None, None).contains("1 part of its own that Petal has:\n\n- src/ui/Button.tsx"));
+        assert!(words("Petal", "Shop", &left, None, "https://x/p.tgz").contains("1 part of its own that Petal has:\n\n- src/ui/Button.tsx"));
     }
 
     #[test]
@@ -515,8 +510,8 @@ mod tests {
         assert_eq!(asks(Some(("one", true)), "two"), Asks::Copy);
         assert_eq!(asks(Some(("one", false)), "two"), Asks::Nothing);
         let left = ["src/Dialog.tsx".to_owned()];
-        assert!(!words("Petal", "petal", "Shop", &left, Some("vendor/petal"), None).contains("/in/libraries"));
-        assert!(words("Petal", "petal", "Shop", &left, None, None).contains("copy /in/libraries/petal to vendor/petal"));
+        assert!(words("Petal", "Shop", &left, Some("vendor/petal"), "").contains("Leave that copy as it is"));
+        assert!(words("Petal", "Shop", &left, None, "https://x/p.tgz").contains("at exactly https://x/p.tgz. Never copy it"));
     }
 
     #[test]

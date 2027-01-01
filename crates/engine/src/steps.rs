@@ -629,10 +629,10 @@ impl Engine {
                 .filter(|x| x.outcome == Some(Outcome::Conflict) && !no_such_tool(x.fingerprint.as_deref()))
                 .and_then(|x| x.detail.as_deref())
             {
-                trouble.push_str(&format!("\n## Your work is done, but another ticket changed the same places first\nThe places: {files}. Run `git merge origin/main`, keep what both sides meant, check, and commit. Under vendor/, take the newer released copy whole. Change nothing else.\n"));
+                trouble.push_str(&format!("\n## Your work is done, but another ticket changed the same places first\nThe places: {files}. Run `git merge origin/main`, keep what both sides meant, check, and commit. Change nothing else.\n"));
             }
             if t.reverts.is_some() {
-                trouble.push_str("\nThis ticket takes back an earlier change that later work built on. Remove that change and keep the later work.\n");
+                trouble.push_str("\nThis ticket takes back an earlier change that later work built on. Remove that change and keep the later work. A library's copy in vendor/ that it took out or replaced comes back exactly as it was before that change, with its name under \"libraries\" in mandalia.json. But when later work changed the copy again or moved the product to the package, that later state stays.\n");
             }
             if p.kind == ProductKind::Artifact {
                 trouble.push_str(brief::ARTIFACT);
@@ -754,7 +754,7 @@ impl Engine {
         let earlier = self.store.attempts_of(t.id).await?;
         let from_github = t.labels.iter().any(|l| l == FROM_GITHUB);
         let taken = match &t.takes {
-            // Until Claude has written something, it is main with the newest copy, made anew each time.
+            // Until Claude has written something, it is main with the newest number, made anew each time.
             // A move to a package that is no longer published starts over too, from the copy.
             Some(library) if !written(&earlier, t) || self.move_is_off(t, p, library).await? => match self.take_library(t, p, library).await? {
                 Some(head) => Some(head),
@@ -783,7 +783,7 @@ impl Engine {
             }
         }
         self.store.input_commit(a.id, &head).await?;
-        if let Some(why) = self.old_copy_back(t, p, &head).await? {
+        if let Some(why) = self.not_taken(t, p, &head).await? {
             return Ok(Done::work("check", why));
         }
         let main = must(&repo, &["rev-parse", "main"]).await?;
@@ -814,8 +814,7 @@ impl Engine {
     async fn join_main(&self, t: &Ticket, p: &Product, head: &str, main: &str) -> Result<Merged> {
         let repo = self.repo(p.home());
         let (_, work) = self.work(p, t);
-        let newer = self.newer_copies(&repo, head, main).await?;
-        let merged = git::merge(&repo, head, main, "Join in the newest version", &newer).await?;
+        let merged = git::merge(&repo, head, main, "Join in the newest version").await?;
         if let Merged::Commit(joined) = &merged {
             must(&repo, &["update-ref", &format!("refs/heads/t/{}", t.key), joined]).await?;
             if work.exists() {
@@ -838,7 +837,7 @@ impl Engine {
             Err(why) => return Ok((Done::work("check", format!("{why:#}")), None)),
         };
         // Before what is kept from earlier runs: the answer also depends on what each library has released.
-        if let Some(why) = self.library_refusal(p.home(), commit, &m).await? {
+        if let Some(why) = self.library_refusal(p.home(), commit, &m, a.ticket_id).await? {
             return Ok((Done::work("check", why), None));
         }
         if let Some(why) = self.uses_refusal(&p.slug, p.kind, &m.uses).await? {
@@ -1125,7 +1124,7 @@ impl Engine {
         if let Some(why) = self.uses_refusal(&p.slug, p.kind, &uses).await? {
             return Ok(Done::work("check", why));
         }
-        let Merged::Commit(merged) = git::merge(&repo, &main, &head, &format!("{}: {}", t.key, t.title), &[]).await? else { anyhow::bail!("a merge that should be plain was not") };
+        let Merged::Commit(merged) = git::merge(&repo, &main, &head, &format!("{}: {}", t.key, t.title)).await? else { anyhow::bail!("a merge that should be plain was not") };
         // Fails when main moved in the last moment; the step is then tried again.
         must(&repo, &["update-ref", "refs/heads/main", &merged, &main]).await?;
         self.store.merged(t.id, p.id, &merged).await?;
