@@ -822,6 +822,113 @@ const all = {
     if (!["GRAPHICS_CARD=0", "GRAPHICS_CARD=1"].includes(card)) throw new Error(`the app was not told: ${card}`);
     same([app.Config.User, app.HostConfig.CapDrop, app.HostConfig.SecurityOpt], ["1000:1000", ["ALL"], ["no-new-privileges"]], "protections");
   },
+  async "a published number reaches a product and installs"() {
+    const library = await product("Words that arrive by their number");
+    await settled(await add("Gives out its words", "MAKES-LIBRARY HAS-PACKAGE", { product: library.key }));
+    // Made, and their packages installed, before github.com is a stand-in: Petal comes from there too,
+    // and after this it is in npm's cache.
+    const user = await product("Builds in the words of another");
+    await settled(await add("A first change", "Plain", { product: user.key }));
+    await atRest(library.key);
+    // One that still holds a copy of what the library shares, as from before libraries were packages.
+    const engine = `docker exec ${name}-engine`;
+    const old = "small-copy";
+    const claim = `sed -i '/schema/a\\  \\x22libraries\\x22: [\\x22${library.slug}\\x22],' mandalia.json`;
+    sh(`${engine} git clone -q /data/repos/${user.slug}.git /products/${old}`);
+    sh(`${engine} git clone -q /data/repos/${library.slug}.git /tmp/${old}-from`);
+    sh(`${engine} bash -c "cd /products/${old} && mkdir vendor && cp -r /tmp/${old}-from/petal vendor/${library.slug} && ${claim} && git add -A && git -c user.name=t -c user.email=t@t commit -qm copy"`);
+    await post("/products/adopt", { folder: old, key: "CPY", name: "Small Copy" });
+
+    // github.com for the relay alone, on addresses that count as public. It hands out a release's file when
+    // the stand-in for GitHub's program has that release, with the content it was given.
+    const net = `${name}-releases`;
+    const label = `--label mandalia.name=${name}`;
+    const server = `${name}-github-com`;
+    const tls = `-v ${name}-tls:/tls`;
+    const serve = String.raw`const fs = require("node:fs");
+const { createHash } = require("node:crypto");
+const key = fs.readFileSync("/tls/key.pem");
+const cert = fs.readFileSync("/tls/cert.pem");
+require("node:https").createServer({ key, cert }, (q, a) => {
+  let body;
+  try {
+    const [, repo, slug, tag, file] = /^\/([\w-]+\/([\w-]+))\/releases\/download\/(v[\d.]+)\/([\w.-]+)$/.exec(q.url);
+    const releases = JSON.parse(fs.readFileSync("/gh/github/" + repo + ".git/releases.json"));
+    const asset = releases.find((r) => r.tag_name === tag && !r.draft).assets.find((x) => x.name === file);
+    const packed = fs.readFileSync("/data/packages/" + slug + "/" + tag.slice(1) + "/" + file);
+    if (asset.digest === "sha256:" + createHash("sha256").update(packed).digest("hex")) body = packed;
+  } catch {}
+  a.statusCode = body ? 200 : 404;
+  console.log(a.statusCode + " " + q.url);
+  a.end(body);
+}).listen(443);
+`;
+    const packed = (number) => `/data/packages/${library.slug}/${number}/stand-in-words-${number}.tgz`;
+    const address = (p) => `${p.url}/download/v${p.published}/stand-in-words-${p.published}.tgz`;
+    const lockEntry = (slug) => Object.entries(JSON.parse(sh(`${engine} git -C /data/repos/${slug}.git show main:package-lock.json`)).packages).find(([at]) => at.endsWith("/stand-in-words"))?.[1] ?? {};
+    const updates = async (key) => (await get(`/tickets?product=${key}`)).filter((t) => /^Update .* to the latest version$/.test(t.title));
+    const update = async (key, nth) => {
+      const all = await until(`update ${nth} of ${key}`, async () => {
+        const found = await updates(key);
+        return found.length >= nth && found;
+      });
+      return settled(all.map((t) => t.key).sort((x, y) => x.split("-")[1] - y.split("-")[1])[nth - 1]);
+    };
+    const page = async () => (await get(`/products/${library.key}`)).libraries.package;
+    const released = (after) =>
+      until(`a release after ${after ?? "the yes"}`, async () => {
+        const now = await page();
+        if (now.note) throw new Error(now.note);
+        return now.published === now.newest && now.published !== after && now;
+      }, 600);
+    await call("DELETE", "/github");
+    try {
+      sh(`docker network create ${label} --internal --subnet 198.51.100.0/24 ${net}`);
+      sh(`docker volume create ${label} ${name}-tls`);
+      sh(`docker run --rm ${label} ${tls} postgres:18.7-trixie openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=github.com -keyout /tls/key.pem -out /tls/cert.pem`);
+      command(`docker run --rm -i ${label} --user 0 ${tls} mandalia/step sh -c "cat > /tls/serve.js"`, { input: serve });
+      sh(`docker run -d ${label} --name ${server} --user 0 --network ${net} --network-alias github.com ${tls} -v ${name}-github:/gh:ro -v ${name}-data:/data:ro mandalia/step node /tls/serve.js`);
+      sh(`docker network connect ${net} ${name}-relay`);
+
+      await post("/github/connect");
+      await until("connected", async () => (await get("/github")).state === "connected");
+      await call("PATCH", `/products/${library.key}`, { github: true });
+      await call("PATCH", `/products/${library.key}`, { publish_package: true, package_only: false });
+      const first = await released(null);
+
+      // The copy is moved: the check says it is still a copy, and a builder takes the package instead.
+      same(kinds(await update("CPY", 1)), ["check:work", "build:ok", "check:ok", "review:ok", "merge:ok", "release:ok"], "the move");
+      same([lockEntry(old).version, lockEntry(old).resolved], [first.published, address(first)], "what it moved to");
+      same(sh(`${engine} git -C /data/repos/${old}.git ls-tree -r --name-only main -- vendor`), "", "no copy is left");
+      await settled(await add("Takes the words", `ADDS-PACKAGE ${address(first)}`, { product: user.key }));
+      same(lockEntry(user.slug).version, first.published, "what the product builds in");
+
+      await settled(await add("Changes its words", "CHANGES-LIBRARY", { product: library.key }));
+      await atRest(library.key);
+      const next = await released(first.published);
+      const sum = sh(`${engine} sha256sum ${packed(next.published)}`).split(" ")[0];
+      // npm checks what it fetches against this, so a file with other content does not install.
+      const entry = { version: next.published, resolved: address(next), integrity: `sha256-${Buffer.from(sum, "hex").toString("base64")}` };
+      // No builder and no review: mandalia raises the number, and the checks install it.
+      for (const [key, slug, nth] of [[user.key, user.slug, 1], ["CPY", old, 2]]) {
+        same(kinds(await update(key, nth)), ["check:ok", "merge:ok", "release:ok"], `the update of ${key}`);
+        const { version, resolved, integrity } = lockEntry(slug);
+        same({ version, resolved, integrity }, entry, `the lock entry of ${key}`);
+        await atRest(key);
+      }
+      const fetched = sh(`docker logs ${server}`);
+      if (!fetched.includes(`200 ${new URL(entry.resolved).pathname}`)) throw new Error(`the newer number was not fetched from its release address: ${fetched}`);
+    } finally {
+      await call("PATCH", `/products/${library.key}`, { publish_package: false });
+      await call("DELETE", "/github");
+      // Each is tried, so that one that was never made hides no failure.
+      for (const c of [`network disconnect -f ${net} ${name}-relay`, `rm -f ${server}`, `network rm ${net}`, `volume rm ${name}-tls`]) {
+        try {
+          sh(`docker ${c}`);
+        } catch {}
+      }
+    }
+  },
   async "a product gets tools of its own, and a package that does not exist is named to its builder"() {
     const p = await ready();
     const t = await settled(await add("Needs a tool", "NEEDS-TOOLS"), 900);
