@@ -30,7 +30,8 @@ const CUT_OFF: &str = "Helpers were still working when it ended.";
 pub(crate) const STEP_GB: u32 = 4;
 /// Seconds of silence after which a finished step is ended, though its program has not ended by itself.
 const REST: i64 = 30;
-/// Seconds a Claude step found past its time has for its log to be read, which says how it ended.
+/// Seconds a step found past its time has for its log to be read, which says how it ended or
+/// whether it has more time.
 const CATCH_UP: i64 = 10;
 
 /// How a container ended.
@@ -238,14 +239,15 @@ impl Engine {
     /// Follows a container to its end. Every line goes to the log and to `line`. The time limit
     /// counts from `since`.
     pub(crate) async fn follow_from(&self, since: DateTime<Utc>, a: &Attempt, container: &str, mut line: impl FnMut(&str) -> Option<String>) -> Result<Ran> {
-        self.watch(since, Span::zero(), a, container, |l| (line(l), false, None)).await
+        self.watch(since, Span::seconds(CATCH_UP), a, container, |l| (line(l), false, None)).await
     }
 
     /// As `follow_from`. `line` also tells whether silence is to be expected from here on, and how
     /// much of it means that the step is done. The time limit leaves `catch_up` to read what a step
     /// taken over had already printed.
     async fn watch(&self, since: DateTime<Utc>, catch_up: Span, a: &Attempt, container: &str, mut line: impl FnMut(&str) -> (Option<String>, bool, Option<Span>)) -> Result<Ran> {
-        let limit = since + Span::minutes(a.kind.limits().0);
+        let hard = Span::minutes(a.kind.limits().0);
+        let mut limit = since + hard;
         let mut end = limit.max(Utc::now() + catch_up);
         let (program, before) = self.docker.program.split_first().context("no docker program")?;
         let mut child =
@@ -274,6 +276,11 @@ impl Engine {
                 if !l.starts_with(r#"{"type":"stream_event""#) {
                     log.write_all(l.as_bytes()).await?;
                     log.write_all(b"\n").await?;
+                }
+                // A failed check is run once more, and that run has time of its own: one more limit at most.
+                if again(&l) {
+                    limit = limit.max((now + hard).min(since + hard * 2));
+                    end = end.max(limit);
                 }
                 let (said, silent, done_after) = line(&l);
                 (helping, rest) = (silent, done_after);
@@ -1149,6 +1156,11 @@ pub(crate) fn written(attempts: &[Attempt], t: &Ticket) -> bool {
     attempts.iter().any(|x| x.id > t.tried_since && x.kind == StepKind::Build && x.model.is_some())
 }
 
+/// Whether `check.mjs` says here that it runs a failed check once more.
+pub(crate) fn again(line: &str) -> bool {
+    line.starts_with("::Trying ") && line.ends_with(" once more")
+}
+
 /// Up to 4 processors when every place could have as many, else the ordinary 2.
 fn step_cpus(spare: usize, places: usize) -> u32 {
     u32::try_from(spare / places.max(1)).unwrap_or(4).clamp(2, 4)
@@ -1255,7 +1267,7 @@ mod tests {
 case "$1 $2" in
   "run -d") for x; do case $x in mandalia.check=*) echo "${x#*=}" > what ;; esac; done; echo run >> calls ;;
   "container inspect") [ -f what ] && case "$*" in *mandalia.check*) cat what ;; *) cat state ;; esac ;;
-  "logs -f") while [ -f running ]; do sleep 0.1; done ;;
+  "logs -f") [ -f said ] && cat said; while [ -f running ]; do sleep 0.1; done ;;
 esac
 "#;
             fs::write(base.join("docker.sh"), script).await.unwrap();
@@ -1359,6 +1371,33 @@ esac
         let a = s.ended().await;
         assert_eq!(a.outcome, Some(Outcome::Work));
         assert!(a.detail.unwrap().starts_with("It took longer than 15 minutes."));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_check_that_runs_a_failed_check_once_more_has_time_for_that_run() {
+        let s = Stopped::new("oncemore").await;
+        s.ago("20 minutes", "1 second").await;
+        fs::write(s.e.config.data.join("said"), "::Trying everything once more\n").await.unwrap();
+        s.e.take_up().await.unwrap();
+        // Past the catch-up a step found over its time has anyway.
+        tokio::time::sleep(Duration::from_secs(13)).await;
+        assert_eq!(s.e.store.attempt(s.id).await.unwrap().state, AttemptState::Running);
+        s.container("false 0 false").await;
+        let a = s.ended().await;
+        assert_eq!(a.outcome, Some(Outcome::Ok), "{:?}", a.detail);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn a_second_run_gets_no_more_than_one_more_limit() {
+        let s = Stopped::new("twiceover").await;
+        s.ago("31 minutes", "1 second").await;
+        fs::write(s.e.config.data.join("said"), "::Trying everything once more\n").await.unwrap();
+        s.e.take_up().await.unwrap();
+        let a = s.ended().await;
+        assert_eq!(a.outcome, Some(Outcome::Work));
+        assert!(a.detail.unwrap().starts_with("It took longer than"));
     }
 
     #[test]
