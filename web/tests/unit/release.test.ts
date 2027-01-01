@@ -7,6 +7,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
 
 const web = join(import.meta.dirname, "../..");
@@ -87,7 +88,7 @@ test("The drift stage fails when it finds no finder in web's packages.", { timeo
   }
 });
 
-test("Nothing a release runs on the computer itself reads web/node_modules.", () => {
+test("Nothing a release runs on the computer itself reads web/node_modules.", async () => {
   const files = (folder: string): string[] =>
     readdirSync(join(root, folder), { withFileTypes: true }).flatMap((entry) =>
       entry.isDirectory() ? files(`${folder}/${entry.name}`) : [`${folder}/${entry.name}`],
@@ -101,9 +102,10 @@ test("Nothing a release runs on the computer itself reads web/node_modules.", ()
       let line = whole;
       // Where a container has a volume: the path inside a docker command.
       if (/\bdocker (run|exec) /.test(line)) line = line.replaceAll(/ -v [\w-]+:\/[\w/]*node_modules(:ro)?(?= )/g, "");
-      // A program written out for a container: a text that a docker command of the same file is given.
+      // A program written out for a container: a text that a docker command of the same file is given, or
+      // the one way to web's packages.
       const program = /^\s*const (\w+) = "/.exec(line)?.[1];
-      if (program && new RegExp(`\\bdocker (run|exec) .*"\\$\\{${program}\\}"`).test(text)) continue;
+      if (program && new RegExp(`\\bdocker (run|exec) .*"\\$\\{${program}\\}"|\\bamongPackages\\(\\w+, ${program}\\)`).test(text)) continue;
       // The keys of a lock file, which is read as JSON.
       if (file === "release/github.mjs") line = line.replaceAll(/packages\?\.\[`node_modules\/\$\{\w+\}`\]/g, "");
       if (line.includes("node_modules")) found.push(`${file}:${at + 1}: ${whole.trim().slice(0, 160)}`);
@@ -115,8 +117,15 @@ test("Nothing a release runs on the computer itself reads web/node_modules.", ()
   expect(found).toEqual([]);
   // A test that finds nothing to read proves nothing.
   expect(looked).toBeGreaterThan(10);
-  // The scenario itself gets Petal's choices from the volume, through a container.
-  expect(readFileSync(join(root, "tests/scenarios.mjs"), "utf8")).toContain(
-    `-v mandalia-web-modules:/web/node_modules:ro -w /web ${IMAGE} node --input-type=module -e "\${read}"`,
-  );
+  // There is one way to web's packages, in the release's own code: a container with the volume. The scenario
+  // takes it and has no line of its own for them.
+  const common = readFileSync(join(root, "release/common.mjs"), "utf8");
+  expect(common).toContain(`-v mandalia-web-modules:/web/node_modules:ro -w /web ${IMAGE} node --input-type=module -e "\${program}"`);
+  const scenarios = readFileSync(join(root, "tests/scenarios.mjs"), "utf8");
+  expect(scenarios).toContain("sh(amongPackages(name, read))");
+  expect(scenarios).not.toContain("mandalia-web-modules");
+  // The line it gives is one cmd.exe can run: " only around the program, and a program with " is refused.
+  const { amongPackages } = await import(pathToFileURL(join(root, "release/common.mjs")).href);
+  expect(amongPackages("m", "console.log('a')").match(/"/g)).toHaveLength(2);
+  expect(() => amongPackages("m", 'console.log("a")')).toThrow();
 });

@@ -25,7 +25,7 @@
 - A text size, except the usual one, changes the size of the words.
 - No typeface asks for anything outside mandalia.
 
-`tests/scenarios.mjs` ("every theme of Petal is saved") saves each one on a real instance. It gets the list from the volume of web's packages, through a container (in a release `web/node_modules` is not on the computer); without Docker, `web/tests/unit/release.test.ts` runs it against the mock in a folder without `web/`. `figures.spec.ts` (equal digits, and no Averia digits in another typeface) and `milestones.spec.ts` (the bar's colors can be told apart) go through the same list. So does the store's test in `crates/store/src/looks.rs`: a name with no rule at all in `tokens.css` stops there.
+`tests/scenarios.mjs` ("every theme of Petal is saved") saves each one on a real instance. It gets the list from the volume of web's packages, through a container (`amongPackages` in `release/common.mjs`; in a release `web/node_modules` is not on the computer); without Docker, `web/tests/unit/release.test.ts` runs it against the mock in a folder without `web/`. `figures.spec.ts` (equal digits, and no Averia digits in another typeface) and `milestones.spec.ts` (the bar's colors can be told apart) go through the same list. So does the store's test in `crates/store/src/looks.rs`: a name with no rule at all in `tokens.css` stops there.
 
 **How to get there.** The update ticket that takes in a new Petal runs `sh check --sealed`; `release/update.sh` runs `sh check`. Neither needs anything added for a new theme.
 

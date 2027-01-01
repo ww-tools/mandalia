@@ -2,6 +2,7 @@
 const [port, token, ...only] = process.argv.slice(2);
 const base = `http://127.0.0.1:${port}/api/v1`;
 const { command } = await import("./command.mjs");
+const { amongPackages } = await import("../release/common.mjs");
 const { readFileSync } = await import("node:fs");
 const http = await import("node:http");
 const name = process.env.NAME;
@@ -131,11 +132,10 @@ const kinds = (t) =>
 
 const all = {
   async "every theme of Petal is saved"() {
-    // The Petal the instance was built with is the one among web's packages. In a release those are only in the
-    // Docker volume, not on the computer, so a container with the volume reads them. Only " around the
-    // command and ' inside it: cmd.exe runs it.
+    // The Petal the instance was built with is the one among web's packages. Those are not on the computer in a
+    // release, so nothing is imported here: release/common.mjs has the one way to them.
     const read = "import { lookChoices } from './node_modules/petal/ui/look.js'; console.log(JSON.stringify(lookChoices))";
-    const choices = JSON.parse(sh(`docker run --rm --label mandalia.name=${name} -v mandalia-web-modules:/web/node_modules:ro -w /web node:26-trixie-slim node --input-type=module -e "${read}"`));
+    const choices = JSON.parse(sh(amongPackages(name, read)));
     const fields = { colors: "colors", type: "typefaces", size: "text_size" };
     const settings = async () => (await get("/state")).settings;
     const before = await settings();
