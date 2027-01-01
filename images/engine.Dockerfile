@@ -6,7 +6,17 @@ COPY web .
 RUN npm run build
 
 FROM mandalia-toolchain AS rust
-COPY Cargo.toml Cargo.lock clippy.toml ./
+# The crates are fetched before the code is copied, so that a change of the code does not download them again.
+# cargo wants each package to have a source file: empty ones stand in.
+COPY Cargo.toml Cargo.lock ./
+COPY crates/app/Cargo.toml crates/app/
+COPY crates/domain/Cargo.toml crates/domain/
+COPY crates/engine/Cargo.toml crates/engine/
+COPY crates/store/Cargo.toml crates/store/
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    for c in crates/*; do mkdir $c/src && touch $c/src/lib.rs; done \
+ && sh /usr/local/bin/fetch-crates.sh --locked && rm -rf crates
+COPY clippy.toml ./
 COPY crates crates
 COPY roles roles
 # Petal's colors and themes are part of the program: the two files of its package that are read.
