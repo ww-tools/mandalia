@@ -89,6 +89,8 @@ export interface State {
   settings: Settings;
   products: ProductCard[];
   questions: Question[];
+  /** Finished milestones the person has not said they tried. */
+  to_try: MilestoneRow[];
   problems: Problem[];
   usage: Usage[];
   /** `checked` is false until Claude has been asked once, so `signed_in` means nothing before that. */

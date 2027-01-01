@@ -37,6 +37,8 @@ pub struct MilestoneEdit {
     pub due_on: Option<Option<NaiveDate>>,
     /// True finishes it, false opens it again.
     pub finished: Option<bool>,
+    /// The person tried what it brings, so Home stops asking.
+    pub tried: Option<bool>,
     /// Where its open tickets go when it is finished: a milestone, or null for none.
     #[serde(deserialize_with = "given")]
     pub open_to: Option<Option<i64>>,
@@ -91,6 +93,12 @@ impl Store {
         Ok(all)
     }
 
+    /// Those finished with work done that the person has not tried since, of products not removed.
+    pub async fn milestones_to_try(&self) -> Result<Vec<MilestoneRow>> {
+        let there: Vec<i64> = sqlx::query_scalar("select id from products where removed_at is null").fetch_all(&self.pool).await?;
+        Ok(self.milestones(None).await?.into_iter().filter(|m| there.contains(&m.product_id) && m.finished_at.is_some() && m.done > 0 && m.tried_at < m.finished_at).collect())
+    }
+
     pub async fn milestone(&self, id: i64) -> Result<MilestoneRow> {
         let product: Option<i64> = sqlx::query_scalar("select product_id from milestones where id = $1").bind(id).fetch_optional(&self.pool).await?;
         let row = match product {
@@ -128,7 +136,8 @@ impl Store {
         }
         sqlx::query(
             "update milestones set name = $2, description = $3, starts_on = $4, due_on = $5,
-               finished_at = case when $6 then coalesce(finished_at, now()) when not $6 then null else finished_at end where id = $1",
+               finished_at = case when $6 then coalesce(finished_at, now()) when not $6 then null else finished_at end,
+               tried_at = case when $7 then now() else tried_at end where id = $1",
         )
         .bind(id)
         .bind(name)
@@ -136,6 +145,7 @@ impl Store {
         .bind(e.starts_on.unwrap_or(m.starts_on))
         .bind(e.due_on.unwrap_or(m.due_on))
         .bind(e.finished)
+        .bind(e.tried)
         .execute(&self.pool)
         .await?;
         Ok(())

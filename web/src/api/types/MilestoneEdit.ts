@@ -9,6 +9,10 @@ export type MilestoneEdit = { name?: string, description?: string, starts_on?: s
  */
 finished?: boolean, 
 /**
+ * The person tried what it brings, so Home stops asking.
+ */
+tried?: boolean, 
+/**
  * Where its open tickets go when it is finished: a milestone, or null for none.
  */
 open_to?: number | null, };
