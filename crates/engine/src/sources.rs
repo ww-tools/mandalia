@@ -31,6 +31,12 @@ impl Engine {
         let running = self.store.running().await?;
         let mut wanted = wanted(&running, &sources, |id| self.step_name(id));
         for a in &running {
+            if let Some(tools) = crate::locked(&self.equipped).get(&a.id) {
+                let registries = tools.registries();
+                if !registries.is_empty() {
+                    wanted.entry(self.step_name(a.id)).or_default().extend(registries.into_iter().map(str::to_owned));
+                }
+            }
             if self.fetches_packages(a.id, a.product_id, reads(a.kind)).await? {
                 wanted.entry(self.step_name(a.id)).or_default().extend(crate::github::PACKAGE_HOSTS.map(str::to_owned));
             }

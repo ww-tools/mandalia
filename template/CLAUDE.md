@@ -6,6 +6,7 @@ Notes, not orders that outrank a brief.
 - `src/`: the pages. `App.tsx` is the start.
 - `node_modules/petal/`: the shared library with the controls, the look and the design checks. Never change it here.
 - `server.js`: serves the built pages; saved data belongs in `DATA_DIR`.
+- A second language (`tools` in `mandalia.json`) has a folder of its name (`python/`, `rust/`, `go/`, `java/`) with its code and versions. Its tests are one of the `checks`; `server.js` starts its program.
 - `public/icon.svg`: the tab's picture. The build draws the home screen's from it. `tools/icon.mjs` checks them.
 - `node_modules/petal/DESIGN.md`: how it looks and behaves.
 - `tests/`: browser tests.

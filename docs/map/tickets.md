@@ -46,3 +46,5 @@
 **Try it.** No screen of its own, and Playwright's mock server files nothing: `sh tools/database-tests.sh --sealed found_work`, and the scenario "work noticed again goes into the open ticket instead of a new one" (stand-in word `TWICE`). On screen it is the comments, the description and the links of a ticket.
 
 **What easily goes wrong.** Never matched: the ticket it was noticed in, finished tickets, groups, library updates and undos. A match by work two steps from the plan only comments, unless the ticket is set aside anyway. A step tried again must add nothing twice. A comment reaches no builder, so what is noticed about a ticket under way waits there for a person to read it.
+
+**Tools of a product** (`tools` in `mandalia.json`, and a plan's). Names and rules: `crates/domain/src/tools.rs`; the image, the step's caches and its brief block (`roles/tools.md`): `crates/engine/src/tools.rs`. To try it: mock server, `/plan/2` shows "What it is built with" (only when more than web). Goes wrong: a missing version or package returns the ticket to the builder ("It names a tool that does not exist" in its steps), trouble while making the image waits and is tried again.

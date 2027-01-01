@@ -12,6 +12,7 @@ pub mod repeats;
 pub mod results;
 pub mod sources;
 pub mod tickets;
+pub mod tools;
 pub mod uses;
 pub mod versions;
 
