@@ -74,19 +74,6 @@ async fn with_index(repo: &Path, steps: &[&[&str]]) -> Result<String> {
     done
 }
 
-/// Puts the files of a plain folder into a repository, and gives the tree they are.
-pub async fn add_tree(repo: &Path, folder: &Path) -> Result<String> {
-    let work = format!("--work-tree={}", folder.to_str().context("odd path")?);
-    with_index(repo, &[&[&work, "add", "-A", "-f"], &["write-tree"]]).await
-}
-
-/// `tree` with the folder `at` replaced by the tree `inside`.
-pub async fn with_folder(repo: &Path, tree: &str, at: &str, inside: &str) -> Result<String> {
-    let prefix = format!("--prefix={at}/");
-    with_index(repo, &[&["read-tree", tree], &["--work-tree=.", "rm", "-r", "-f", "-q", "--cached", "--ignore-unmatch", "--", at], &["--work-tree=.", "read-tree", &prefix, inside], &["write-tree"]])
-        .await
-}
-
 /// `commit`'s tree with these files, each with its mode and new text.
 pub async fn with_files(repo: &Path, commit: &str, files: &[(String, String, String)]) -> Result<String> {
     let scratch = std::env::temp_dir().join(format!("mandalia-file-{}-{commit}", std::process::id()));
@@ -102,21 +89,6 @@ pub async fn with_files(repo: &Path, commit: &str, files: &[(String, String, Str
         add.extend(["--cacheinfo", e]);
     }
     with_index(repo, &[&["read-tree", commit], &add, &["write-tree"]]).await
-}
-
-/// The tree a plain folder would be in a repository.
-pub async fn tree_of(folder: &Path) -> Result<String> {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!("mandalia-tree-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let _ = tokio::fs::remove_dir_all(&dir).await;
-    tokio::fs::create_dir_all(&dir).await?;
-    let tree = async {
-        must(&dir, &["init", "-q", "--bare"]).await?;
-        add_tree(&dir, folder).await
-    }
-    .await;
-    let _ = tokio::fs::remove_dir_all(&dir).await;
-    tree
 }
 
 /// The output, or an error that says what git said.
@@ -142,24 +114,17 @@ pub enum Merged {
     Conflict(String),
 }
 
-/// A merge commit of `theirs` into `ours`, made without a working copy. No ref moves. Each folder
-/// in `taken` becomes the given tree, whatever the two sides did in it.
-pub async fn merge(repo: &Path, ours: &str, theirs: &str, message: &str, taken: &[(String, String)]) -> Result<Merged> {
+/// A merge commit of `theirs` into `ours`, made without a working copy. No ref moves.
+pub async fn merge(repo: &Path, ours: &str, theirs: &str, message: &str) -> Result<Merged> {
     let o = git(repo, &["merge-tree", "--write-tree", "--name-only", ours, theirs]).await?;
     if !matches!(o.code, Some(0 | 1)) {
         bail!("git merge-tree: {}", o.stderr.trim());
     }
     let mut lines = o.stdout.lines();
-    let mut tree = lines.next().context("git gave no tree")?.to_owned();
+    let tree = lines.next().context("git gave no tree")?.to_owned();
     if o.code == Some(1) {
-        let of_taken = |file: &str| taken.iter().any(|(at, _)| file.strip_prefix(at.as_str()).is_some_and(|rest| rest.starts_with('/')));
-        let files: Vec<&str> = lines.take_while(|l| !l.is_empty()).filter(|f| !of_taken(f)).collect();
-        if !files.is_empty() {
-            return Ok(Merged::Conflict(files.join(", ")));
-        }
-    }
-    for (at, inside) in taken {
-        tree = with_folder(repo, &tree, at, inside).await?;
+        let files: Vec<&str> = lines.take_while(|l| !l.is_empty()).collect();
+        return Ok(Merged::Conflict(files.join(", ")));
     }
     Ok(Merged::Commit(must(repo, &["commit-tree", &tree, "-p", ours, "-p", theirs, "-m", message]).await?))
 }

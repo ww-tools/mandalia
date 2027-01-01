@@ -11,7 +11,7 @@ export type UsedLibrary = { slug: string, name: string,
  */
 key: string | null, copy: CopyState, 
 /**
- * The number of the library's version the copy holds, when it is one.
+ * The number of its package.
  */
 version: string | null, 
 /**

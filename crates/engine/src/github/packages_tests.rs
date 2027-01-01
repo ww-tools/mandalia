@@ -369,12 +369,6 @@ impl User<'_> {
         Some((open, version))
     }
 
-    /// What the ticket's branch has of Tips in its copy, when it has a branch.
-    async fn takes(&self, t: &store::Ticket) -> Option<String> {
-        let head = self.0.e.take_library(t, &self.1, "tips").await.unwrap()?;
-        text_at(&self.0.e.repo("shop"), &head, "vendor/tips/a.js").await
-    }
-
     async fn told_of_a_package(&self) -> bool {
         self.0.e.library_brief("shop").await.unwrap().contains("- tips is a package: ")
     }
@@ -382,48 +376,38 @@ impl User<'_> {
 
 #[tokio::test]
 #[ignore = "needs a database"]
-async fn a_library_whose_publishing_is_stopped_or_waits_reaches_copies_as_a_copy() {
+async fn a_library_whose_publishing_is_stopped_leaves_copies_as_they_are() {
     let l = Library::new("publishing_stopped", "Splits a tip.\n").await;
     l.e.publish_package_switch(l.id, true, false).await.unwrap();
     assert_eq!(l.publish().await, None);
     let user = User::new(&l).await;
-    let tree = async || must(&l.w.repo, &["rev-parse", "main:lib"]).await.unwrap();
 
     // Published: the copy moves to the number. The person stops it, and the ticket has nothing to do.
     let (t, version) = user.ticket().await.unwrap();
-    assert_eq!(version, "0.0.1");
+    assert_eq!((version.as_str(), t.title.as_str()), ("0.0.1", "Update Tips to the latest version"));
     assert!(user.told_of_a_package().await && !l.e.move_is_off(&t, &user.1, "tips").await.unwrap());
     l.e.publish_package_switch(l.id, false, false).await.unwrap();
     assert!(!user.told_of_a_package().await);
     assert!(l.e.move_is_off(&t, &user.1, "tips").await.unwrap(), "also when a builder is at it");
     assert!(user.ticket().await.is_none());
 
-    // Changed and numbered, not sent. The older copy gets the new one, the newest nothing.
+    // Changed and numbered, not sent: nothing is put into the copy.
     l.change("export default 2;\n").await;
     assert_eq!(l.numbers().await, ["0.0.1", "0.0.2"]);
-    let (t, version) = user.ticket().await.unwrap();
-    assert_eq!(version, tree().await);
-    assert!(!t.body.contains("package"), "{}", t.body);
-    assert_eq!(user.takes(&t).await.as_deref(), Some("export default 2;"));
-    User::put(&l).await;
-    user.runs().await;
-    assert!(user.ticket().await.is_none());
-
-    // Published again, and 0.0.2 is not there yet: 0.0.1 is older than the copy, so it is no move.
-    l.e.publish_package_switch(l.id, true, false).await.unwrap();
     assert!(user.ticket().await.is_none() && !user.told_of_a_package().await);
-    l.change("export default 3;\n").await;
-    assert_eq!(user.ticket().await.unwrap().1, tree().await, "a copy between the two goes on as a copy");
-    // Once it is out, the same ticket is for the number.
+    // Published again, and 0.0.2 is not there yet: the copy is the one of 0.0.1, so it moves there.
+    l.e.publish_package_switch(l.id, true, false).await.unwrap();
+    assert_eq!(user.ticket().await.unwrap().1, "0.0.1");
+    // Once the next is out, the same ticket is for that number.
     assert_eq!(l.publish().await, None);
-    assert_eq!(user.ticket().await.unwrap().1, "0.0.3");
+    assert_eq!(user.ticket().await.unwrap().1, "0.0.2");
     assert!(user.told_of_a_package().await);
 
     // It has the package, and the publishing stops: it stays on it and is told where it is.
     let at = l.e.repo("shop");
     std::fs::remove_dir_all(at.join("vendor")).unwrap();
     std::fs::write(at.join("mandalia.json"), format!(r#"{{"schema":1,{RUN}"#)).unwrap();
-    std::fs::write(at.join("package.json"), r#"{"dependencies":{"tips":"https://github.com/test-person/tips/releases/download/v0.0.3/tips-0.0.3.tgz"}}"#).unwrap();
+    std::fs::write(at.join("package.json"), r#"{"dependencies":{"tips":"https://github.com/test-person/tips/releases/download/v0.0.2/tips-0.0.2.tgz"}}"#).unwrap();
     must(&at, &["add", "-A"]).await.unwrap();
     must(&at, &["commit", "-q", "-m", "work"]).await.unwrap();
     user.runs().await;

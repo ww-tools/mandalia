@@ -7,23 +7,14 @@ import type { Numbered } from "../api/types/Numbered.ts";
 import type { WatchedProduct } from "../api/types/WatchedProduct.ts";
 import { dataOf, useQuery } from "../data/cache.ts";
 import { go } from "../data/url.ts";
-import { ago, useMinute } from "../words/time.ts";
 import { Package } from "./Package.tsx";
 import "./libraries.css";
 
-const COPY: Record<CopyState, string> = {
-  newest: "Has the newest copy",
-  older: "Has an older copy",
-  changed: "Its copy was changed or is missing",
-  gone: "The library is not on this computer. The copy keeps working",
-};
-
 const page = (key: string) => `/products/${encodeURIComponent(key)}/how-it-runs`;
 
-/** What is said of a copy, with the number of the version it holds where there is one. */
-function said(words: string, version: string | null): string {
-  return version === null ? words : `${words}, ${version}`;
-}
+/** What is said of a library a product has no package of. */
+const copied = (state: CopyState) =>
+  state === "gone" ? "The library is not on this computer. The copy keeps working" : "Has a copy of it, which gets no newer versions";
 
 /** A package is named by its number, and by how far it is behind and why. */
 function Standing({ version, numbered: { behind, why, ticket } }: { version: string | null; numbered: Numbered }) {
@@ -56,11 +47,7 @@ function Row({ name, to, copy, version, numbered }: { name: string; to: string |
           <strong>{name}</strong>
         </Link>
       )}
-      {numbered !== null ? (
-        <Standing version={version} numbered={numbered} />
-      ) : (
-        <span className={copy === "changed" ? "stuck" : "soft"}>{said(COPY[copy], version)}</span>
-      )}
+      {numbered !== null ? <Standing version={version} numbered={numbered} /> : <span className="soft">{copied(copy)}</span>}
     </li>
   );
 }
@@ -96,11 +83,6 @@ function Own({ library, leftovers: { count, failed, ticket } }: { library: strin
 
 /** Every product, on the page of a library that looks for leftovers. */
 function Products({ library, products }: { library: string; products: readonly WatchedProduct[] }) {
-  const now = useMinute();
-  const copy = ({ copy: state, since, version }: WatchedProduct) => {
-    if (state === null) return "Does not use it";
-    return said(state === "older" && since !== null ? `Has a copy from ${ago(since, now)}` : COPY[state], version);
-  };
   return (
     <ul className="ruled watched" aria-label="Products">
       {products.map((p) => (
@@ -112,7 +94,7 @@ function Products({ library, products }: { library: string; products: readonly W
             {p.numbered !== null ? (
               <Standing version={p.version} numbered={p.numbered} />
             ) : (
-              <span className={p.copy === "changed" ? "stuck" : "soft"}>{copy(p)}</span>
+              <span className="soft">{p.copy === null ? "Does not use it" : copied(p.copy)}</span>
             )}
           </div>
           <p>
@@ -202,5 +184,5 @@ export function Libraries({
 /** Said before a library is removed. */
 export function stillUsed(names: readonly string[]): string {
   const all = new Intl.ListFormat("en", { type: "conjunction" }).format(names);
-  return `${all} ${names.length === 1 ? "uses" : "use"} it as a library. ${names.length === 1 ? "It keeps its" : "They keep their"} copy and ${names.length === 1 ? "goes" : "go"} on working.`;
+  return `${all} ${names.length === 1 ? "uses" : "use"} it as a library. ${names.length === 1 ? "It keeps the version it has and goes" : "They keep the version they have and go"} on working.`;
 }

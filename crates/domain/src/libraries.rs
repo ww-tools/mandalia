@@ -1,18 +1,19 @@
-//! A library is source that one product shares and others build in, as a copy in `vendor/<slug>`.
+//! A library is source that one product shares and others build in, as a package.
 //! It is not another product being asked for answers while it runs.
 use serde::Serialize;
 use ts_rs::TS;
 
-/// How a product's copy of a library compares with what the library has released.
+/// How a product has a library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
 pub enum CopyState {
+    /// The package, at the newest published number.
     Newest,
     Older,
-    /// Missing, or not the same as any released version.
-    Changed,
-    /// The library is not on this computer, so there is nothing to compare with.
+    /// A copy in `vendor/` from before libraries were packages.
+    Copy,
+    /// The library is not on this computer.
     Gone,
 }
 
@@ -35,7 +36,7 @@ pub struct UsedLibrary {
     /// None when the library is not a product here.
     pub key: Option<String>,
     pub copy: CopyState,
-    /// The number of the library's version the copy holds, when it is one.
+    /// The number of its package.
     pub version: Option<String>,
     /// Set when the product has it as a package.
     pub numbered: Option<Numbered>,
@@ -71,9 +72,7 @@ pub struct WatchedProduct {
     pub name: String,
     /// None when it does not use the library.
     pub copy: Option<CopyState>,
-    /// When the older copy it has was released.
-    pub since: Option<String>,
-    /// The number of the version it holds, when it is one.
+    /// The number of its package.
     pub version: Option<String>,
     pub numbered: Option<Numbered>,
     pub leftovers: Leftovers,
@@ -136,7 +135,7 @@ pub struct Libraries {
     pub packages: Vec<UsedPackage>,
 }
 
-/// A library is named by its product's short name, which also names the folder of the copy.
+/// A library is named by its product's short name.
 pub fn is_slug(name: &str) -> bool {
     (1..=40).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
