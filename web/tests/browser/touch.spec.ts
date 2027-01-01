@@ -62,10 +62,15 @@ for (const width of [768, 1024, 1280])
       for (const far of off) expect(far).toBeLessThanOrEqual(2);
     });
 
-    test("a table's rows are as high as with a mouse", async ({ page, request }) => {
+    test("a table's rows do not grow under a finger", async ({ page, request }) => {
       await request.post("/test/reset", { data: {} });
-      await page.goto("/reports");
-      await expect(page.locator("main")).toBeVisible();
-      expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--row"))).toBe("36px");
+      // Below 1024 px the list is no table of single lines.
+      await page.goto(width < 1024 ? "/reports" : "/list");
+      if (width < 1024) await page.getByText("Show as a table").first().click();
+      const rows = page.locator(width < 1024 ? ".figures-table tbody tr" : ".tickets tbody tr");
+      await expect(rows.first()).toBeVisible();
+      const heights = await rows.evaluateAll((all) => all.map((row) => row.getBoundingClientRect().height));
+      // A row of the list holds a control of 44 px and its line.
+      expect(Math.min(...heights)).toBeLessThan(width < 1024 ? 42 : 46);
     });
   });
