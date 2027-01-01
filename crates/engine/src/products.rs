@@ -1316,6 +1316,31 @@ esac
 
     #[tokio::test]
     #[ignore = "needs a database"]
+    async fn a_library_that_is_not_here_gets_its_update_ticket_and_the_page_names_it() {
+        let w = World::new("outside_library").await;
+        let at = "https://github.com/ww/petal/releases/download/v0.1.0/petal-0.1.0.tgz";
+        fs::create_dir_all(w.work("shop")).await.unwrap();
+        fs::write(w.work("shop").join("package.json"), format!(r#"{{"dependencies":{{"petal":"{at}"}}}}"#)).await.unwrap();
+        let shop = w.product("shop", "SH", &format!(r#"{{"schema":1,{RUN}"#), false).await;
+        // As the hourly look keeps what GitHub names.
+        let newest = serde_json::json!({ "ww/petal": { "number": "0.2.0", "files": { "petal-0.2.0.tgz": "ab".repeat(32) } } });
+        w.e.store.keep("package_newest", Some(&newest)).await.unwrap();
+        w.e.update_libraries().await.unwrap();
+
+        let filed = w.e.store.updates().await.unwrap();
+        assert_eq!(filed.iter().map(|t| (t.title.as_str(), t.takes_tree.as_deref())).collect::<Vec<_>>(), [("Update petal to the latest version", Some("0.2.0"))]);
+        let page = w.e.libraries_of("shop").await.unwrap();
+        let used = &page.packages[0];
+        assert_eq!((used.version.as_str(), used.newest.as_deref(), used.why.as_deref()), ("0.1.0", Some("0.2.0"), Some("the newest one is about to be put in")));
+        assert_eq!(used.ticket.as_ref(), Some(&filed[0].key));
+        let head = w.e.take_library(&filed[0], &w.e.store.product_by_id(shop.id).await.unwrap(), "petal").await.unwrap().unwrap();
+        let package = must(&w.e.repo("shop"), &["show", &format!("{head}:package.json")]).await.unwrap();
+        assert!(package.contains("/v0.2.0/petal-0.2.0.tgz"), "{package}");
+        fs::remove_dir_all(&w.base).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
     async fn a_renamed_library_keeps_who_uses_it_and_its_publishing() {
         let w = World::new("renamed_library").await;
         let manifest = |more: &str| format!(r#"{{"schema":1,{more}{RUN}"#);

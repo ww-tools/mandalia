@@ -17,12 +17,11 @@ const page = (key: string) => `/products/${encodeURIComponent(key)}/how-it-runs`
 const copied = (state: CopyState) =>
   state === "gone" ? "The library is not on this computer. The copy keeps working" : "Has a copy of it, which gets no newer versions";
 
-/** A package is named by its number, and by how far it is behind and why. */
-function Standing({ version, numbered: { behind, why, ticket } }: { version: string | null; numbered: Numbered }) {
-  if (behind === 0) return <span className="soft figures">{version}, the newest</span>;
+/** A version in words, why it is behind, and the ticket that says more. */
+function Standing({ said, why, ticket }: { said: string; why: string | null; ticket: string | null }) {
   return (
     <span className="soft figures">
-      {version}, {behind} {behind === 1 ? "version" : "versions"} behind
+      {said}
       {why !== null && `: ${why}`}
       {ticket !== null && (
         <>
@@ -36,6 +35,8 @@ function Standing({ version, numbered: { behind, why, ticket } }: { version: str
   );
 }
 
+const counted = (version: string | null, behind: number) => `${version}, ${behind === 0 ? "the newest" : `${behind} version${behind === 1 ? "" : "s"} behind`}`;
+
 type Held = { copy: CopyState; version: string | null; numbered: Numbered | null };
 
 function Row({ name, to, copy, version, numbered }: { name: string; to: string | null } & Held) {
@@ -48,7 +49,7 @@ function Row({ name, to, copy, version, numbered }: { name: string; to: string |
           <strong>{name}</strong>
         </Link>
       )}
-      {numbered !== null ? <Standing version={version} numbered={numbered} /> : <span className="soft">{copied(copy)}</span>}
+      {numbered !== null ? <Standing said={counted(version, numbered.behind)} {...numbered} /> : <span className="soft">{copied(copy)}</span>}
     </li>
   );
 }
@@ -93,7 +94,7 @@ function Products({ library, products }: { library: string; products: readonly W
               <strong>{p.name}</strong>
             </Link>
             {p.numbered !== null ? (
-              <Standing version={p.version} numbered={p.numbered} />
+              <Standing said={counted(p.version, p.numbered.behind)} {...p.numbered} />
             ) : (
               <span className="soft">{p.copy === null ? "Does not use it" : copied(p.copy)}</span>
             )}
@@ -170,7 +171,7 @@ export function Libraries({
               <a href={u.url} target="_blank" rel="noreferrer">
                 <strong>{u.name}</strong>
               </a>
-              <span className="soft figures">{packaged(u.version, u.newest)}</span>
+              <Standing said={packaged(u.version, u.newest)} why={u.why} ticket={u.ticket} />
             </li>
           ))}
         </ul>
