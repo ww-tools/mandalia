@@ -916,6 +916,15 @@ async fn the_commands_of_system() {
     assert_eq!(s.told_milestones().await.unwrap().len(), 1);
     assert!(s.told_milestones().await.unwrap().is_empty());
 
+    assert_eq!(s.milestones_to_try().await.unwrap()[0].id, stage);
+    s.edit_milestone(stage, &MilestoneEdit { tried: Some(true), ..MilestoneEdit::default() }).await.unwrap();
+    assert!(s.milestones_to_try().await.unwrap().is_empty());
+    // Finished again, it is asked about again.
+    for finished in [false, true] {
+        s.edit_milestone(stage, &MilestoneEdit { finished: Some(finished), ..MilestoneEdit::default() }).await.unwrap();
+    }
+    assert_eq!(s.milestones_to_try().await.unwrap().len(), 1);
+
     assert_eq!(s.remembered("key").await.unwrap(), None);
     s.remember("key", 201, &json!({ "a": 1 })).await.unwrap();
     assert_eq!(s.remembered("key").await.unwrap(), Some((201, json!({ "a": 1 }))));
@@ -928,6 +937,11 @@ async fn the_commands_of_system() {
     // A question without a product is not among those of a removed one.
     let overdue = s.overdue_questions().await.unwrap();
     assert_eq!(overdue.iter().map(|q| q.kind).collect::<Vec<_>>(), [QuestionKind::Usage]);
+
+    // Nothing of a removed product is left to try: Home would have no row to take it off with.
+    assert_eq!(s.milestones_to_try().await.unwrap().len(), 1);
+    s.remove_product(p.id).await.unwrap();
+    assert!(s.milestones_to_try().await.unwrap().is_empty());
 }
 
 #[tokio::test]

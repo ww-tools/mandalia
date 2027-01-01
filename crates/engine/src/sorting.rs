@@ -51,7 +51,8 @@ impl Engine {
             self.put(a, "tickets.md", &self.ticket_list(&p).await?).await?;
             let rules = SortAnswer::rules(&brief::names(&p.sources)) + &self.store.known(p.id).await?.rules(true);
             let text = fill(brief::SORT, &[("name", &p.name), ("slug", &p.slug), ("rules", &rules)]) + &brief::data(&p.sources);
-            let used = self.used_notes(a, &self.uses_at(&p, p.main_commit.as_deref()).await, false).await?;
+            let asked: String = waiting.iter().map(|t| format!("{}\n{}\n", t.title, t.body)).collect();
+            let used = self.used_notes(a, &p, &self.uses_at(&p, p.main_commit.as_deref()).await, &asked, false).await?;
             self.put(a, "brief.md", &(text + &used + &Self::handed_back(&earlier, StepKind::Sort))).await?;
         }
         let asked: Vec<serde_json::Value> = serde_json::from_str(&tokio::fs::read_to_string(&list).await?)?;

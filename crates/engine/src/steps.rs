@@ -560,7 +560,7 @@ impl Engine {
 
     /// What a build may use: what the product uses on main and in the work so far, and what the
     /// approved plan names.
-    async fn uses_for_build(&self, p: &Product, work: &Path) -> Result<Vec<String>> {
+    pub(crate) async fn uses_for_build(&self, p: &Product, work: &Path) -> Result<Vec<String>> {
         let mut uses = self.uses_at(p, Some("main")).await;
         uses.extend(manifest::load(work).await.map(|m| m.uses).unwrap_or_default());
         let plan = self.store.plans(p.id).await?.into_iter().find(|x| x.state == PlanState::Approved);
@@ -653,7 +653,7 @@ impl Engine {
                 trouble.push_str(brief::TOOLS);
             }
             let filing = results::filing_rule(&self.library_backlogs(p, &work).await?);
-            trouble.push_str(&self.used_notes(a, &self.uses_for_build(p, &work).await?, true).await?);
+            trouble.push_str(&self.used_notes(a, p, &self.uses_for_build(p, &work).await?, &asked(t), true).await?);
             let text = fill(
                 brief::BUILD,
                 &[
@@ -1012,7 +1012,7 @@ impl Engine {
                 previous.push_str(&fill(brief::MEASURE_REVIEW, &[("base", &base), ("measured", &serde_json::to_string(&m)?)]));
             }
             previous.push_str(&Self::handed_back(&earlier, StepKind::Review));
-            previous.push_str(&self.used_notes(a, &self.uses_at(p, Some(&head)).await, true).await?);
+            previous.push_str(&self.used_notes(a, p, &self.uses_at(p, Some(&head)).await, &asked(t), true).await?);
             if let Some(list) = self.new_exceptions(p.home(), &head).await {
                 self.put(a, "exceptions.md", &list).await?;
             }
@@ -1135,7 +1135,7 @@ impl Engine {
     }
 
     async fn diagnose(&self, a: &Attempt, adopted: bool, t: &Ticket, p: &Product) -> Result<Done> {
-        let (rel, _) = self.work(p, t);
+        let (rel, work) = self.work(p, t);
         if !(adopted && self.docker.exists(&self.step_name(a.id)).await?) {
             self.folders(a).await?;
             self.plan_files(a, p).await?;
@@ -1157,7 +1157,8 @@ impl Engine {
                 ],
             );
             let persons = if self.persons_files(a, t).await? { brief::PERSONS } else { "" };
-            self.put(a, "brief.md", &(text + persons + brief::from_check(&t.reporter) + brief::HELPERS + &brief::data(&p.sources))).await?;
+            let used = self.used_notes(a, p, &self.uses_for_build(p, &work).await?, &asked(t), false).await?;
+            self.put(a, "brief.md", &(text + &used + persons + brief::from_check(&t.reporter) + brief::HELPERS + &brief::data(&p.sources))).await?;
         }
         let r = match self.ask_claude::<DiagnoseAnswer>(a, adopted, &rel, true, 0).await? {
             Said::Done(d) => return Ok(d),
@@ -1199,6 +1200,11 @@ impl Engine {
         }
         Ok(m)
     }
+}
+
+/// Where a ticket may name another product.
+fn asked(t: &Ticket) -> String {
+    format!("{}\n{}", t.title, t.body)
 }
 
 /// Whether Claude wrote something for this ticket since it was last started.
