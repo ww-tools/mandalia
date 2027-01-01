@@ -90,6 +90,19 @@ There are two ways, chosen in the question (`products.publish_alone`). The whole
 **What easily goes wrong.**
 - Only a library that is a product here and shares something has a backlog.
 - Empty: without `product`, the work stays in the product that noticed it.
+
+## Tests of Petal's parts
+
+mandalia tests its own pages; tests of the parts belong to Petal. MAND-59 (e3509ce) removed these here. The released Petal 0.4.2 has none of them, and its repository cannot be seen from a ticket here. The person decided in MDL-108: that ticket is finished once four tickets in Petal ask for them.
+
+| Removed here | What it tests | Ticket for Petal |
+|---|---|---|
+| `web/tests/browser/effects.spec.ts`, `effects/App.tsx` | 2 tests: each effect partway, and with reduced motion | Add the browser tests of the moving parts (effects.spec.ts) to Petal |
+| `web/tests/browser/figures.spec.ts`, first test | every digit equally wide | Test that every digit of a changing number is equally wide |
+| `template/tests/design-rules.spec.ts` | 15 bad examples and a good one | Test that each design rule in rules.ts fails on a bad example |
+| `web/tests/browser/dialog.spec.ts`, 2 tests | Petal's `Toasts` over a `Dialog` | Test closing Toasts messages while a Dialog is open |
+
+**Try it.** Read an old test with `git show e3509ce^:<path>`, put it in a folder under /tmp with a link to `web/node_modules`, and import from `petal`. All of them pass on 0.4.2 that way, after one number in the first (fanned `Avatars` are 14 px further apart each, not 20).
 - Error: a refused name hands the whole answer back once. A library removed between the answer and the filing leaves the work where it was noticed.
 
 ## Parts a product keeps of its own
