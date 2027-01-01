@@ -289,12 +289,11 @@ impl Engine {
 
     // ---- mandalia itself -------------------------------------------------------------------
 
-    /// Looks which product is mandalia itself: it holds mandalia's code and says so, or has the name
-    /// the release scripts know it by, as a `mandalia.json` from before the key does not say it.
+    /// Looks which product is mandalia itself: it holds mandalia's code and says so.
     pub(crate) async fn find_itself(&self) -> Result<()> {
         let mut found = 0;
         for p in self.store.products().await?.into_iter().map(|c| c.product).filter(|p| p.main_commit.is_some()) {
-            if is_own_way(&self.repo(p.home())).await? && (p.home() == "mandalia" || self.manifest(&p, "main").await.is_ok_and(|m| m.mandalia)) {
+            if is_own_way(&self.repo(p.home())).await? && self.manifest(&p, "main").await.is_ok_and(|m| m.mandalia) {
                 found = p.id;
                 break;
             }
@@ -1161,12 +1160,12 @@ esac
         assert!(!w.e.may_be_itself(&second).await.unwrap());
         assert!(w.e.may_be_itself(&own).await.unwrap());
 
-        // One whose file is from before the key is known by the name the release scripts use.
+        // The code and the short name alone do not make a product mandalia: its file has to say it.
         w.e.remove_product(&own).await.unwrap();
         w.e.remove_product(&second).await.unwrap();
         let by_name = w.product("mandalia", "MDL", &format!(r#"{{"schema":1,{RUN}"#), true).await;
         w.e.find_itself().await.unwrap();
-        assert!(w.card(by_name.id).await.itself);
+        assert!(!w.card(by_name.id).await.itself);
         fs::remove_dir_all(&w.base).await.unwrap();
     }
 
