@@ -90,20 +90,35 @@ There are two ways, chosen in the question (`products.publish_alone`). The whole
 **What easily goes wrong.**
 - Only a library that is a product here and shares something has a backlog.
 - Empty: without `product`, the work stays in the product that noticed it.
+- Error: a refused name hands the whole answer back once. A library removed between the answer and the filing leaves the work where it was noticed.
 
 ## Tests of Petal's parts
 
-mandalia tests its own pages; tests of the parts belong to Petal. MAND-59 (e3509ce) removed these here. The released Petal 0.4.2 has none of them, and its repository cannot be seen from a ticket here. The person decided in MDL-108: that ticket is finished once four tickets in Petal ask for them.
+mandalia tests its own pages; tests of the parts belong to Petal. MAND-59 and MAND-60 (e3509ce, 3610527) removed these here. The released Petal 0.4.2 has none of them, and its repository cannot be seen from a ticket here. The person decided in MDL-108: that ticket is finished once tickets in Petal ask for them. There are seven, each named below by its title; each first looks whether Petal has the test already, and its text holds the old test or every case of it, since Petal's steps cannot read this history. They are filed in Petal's backlog from the builder's answer (`discovered` with `product`), so no commit here shows them.
 
-| Removed here | What it tests | Ticket for Petal |
-|---|---|---|
-| `web/tests/browser/effects.spec.ts`, `effects/App.tsx` | 2 tests: each effect partway, and with reduced motion | Add the browser tests of the moving parts (effects.spec.ts) to Petal |
-| `web/tests/browser/figures.spec.ts`, first test | every digit equally wide | Test that every digit of a changing number is equally wide |
-| `template/tests/design-rules.spec.ts` | 15 bad examples and a good one | Test that each design rule in rules.ts fails on a bad example |
-| `web/tests/browser/dialog.spec.ts`, 2 tests | Petal's `Toasts` over a `Dialog` | Test closing Toasts messages while a Dialog is open |
+| Removed here | By | What it tests | Ticket for Petal |
+|---|---|---|---|
+| `web/tests/browser/effects.spec.ts`, `web/tests/browser/effects/App.tsx` | MAND-59 | 2 tests: each effect partway, and with reduced motion | Add the browser tests of the moving parts (effects.spec.ts) to Petal |
+| `web/tests/browser/figures.spec.ts`, first test | MAND-59 | every digit equally wide in Petal's style sheet | Test that every digit of a changing number is equally wide |
+| `template/tests/design-rules.spec.ts` | MAND-59 | 15 bad examples and a good one | Test that each design rule in rules.ts fails on a bad example |
+| `web/tests/browser/dialog.spec.ts`, 2 tests | MAND-59 | Petal's `Toasts` over a `Dialog` | Test closing Toasts messages while a Dialog is open |
+| `template/design/check.test.mjs` | MAND-59 | 78 cases of petal-check | Add the tests of petal-check (check.test.mjs) to Petal |
+| `template/src/ui/order.test.ts`, `template/src/ui/roll.test.ts`, `template/src/ui/saver.test.ts` | MAND-59 | 9 unit tests of `order.ts`, `roll.ts` and `saver.ts` | Add the unit tests of order.ts, roll.ts and saver.ts to Petal |
+| `web/tests/unit/contrast.test.ts` | MAND-60 | words against their ground at 4.5:1, in 6 color themes by day and by lamplight | Test that all words can be read in every color theme by day and by lamplight |
+| `web/tests/unit/design-kit.test.ts` | MAND-59 | that the template's copy of the look had not drifted from mandalia's | None is needed: both use the one package now, so there are no two copies to compare. `web/scripts/petal-copies.mjs` fails when a copy comes back |
 
-**Try it.** Read an old test with `git show e3509ce^:<path>`, put it in a folder under /tmp with a link to `web/node_modules`, and import from `petal`. All of them pass on 0.4.2 that way, after one number in the first (fanned `Avatars` are 14 px further apart each, not 20).
-- Error: a refused name hands the whole answer back once. A library removed between the answer and the filing leaves the work where it was noticed.
+Both commits changed other test files too (`template/tests/design.spec.ts`, `web/tests/unit/template.test.ts`, mandalia's own browser tests): those still test mandalia's pages and the template, and stayed.
+
+**Try it.** Read an old test with `git show e3509ce^:<path>` (`3610527^` for `contrast.test.ts`), put it in a folder under /tmp with a link to `web/node_modules`, and import from `petal`. On 0.4.2:
+- The four browser tests pass, after one number in the first (fanned `Avatars` are 14 px further apart each, not 20) and with `expect` given first to `problems` in the third.
+- `check.test.mjs`: 77 of 78 pass once `tokens.css` and `DESIGN.md` are read from the folder above `design/`. The other, `fill="#000"` in `public/a.svg`, is allowed now (a picture cannot see the page's variables): the ticket turns that case round.
+- The 9 unit tests pass unchanged beside the parts.
+- `contrast.test.ts` does not run as it is: it reads the selectors of the old `colors.css`, finds nothing in `tokens.css` and gets NaN. That is the test's reader, not a fault in the colors; its list of pairs is what the ticket hands over.
+
+**What easily goes wrong.**
+- A condition "Petal has the tests" can never be met or shown met from here: only the list above can be judged, against the two commits.
+- The person's answer to a question, picked without words of their own, reaches the builder only. Review and the search for a cause judged this ticket by its old condition and refused it every time (a ticket in mandalia asks to show them the answers).
+- Giving a ticket again is safe: the same title is added to the open ticket, not filed twice. Keep the titles exactly.
 
 ## Parts a product keeps of its own
 
