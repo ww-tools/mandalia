@@ -1388,7 +1388,7 @@ esac
         let a = s.e.store.attempt(s.id).await.unwrap();
         let mut done = Done::work("check", "a\0b");
         done.end.findings = Some(vec![serde_json::from_value(serde_json::json!({ "blocking": true, "claim": "c\0d", "proof": "e\0f" })).unwrap()]);
-        s.e.conclude(&a, done).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(20), s.e.conclude(&a, done)).await.expect("it is still trying").unwrap();
         let a = s.ended().await;
         let found = &a.findings.as_ref().unwrap()[0];
         assert_eq!((a.outcome, a.detail.as_deref(), found.claim.as_str(), found.proof.as_str()), (Some(Outcome::Work), Some("ab"), "cd", "ef"));
@@ -1399,7 +1399,7 @@ esac
             create trigger refuse before update on attempts for each row when (new.outcome = 'work') execute function refuse()";
         sqlx::raw_sql(refuse).execute(&mut s.database().await).await.unwrap();
         let a = s.e.store.attempt(s.id).await.unwrap();
-        s.e.conclude(&a, Done::work("check", "broken")).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(20), s.e.conclude(&a, Done::work("check", "broken"))).await.expect("it is still trying").unwrap();
         let a = s.ended().await;
         assert_eq!(a.outcome, Some(Outcome::Environment));
         assert!(a.detail.unwrap().contains("no such value"));
