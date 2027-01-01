@@ -57,15 +57,11 @@ impl Engine {
         let mut uses = self.uses_at(p, p.main_commit.as_deref()).await;
         uses.extend(plan.document.iter().flat_map(|d| d.0.uses.clone()));
         if a.kind == StepKind::Plan {
-            let asked = format!("{} {}", plan.request, plan.notes.join(" ")).to_lowercase();
             let mut there = String::new();
             for c in self.store.products().await? {
                 let o = c.product;
                 if o.id != p.id && o.kind == ProductKind::App && o.main_commit.is_some() {
                     there.push_str(&format!("- {} (`{}`)\n", o.name, o.slug));
-                    if asked.contains(&o.slug) || asked.contains(&o.name.to_lowercase()) {
-                        uses.push(o.slug);
-                    }
                 }
             }
             if !there.is_empty() {
@@ -73,10 +69,7 @@ impl Engine {
                 self.put(a, "products.md", &(head.to_owned() + &there)).await?;
             }
         }
-        uses.sort();
-        uses.dedup();
-        uses.retain(|u| p.slugs().all(|s| s != u));
-        self.used_notes(a, &uses, false).await
+        self.used_notes(a, p, &uses, &format!("{}\n{}", plan.request, plan.notes.join("\n")), false).await
     }
 
     pub(crate) async fn plan_step(self: &Arc<Self>, a: &Attempt, adopted: bool) -> Result<Done> {

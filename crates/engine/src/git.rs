@@ -86,11 +86,16 @@ pub async fn with_files(repo: &Path, commit: &str, files: &[(String, String, Str
         entries.push(format!("{mode},{},{file}", must(repo, &["hash-object", "-w", "--no-filters", at]).await?));
     }
     let _ = tokio::fs::remove_file(&scratch).await;
-    let mut add = vec!["update-index", "--add"];
-    for e in &entries {
-        add.extend(["--cacheinfo", e]);
-    }
-    with_index(repo, &[&["read-tree", commit], &add, &["write-tree"]]).await
+    tree_with(repo, commit, &entries).await
+}
+
+/// The tree of `base`, a commit or `--empty`, with these entries added, each as "mode,object,path".
+pub async fn tree_with(repo: &Path, base: &str, entries: &[String]) -> Result<String> {
+    // A few at a time: a command line has a length.
+    let adds: Vec<Vec<&str>> = entries.chunks(500).map(|c| ["update-index", "--add"].into_iter().chain(c.iter().flat_map(|e| ["--cacheinfo", e])).collect()).collect();
+    let (read, write) = (["read-tree", base], ["write-tree"]);
+    let steps: Vec<&[&str]> = [&read[..]].into_iter().chain(adds.iter().map(Vec::as_slice)).chain([&write[..]]).collect();
+    with_index(repo, &steps).await
 }
 
 /// The output, or an error that says what git said.

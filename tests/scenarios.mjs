@@ -1099,6 +1099,17 @@ const all = {
     same(sh(`docker network ls -q --filter name=${name}-app-${using}`), "", "a stopped product's network");
     await post("/products/SRF/start");
     same(await at(using, "/api/ask"), "200 ok", "started with the one it uses");
+
+    // A ticket that connects two products: main names nothing yet, and the ticket adds the name.
+    const adding = "small-kayle";
+    sh(`docker exec ${name}-engine git clone -q /data/repos/${first.slug}.git /products/${adding}`);
+    write(adding, "server.js", sh(`${g(using)} show main:server.js`) + "\n");
+    commit(adding);
+    await post("/products/adopt", { folder: adding, key: "SKY", name: "Small Kayle" });
+    await settled((await post("/tickets", { product: "SKY", title: "Ask Small Nashor", body: "ADDS-USE", status: "todo", priority: "highest" })).key);
+    const named = JSON.parse(sh(`docker exec ${name}-engine git -C /data/repos/${adding}.git show main:mandalia.json`)).uses;
+    same(named?.join(), used, "told of the other product and given its docs");
+    await until("the new version to ask the one it uses", async () => (await at(adding, "/api/ask")) === "200 ok", 60);
   },
   async "a backup can be restored"() {
     const { file } = await post("/backup");
