@@ -77,13 +77,20 @@ pub(crate) trait Hub {
 }
 
 pub(crate) struct About<'a> {
-    pub(super) slug: &'a str,
+    /// The product's present name, and its folder's.
+    pub(super) name: &'a str,
+    pub(super) folder: &'a str,
     /// The account signed in, and where new repositories go.
     pub(super) account: &'a str,
     pub(super) place: &'a str,
     pub(super) purpose: &'a str,
     /// The tags of its versions, such as refs/tags/v0.2.0.
     pub(super) tags: &'a [String],
+}
+
+/// What a repository of a product is to be called.
+fn called(name: &str, folder: &str) -> String {
+    store::planning::plain(name).unwrap_or_else(|| folder.to_owned())
 }
 
 #[derive(Debug)]
@@ -95,9 +102,54 @@ pub(crate) enum Sent {
     Held(Vec<Found>, bool),
 }
 
-/// Whether there is something to send, or to `look` at, and no reason to wait.
-fn due(m: &Mirror, main: &str, look: bool, now: Time) -> bool {
-    m.on && (look || m.sent.as_deref() != Some(main)) && m.state.next.is_none_or(|next| next <= now)
+/// Whether the product's name asks for another repository name than when that was last dealt with.
+fn renaming(m: &Mirror, wanted: &str, now: Time) -> bool {
+    m.id.is_some() && m.named.as_deref().is_some_and(|named| named != wanted) && m.state.rename_next.is_none_or(|next| next <= now)
+}
+
+/// What the repository is to be called when the product has this name, sooner or later. None when it
+/// keeps its own: names are compared to the letter, as GitHub keeps capitals, and one the person
+/// changed makes the name theirs. The rename dialog tells this before the yes.
+pub fn new_name(m: &Mirror, name: &str, folder: &str) -> Option<String> {
+    let (wanted, current) = (called(name, folder), m.name.as_deref()?.rsplit('/').next());
+    (m.on && renaming(m, &wanted, Time::MAX_UTC) && current == m.given.as_deref() && current != Some(&wanted)).then_some(wanted)
+}
+
+/// Whether there is something to send, to rename or to `look` at, and no reason to wait.
+fn due(m: &Mirror, about: &About<'_>, main: &str, look: bool, now: Time) -> bool {
+    m.on && (look || m.sent.as_deref() != Some(main) || renaming(m, &called(about.name, about.folder), now)) && m.state.next.is_none_or(|next| next <= now)
+}
+
+/// None when the name is taken.
+async fn rename(hub: &impl Hub, full: &str, name: &str) -> Result<Option<Repository>> {
+    let o = hub.api(&["-X", "PATCH", &format!("repos/{full}"), "-f", &format!("name={name}")]).await?;
+    // The words are in the answer itself or in what gh says of it.
+    if !o.ok && [&o.stdout, &o.stderr].iter().any(|said| said.contains("already exists")) {
+        return Ok(None);
+    }
+    repository(o)?.context("GitHub did not find the repository to rename").map(Some)
+}
+
+/// Renames the repository after the product's new name, if it still has the name mandalia gave it.
+/// A taken name is not tried again. Any other failure is, later, and stops nothing.
+async fn follow_name(hub: &impl Hub, about: &About<'_>, m: &mut Mirror, now: Time) {
+    let wanted = called(about.name, about.folder);
+    let Some(full) = m.name.clone().filter(|_| renaming(m, &wanted, now)) else { return };
+    // So already, as after a stop between the rename and writing it down.
+    if full.rsplit('/').next() == Some(&wanted) {
+        m.given = Some(wanted.clone());
+    } else if new_name(m, about.name, about.folder).is_some() {
+        match rename(hub, &full, &wanted).await {
+            Ok(Some(there)) => (m.name, m.given) = (Some(there.full_name), Some(wanted.clone())),
+            Ok(None) => {}
+            Err(why) => {
+                eprintln!("github: {}: {}", about.name, super::clean(&format!("{why:#}")));
+                m.state.0.rename_next = Some(now + TimeDelta::hours(1));
+                return;
+            }
+        }
+    }
+    (m.named, m.state.0.rename_next) = (Some(wanted), None);
 }
 
 /// None when GitHub has no such repository, or does not show it.
@@ -152,10 +204,11 @@ pub(crate) async fn agreed(hub: &impl Hub, repo: &Path, m: &mut Mirror, theirs: 
     Ok(taken)
 }
 
-/// Makes the product's repository, under its slug or the first of slug-2, slug-3 … that is free.
+/// Makes the product's repository, under its name or the first of name-2, name-3 … that is free.
 async fn make(hub: &impl Hub, about: &About<'_>, m: &mut Mirror) -> Result<()> {
+    let wanted = called(about.name, about.folder);
     for n in 1..100 {
-        let name = if n == 1 { about.slug.to_owned() } else { format!("{}-{n}", about.slug) };
+        let name = if n == 1 { wanted.clone() } else { format!("{wanted}-{n}") };
         let full = format!("{}/{name}", about.place);
         let made = match repository(hub.api(&[&format!("repos/{full}")]).await?)? {
             // Taken. It is ours only when it is the one mandalia was making and nothing is in it.
@@ -182,10 +235,11 @@ async fn make(hub: &impl Hub, about: &About<'_>, m: &mut Mirror) -> Result<()> {
                 repository(o)?.ok_or(Needs(NOT_THERE))?
             }
         };
+        (m.given, m.named) = (made.full_name.rsplit('/').next().map(str::to_owned), Some(wanted));
         (m.id, m.name, m.state.0.making) = (Some(made.id), Some(made.full_name), None);
         return hub.keep(m).await;
     }
-    bail!("every name like {} is taken on GitHub", about.slug)
+    bail!("every name like {wanted} is taken on GitHub")
 }
 
 async fn send(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mut Mirror, main: &str, now: Time) -> Result<Sent> {
@@ -200,8 +254,9 @@ async fn send(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mut Mirror, ma
             return Err(Needs(ARCHIVED).into());
         }
         public = !there.private;
-        theirs = their_main(hub, &hub.url(&there.full_name)).await?;
-        m.name = Some(there.full_name);
+        m.name = Some(there.full_name.clone());
+        follow_name(hub, about, m, now).await;
+        theirs = their_main(hub, &hub.url(m.name.as_deref().unwrap_or(&there.full_name))).await?;
     }
     if theirs.as_deref() != Some(main) {
         if let (Some(theirs), Some(full)) = (&theirs, &m.name)
@@ -246,7 +301,7 @@ async fn send(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mut Mirror, ma
         m.sent_at = Some(now);
     }
     (m.sent, m.note) = (Some(main.to_owned()), None);
-    m.state.0 = store::github::Sending::default();
+    m.state.0 = store::github::Sending { rename_next: m.state.rename_next, ..Default::default() };
     hub.keep(m).await?;
     Ok(Sent::Done)
 }
@@ -332,14 +387,14 @@ async fn send_tags(hub: &impl Hub, repo: &Path, url: &str, tags: &[String], main
 /// One try, if one is due, with what came of it written down. Returns what has to be asked about,
 /// and why. `look` asks GitHub also when everything was sent.
 pub(crate) async fn tried(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mut Mirror, main: &str, look: bool, now: Time) -> Result<Option<(Ask, String)>> {
-    if !due(m, main, look, now) {
+    if !due(m, about, main, look, now) {
         return Ok(None);
     }
     let mut ask = None;
     match send(hub, repo, about, m, main, now).await {
         Ok(Sent::Done) => return Ok(None),
         Ok(Sent::Held(found, public)) => {
-            ask = Some((question(about.slug, &found, public), String::new()));
+            ask = Some((question(about.name, &found, public), String::new()));
             (m.state.0.theirs, m.state.0.declined) = (None, None);
             m.state.0.found = found.into_iter().map(|f| f.id).collect();
             m.note = Some(HELD.into());
@@ -356,7 +411,7 @@ pub(crate) async fn tried(hub: &impl Hub, repo: &Path, about: &About<'_>, m: &mu
             }
         }
         Err(why) => {
-            eprintln!("github: {}: {}", about.slug, super::clean(&format!("{why:#}")));
+            eprintln!("github: {}: {}", about.name, super::clean(&format!("{why:#}")));
             let since = *m.state.0.failing_since.get_or_insert(now);
             m.state.0.fails += 1;
             // A minute, then twice as long each time, at most an hour.
@@ -554,16 +609,15 @@ impl Engine {
             let mut m = self.store.mirror(product.id).await?;
             // Once after a start, also with nothing to send: after a restored backup GitHub has more.
             let look = !locked(&self.github.looked_at).contains(&product.id);
-            if !due(&m, &main, look, Utc::now()) {
+            let mut about = About { name: &product.name, folder: product.home(), account: &account, place: &place, purpose: "", tags: &[] };
+            if !due(&m, &about, &main, look, Utc::now()) {
                 continue;
             }
             let purpose = self.store.purpose(product.id).await?;
             let tags = version_tags(&repo, &self.store.numbered(product.id).await?).await?;
-            let about = About { slug: &product.slug, account: &account, place: &place, purpose: &purpose, tags: &tags };
+            (about.purpose, about.tags) = (&purpose, &tags);
             let hub = Helpers { engine: self.clone(), gh: self.gh(), product: product.clone() };
-            if let Some((mut ask, why)) = tried(&hub, &repo, &about, &mut m, &main, look, Utc::now()).await? {
-                // The person knows the product by its name.
-                ask.text = ask.text.replacen(&product.slug, &product.name, 1);
+            if let Some((ask, why)) = tried(&hub, &repo, &about, &mut m, &main, look, Utc::now()).await? {
                 self.store.github_question(product.id, &ask, &why).await?;
                 self.tell("state", Some(product.id), None);
             }

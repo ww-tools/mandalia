@@ -2,9 +2,6 @@
 use crate::*;
 use domain::{results::Ask, *};
 
-/// A product brought in with adopt may already have a repository of its own, so it starts switched off.
-pub const ADOPTED_ON_GITHUB: bool = false;
-
 /// What is only needed while sending.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -15,6 +12,8 @@ pub struct Sending {
     pub fails: u32,
     /// No new try before this.
     pub next: Option<Time>,
+    /// No new try to rename the repository before this.
+    pub rename_next: Option<Time>,
     /// What the open question is about, as fingerprints and never the values.
     pub found: Vec<String>,
     /// GitHub's main that the open question asks to bring in. A yes is for this commit only.
@@ -34,6 +33,12 @@ pub struct Mirror {
     /// `owner/name`.
     #[sqlx(rename = "github_name")]
     pub name: Option<String>,
+    /// The name mandalia last gave the repository, without the owner.
+    #[sqlx(rename = "github_given")]
+    pub given: Option<String>,
+    /// What the product's name asked for when that was last dealt with.
+    #[sqlx(rename = "github_named")]
+    pub named: Option<String>,
     /// The last commit GitHub was given.
     #[sqlx(rename = "github_sent")]
     pub sent: Option<String>,
@@ -54,8 +59,10 @@ impl Store {
 
     /// Keeps what sending found out. The switch and what the person allowed are not written here.
     pub async fn save_mirror(&self, product: i64, m: &Mirror) -> Result<()> {
-        let sql = "update products set github_id = $2, github_name = $3, github_sent = $4, github_sent_at = $5, github_note = $6, github_state = $7 where id = $1";
-        sqlx::query(sql).bind(product).bind(m.id).bind(&m.name).bind(&m.sent).bind(m.sent_at).bind(&m.note).bind(&m.state).execute(&self.pool).await?;
+        // A name the repository no longer has is kept: published packages are still asked for under it.
+        let sql = "update products set github_old = case when github_name <> $3 then array_append(github_old, github_name) else github_old end,
+             github_id = $2, github_name = $3, github_sent = $4, github_sent_at = $5, github_note = $6, github_state = $7, github_given = $8, github_named = $9 where id = $1";
+        sqlx::query(sql).bind(product).bind(m.id).bind(&m.name).bind(&m.sent).bind(m.sent_at).bind(&m.note).bind(&m.state).bind(&m.given).bind(&m.named).execute(&self.pool).await?;
         Ok(())
     }
 
@@ -82,7 +89,7 @@ impl Store {
     /// Every repository a product's package is or was published in, with the product.
     pub async fn package_repos(&self) -> Result<Vec<(i64, String)>> {
         let sql = "select id, github_name from products where github_name is not null union select id, package_repo from products where package_repo is not null
-                   union select product_id, package_repo from releases where package_repo is not null";
+                   union select product_id, package_repo from releases where package_repo is not null union select id, unnest(github_old) from products";
         Ok(sqlx::query_as(sql).fetch_all(&self.pool).await?)
     }
 

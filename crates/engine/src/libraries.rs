@@ -260,13 +260,14 @@ impl Shelf {
 
 impl Engine {
     async fn shelf(&self) -> Result<Shelf> {
-        let (mut products, published) = (vec![], self.store.published().await?);
+        let (mut products, published, repos) = (vec![], self.store.published().await?, self.store.package_repos().await?);
         for p in self.store.products().await?.into_iter().map(|c| c.product) {
             let all = self.store.numbered(p.id).await?;
             let at = p.github_url.as_deref().and_then(|u| u.strip_prefix("https://github.com/")).or_else(|| all.iter().find_map(|r| r.package_repo.as_deref())).map(str::to_owned);
             let coming = all.iter().take_while(|r| r.package_sent_at.is_none()).filter_map(|r| r.package_tree.clone()).collect();
             let on = published.iter().any(|(slug, _)| *slug == p.slug);
-            let given = at.map(|repo| packaged::Given { repo, out: all.into_iter().filter(|r| r.package_sent_at.is_some()).collect(), on, coming });
+            let theirs = repos.iter().filter(|r| r.0 == p.id).map(|r| r.1.clone()).collect();
+            let given = at.map(|repo| packaged::Given { repo, repos: theirs, out: all.into_iter().filter(|r| r.package_sent_at.is_some()).collect(), on, coming });
             let (slug, names) = (p.home().to_owned(), p.slugs().map(str::to_owned).collect());
             products.push(Known { repo: self.repo(&slug), slug, names, key: p.key, name: p.name, main: p.main_commit, released: p.released_commit, given });
         }

@@ -169,7 +169,9 @@ impl Engine {
         must(&self.config.data, &["clone", "-q", "--bare", "--no-hardlinks", "--single-branch", "-b", "main", path(&dir)?, path(&repo)?]).await?;
         let adopt = async {
             crate::libraries::keep_history(&repo, &commit).await?;
-            self.store.adopt_product(key, folder, name.trim(), &commit).await
+            // One that is on GitHub already gets no second repository.
+            let has = must(&dir, &["remote", "-v"]).await?.split_whitespace().any(on_github);
+            self.store.adopt_product(key, folder, name.trim(), &commit, !has).await
         };
         match adopt.await {
             Ok(p) => Ok(p),
@@ -620,6 +622,13 @@ async fn seen_dead(name: &str, e: &Engine) -> bool {
     matches!(e.docker.ended(name).await, Ok(Some((code, _))) if code != 0 && code != 137 && code != 143 && code != 255)
 }
 
+/// Whether the address of a Git remote points to github.com.
+fn on_github(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |x| x.1);
+    let host = rest.split('/').next().and_then(|h| h.rsplit('@').next()).and_then(|h| h.split(':').next()).unwrap_or_default().to_ascii_lowercase();
+    host == "github.com" || host.ends_with(".github.com")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -855,7 +864,7 @@ mod tests {
             }
             let commit = self.commit(slug, "mandalia.json", manifest, "Describe it").await;
             fs::create_dir_all(self.e.tree_dir(&must(&repo, &["rev-parse", "main^{tree}"]).await.unwrap())).await.unwrap();
-            let p = self.e.store.adopt_product(key, slug, slug, &commit).await.unwrap();
+            let p = self.e.store.adopt_product(key, slug, slug, &commit, true).await.unwrap();
             self.e.store.released(p.id, &commit, false).await.unwrap();
             self.e.store.product_by_id(p.id).await.unwrap()
         }
@@ -910,6 +919,35 @@ esac
                 let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").await;
             }
         });
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn github_adopted_products_are_on_unless_they_have_a_repository() {
+        let w = World::new("adopted_github").await;
+        // "#" stands for the at sign: written out, the search before sending takes these for email addresses.
+        let cases = [
+            ("none", "AAA", None, true),
+            ("elsewhere", "BBB", Some("https://gitlab.com/me/github.com.git"), true),
+            ("lookalike", "CCC", Some("git#github.com.example:me/it.git"), true),
+            ("web", "DDD", Some("https://me#GitHub.com/me/it.git"), false),
+            ("short", "EEE", Some("git#github.com:me/it.git"), false),
+            ("long", "FFF", Some("ssh://git#ssh.github.com:443/me/it.git"), false),
+        ];
+        for (folder, key, remote, on) in cases {
+            let dir = w.e.config.products.join(folder);
+            fs::create_dir_all(&dir).await.unwrap();
+            must(&dir, &["init", "-q", "-b", "main"]).await.unwrap();
+            fs::write(dir.join("mandalia.json"), format!(r#"{{"schema":1,{RUN}"#)).await.unwrap();
+            must(&dir, &["add", "-A"]).await.unwrap();
+            must(&dir, &["commit", "-q", "-m", "Start"]).await.unwrap();
+            if let Some(url) = remote {
+                // Not only a remote named origin counts.
+                must(&dir, &["remote", "add", "upstream", &url.replace('#', "@")]).await.unwrap();
+            }
+            let p = w.e.adopt(folder, key, folder).await.unwrap();
+            assert_eq!(p.github, on, "{folder}");
+        }
     }
 
     #[tokio::test]
@@ -1434,7 +1472,7 @@ esac
             let p = s.product_by_id(shop.id).await.unwrap();
             assert_eq!((p.name.as_str(), p.slug.as_str()), (name, "shop"));
         }
-        assert!(s.adopt_product("AB", "rift-study", "Rift", "c0").await.is_err(), "an old short name is never another's");
+        assert!(s.adopt_product("AB", "rift-study", "Rift", "c0", true).await.is_err(), "an old short name is never another's");
 
         // Its own old one can be taken back.
         s.rename_product(id, "Rift study", Some("rift-study")).await.unwrap();

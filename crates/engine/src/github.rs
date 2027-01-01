@@ -3,7 +3,7 @@
 //! says is cleaned of anything like a token before it goes anywhere.
 mod copies;
 pub(crate) mod packages;
-pub use copies::{GONE, VersionPages};
+pub use copies::{GONE, VersionPages, new_name};
 pub(crate) use packages::{PACKAGE_HOSTS, Packages};
 
 use crate::run::{Out, tail};

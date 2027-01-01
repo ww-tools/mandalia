@@ -667,18 +667,24 @@ function orderProducts(ids: number[]): unknown {
   return {};
 }
 
+const plain = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
 /** As the engine: the answer says nothing of what is left; the page asks again. */
 /** As the engine: the address follows the name, when no other product has or had that one. */
 function renaming(key: string, name: string): Renaming {
   const p = world.state.products.find((one) => one.key === key);
   if (p === undefined) throw new Refused(404, "not_found", "There is no such product.");
-  const fit = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
+  const fit = plain(name);
   const taken = world.state.products.some((one) => one !== p && (one.slug === fit || one.old_slugs.includes(fit)));
   const address = taken ? p.slug : fit;
-  return { address, taken: taken ? fit : null, browser: p.id === 1, folder: [p.folder ?? p.slug, p.folder_note === null] };
+  // Its name on GitHub is mandalia's when it is the one the product's present name asks for.
+  const ours = p.github && p.github_url?.split("/").pop() === plain(p.name);
+  const repository = ours && fit !== plain(p.name) ? fit : null;
+  return { address, taken: taken ? fit : null, browser: p.id === 1, folder: [p.folder ?? p.slug, p.folder_note === null], repository };
 }
 
 function rename(key: string, name: string): void {

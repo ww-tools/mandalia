@@ -335,7 +335,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) async fn product(e: &Engine, key: &str) -> Product {
-        e.store.adopt_product(key, &key.to_lowercase(), key, "c0").await.unwrap()
+        e.store.adopt_product(key, &key.to_lowercase(), key, "c0", true).await.unwrap()
     }
 
     /// A product with a finished version, which a hunt asks for.

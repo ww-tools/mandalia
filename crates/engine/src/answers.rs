@@ -192,7 +192,7 @@ mod tests {
         let config =
             crate::Config { name: "t".into(), data: base.clone(), products: base.clone(), step_image: "step:1".into(), template: base.clone(), scripted: true, port: 7700, claude_of: "t".into() };
         let e = Engine::new(store, config);
-        let product = e.store.adopt_product("KEY", "Name", "name", "abc").await.unwrap().id;
+        let product = e.store.adopt_product("KEY", "Name", "name", "abc", true).await.unwrap().id;
         let new = serde_json::from_value(json!({ "product": "KEY", "title": "Colour", "status": "todo" })).unwrap();
         let ticket = e.store.add_ticket(&new, PERSON).await.unwrap();
         e.store.set_status(ticket, Status::InProgress, None, "mandalia").await.unwrap();

@@ -156,9 +156,9 @@ async fn the_products_there_were_move_to_short_keys() {
 #[ignore = "needs a database"]
 async fn a_key_is_never_two_products() {
     let s = store("keys").await;
-    let first = s.adopt_product("REC", "recipes", "Recipes", "c0").await.unwrap();
+    let first = s.adopt_product("REC", "recipes", "Recipes", "c0", true).await.unwrap();
     // Wanted again, another is found from the name.
-    let second = s.adopt_product("REC", "records", "Records", "c0").await.unwrap();
+    let second = s.adopt_product("REC", "records", "Records", "c0", true).await.unwrap();
     assert_eq!((first.key.as_str(), second.key.as_str()), ("REC", "RCR"));
     let why = s.set_key(second.id, "REC").await.unwrap_err().to_string();
     assert_eq!(why, "REC is or was another product's. RCR is free.");
@@ -174,7 +174,7 @@ async fn a_key_is_never_two_products() {
         assert!(s.set_key(second.id, used).await.is_err(), "{used}");
         assert!(s.product(used).await.is_err(), "{used}");
     }
-    assert_eq!(s.adopt_product("COO", "cooking", "Cooking", "c0").await.unwrap().key, "CKN");
+    assert_eq!(s.adopt_product("COO", "cooking", "Cooking", "c0", true).await.unwrap().key, "CKN");
     // Its own old one can be taken back.
     s.set_key(second.id, "RDS").await.unwrap();
     s.set_key(second.id, "RCR").await.unwrap();
@@ -215,7 +215,7 @@ fn new_ticket(product: &str, title: &str) -> NewTicket {
 
 /// A product with the key KEY, and the id of its first plan.
 async fn product(s: &Store) -> (store::Product, i64) {
-    let p = s.adopt_product("KEY", "folder", "Name", "c0").await.unwrap();
+    let p = s.adopt_product("KEY", "folder", "Name", "c0", true).await.unwrap();
     let plan = s.add_plan(p.id, "a change").await.unwrap();
     (p, plan)
 }
@@ -661,8 +661,6 @@ async fn the_commands_of_fields() {
 async fn the_commands_of_github() {
     let s = store("github").await;
     let (p, _) = product(&s).await;
-    assert!(s.mirrored().await.unwrap().is_empty(), "an adopted product starts switched off");
-    s.switch_github(p.id, true, "gone").await.unwrap();
     assert_eq!(s.mirrored().await.unwrap().len(), 1);
 
     let mut m = s.mirror(p.id).await.unwrap();
@@ -674,6 +672,26 @@ async fn the_commands_of_github() {
     let back = s.mirror(p.id).await.unwrap();
     assert_eq!((back.id, back.name.as_deref(), back.sent.as_deref(), back.note.as_deref(), &back.state.0), (Some(7), Some("me/it"), Some("c0"), Some("note"), &m.state.0));
     assert_eq!(s.product("KEY").await.unwrap().github_url.as_deref(), Some("https://github.com/me/it"));
+
+    // The names stay with the row, and a name the repository had before stays one of its package's.
+    (m.name, m.given, m.named) = (Some("me/new".into()), Some("new".into()), Some("new".into()));
+    s.save_mirror(p.id, &m).await.unwrap();
+    s.save_mirror(p.id, &m).await.unwrap();
+    let back = s.mirror(p.id).await.unwrap();
+    assert_eq!((back.given.as_deref(), back.named.as_deref()), (Some("new"), Some("new")));
+    let mut repos = s.package_repos().await.unwrap();
+    repos.sort();
+    assert_eq!(repos, [(p.id, "me/it".into()), (p.id, "me/new".into())]);
+
+    // Repositories made before the names were noted: only a name like the product's own is taken for mandalia's.
+    let (_, backfill) = include_str!("../migrations/0029_repository_names.sql").split_once("keep their\n-- name until the product is renamed.\n").unwrap();
+    for (name, given) in [(p.slug.clone(), true), (format!("{}-2", p.slug), true), ("mine".into(), false), (format!("{}-old", p.slug), false)] {
+        sqlx::query("update products set github_name = 'me/' || $1, github_given = null, github_named = null").bind(&name).execute(&s.pool).await.unwrap();
+        sqlx::raw_sql(backfill).execute(&s.pool).await.unwrap();
+        let back = s.mirror(p.id).await.unwrap();
+        assert_eq!((back.given, back.named.is_some()), (given.then_some(name), given));
+    }
+    sqlx::query("update products set github_name = 'me/it', github_old = '{}'").execute(&s.pool).await.unwrap();
 
     s.allow_github(p.id).await.unwrap();
     let back = s.mirror(p.id).await.unwrap();
@@ -710,7 +728,7 @@ async fn the_commands_of_github() {
 async fn the_commands_of_sorting_and_repeats() {
     let s = store("sorting").await;
     let (p, _) = product(&s).await;
-    let other = s.adopt_product("LIB", "library", "Library", "c0").await.unwrap();
+    let other = s.adopt_product("LIB", "library", "Library", "c0", true).await.unwrap();
     let from = ticket(&s, "Built").await;
     let mut found = vec![];
     for title in ["build it", "ask it", "same thing", "drop it"] {
@@ -821,7 +839,7 @@ async fn settings_with_a_theme_that_is_gone_can_still_be_saved() {
 #[ignore = "needs a database"]
 async fn the_commands_of_system() {
     let s = store("system").await;
-    let hunted = s.adopt_product("HUN", "hunted", "Hunted", "c0").await.unwrap();
+    let hunted = s.adopt_product("HUN", "hunted", "Hunted", "c0", true).await.unwrap();
     s.start_hunt(hunted.id, true).await.unwrap();
     assert!(s.open_hunts().await.unwrap()[0].by_hand);
     assert!(s.hunt_tickets().await.unwrap().is_empty());
@@ -994,7 +1012,7 @@ async fn tests_cover_a_new_product_a_removed_one_two_changes_at_the_same_moment_
     let shown = async || s.products_as_shown().await.unwrap().iter().map(|c| c.product.id).collect::<Vec<_>>();
     let mut ids = vec![];
     for (key, folder) in [("ONE", "one"), ("TWO", "two"), ("SIX", "six")] {
-        ids.push(s.adopt_product(key, folder, folder, "c0").await.unwrap().id);
+        ids.push(s.adopt_product(key, folder, folder, "c0", true).await.unwrap().id);
         let mut new = new_ticket(key, "Waiting to be built");
         new.status = Some(Status::Todo);
         s.add_ticket(&new, "person").await.unwrap();
@@ -1076,7 +1094,7 @@ async fn found_work_that_matches_an_open_ticket_of_the_product_adds_a_comment_th
     s.add_found(&from, p.id, AGAIN, "Seen in the dark.").await.unwrap();
     assert_eq!((said(&s, old.id).await.len(), said(&s, from.id).await.len(), s.ticket(old.id).await.unwrap().criteria.0.len()), (1, 1, 2));
     // Another product's ticket is no match.
-    let other = s.adopt_product("LIB", "library", "Library", "c0").await.unwrap();
+    let other = s.adopt_product("LIB", "library", "Library", "c0", true).await.unwrap();
     assert_ne!(s.add_found(&from, other.id, AGAIN, "").await.unwrap().id, old.id);
 }
 
@@ -1209,8 +1227,8 @@ async fn found_checks_for_unrelated_mistakes_each_get_a_ticket_with_their_cases(
 #[ignore = "needs a database"]
 async fn a_moved_ticket_keeps_its_old_number() {
     let s = store("moves").await;
-    let from = s.adopt_product("RIF", "rift", "Rift Study", "c0").await.unwrap();
-    let to = s.adopt_product("PSC", "poroscope", "Poroscope", "c0").await.unwrap();
+    let from = s.adopt_product("RIF", "rift", "Rift Study", "c0", true).await.unwrap();
+    let to = s.adopt_product("PSC", "poroscope", "Poroscope", "c0", true).await.unwrap();
     s.add_ticket(&new_ticket("PSC", "Already there"), "person").await.unwrap();
     let id = s.add_ticket(&new_ticket("RIF", "Count the pores"), "person").await.unwrap();
     s.change_product(id, "PSC", "person").await.unwrap();
@@ -1295,7 +1313,7 @@ async fn tests_cover_every_figure_on_tickets_made_for_it_also_none_finished_one_
     assert!(none.days.len() == 7 && none.days.iter().all(|d| d.tickets.is_empty()));
 
     // One day old: nothing finished yet, then three things on the first day.
-    let young = s.adopt_product("NEW", "young", "Young", "c0").await.unwrap();
+    let young = s.adopt_product("NEW", "young", "Young", "c0", true).await.unwrap();
     for _ in 0..2 {
         aged(&s, "NEW", "story", 1, None).await;
     }
@@ -1367,7 +1385,7 @@ async fn tests_cover_every_figure_on_tickets_made_for_it_also_none_finished_one_
 async fn tests_cover_joining_two_areas_and_removing_one_with_tickets_no_ticket_is_left_without_an_area() {
     let s = store("areas").await;
     let (p, _) = product(&s).await;
-    let other = s.adopt_product("OTH", "other", "Other", "c0").await.unwrap();
+    let other = s.adopt_product("OTH", "other", "Other", "c0", true).await.unwrap();
     let elsewhere = s.add_component(other.id, "Elsewhere").await.unwrap();
     let (screens, pages, words) = (s.add_component(p.id, "Screens").await.unwrap(), s.add_component(p.id, "Pages").await.unwrap(), s.add_component(p.id, "Words").await.unwrap());
     let ticket = async |title: &str, area: i64, kind: &str| {

@@ -93,7 +93,7 @@ impl Library {
         w.commit("lib/notes.md", note).await;
         w.commit("lib/a.js", "export default 1;\n").await;
         let main = w.commit("mandalia.json", &format!(r#"{{"schema":1,"shares":"lib",{RUN}"#)).await;
-        let id = e.store.adopt_product("TIP", "tips", "Tips", &main).await.unwrap().id;
+        let id = e.store.adopt_product("TIP", "tips", "Tips", &main, true).await.unwrap().id;
         e.store.switch_github(id, true, crate::github::GONE).await.unwrap();
         let library = Library { w, e, id };
         library.released().await;
@@ -117,7 +117,7 @@ impl Library {
     async fn copy(&self) {
         let main = must(&self.w.repo, &["rev-parse", "main"]).await.unwrap();
         let mut m = self.e.store.mirror(self.id).await.unwrap();
-        let about = About { slug: "tips", account: "test-person", place: "test-person", purpose: "Tips", tags: &[] };
+        let about = About { name: "tips", folder: "tips", account: "test-person", place: "test-person", purpose: "Tips", tags: &[] };
         assert!(tried(&self.w, &self.w.repo, &about, &mut m, &main, true, Utc::now()).await.unwrap().is_none());
         self.e.store.save_mirror(self.id, &m).await.unwrap();
     }
@@ -338,7 +338,7 @@ impl User<'_> {
     async fn new(l: &Library) -> User<'_> {
         let repo = l.e.repo("shop");
         must(&l.w.t, &["init", "-q", "-b", "main", path(&repo).unwrap()]).await.unwrap();
-        let user = User(l, l.e.store.adopt_product("SHO", "shop", "Shop", &User::put(l).await).await.unwrap());
+        let user = User(l, l.e.store.adopt_product("SHO", "shop", "Shop", &User::put(l).await, true).await.unwrap());
         user.runs().await;
         user
     }
@@ -528,7 +528,7 @@ async fn a_key_in_the_product_s_history_does_not_stop_only_the_package_a_key_in_
     let main = l.w.commit("keys.txt", "gone\n").await;
     l.e.store.main_commit(l.id, &main).await.unwrap();
     // The private copy is held back and asks about it, so GitHub never gets this main.
-    let about = About { slug: "tips", account: "test-person", place: "test-person", purpose: "Tips", tags: &[] };
+    let about = About { name: "tips", folder: "tips", account: "test-person", place: "test-person", purpose: "Tips", tags: &[] };
     let mut m = l.e.store.mirror(l.id).await.unwrap();
     let (ask, why) = tried(&l.w, &l.w.repo, &about, &mut m, &main, true, Utc::now()).await.unwrap().unwrap();
     l.e.store.save_mirror(l.id, &m).await.unwrap();
@@ -647,7 +647,7 @@ async fn a_product_with_such_a_package_in_package_json_installs_is_checked_witho
         must(&repo, &["rev-parse", "HEAD"]).await.unwrap()
     };
     let plain = commit("1.0.0").await;
-    let p = e.store.adopt_product("SHO", "shop", "Shop", &plain).await.unwrap();
+    let p = e.store.adopt_product("SHO", "shop", "Shop", &plain, true).await.unwrap();
     e.let_fetch(7, &p, &plain).await.unwrap();
     assert!(!e.fetches_packages(7, p.id, false).await.unwrap());
     for unknown in ["https://github.com/someone/else/releases/download/v1.0.0/x-1.0.0.tgz", "https://github.com/ww-tools/petal/archive/main.tar.gz"] {

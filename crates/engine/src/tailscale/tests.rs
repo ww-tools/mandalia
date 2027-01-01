@@ -142,11 +142,11 @@ async fn switching_it_on_starts_one_labelled_container_without_published_ports_o
 async fn adding_or_removing_a_product_changes_what_is_served_without_a_new_sign_in_and_funnel_is_never_switched_on() {
     let w = world("tailscale_serve").await;
     let port = |id: i64| u16::try_from(FIRST_PORT + id).unwrap();
-    let books = w.e.store.adopt_product("BKS", "books", "Books", "c0").await.unwrap();
+    let books = w.e.store.adopt_product("BKS", "books", "Books", "c0", true).await.unwrap();
     w.connected().await;
     assert_eq!(w.ports(), BTreeSet::from([443, port(books.id)]));
     let signed_in = w.said(" up ");
-    let games = w.e.store.adopt_product("GMS", "games", "Games", "c0").await.unwrap();
+    let games = w.e.store.adopt_product("GMS", "games", "Games", "c0", true).await.unwrap();
     w.e.look_at_phone(false).await;
     assert_eq!(w.ports(), BTreeSet::from([443, port(books.id), port(games.id)]));
     w.e.store.remove_product(books.id).await.unwrap();

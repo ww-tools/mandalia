@@ -6,7 +6,6 @@ use crate::git::must;
 use crate::run::run_with;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use store::github::ADOPTED_ON_GITHUB;
 
 const STEP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../images/step");
 
@@ -17,6 +16,8 @@ pub(in crate::github) struct World {
     /// The row as it was each time it was written.
     kept: Mutex<Vec<Mirror>>,
     calls: Mutex<u32>,
+    /// The product's present name.
+    name: Mutex<String>,
 }
 
 impl World {
@@ -29,7 +30,7 @@ impl World {
         let (repo, work) = (t.join("product.git"), t.join("work"));
         must(&t, &["init", "-q", "--bare", "-b", "main", repo.to_str().unwrap()]).await.unwrap();
         must(&t, &["clone", "-q", repo.to_str().unwrap(), work.to_str().unwrap()]).await.unwrap();
-        let w = World { t, repo, work, kept: Mutex::default(), calls: Mutex::default() };
+        let w = World { t, repo, work, kept: Mutex::default(), calls: Mutex::default(), name: Mutex::new("Tips".into()) };
         w.commit("page.txt", "start\n").await;
         w
     }
@@ -67,7 +68,8 @@ impl World {
     }
 
     async fn tried(&self, m: &mut Mirror, look: bool, later: TimeDelta) -> Option<(Ask, String)> {
-        let about = About { slug: "tips", account: "test-person", place: "test-person", purpose: "Splits a tip", tags: &self.tags() };
+        let name = self.name.lock().unwrap().clone();
+        let about = About { name: &name, folder: "tips-folder", account: "test-person", place: "test-person", purpose: "Splits a tip", tags: &self.tags() };
         tried(self, &self.repo, &about, m, &self.main().await, look, Utc::now() + later).await.unwrap()
     }
 
@@ -82,6 +84,10 @@ impl World {
         must(&elsewhere, &["commit", "-q", "-m", "Theirs", &format!("--author={author} <a@b.c>")]).await.unwrap();
         must(&elsewhere, &["push", "-q", "origin", "main"]).await.unwrap();
         self.their_main("tips").await.unwrap()
+    }
+
+    fn rename(&self, name: &str) {
+        *self.name.lock().unwrap() = name.to_owned();
     }
 
     async fn round(&self, m: &mut Mirror) -> Option<Ask> {
@@ -305,21 +311,85 @@ async fn github_never_touches_a_foreign_repository() {
 }
 
 #[tokio::test]
-async fn github_leaves_adopted_products_alone() {
-    // mandalia itself is a product that was taken in: its code goes to GitHub another way, and it
-    // must never get a second repository.
-    let w = World::new("adopted").await;
-    let mut mandalia = Mirror { on: ADOPTED_ON_GITHUB, ..Mirror::default() };
-    assert!(w.round(&mut mandalia).await.is_none());
-    w.commit("page.txt", "more\n").await;
-    w.round_in(&mut mandalia, TimeDelta::days(2)).await;
-    assert_eq!((w.there(), *w.calls.lock().unwrap()), (vec![], 0));
-    // Those taken in before this are switched off as well.
-    let migration = include_str!("../../../store/migrations/0008_github.sql");
-    assert!(migration.contains("set github = false where id in (select product_id from events where kind = 'product.adopted')"));
-    mandalia.on = true;
-    w.round(&mut mandalia).await;
-    assert_eq!(w.there(), ["tips"]);
+async fn github_repository_follows_the_name() {
+    let w = World::new("named").await;
+    w.rename("Tip Splitter!");
+    let mut m = on();
+    w.round(&mut m).await;
+    assert_eq!((w.there(), m.name.as_deref()), (vec!["tip-splitter".to_owned()], Some("test-person/tip-splitter")));
+
+    // What the person reads before the yes is what happens then.
+    let told = |m: &Mirror, name: &str| new_name(m, name, "tips-folder");
+    assert_eq!((told(&m, "Bill Share").as_deref(), told(&m, "Ω!").as_deref()), (Some("bill-share"), Some("tips-folder")));
+    assert_eq!((told(&m, "Tip splitter"), told(&Mirror { on: false, ..m.clone() }, "Bill Share")), (None, None));
+
+    // Renamed with nothing to send, and found by its number afterwards.
+    w.rename("Bill Share");
+    w.round(&mut m).await;
+    assert_eq!((w.there(), m.name.as_deref()), (vec!["bill-share".to_owned()], Some("test-person/bill-share")));
+    let next = w.commit("page.txt", "more\n").await;
+    w.round(&mut m).await;
+    assert_eq!(w.their_main("bill-share").await, Some(next));
+    let calls = *w.calls.lock().unwrap();
+    w.round(&mut m).await;
+    assert_eq!(*w.calls.lock().unwrap(), calls);
+
+    // A failed rename holds nothing up, and is tried again later.
+    w.switch("no-rename", true);
+    w.rename("Fair Share");
+    let next = w.commit("page.txt", "still sent\n").await;
+    w.round(&mut m).await;
+    assert_eq!((w.their_main("bill-share").await, m.sent.as_deref(), m.note.as_deref(), m.state.fails), (Some(next.clone()), Some(next.as_str()), None, 0));
+    let calls = *w.calls.lock().unwrap();
+    w.round(&mut m).await;
+    assert_eq!(*w.calls.lock().unwrap(), calls, "tried again at once");
+    w.switch("no-rename", false);
+    w.round_in(&mut m, TimeDelta::hours(2)).await;
+    assert_eq!(w.there(), ["fair-share"]);
+
+    // A name that is taken: the old one stays, and it is not asked for again and again.
+    std::fs::create_dir_all(w.at("test-person/taken")).unwrap();
+    w.rename("Taken");
+    w.round(&mut m).await;
+    assert_eq!((w.there(), m.name.as_deref()), (vec!["fair-share".to_owned(), "taken".to_owned()], Some("test-person/fair-share")));
+    let calls = *w.calls.lock().unwrap();
+    w.round_in(&mut m, TimeDelta::days(2)).await;
+    assert_eq!(*w.calls.lock().unwrap(), calls);
+    assert_eq!((told(&m, "Taken"), told(&m, "Bill Share").as_deref()), (None, Some("bill-share")));
+
+    // Nothing is left of the name: the folder's is used.
+    w.rename("Ω!");
+    w.round(&mut m).await;
+    assert_eq!(m.name.as_deref(), Some("test-person/tips-folder"));
+}
+
+#[tokio::test]
+async fn github_keeps_a_name_the_person_gave() {
+    let w = World::new("theirs").await;
+    let mut m = on();
+    w.round(&mut m).await;
+    std::fs::rename(w.at("test-person/tips"), w.at("test-person/mine")).unwrap();
+    // Noticed only now, together with the product's new name, and later too.
+    for (name, page) in [("Bill Share", "more\n"), ("Fair Share", "last\n")] {
+        w.rename(name);
+        let next = w.commit("page.txt", page).await;
+        w.round(&mut m).await;
+        assert_eq!((w.there(), m.name.as_deref(), w.their_main("mine").await), (vec!["mine".to_owned()], Some("test-person/mine"), Some(next)));
+        assert_eq!(new_name(&m, "Another Name", "tips"), None);
+    }
+
+    // Only its capitals changed. Neither a new name of the product nor going back to the old one,
+    // which differs from theirs in capitals alone, makes it mandalia's again.
+    let w = World::new("capitals").await;
+    let mut m = on();
+    w.round(&mut m).await;
+    std::fs::rename(w.at("test-person/tips"), w.at("test-person/Tips")).unwrap();
+    for (name, page) in [("Bill Share", "more\n"), ("Tips", "again\n"), ("Fair Share", "last\n")] {
+        w.rename(name);
+        let next = w.commit("page.txt", page).await;
+        w.round(&mut m).await;
+        assert_eq!((w.there(), m.name.as_deref(), w.their_main("Tips").await), (vec!["Tips".to_owned()], Some("test-person/Tips"), Some(next)));
+    }
 }
 
 #[tokio::test]
