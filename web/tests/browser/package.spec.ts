@@ -205,3 +205,15 @@ test("a product's page and the library's page name a package's versions by numbe
   await expect(row).toContainText("0.4.0, 2 versions behind: the newest one does not fit here yet");
   await expect(row).not.toContainText("copy");
 });
+
+test("a package of a library that is not on this computer names its update ticket", async ({ page, request }) => {
+  const url = "https://github.com/ww-tools/petal/releases";
+  const petal = { name: "petal", version: "0.4.0", newest: "0.5.0", why: "the newest one is about to be put in", ticket: "PDF-1", url };
+  const part = { libraries: { shares: false, uses: [], used_by: [], own: [], products: [], package: null, packages: [petal] } };
+  await request.post("/test/detail", { data: { key: "PDF", part } });
+  await page.goto("/products/PDF/how-it-runs");
+  const used = page.getByRole("list", { name: "It uses" });
+  await expect(used.getByRole("listitem")).toHaveText("petal0.4.0. The newest is 0.5.0: the newest one is about to be put in. PDF-1");
+  await used.getByRole("link", { name: "PDF-1" }).click();
+  await expect(page).toHaveURL(/\/ticket\/PDF-1$/);
+});

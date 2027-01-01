@@ -2,6 +2,7 @@
 //! A library is had as a package, by its number. A copy in `vendor/` is from before: it is read so
 //! that it can move to the package, and never written.
 use crate::git::{self, must};
+use crate::github::packages::Newest;
 use crate::{Engine, manifest};
 use anyhow::Result;
 use domain::libraries::{Libraries, LibraryUser, UsedLibrary, is_folder};
@@ -29,9 +30,11 @@ struct Known {
     given: Option<packaged::Given>,
 }
 
-/// The libraries this computer has.
+/// The libraries this computer has, and what GitHub named of the others.
 struct Shelf {
     products: Vec<Known>,
+    /// By repository.
+    outside: BTreeMap<String, Newest>,
 }
 
 async fn manifest_at(repo: &Path, commit: &str) -> Option<manifest::Manifest> {
@@ -271,7 +274,7 @@ impl Engine {
             let (slug, names) = (p.home().to_owned(), p.slugs().map(str::to_owned).collect());
             products.push(Known { repo: self.repo(&slug), slug, names, key: p.key, name: p.name, main: p.main_commit, released: p.released_commit, given });
         }
-        Ok(Shelf { products })
+        Ok(Shelf { products, outside: self.newest_outside().await? })
     }
 
     /// The libraries with a backlog here that a ticket's work uses, on main or in `work`.
@@ -337,7 +340,7 @@ pub(super) mod tests {
         let base = std::env::temp_dir().join(format!("mandalia-library-{test}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base).await;
         fs::create_dir_all(&base).await.unwrap();
-        let shelf = Shelf { products: vec![] };
+        let shelf = Shelf { products: vec![], outside: BTreeMap::new() };
         (base, shelf)
     }
 
