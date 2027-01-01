@@ -566,7 +566,7 @@ function packageOf(world: World, p: ProductCard): ProductDetail["libraries"]["pa
   const only = world.alone[p.key] ?? false;
   const own = p.github_url ?? `https://github.com/example/${p.slug}`;
   const url = out ? `${only ? own.replace(/[^/]+$/, "book-club-cards") : own}/releases` : null;
-  return { publish, only, open: world.whole[p.key] ?? false, url, newest: "0.2.1", published: out ? "0.2.1" : null, note: null };
+  return { publish, only, open: world.whole[p.key] ?? false, url, newest: "0.2.1", published: out ? "0.2.1" : null, note: null, found: [] };
 }
 
 /** The second product looks for what the others keep of their own: one has leftovers, one is clean. */

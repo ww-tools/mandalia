@@ -89,6 +89,17 @@ pub struct OwnParts {
     pub leftovers: Leftovers,
 }
 
+/// Something found that holds the publishing up. The value is nowhere: fingerprints stand for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
+#[ts(export)]
+pub struct PackageFind {
+    pub kind: String,
+    /// None for the words that go with a change.
+    pub file: Option<String>,
+    /// One for each place it is in.
+    pub ids: Vec<String>,
+}
+
 /// A library given out as a package, on its own page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
@@ -106,6 +117,8 @@ pub struct Package {
     pub published: Option<String>,
     /// What stopped the publishing.
     pub note: Option<String>,
+    /// What the search found, until the person says that it is fine.
+    pub found: Vec<PackageFind>,
 }
 
 /// A published package a product has in a package.json.

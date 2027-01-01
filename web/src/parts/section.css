@@ -21,7 +21,8 @@
 .grow {
   flex: 1 1 200px;
 }
-.schedule {
+.schedule,
+.find {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--s2) var(--s3);
@@ -32,9 +33,14 @@
   flex-wrap: nowrap;
 }
 
+.find {
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 860px) {
   .setting,
-  .schedule {
+  .schedule,
+  .find {
     grid-template-columns: minmax(0, 1fr);
   }
   .setting .add-named {
