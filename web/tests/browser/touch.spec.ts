@@ -28,3 +28,44 @@ test("a button beside words keeps its room under a finger", async ({ page, reque
     for (const room of await rooms(buttons)) expect(room, path).toBeGreaterThanOrEqual(0);
   }
 });
+
+/* The measures are those from before Petal was a package. A tablet has the wide page and a finger's rules at once. */
+for (const width of [768, 1024, 1280])
+  test.describe(`on a tablet ${width} px wide`, () => {
+    test.use({ viewport: { width, height: 900 } });
+
+    test("the top bar's links keep their distance", async ({ page, request }) => {
+      await request.post("/test/reset", { data: {} });
+      await page.goto("/timeline?product=PDF");
+      const links = page.locator(".top-pages a");
+      await expect(links.first()).toBeVisible();
+      const gaps = await links.evaluateAll((all) =>
+        all.slice(1).map((link, i) => Math.round(link.getBoundingClientRect().left - (all[i]?.getBoundingClientRect().right ?? 0))),
+      );
+      expect(gaps.length).toBeGreaterThan(3);
+      for (const gap of gaps) expect(gap).toBe(4);
+    });
+
+    test("a ticket's name is level with its bar on the timeline", async ({ page, request }) => {
+      await request.post("/test/reset", { data: {} });
+      await page.goto("/timeline?product=PDF");
+      const names = page.locator(".tl-row.one .time-name");
+      await expect(names.first()).toBeVisible();
+      const off = await names.evaluateAll((all) =>
+        all.map((name) => {
+          const words = document.createRange();
+          words.selectNodeContents(name);
+          const [row, text] = [name.closest(".tl-row")?.getBoundingClientRect(), words.getBoundingClientRect()];
+          return Math.abs((row?.top ?? 0) + (row?.height ?? 0) / 2 - text.top - text.height / 2);
+        }),
+      );
+      for (const far of off) expect(far).toBeLessThanOrEqual(2);
+    });
+
+    test("a table's rows are as high as with a mouse", async ({ page, request }) => {
+      await request.post("/test/reset", { data: {} });
+      await page.goto("/reports");
+      await expect(page.locator("main")).toBeVisible();
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--row"))).toBe("36px");
+    });
+  });

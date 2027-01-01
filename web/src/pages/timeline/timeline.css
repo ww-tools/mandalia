@@ -399,6 +399,9 @@
     margin-inline: calc(-1 * var(--s1));
     padding: 14px var(--s2); /* design: the room a finger needs, 44 px, without moving anything */
   }
+}
+/* Only where the name stands over its drawing: beside it, app.css adds as much above as below, and the two stay level. */
+@media (max-width: 700px) and (pointer: coarse) {
   .tl-row.one .time-name {
     margin-bottom: -6px /* petal: a link cannot be set without its reach */; /* design: the room a finger needs, 44 px, without moving anything */
     padding-bottom: 22px; /* design: the room a finger needs, 44 px, without moving anything */
