@@ -385,18 +385,18 @@ test("the sources of a product are added and removed in its settings", async ({ 
 test("a product shows its libraries, and a library shows who uses it", async ({ page }) => {
   await page.goto("/products/PDF/how-it-runs");
   const used = page.getByRole("list", { name: "It uses" });
-  await expect(used.getByRole("listitem")).toContainText("Has the newest copy");
+  await expect(used.getByRole("listitem")).toContainText("0.2.0, the newest");
 
   await used.getByRole("link").click();
   const by = page.getByRole("list", { name: "Products" });
   const rows = by.locator(":scope > li");
   await expect(rows).toHaveCount(2);
   const clean = rows.filter({ hasText: "PDF Binder" });
-  await expect(clean).toContainText("Has the newest copy");
+  await expect(clean).toContainText("0.2.0, the newest");
   await expect(clean).toContainText("No parts of its own that");
   await expect(clean).toContainText("a book cover turns like a page");
   const left = rows.filter({ hasText: "3 parts of its own that" });
-  await expect(left).toContainText("Has a copy from");
+  await expect(left).toContainText("Has a copy of it, which gets no newer versions");
   await expect(left.getByRole("link", { name: /-1$/ })).toBeVisible();
-  await expect(page.getByText("They keep their copy and go on working.")).toBeVisible();
+  await expect(page.getByText("They keep the version they have and go on working.")).toBeVisible();
 });

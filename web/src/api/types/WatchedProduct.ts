@@ -12,11 +12,7 @@ export type WatchedProduct = { key: string, name: string,
  */
 copy: CopyState | null, 
 /**
- * When the older copy it has was released.
- */
-since: string | null, 
-/**
- * The number of the version it holds, when it is one.
+ * The number of its package.
  */
 version: string | null, numbered: Numbered | null, leftovers: Leftovers, 
 /**

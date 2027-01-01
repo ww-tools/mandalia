@@ -258,7 +258,7 @@ echo "$*" >> "$CALLS""#
         for program in ["docker", "npm", "npx"] {
             stand_in(&dir, program, "exit 0");
         }
-        // Each stage would leave its watcher's `sleep 60` behind, and this many runs fill a step's processes.
+        // As in `leftover_conflict_markers_fail_the_check`.
         stand_in(&dir, "sleep", "exit 1");
         let git = |args: &[&str]| {
             let made = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).current_dir(&dir).output().unwrap();
@@ -655,21 +655,19 @@ if (existsSync("src/Button.tsx")) { console.log("src/Button.tsx: Petal has Butto
         assert!(said.contains("src/Button.tsx: Petal has Button"), "{said}");
         assert!(fs::read_to_string(dir.join("out/failures.json")).unwrap().contains("drift:petal"));
 
-        // The package at the address mandalia writes: the released finder calls that a mistake, in
-        // these words, and it is the one finding that is passed over.
+        // A package is looked through where package.json installs it. Its total is not a finding.
         fs::create_dir_all(dir.join("workspace/node_modules/petal/design")).unwrap();
-        let refuses = r#"import { existsSync } from "node:fs";
-const found = ['package.json:1: petal is named "https://github.com/ww/petal/releases/download/v0.2.0/petal-0.2.0.tgz", no packed file that is here: this installs another package from npm\'s registry. Use: file:.'];
-if (existsSync("src/Button.tsx")) found.push("src/Button.tsx: Petal has Button");
+        let counts = r#"import { existsSync } from "node:fs";
+const found = existsSync("src/Button.tsx") ? ["src/Button.tsx: Petal has Button"] : [];
 console.log([...found, `${found.length} findings, 0 exceptions`].join("\n"));
-process.exitCode = 1;"#;
-        fs::write(dir.join("workspace/node_modules/petal/design/drift.mjs"), refuses).unwrap();
+process.exitCode = found.length;"#;
+        fs::write(dir.join("workspace/node_modules/petal/design/drift.mjs"), counts).unwrap();
         fs::write(dir.join("workspace/package.json"), r#"{"dependencies":{"petal":"https://github.com/ww/petal/releases/download/v0.2.0/petal-0.2.0.tgz"}}"#).unwrap();
         plan["libraries"] = serde_json::json!([]);
         fs::write(dir.join("in/checks.json"), plan.to_string()).unwrap();
         assert_eq!(check().status.code(), Some(1));
         let said = fs::read_to_string(dir.join("out/failure.txt")).unwrap();
-        assert!(said.contains("src/Button.tsx") && !said.contains("findings,") && !said.contains("petal is named"), "{said}");
+        assert!(said.contains("src/Button.tsx") && !said.contains("findings,"), "{said}");
         fs::remove_file(dir.join("workspace/src/Button.tsx")).unwrap();
         let out = check();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));

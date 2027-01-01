@@ -463,7 +463,7 @@ pub(crate) mod tests {
         // Merged, and it does not start; so is its first repair. The second is measured like the first.
         for text in ["fast", "fast, repaired"] {
             save(text).await;
-            let crate::git::Merged::Commit(merged) = crate::git::merge(&repo, "main", "work", text, &[]).await.unwrap() else { panic!("a conflict") };
+            let crate::git::Merged::Commit(merged) = crate::git::merge(&repo, "main", "work", text).await.unwrap() else { panic!("a conflict") };
             git(&["update-ref", "refs/heads/main", &merged]).await;
             e.store.merged(t.id, t.product_id, &merged).await.unwrap();
             let start = Start { product: t.product_id, plan: None, ticket: Some(t.id), kind: StepKind::Release, model: None, fresh: false };

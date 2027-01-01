@@ -155,7 +155,7 @@ test("a product's page and the library's page name a package's versions by numbe
   await expect(used.getByRole("listitem")).toHaveText("Petal0.4.2, the newest");
 
   const user = { key: "PDF", name: "PDF Binder", copy: "older", version: "0.4.0", numbered: behind };
-  const watched = { ...user, since: null, leftovers: none, exceptions: [] };
+  const watched = { ...user, leftovers: none, exceptions: [] };
   await request.post("/test/detail", {
     data: { key: "PDF", part: { libraries: { ...empty, uses: [{ ...petal, ...user, slug: "petal", name: "Petal", key: "BOOK" }] } } },
   });

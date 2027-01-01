@@ -43,7 +43,7 @@ pub(crate) async fn bring_in(repo: &Path, dir: &Path, joining: &str) -> Result<T
     } else if !git::git(repo, &["merge-base", &ours, &theirs]).await?.ok {
         return Ok(TakenIn::DoesNotFit(String::new()));
     } else {
-        match git::merge(repo, &ours, &theirs, joining, &[]).await? {
+        match git::merge(repo, &ours, &theirs, joining).await? {
             git::Merged::Commit(joined) => (joined.clone(), TakenIn::Joined(joined)),
             git::Merged::Conflict(files) => return Ok(TakenIn::DoesNotFit(files)),
         }
@@ -132,7 +132,7 @@ impl Engine {
             let work = self.config.data.join("work").join(format!("{}-start", p.home()));
             let _ = fs::remove_dir_all(&work).await;
             must(&self.config.data, &["clone", "-q", path(&repo)?, path(&work)?]).await?;
-            self.start_files(&work, p).await?;
+            from_template(&self.config.template, &work, &p.slug, &p.name).await?;
             // The first ticket has the plan's tools from the start.
             let plan = self.store.plans(p.id).await?.into_iter().find(|x| x.state == PlanState::Approved);
             if let Some(tools) = plan.and_then(|x| x.document).map(|d| d.0.tools) {
@@ -1214,17 +1214,8 @@ esac
     async fn generated_titles_name_the_change() {
         let w = World::new("titles").await;
         let manifest = |more: &str| format!(r#"{{"schema":1,{more}{RUN}"#);
-        let petal = w.product("petal", "PET", &manifest(r#""shares":"petal","#), false).await;
-        let had = w.commit("petal", "petal/a.ts", "a", "A part").await;
-        crate::libraries::keep_released(&w.e.repo("petal"), &had).await.unwrap();
-        fs::create_dir_all(w.work("shop").join("vendor/petal")).await.unwrap();
-        fs::write(w.work("shop").join("vendor/petal/a.ts"), "a").await.unwrap();
-        let shop = w.product("shop", "SH", &manifest(r#""libraries":["petal"],"#), false).await;
-        let newer = w.commit("petal", "petal/a.ts", "b", "A newer part").await;
-        w.e.store.released(petal.id, &newer, false).await.unwrap();
-        crate::libraries::keep_released(&w.e.repo("petal"), &newer).await.unwrap();
+        let shop = w.product("shop", "SH", &manifest(""), false).await;
 
-        w.e.update_libraries().await.unwrap();
         for failed in ["check:t", "install", "start"] {
             w.e.file_repair(&shop, shop.main_commit.as_deref().unwrap(), failed, &[]).await.unwrap();
         }
@@ -1238,13 +1229,7 @@ esac
         titles.sort_unstable();
         assert_eq!(
             titles,
-            [
-                "Fix shop crashing repeatedly",
-                "Fix the package installation check after manual changes",
-                "Fix the startup check after manual changes",
-                "Fix the t check after manual changes",
-                "Update petal to the latest version",
-            ]
+            ["Fix shop crashing repeatedly", "Fix the package installation check after manual changes", "Fix the startup check after manual changes", "Fix the t check after manual changes",]
         );
 
         use crate::repeats::title;
@@ -1294,7 +1279,7 @@ esac
 
     #[tokio::test]
     #[ignore = "needs a database"]
-    async fn a_renamed_library_keeps_who_uses_it_its_publishing_and_the_guard_against_circles() {
+    async fn a_renamed_library_keeps_who_uses_it_and_its_publishing() {
         let w = World::new("renamed_library").await;
         let manifest = |more: &str| format!(r#"{{"schema":1,{more}{RUN}"#);
         let petal = w.product("petal", "PET", &manifest(r#""shares":"petal","#), false).await;
@@ -1322,19 +1307,52 @@ esac
         w.e.store.set_publishing(petal.id, Some(true), None, None).await.unwrap();
         sqlx::query("update products set github_name = 'me/petal' where id = $1").bind(petal.id).execute(&w.e.store.pool).await.unwrap();
         assert!(w.e.fetches_packages(0, shop.id, true).await.unwrap());
-
-        // By either name, what uses it may not be used by it.
-        let back = manifest(r#""shares":"petal","libraries":["shop"],"#);
-        let commit = w.commit("petal", "mandalia.json", &back, "Use the shop").await;
-        must(&w.e.repo("petal"), &["update-ref", "refs/heads/main", &finder]).await.unwrap();
-        for named in ["petal", "bloom"] {
-            let mine = w.commit("shop", "mandalia.json", &manifest(&format!(r#""shares":"vendor","libraries":["{named}"],"#)), named).await;
-            w.e.store.released(shop.id, &mine, false).await.unwrap();
-            sqlx::query("update products set main_commit = $2 where id = $1").bind(shop.id).bind(&mine).execute(&w.e.store.pool).await.unwrap();
-            let why = w.e.library_refusal("petal", &commit, &crate::manifest::read(&back).unwrap()).await.unwrap();
-            assert!(why.as_deref().is_some_and(|w| w.contains("circle")), "{named}: {why:?}");
-        }
         fs::remove_dir_all(&w.base).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn the_check_lets_the_undo_of_a_move_to_the_package_bring_the_copy_back_and_no_other_ticket() {
+        // The undone ticket took the copy out (the move), or replaced it by another (an old update).
+        for (world, moves, refusal) in [("undone_move", true, "cannot be copied into a product"), ("undone_update", false, "is an old copy of")] {
+            let w = World::new(world).await;
+            let manifest = |more: &str| format!(r#"{{"schema":1,{more}{RUN}"#);
+            fs::create_dir_all(w.work("shop").join("vendor/petal")).await.unwrap();
+            fs::write(w.work("shop").join("vendor/petal/a.ts"), "a").await.unwrap();
+            let shop = w.product("shop", "SH", &manifest(r#""libraries":["petal"],"#), false).await;
+            let (s, work, repo) = (&w.e.store, w.work("shop"), w.e.repo("shop"));
+            let new = |title: &str| store::tickets::NewTicket { product: "SH".into(), title: title.into(), ..Default::default() };
+            let moving = s.add_ticket(&new("Update Petal"), "person").await.unwrap();
+            must(&work, &["checkout", "-q", "-b", "move"]).await.unwrap();
+            if moves {
+                fs::remove_dir_all(work.join("vendor")).await.unwrap();
+                fs::write(work.join("mandalia.json"), manifest("")).await.unwrap();
+            } else {
+                fs::write(work.join("vendor/petal/a.ts"), "b").await.unwrap();
+            }
+            must(&work, &["commit", "-q", "-a", "-m", "Move"]).await.unwrap();
+            must(&work, &["checkout", "-q", "main"]).await.unwrap();
+            must(&work, &["merge", "-q", "--no-ff", "-m", "merged", "move"]).await.unwrap();
+            let merged = must(&work, &["rev-parse", "HEAD"]).await.unwrap();
+            must(&repo, &["fetch", "-q", path(&work).unwrap(), "+HEAD:refs/heads/main"]).await.unwrap();
+            s.merged(moving, shop.id, &merged).await.unwrap();
+
+            // The person presses Undo, and the build step takes the merge back.
+            let undo = s.add_undo(moving, "person").await.unwrap();
+            must(&work, &["revert", "--no-edit", "-m", "1", &merged]).await.unwrap();
+            let back = must(&work, &["rev-parse", "HEAD"]).await.unwrap();
+            must(&repo, &["fetch", "-q", path(&work).unwrap(), "+HEAD:refs/heads/t/undo"]).await.unwrap();
+            let other = s.add_ticket(&new("Copy Petal"), "person").await.unwrap();
+            for (ticket, refused) in [(undo, false), (other, true)] {
+                let start = store::work::Start { product: shop.id, plan: None, ticket: Some(ticket), kind: StepKind::Check, model: None, fresh: false };
+                let a = s.start(&start).await.unwrap().unwrap();
+                let (done, _) = w.e.check_commit(&a, &shop, &back, &[]).await.unwrap();
+                assert_eq!(done.end.detail.as_deref().is_some_and(|d| d.contains(refusal)), refused, "{:?}", done.end.detail);
+                assert_eq!(done.outcome == Outcome::Ok, !refused, "{:?}", done.end.detail);
+                s.finish(a.id, done.outcome, &done.end).await.unwrap();
+            }
+            fs::remove_dir_all(&w.base).await.unwrap();
+        }
     }
 
     /// The person's folder of a product, looked at again after a rename.

@@ -569,23 +569,24 @@ function packageOf(world: World, p: ProductCard): ProductDetail["libraries"]["pa
 function librariesOf(world: World, p: ProductCard): ProductDetail["libraries"] {
   const library = world.state.products.find((x) => x.id === 2);
   const users = world.state.products.filter((x) => x.id !== 2);
+  const has = (id: number) =>
+    id === 1
+      ? ({ copy: "newest", version: "0.2.0", numbered: { behind: 0, why: null, ticket: null } } as const)
+      : ({ copy: "copy", version: null, numbered: null } as const);
   const leftovers = (id: number) =>
     id === 1 ? { count: 0, failed: false, ticket: null } : { count: 3, failed: false, ticket: `${users.find((x) => x.id === id)?.key}-1` };
   if (p.id === 2)
     return {
       shares: true,
       uses: [],
-      used_by: users.map((x) => ({ key: x.key, name: x.name, copy: x.id === 1 ? "newest" : "older", version: x.id === 1 ? "0.2.0" : null, numbered: null })),
+      used_by: users.map((x) => ({ key: x.key, name: x.name, ...has(x.id) })),
       own: [],
       package: packageOf(world, p),
       packages: [],
       products: users.map((x) => ({
         key: x.key,
         name: x.name,
-        copy: x.id === 1 ? "newest" : "older",
-        since: x.id === 1 ? null : daysAgo(21),
-        version: x.id === 1 ? "0.2.0" : null,
-        numbered: null,
+        ...has(x.id),
         leftovers: leftovers(x.id),
         exceptions: x.id === 1 ? ["src/ui/Cover.tsx: a book cover turns like a page, which no shared part does"] : [],
       })),
@@ -600,9 +601,7 @@ function librariesOf(world: World, p: ProductCard): ProductDetail["libraries"] {
               slug: library.slug,
               name: library.name,
               key: library.key,
-              copy: p.id === 1 ? "newest" : "older",
-              version: p.id === 1 ? "0.2.0" : null,
-              numbered: null,
+              ...has(p.id),
             },
           ],
     used_by: [],
