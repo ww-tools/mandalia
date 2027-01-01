@@ -104,7 +104,7 @@ if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
   for n in 1 2; do stage design-$n web npx playwright test --grep " design: " --shard=$n/2; done
 fi
 wait
-grep '^Left out' "$tmp/database"
+grep -E '^(Left out|PostgreSQL went away)' "$tmp/database"
 [ -z "$left" ] || echo "Left out: the tests of the release and install scripts, as this branch changed none of them."
 if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   # A failed run leaves its instances running, with folders of the last copy mounted.
