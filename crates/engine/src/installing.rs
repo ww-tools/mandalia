@@ -648,6 +648,45 @@ esac"#;
         assert!(w.same_files() && w.pulls().len() == 4, "{out}");
     }
 
+    /// `package.json` and `package-lock.json` as npm writes them for the package pg, and one with
+    /// password-prompt. Put together here, as this file is searched too.
+    fn package_files(w: &World) {
+        let (pg, prompt) = (["pg", "pass"].concat(), ["pass", "word-prompt"].concat());
+        let json = format!("{{\n  \"dependencies\": {{\n    \"{pg}\": \"^1.0.5\",\n    \"{prompt}\": \"^1.1.3\"\n  }}\n}}\n");
+        put(&w.work().join("package.json"), &json);
+        let pg_itself = format!("\"node_modules/pg\": {{\n  \"dependencies\": {{\n    \"{pg}\": \"1.0.5\"\n  }}\n}},\n");
+        let its_own = format!("\"node_modules/{pg}\": {{\n  \"version\": \"1.0.5\",\n  \"dependencies\": {{\n    \"split2\": \"^4.1.0\"\n  }}\n}},\n");
+        let older = format!("\"node_modules/old-pg\": {{\n  \"dependencies\": {{\n    \"{pg}\": \"1.x\"\n  }}\n}}\n");
+        w.commit("Add pg", "package-lock.json", &format!("{{\n\"packages\": {{\n{pg_itself}{its_own}{older}}}\n}}\n"));
+    }
+
+    #[test]
+    fn a_package_with_a_version_is_not_taken_for_a_password() {
+        let w = World::new("versions");
+        package_files(&w);
+        let pg = ["pg", "pass"].concat();
+        w.commit("pnpm", "web/pnpm-lock.yaml", &format!("    dependencies:\n      {pg}: 1.0.5\n"));
+        w.commit("Shrinkwrap", "npm-shrinkwrap.json", &format!("\"{pg}\": \">= 2.1.2 < 3.0.0\"\n\"{pg}\": \"~1.2 || 1.0.0-beta.19\"\n"));
+        w.commit("Cargo", "crates/a/Cargo.toml", &format!("r{} = \">=7.3, <8\"\n", ["pass", "word"].concat()));
+        let (code, out) = w.send();
+        assert_eq!(code, 0, "{out}");
+        assert!(w.same_files(), "{out}");
+    }
+
+    #[test]
+    fn a_password_in_a_lock_file_is_still_found() {
+        let w = World::new("lock-password");
+        package_files(&w);
+        let line = format!("{{ \"{}\": \"{}\" }}\n", ["pass", "word"].concat(), ["hunter2", "-for-real"].concat());
+        let held = w.commit("A password", "web/package-lock.json", &line);
+        let refs = w.refs();
+        let (code, out) = w.send();
+        // It is the only finding: the versions before it are none.
+        let expected = format!("there is a password in web/package-lock.json, commit {}.", &held[..8]);
+        assert!(code == 1 && out.contains(&expected), "{out}");
+        w.untouched(&refs);
+    }
+
     #[test]
     fn a_foreign_change_on_github_stops_the_run() {
         let w = World::new("foreign");
