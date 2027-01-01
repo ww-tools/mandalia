@@ -18,6 +18,8 @@ function Consequences({ detail, name, will }: { detail: ProductDetail; name: str
   const p = detail.product;
   const moves = will.address !== p.slug;
   const [folder, free] = will.folder ?? [null, false];
+  const copy = p.github_url?.replace(/^https:\/\//, "");
+  const follows = `Its copy on GitHub, at ${copy}, is renamed to ${will.repository}, unless that name is taken there or you renamed it there yourself. The old address goes on leading to it.`;
   return (
     <>
       <h3>What changes</h3>
@@ -30,6 +32,7 @@ function Consequences({ detail, name, will }: { detail: ProductDetail; name: str
           </li>
         )}
         {moves && folder !== null && folder !== will.address && free && <li>Its folder on this computer is renamed to {will.address}.</li>}
+        {will.repository !== null && <li>{follows}</li>}
       </ul>
       <h3>What stays</h3>
       <ul>
@@ -43,7 +46,7 @@ function Consequences({ detail, name, will }: { detail: ProductDetail; name: str
           <li>Its folder keeps the name {folder}, because something in it is open or changed, or the new name is in use there.</li>
         )}
         <li>Its tickets, saved data and pictures.</li>
-        {p.github_url !== null && <li>Its copy on GitHub, at {p.github_url.replace(/^https:\/\//, "")}.</li>}
+        {copy !== undefined && will.repository === null && <li>Its copy on GitHub, at {copy}.</li>}
         {p.public_url !== null && <li>Its published address, {p.public_url}. Nothing is published anew.</li>}
         {detail.used_by.length > 0 && <li>{listed(detail.used_by)} can go on using it.</li>}
       </ul>

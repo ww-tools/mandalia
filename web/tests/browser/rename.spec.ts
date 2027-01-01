@@ -34,6 +34,32 @@ test("Renaming says in plain words what changes and what stays.", async ({ page 
   await expect(page.getByText("Its address is still")).toHaveCount(0);
 });
 
+// What stands under a heading of the dialog.
+const under = (page: Page, heading: string) => page.getByRole("dialog").locator(`h3:text-is("${heading}") + ul`);
+const COPY = "Its copy on GitHub, at github.com/wren/pdf-binder";
+
+test("The copy on GitHub stands under what changes only when it follows the name.", async ({ page, request }) => {
+  const asked = async (name: string): Promise<void> => {
+    await open(page, "PDF");
+    await page.getByRole("textbox", { name: "Name of the product" }).fill(name);
+    await page.getByRole("button", { name: "Continue" }).click();
+  };
+  await asked("Paper Joiner");
+  await expect(under(page, "What changes")).toContainText(`${COPY}, is renamed to paper-joiner`);
+  await expect(under(page, "What stays")).not.toContainText("GitHub");
+
+  // The new name asks for the same repository name.
+  await asked("PDF Binder!");
+  await expect(under(page, "What stays")).toContainText(`${COPY}.`);
+  await expect(under(page, "What changes")).not.toContainText("GitHub");
+
+  // Nothing is sent there, so nothing is renamed there.
+  await request.patch("/api/v1/products/PDF", { data: { github: false } });
+  await asked("Paper Joiner");
+  await expect(under(page, "What stays")).toContainText(`${COPY}.`);
+  await expect(under(page, "What changes")).not.toContainText("GitHub");
+});
+
 test("A name that another product has keeps the address, and the person is told.", async ({ page }) => {
   await page.goto("/products/PDF");
   const other = await page.evaluate(async () => {

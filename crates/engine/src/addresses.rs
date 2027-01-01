@@ -35,6 +35,8 @@ pub struct Renaming {
     pub browser: bool,
     /// The person's folder, and whether it can be renamed now.
     pub folder: Option<(String, bool)>,
+    /// What its repository on GitHub would be called, when that follows the name.
+    pub repository: Option<String>,
 }
 
 /// Whether nothing in the person's folder is changed or open, as far as that can be seen.
@@ -144,6 +146,7 @@ impl Engine {
             Some(n) => Some((n.to_string_lossy().into_owned(), !self.config.products.join(&address).exists() && untouched(&dir).await?)),
             None => None,
         };
-        Ok(Renaming { address, taken, browser, folder })
+        let repository = crate::github::new_name(&self.store.mirror(p.id).await?, name, p.home());
+        Ok(Renaming { address, taken, browser, folder, repository })
     }
 }

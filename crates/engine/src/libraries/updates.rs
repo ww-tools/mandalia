@@ -836,7 +836,7 @@ mod tests {
             tickets: 0,
         };
         let at = shelf.products.iter_mut().find(|p| p.slug == "petal").unwrap();
-        at.given.get_or_insert_with(|| Given { repo: "ww/petal".into(), out: vec![], on: true, coming: vec![] }).out.insert(0, release);
+        at.given.get_or_insert_with(|| Given { repo: "ww/petal".into(), repos: vec![], out: vec![], on: true, coming: vec![] }).out.insert(0, release);
     }
 
     /// A released product with Petal's package at `number`.
