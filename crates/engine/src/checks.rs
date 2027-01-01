@@ -246,6 +246,65 @@ echo "$*" >> "$CALLS""#
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn the_sealed_check_tries_the_release_scripts_only_when_they_may_have_changed() {
+        let dir = folder("scripts");
+        for file in ["check", "cargo.sh"] {
+            fs::copy(repository().join(file), dir.join(file)).unwrap();
+        }
+        stand_in(&dir, "cargo", r#"echo "$*" >> "$CALLS""#);
+        for program in ["docker", "npm", "npx"] {
+            stand_in(&dir, program, "exit 0");
+        }
+        // Each stage would leave its watcher's `sleep 60` behind, and this many runs fill a step's processes.
+        stand_in(&dir, "sleep", "exit 1");
+        let git = |args: &[&str]| {
+            let made = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).current_dir(&dir).output().unwrap();
+            assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        };
+        let write = |file: &str| {
+            fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            fs::write(dir.join(file), "x\n").unwrap();
+        };
+        // What the stage of the Rust tests asked of cargo. The other stages fail in this bare folder.
+        let tests = |form: &str| {
+            let _ = fs::remove_file(dir.join("calls"));
+            sh(&dir, &dir, &["check", form]);
+            calls(&dir).into_iter().filter(|c| c.starts_with("test -q") && c != "test -q --no-run").collect::<Vec<_>>()
+        };
+        let all = ["test -q"];
+        let fewer = ["test -q -- --skip installing::", "test -q -- harmless_addresses"];
+
+        // No history to compare with.
+        assert_eq!(tests("--sealed"), all);
+        git(&["init", "-q", "-b", "main"]);
+        fs::write(dir.join(".git/info/exclude"), "bin/\ncalls\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "start"]);
+        // Main itself.
+        assert_eq!(tests("--sealed"), all);
+
+        git(&["checkout", "-q", "-b", "t"]);
+        write("web/page.ts");
+        assert_eq!(tests("--sealed"), fewer);
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "work"]);
+        assert_eq!(tests("--sealed"), fewer);
+        // Only a sealed check leaves anything out. Without --sealed, cargo is the one in Docker.
+        assert!(tests("--fast").is_empty());
+
+        for file in ["release/auto.mjs", "install/install.sh", "images/step/secrets.mjs", "tests/command.mjs", "crates/engine/release-key.pub", "crates/engine/src/installing.rs"] {
+            // Not committed yet, and then committed.
+            write(file);
+            assert_eq!(tests("--sealed"), all, "{file}");
+            git(&["add", "-A"]);
+            git(&["commit", "-qm", "script"]);
+            assert_eq!(tests("--sealed"), all, "{file}");
+            git(&["reset", "-q", "--hard", "HEAD~1"]);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A folder with the script of the database tests and nothing of a repository.
     fn database(name: &str) -> PathBuf {
         let dir = folder(name);
@@ -391,6 +450,17 @@ esac"#
         fs::create_dir_all(dir.join("workspace/petal/design")).unwrap();
         fs::write(dir.join("workspace/petal/design/drift.mjs"), finder).unwrap();
         run_step_check(dir)
+    }
+
+    #[test]
+    fn the_engine_hears_that_a_failed_check_is_run_once_more() {
+        let dir = folder("once-more");
+        let mut plan = step_check(&dir);
+        plan["checks"] = serde_json::json!([{ "name": "everything", "run": "exit 1" }]);
+        fs::write(dir.join("in/checks.json"), plan.to_string()).unwrap();
+        let out = run_step_check(&dir);
+        assert!(String::from_utf8_lossy(&out.stdout).lines().any(crate::steps::again));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

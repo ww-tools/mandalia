@@ -38,9 +38,22 @@ stage() {
 packages() { [ -n "$sealed" ] || stage packages web node:26-trixie-slim sh scripts/fill-modules.sh; }
 # Only a release runs some of these scripts, so a name nobody declared is looked for here.
 names() { web node:26-trixie-slim npx biome lint --only=correctness/noUndeclaredVariables ../tests ../release ../images/step; }
+# The tests in installing.rs only try the scripts that release and install mandalia, and took a quarter of the
+# sealed check's processor time. Sealed, they are left out when this branch changed other files only: not when it
+# changed what they read, nor when that cannot be told, as on main itself. sh check always runs them.
+untouched() {
+  [ -n "$sealed" ] && base=$(git merge-base main HEAD 2> /dev/null) || return 1
+  changed=$(git diff --name-only --no-renames "$base" && git ls-files --others --exclude-standard) && [ -n "$changed" ] &&
+    ! echo "$changed" | grep -qE '^(release/|install/|images/step/secrets\.mjs$|tests/command\.mjs$|crates/engine/release-key\.pub$|crates/engine/src/installing\.rs$)'
+}
+untouched && left=1 || left=
+# The one of them that looks through every file of the repository, for what may not be published, still runs.
+rust_tests() {
+  if [ -z "$left" ]; then cargo test -q; else cargo test -q -- --skip installing:: && cargo test -q -- harmless_addresses; fi
+}
 # In three stages: as one it was silent for 285 seconds of the 300 a check step may be.
 rust_lint() { cargo fmt --check && cargo clippy -q --all-targets -- -D warnings; }
-rust() { stage rust-lint rust_lint && stage rust-build cargo test -q --no-run && stage rust-tests cargo test -q; }
+rust() { stage rust-lint rust_lint && stage rust-build cargo test -q --no-run && stage rust-tests rust_tests; }
 size() {
   r=$(find crates -path '*/src/*' -name '*.rs' | xargs awk 'FNR==1{t=0} /^#\[cfg\(test\)\]/{t=1} !t&&NF&&$1!~/^\/\//{n++} END{print n}')
   t=$(find web/src -name '*.ts' -o -name '*.tsx' | grep -v -e /types/ -e '\.test\.' -e peony | xargs cat | grep -c .)
@@ -92,6 +105,7 @@ if [ -n "$sealed" ] && [ ! -e "$tmp/failed" ]; then
 fi
 wait
 grep '^Left out' "$tmp/database"
+[ -z "$left" ] || echo "Left out: the tests of the release and install scripts, as this branch changed none of them."
 if [ -z "$fast$sealed" ] && [ ! -e "$tmp/failed" ]; then
   # A failed run leaves its instances running, with folders of the last copy mounted.
   for n in 1 2 3 4; do tests/down.sh mcheck$n; done
