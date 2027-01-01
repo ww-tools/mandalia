@@ -1,5 +1,6 @@
 {
   "schema": 1,
+  "mandalia": true,
   "tools": "rust",
   "install": "cd web && npm ci --no-audit --no-fund",
   "test": "sh tools/named-test.sh",
