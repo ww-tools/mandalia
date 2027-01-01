@@ -601,7 +601,7 @@ impl Engine {
                 trouble.push_str(&format!("\n## Your work is done, but another ticket changed the same places first\nThe places: {files}. Run `git merge origin/main`, keep what both sides meant, check, and commit. Change nothing else.\n"));
             }
             if t.reverts.is_some() {
-                trouble.push_str("\nThis ticket takes back an earlier change that later work built on. Remove that change and keep the later work. A library's copy in vendor/ that it took out comes back exactly as it was, with its name under \"libraries\" in mandalia.json.\n");
+                trouble.push_str("\nThis ticket takes back an earlier change that later work built on. Remove that change and keep the later work. A library's copy in vendor/ that it took out or replaced comes back exactly as it was before that change, with its name under \"libraries\" in mandalia.json. But when later work changed the copy again or moved the product to the package, that later state stays.\n");
             }
             if p.kind == ProductKind::Artifact {
                 trouble.push_str(brief::ARTIFACT);

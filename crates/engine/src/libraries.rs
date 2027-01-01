@@ -179,13 +179,16 @@ impl Shelf {
             return Ok(Some(format!("mandalia.json shares the folder {folder}, which is not in the product.")));
         }
         // A copy that was there before this change stays as it was. Nothing else is one, but for what
-        // an undo brings back: a copy that the undone change itself took out.
+        // an undo brings back: the copy from before the undone change, when that change took it out
+        // or replaced it and main is still as the change left it ("not there" is a state too).
+        // Without the second half, undoing an old update would put a copy back beside the package.
         let base = git::git(repo, &["merge-base", "main", commit]).await?.stdout.trim().to_owned();
         let mut had = named_copies(repo, &base).await?;
         if let Some(merge) = undoes {
             let left = named_copies(repo, merge).await?;
             let before = named_copies(repo, &format!("{merge}^1")).await?;
-            had.extend(before.into_iter().filter(|(name, _)| !left.contains_key(name)));
+            let back: Vec<_> = before.into_iter().filter(|(name, was)| left.get(name) != Some(was) && left.get(name) == had.get(name)).collect();
+            had.extend(back);
         }
         for name in &m.libraries {
             let at = format!("vendor/{name}");
@@ -497,6 +500,71 @@ pub(super) mod tests {
         must(&repo, &["reset", "-q", "--hard", &back]).await.unwrap();
         merge("t/undo").await;
         assert_eq!(said(&shelf, "shop", USES_PETAL, &[("page.ts", "more")]).await, None);
+        fs::remove_dir_all(base).await.unwrap();
+    }
+
+    /// What an undo is, not one example of it. The product starts with the copy "one". Each row:
+    /// the merged tickets (an update to that copy, "move", "page", or "undo" of the one before),
+    /// which of them is undone, what the undo leaves, and whether that may stand.
+    #[tokio::test]
+    async fn an_undo_brings_back_only_the_copy_that_the_undone_change_took_out_or_replaced() {
+        const PACKAGE: &str = "package only";
+        let rows: [(&[&str], usize, &str, bool); 17] = [
+            (&["move"], 0, "one", true),
+            (&["two"], 0, "one", true),
+            (&["two", "page"], 0, "one", true),
+            (&["page"], 0, "one", true),
+            (&["two", "page"], 1, "one", false),
+            (&["two", "move"], 0, PACKAGE, true),
+            (&["two", "move"], 0, "one", false),
+            (&["two", "move"], 1, "two", true),
+            (&["two", "move"], 1, "one", false),
+            (&["two", "three"], 0, "three", true),
+            (&["two", "three"], 0, "one", false),
+            (&["two", "three"], 1, "two", true),
+            (&["two"], 0, "by hand", false),
+            (&["move"], 0, "by hand", false),
+            (&["move", "page"], 1, "one", false),
+            (&["two", "undo"], 1, "two", true),
+            (&["move", "undo"], 1, PACKAGE, true),
+        ];
+        let (base, mut shelf) = shelf("undone").await;
+        add(&base, &mut shelf, "petal", r#""shares":"petal","#, &[("petal/a.ts", "one")]).await;
+        for (row, (tickets, undone, leaves, stands)) in rows.into_iter().enumerate() {
+            let slug = format!("shop{row}");
+            add(&base, &mut shelf, &slug, USES_PETAL, &[("vendor/petal/a.ts", "one")]).await;
+            let repo = shelf.product(&slug).unwrap().repo.clone();
+            // The branch ends with this of the library: a copy with these words, or the package alone.
+            let put = async |copy: &str| {
+                let _ = fs::remove_dir_all(repo.join("vendor")).await;
+                match copy {
+                    PACKAGE => commit(&repo, &[("mandalia.json", file("").as_str())]).await,
+                    _ => commit(&repo, &[("vendor/petal/a.ts", copy), ("mandalia.json", file(USES_PETAL).as_str())]).await,
+                }
+            };
+            let mut merges: Vec<String> = vec![];
+            for ticket in tickets {
+                must(&repo, &["checkout", "-q", "-B", "t/work", "main"]).await.unwrap();
+                match *ticket {
+                    "page" => commit(&repo, &[("page.ts", "work")]).await,
+                    "undo" => must(&repo, &["revert", "--no-edit", "-m", "1", merges.last().unwrap()]).await.unwrap(),
+                    "move" => put(PACKAGE).await,
+                    copy => put(copy).await,
+                };
+                must(&repo, &["checkout", "-q", "main"]).await.unwrap();
+                must(&repo, &["merge", "-q", "--no-ff", "-m", "merged", "t/work"]).await.unwrap();
+                merges.push(must(&repo, &["rev-parse", "main"]).await.unwrap());
+            }
+            // As a build step takes a change back; where later work is in the way, a builder does it.
+            must(&repo, &["checkout", "-q", "-B", "t/undo", "main"]).await.unwrap();
+            if must(&repo, &["revert", "--no-edit", "-m", "1", &merges[undone]]).await.is_err() {
+                must(&repo, &["revert", "--abort"]).await.unwrap();
+            }
+            let back = put(leaves).await;
+            let named = manifest_at(&repo, &back).await.unwrap();
+            let says = shelf.refusal(&repo, &back, &named, Some(&merges[undone])).await.unwrap();
+            assert_eq!(says.is_none(), stands, "row {row}: {tickets:?}, undone {undone}, leaves {leaves}: {says:?}");
+        }
         fs::remove_dir_all(base).await.unwrap();
     }
 
