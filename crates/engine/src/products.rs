@@ -1339,6 +1339,36 @@ esac
         fs::remove_dir_all(&w.base).await.unwrap();
     }
 
+    /// The sweep closes such a ticket, but the library can go back after it was last looked at.
+    #[tokio::test]
+    #[ignore = "needs a database"]
+    async fn an_update_ticket_that_starts_does_not_take_a_version_the_person_refused() {
+        let w = World::new("refused_at_start").await;
+        let at = "https://github.com/ww/petal/releases/download/v0.1.0/petal-0.1.0.tgz";
+        fs::create_dir_all(w.work("shop")).await.unwrap();
+        fs::write(w.work("shop").join("package.json"), format!(r#"{{"dependencies":{{"petal":"{at}"}}}}"#)).await.unwrap();
+        let shop = w.product("shop", "SH", &format!(r#"{{"schema":1,{RUN}"#), false).await;
+        let newest = async |number: &str| {
+            let named = serde_json::json!({ "ww/petal": { "number": number, "files": { format!("petal-{number}.tgz"): "ab".repeat(32) } } });
+            w.e.store.keep("package_newest", Some(&named)).await.unwrap();
+        };
+        // The person drops the update to 0.2.0, and 0.3.0 gets a ticket.
+        newest("0.2.0").await;
+        w.e.update_libraries().await.unwrap();
+        let refused = w.e.store.updates().await.unwrap()[0].id;
+        w.e.store.set_status(refused, Status::Done, Some(domain::Resolution::Dropped), "person").await.unwrap();
+        newest("0.3.0").await;
+        w.e.update_libraries().await.unwrap();
+        let open = w.e.store.updates().await.unwrap().into_iter().find(|t| t.id != refused).unwrap();
+
+        // Back at 0.2.0, and the ticket starts before the next sweep.
+        newest("0.2.0").await;
+        assert_eq!(w.e.take_library(&open, &shop, "petal").await.unwrap(), None);
+        let open = w.e.store.ticket(open.id).await.unwrap();
+        assert_eq!((open.status, open.resolution), (Status::Done, Some(domain::Resolution::Dropped)));
+        fs::remove_dir_all(&w.base).await.unwrap();
+    }
+
     #[tokio::test]
     #[ignore = "needs a database"]
     async fn a_renamed_library_keeps_who_uses_it_and_its_publishing() {
