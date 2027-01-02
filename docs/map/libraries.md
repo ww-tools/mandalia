@@ -18,7 +18,8 @@
 - Reload and restart: the look works from the stored tickets (`takes`, `takes_tree`, resolution, `reverts`) and the two commits of the product (`main_commit`, `released_commit`) alone.
 - Renamed: tickets, records and the shelf go by the first short name (`Product::home`), while an old `mandalia.json`, a page's request and `published()` carry any name it has had. The test is `a_renamed_library_keeps_who_uses_it_and_its_publishing` in `products.rs` (needs a database).
 - A library removed from the computer: products with a copy keep it. Products with the package are served from GitHub's releases (below); while GitHub has named none, waiting update tickets are closed. One whose number is on main and does not run yet stays, and is never renewed without a newest version.
-- The table of all cases is the test `the_sweep_goes_by_what_runs_and_what_was_refused`; add a row when a case is added. Its second part has a refused ticket beside an open one: one ticket a row cannot show that a rule is asked in one arm only.
+- The table of all cases is the test `the_table_of_cases_in_libraries_updates_rs_runs_for_a_package_as_well_as_for_a_copy`; add a row when a case is added. Its second part has a refused ticket beside an open one: one ticket a row cannot show that a rule is asked in one arm only.
+- A ticket that starts asks again (`take_library`), since the library can move after the sweep: the database test `an_update_ticket_that_starts_does_not_take_a_version_the_person_refused` (`products.rs`).
 
 ## What the check asks of a new Petal
 
